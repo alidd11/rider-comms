@@ -113,3 +113,7 @@ Operator-waiver fixtures now require a matching opaque 32-character hexadecimal 
 ### Combined observation projection
 
 `combinedChargeObservations.ts` combines existing bounded crossing observations and exact continuous driving intervals, deduplicating daily exposure by scheme, zone and London date while preserving independent crossing counts and unknown observations. Shared observation IDs must be unique. The caller must still establish route/graph identity and road-level occupancy; this is not connected to the route snapshot or live navigation. Interval waivers are intentionally withheld. Synthetic tests cover midnight, journeys starting inside a zone, separate crossing tolls, unknown intervals and separate CAZ authorities.
+
+### Combined snapshot coherence (offline)
+
+The new `reviewCombinedRouteSnapshot` first applies the existing crossing snapshot fence, then checks each driving interval's route/revision/graph and bounded directed-edge IDs and duration, and rejects duplicate observation IDs across kinds. This connects the combined projection to the experimental snapshot contract only. Declared edge IDs do not prove occupancy or direction, and no operator waiver is granted by this wrapper until trusted binding issuance exists. No live integration or approved cross-PR contract.
