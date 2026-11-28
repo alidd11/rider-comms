@@ -48,8 +48,11 @@ export function createResearchRouteProgress(route) {
       lastTimestamp = fix.timestampMs;
       const candidates = [];
       for (const s of segments) {
-        const a = xy(s.a, fix.coordinates), b = xy(s.b, fix.coordinates);
-        const dx = b[0] - a[0], dy = b[1] - a[1];
+        // Unwrap the short segment relative to its start, never through the
+        // opposite meridian of the fix. This avoids false matches far away.
+        const a = xy(s.a, fix.coordinates);
+        const delta = xy(s.b, [s.a[0], fix.coordinates[1]]);
+        const dx = delta[0], dy = (s.b[1] - s.a[1]) * RAD * R;
         const norm = dx * dx + dy * dy;
         if (!norm) continue;
         const fraction = Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / norm));

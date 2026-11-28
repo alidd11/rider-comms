@@ -18,6 +18,8 @@ assert.equal(tracker.update(fix([0.002,51],4000),5000).status,'unreliable_fix');
 assert.equal(tracker.update(fix([0.002,51],6000,50),6000).status,'unreliable_fix');
 assert.equal(tracker.update(fix([0.002,51],6000),17000).status,'unreliable_fix');
 assert.equal(tracker.update(fix([0.002,51],18000),17000).status,'unreliable_fix');
+const distant = createResearchRouteProgress(route([[-0.001,51],[0.001,51]]));
+assert.equal(distant.update(fix([180,51],1000),1000).status,'off_route_pending');
 const off = createResearchRouteProgress(line);
 assert.equal(off.update(fix([0.001,51.002],1000),1000).status,'off_route_pending');
 assert.equal(off.update(fix([0.001,51.002],3000),3000).status,'off_route_pending');
