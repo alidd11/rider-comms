@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AccountApiError, accountErrorMessage } from './authClient';
 import type { RiderAccountClient, RiderProfile, SocialFeedScope, SocialPost } from './authClient';
 import { C, s } from './styles';
+import { handleWithAt } from './identityDisplay';
 import { IdentityAvatar } from './IdentityAvatar';
 import { PostActions } from './PostActions';
 import type { PostAction } from './PostActions';
@@ -33,13 +34,14 @@ export function mediaAspect(width: number, height: number): number {
 /** A rider's name for a post: their display name and @handle, or a fallback. */
 function authorLabel(profile: RiderProfile | undefined): { name: string; handle: string } {
   if (!profile) return { name: 'Rider', handle: '' };
-  const handle = profile.handle.startsWith('@') ? profile.handle : '@' + profile.handle;
+  const handle = handleWithAt(profile.handle);
   return { name: profile.displayName || handle, handle };
 }
 
-export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemoved, onNotice, onStaleMedia }: {
+export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemoved, onNotice, onStaleMedia, onOpenCreator }: {
   post: SocialPost; profile?: RiderProfile; mine: boolean; client: FeedClient;
   onOpenReel?: (postId: string) => void;
+  onOpenCreator?: (authorId: string) => void;
   /** A photo didn't load, most likely because its link expired: fetch the post again. */
   onStaleMedia?: (postId: string) => void;
   onRemoved: (postId: string, why: PostAction) => void;
@@ -60,15 +62,20 @@ export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemove
   };
   const aspect = first ? mediaAspect(first.width, first.height) : 1;
 
+  const authorDetails = <>
+    <IdentityAvatar name={author.name} avatarId={profile?.avatarId} size={38}/>
+    <View style={{ flex: 1 }}>
+      <Text style={[s.body, { fontWeight: '800' }]} numberOfLines={1}>{author.name}</Text>
+      <Text style={s.small} numberOfLines={1}>{[author.handle, postAge(post.createdAt)].filter(Boolean).join(' · ')}</Text>
+    </View>
+  </>;
+  const authorStyle = [s.row, { flex: 1, minHeight: 44 }];
+
   return <View testID={'live-post-' + post.id} style={{ marginBottom: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: C.border }}>
     <View style={[s.rowBetween, { paddingHorizontal: 14, paddingVertical: 9 }]}>
-      <View style={[s.row, { flex: 1 }]}>
-        <IdentityAvatar name={author.name} avatarId={profile?.avatarId} size={38}/>
-        <View style={{ flex: 1 }}>
-          <Text style={[s.body, { fontWeight: '800' }]} numberOfLines={1}>{author.name}</Text>
-          <Text style={s.small} numberOfLines={1}>{[author.handle, postAge(post.createdAt)].filter(Boolean).join(' · ')}</Text>
-        </View>
-      </View>
+      {onOpenCreator ? <Pressable accessibilityRole="button" accessibilityLabel={'View profile for ' + (author.handle || author.name)}
+        onPress={() => onOpenCreator(post.authorId)} style={authorStyle}>{authorDetails}</Pressable>
+        : <View style={authorStyle}>{authorDetails}</View>}
       <Pressable accessibilityRole="button" accessibilityLabel={'Post options for ' + (author.handle || author.name)}
         onPress={() => setPanel(current => !current)}
         style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
@@ -179,11 +186,12 @@ export function useLiveFeed(client: FeedClient, source: SocialFeedScope | { ride
 }
 
 /** Home's real feed: For you (everyone in the test) and Following (friends). */
-export function LiveFeed({ client, riderId, scope, refreshKey, empty, onOpenReel, onNotice, onRemoved, isVisible }: {
+export function LiveFeed({ client, riderId, scope, refreshKey, empty, onOpenReel, onNotice, onRemoved, isVisible, onOpenCreator }: {
   client: FeedClient; riderId: string; scope: 'for-you' | 'following'; refreshKey: number; empty: React.ReactNode;
   onOpenReel: (postId: string) => void; onNotice: (message: string) => void;
   onRemoved: (postId: string, authorId: string, why: PostAction) => void;
   isVisible: (post: SocialPost) => boolean;
+  onOpenCreator: (authorId: string) => void;
 }) {
   const feed = useLiveFeed(client, scope, refreshKey);
   const visiblePosts = feed.posts.filter(isVisible);
@@ -199,7 +207,7 @@ export function LiveFeed({ client, riderId, scope, refreshKey, empty, onOpenReel
       ? <Text style={[s.muted, { padding: 18, textAlign: 'center' }]}>Posts from your Rider Comms friends will show here.</Text>
       : empty) : null}
     {visiblePosts.map(post => <LivePostCard key={post.id} post={post} profile={feed.profiles[post.authorId]}
-      mine={post.authorId === riderId} client={client} onOpenReel={onOpenReel} onNotice={onNotice} onStaleMedia={feed.refreshPost}
+      mine={post.authorId === riderId} client={client} onOpenReel={onOpenReel} onOpenCreator={onOpenCreator} onNotice={onNotice} onStaleMedia={feed.refreshPost}
       onRemoved={(postId, why) => onRemoved(postId, post.authorId, why)}/>)}
     {feed.hasMore && feed.state === 'ready' ? <Pressable accessibilityRole="button" accessibilityLabel="Load more posts"
       style={[s.ghost, { marginHorizontal: 16, marginBottom: 20 }]} onPress={feed.loadMore}>
