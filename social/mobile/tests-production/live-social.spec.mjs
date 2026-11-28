@@ -12,6 +12,7 @@ import { mkdir } from 'node:fs/promises';
 const backend = 'https://backend-production-7fa0.up.railway.app';
 const me = 'rider_abcd1234';
 const other = 'rider_other5678';
+const creator = { riderId: other, displayName: 'Sam Rider', handle: 'sam_rides', bio: 'Weekend rides around London.' };
 const cors = {
   'access-control-allow-origin': '*',
   'access-control-allow-headers': 'authorization,content-type',
@@ -46,9 +47,12 @@ async function mockApi(page, state) {
     if (pathname === `/riders/${me}/friends`) return json(200, { friends: [], nextCursor: null });
     if (pathname === '/conversations') return json(200, { conversations: state.conversations ?? [], nextCursor: null });
     if (pathname === `/riders/${me}/profile`) return json(200, { riderId: me, displayName: 'Live Smoke', handle: 'live_smoke' });
+    if (pathname === '/profiles/' + other) {
+      return state.profileBlocked ? json(403, { error: 'blocked' }) : json(200, creator);
+    }
     if (pathname === '/profiles/batch') return json(200, { profiles: {
       [me]: { riderId: me, displayName: 'Live Smoke', handle: 'live_smoke' },
-      [other]: { riderId: other, displayName: 'Sam Rider', handle: 'sam_rides' },
+      [other]: creator,
     } });
     if (pathname === '/blocks' && method === 'POST') {
       state.blocks?.push(request.postDataJSON());
@@ -68,12 +72,14 @@ async function mockApi(page, state) {
     if (pathname === '/social/feed') {
       const scope = searchParams.get('scope');
       const posts = state.posts.filter(item => {
+        if (state.outsideFeed?.includes(item.id)) return false;
         if (scope === 'following-reels') return item.kind === 'reel' && followed.includes(item.authorId);
         return scope !== 'reels' || item.kind === 'reel';
       });
       return json(200, { posts, nextCursor: null });
     }
-    if (pathname === `/social/riders/${me}/posts`) return json(200, { posts: state.posts.filter((item) => item.authorId === me), nextCursor: null });
+    const authorPosts = /^\/social\/riders\/([^/]+)\/posts$/.exec(pathname);
+    if (authorPosts) return json(200, { posts: state.posts.filter(item => item.authorId === authorPosts[1]), nextCursor: null });
     if (pathname === '/social/media' && method === 'POST') {
       state.uploads.push(request.headers()['content-type']);
       return json(201, { media: { id: 'up-1', kind: 'image', width: 800, height: 600, durationMs: null } });
@@ -92,6 +98,10 @@ async function mockApi(page, state) {
       return json(202, { reported: true });
     }
     const remove = /^\/social\/posts\/([^/]+)$/.exec(pathname);
+    if (remove && method === 'GET') {
+      const selected = state.posts.find(item => item.id === remove[1]);
+      return selected ? json(200, { post: selected }) : json(404, { error: 'not_found' });
+    }
     if (remove && method === 'DELETE') {
       state.posts = state.posts.filter((item) => item.id !== remove[1]);
       return route.fulfill({ status: 204, headers: cors });
@@ -259,6 +269,77 @@ test('a saved rider Reel appears in the profile and opens the right video', asyn
   await expect(page.locator('video')).toHaveAttribute('src', /saved-rider-reel-m/);
 });
 
+
+test('opens an older profile Reel by ID and handles it being removed', async ({ page }) => {
+  const older = post('older-reel', me, 'The exact older ride', { kind: 'reel' });
+  const newer = post('newer-reel', other, 'Unrelated feed video', { kind: 'reel' });
+  older.media[0].kind = newer.media[0].kind = 'video';
+  const state = { posts: [newer, older], outsideFeed: [older.id], calls: [] };
+  await mockApi(page, state);
+  await page.goto('/');
+  await page.getByRole('tablist', { name: 'Main navigation' }).getByRole('tab', { name: 'Profile' }).click();
+  await page.getByRole('tab', { name: 'Reels profile tab' }).click();
+  await page.getByTestId('live-post-older-reel').getByRole('button', { name: 'Watch Reel' }).click();
+  await expect(page.getByTestId('reel-caption-older-reel')).toBeInViewport();
+  await expect(page.locator('video')).toHaveAttribute('src', /older-reel-m/);
+  expect(state.calls).toContain('GET /social/posts/older-reel');
+
+  await page.getByRole('button', { name: 'Save Reel older-reel' }).click();
+  await page.getByRole('button', { name: 'Back from Reel' }).click();
+  await expect(page.getByTestId('live-post-older-reel')).toBeVisible();
+  await page.getByRole('tab', { name: 'Saved profile tab' }).click();
+  const saved = page.getByRole('button', { name: 'Watch saved Reel older-reel' });
+  await saved.click();
+  await expect(page.locator('video')).toHaveAttribute('src', /older-reel-m/);
+  await page.getByRole('button', { name: 'Back from Reel' }).click();
+  state.posts = [newer];
+  await saved.click();
+  await expect(page.getByText('This Reel is unavailable.')).toBeVisible();
+  await expect(page.getByTestId('reel-caption-newer-reel')).toHaveCount(0);
+  await expect(page.locator('video')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Remove from Saved' }).click();
+  await page.getByRole('button', { name: 'Back from Reel' }).click();
+  await expect(saved).toHaveCount(0);
+});
+
+test('opens a rider profile from their post and Reel and changes the real follow', async ({ page }) => {
+  const reel = post('creator-reel', other, 'A short weekend ride', { kind: 'reel' });
+  reel.media[0].kind = 'video';
+  const state = { posts: [post('creator-photo', other, 'A photo from the ride'), reel], calls: [], follows: [] };
+  await mockApi(page, state);
+  await page.goto('/');
+  await page.getByTestId('live-post-creator-photo').getByRole('button', { name: 'View profile for @sam_rides' }).click();
+  const profile = page.getByTestId('creator-profile');
+  await expect(profile.getByRole('heading', { name: 'Sam Rider' })).toBeVisible();
+  await expect(profile.getByText(creator.bio)).toBeVisible();
+  await expect(profile.getByTestId('live-post-creator-photo')).toBeVisible();
+  await profile.getByRole('button', { name: 'Follow @sam_rides' }).click();
+  await expect(profile.getByRole('button', { name: 'Unfollow @sam_rides' })).toBeVisible();
+  expect(state.calls).toContain('POST /social/follows/' + other);
+  await profile.getByRole('tab', { name: 'Reels by this rider' }).click();
+  await expect(profile.getByTestId('live-post-creator-photo')).toHaveCount(0);
+  await profile.getByRole('button', { name: 'Watch Reel by @sam_rides' }).click();
+  await expect(page.getByTestId('reel-caption-creator-reel')).toBeInViewport();
+
+  await page.getByRole('button', { name: 'View profile for @sam_rides' }).click();
+  await profile.getByRole('button', { name: 'Unfollow @sam_rides' }).click();
+  await expect(profile.getByRole('button', { name: 'Follow @sam_rides' })).toBeVisible();
+  expect(state.calls).toContain('DELETE /social/follows/' + other);
+  await profile.getByRole('button', { name: 'Back from rider profile' }).click();
+  await expect(page.getByRole('tab', { name: 'For you videos' })).toBeVisible();
+});
+
+test('a blocked rider profile shows no identity, posts or follow action', async ({ page }) => {
+  const state = { posts: [post('blocked-photo', other, 'Cached photo')], calls: [], profileBlocked: true };
+  await mockApi(page, state);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'View profile for @sam_rides' }).click();
+  const profile = page.getByTestId('creator-profile');
+  await expect(profile.getByText('This rider profile is unavailable.')).toBeVisible();
+  await expect(profile.getByText('Sam Rider')).toHaveCount(0);
+  await expect(profile.getByRole('button', { name: 'Follow @sam_rides' })).toHaveCount(0);
+  expect(state.calls).not.toContain('GET /social/riders/' + other + '/posts');
+});
 
 test('reports a Reel and omits it from both feeds and Saved', async ({ page }) => {
   const reel = post('reportable-reel', other, 'Reportable ride', { kind: 'reel' });
