@@ -11,7 +11,7 @@ import type { Queryable } from './socialMediaDeletionOutbox.ts';
  * same transaction (socialMediaDeletionOutbox).
  */
 export type SocialPostKind = 'photo' | 'reel';
-export type SocialFeedScope = 'for-you' | 'following' | 'reels' | 'author';
+export type SocialFeedScope = 'for-you' | 'following' | 'reels' | 'following-reels' | 'author';
 
 export const MAX_POST_PHOTOS = 6;
 export const MAX_POST_CAPTION = 2200;
@@ -226,7 +226,7 @@ export class SocialPostStore {
 
   /**
    * Newest first. "following" is the viewer's Rider Comms friends plus the
-   * viewer; "reels" is every Reel; "author" is one rider's posts.
+   * viewer for older clients; "following-reels" uses Social follows only.
    */
   async feed(
     viewerId: string,
@@ -239,6 +239,9 @@ export class SocialPostStore {
     const where = [VISIBLE];
     if (scope === 'following') {
       where.push('(p.author_id = $1 OR EXISTS (SELECT 1 FROM friendships f WHERE f.rider_id = $1 AND f.friend_id = p.author_id))');
+    } else if (scope === 'following-reels') {
+      where.push(`p.kind = 'reel' AND EXISTS (
+        SELECT 1 FROM social_follows f WHERE f.follower_id = $1 AND f.followed_id = p.author_id)`);
     } else if (scope === 'reels') {
       where.push(`p.kind = 'reel'`);
     } else if (scope === 'author') {

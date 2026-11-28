@@ -38,8 +38,9 @@ test.beforeEach(async ({ page }) => {
     const isPilot = pathname === '/social/bootstrap';
     const isFriends = pathname === '/riders/' + testRiderId + '/friends';
     const isConversations = pathname === '/conversations';
+    const isFollows = pathname === '/social/follows';
     const isFeed = pathname === '/social/feed' || pathname === '/social/riders/' + testRiderId + '/posts';
-    const status = isMe || isPilot || isFriends || isConversations || isFeed ? 200 : 404;
+    const status = isMe || isPilot || isFriends || isConversations || isFollows || isFeed ? 200 : 404;
     const body = isPilot ? { entitlement: 'pilot', policyVersion: 'social-pilot-v1', capabilities: {
   mediaUpload: false, privatePosting: false, publicPosting: false,
   liveStreaming: false, marketplaceCheckout: false, creatorPayouts: false } }
@@ -48,6 +49,7 @@ test.beforeEach(async ({ page }) => {
           termsAccepted: true, termsVersion: 'terms-test-only' }
       : isFriends ? { friends: [], nextCursor: null }
         : isConversations ? { conversations: [], nextCursor: null }
+        : isFollows ? { riders: [], nextCursor: null }
           : isFeed ? { posts: [], nextCursor: null }
             : { error: 'not_found' };
     await route.fulfill({

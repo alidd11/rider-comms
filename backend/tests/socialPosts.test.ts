@@ -6,6 +6,7 @@ import { getPool } from '../src/db.ts';
 import { SocialMediaProcessingError } from '../src/socialMediaProcessor.ts';
 import type { SocialMediaService } from '../src/socialMediaService.ts';
 import { encodeSocialCursor, MAX_POST_CAPTION, REPORTS_TO_HIDE, SocialPostStore, UNATTACHED_MEDIA_TTL_MS } from '../src/socialPostStore.ts';
+import { TERMS_VERSION } from '../src/authStore.ts';
 import { AccountDeletionStore } from '../src/accountDeletionStore.ts';
 import { authenticatedFetch, clearSharedTestState, postJson, startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
@@ -99,6 +100,46 @@ describe('Rider Social posts', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     await resetSocial();
     media.objects.clear();
     Object.assign(media.state, { failPut: false, failPutMime: null, failGet: false, imageError: null, videoError: null, videoContainers: [], scanVerdict: 'allowed', scanned: [] });
+  });
+
+  it('persists standalone follows and filters the Reel feed to followed authors', async () => {
+    const viewer = 'rider_follow_viewer';
+    const creator = 'rider_follow_creator';
+    const bystander = 'rider_follow_bystander';
+    await getPool().query(`
+      INSERT INTO users (id, username, password_hash, email_verified_at, terms_version)
+      VALUES ($1, 'followtviewer', '', now(), $4), ($2, 'followtcreator', '', now(), $4), ($3, 'followtbystander', '', now(), $4)
+      ON CONFLICT (id) DO NOTHING`, [viewer, creator, bystander, TERMS_VERSION]);
+    try {
+      const creatorMedia = await (await upload(ctx, creator, MP4, 'video/mp4')).json() as { media: { id: string } };
+      const reel = await (await postJson(ctx, creator, '/social/posts', { kind: 'reel', caption: 'Creator Reel', mediaIds: [creatorMedia.media.id] })).json() as { post: { id: string } };
+      const bystanderMedia = await (await upload(ctx, bystander, MP4, 'video/mp4')).json() as { media: { id: string } };
+      assert.equal((await postJson(ctx, bystander, '/social/posts', { kind: 'reel', caption: 'Unfollowed Reel', mediaIds: [bystanderMedia.media.id] })).status, 201);
+      await photoPost(ctx, creator);
+      await getPool().query('INSERT INTO friendships (rider_id, friend_id, created_at) VALUES ($1, $2, $3)', [viewer, bystander, Date.now()]);
+      const api = (actor: string, path: string, method = 'GET') => authenticatedFetch(ctx, actor, path, { method });
+      const followingFeed = () => api(viewer, '/social/feed?scope=following-reels');
+      assert.deepEqual((await (await followingFeed()).json()).posts, []);
+      assert.equal((await api(viewer, '/social/follows/' + viewer, 'POST')).status, 400);
+      assert.equal((await api(viewer, '/social/follows/rider_absent_follow', 'POST')).status, 404);
+      for (let run = 0; run < 2; run++) assert.equal((await api(viewer, '/social/follows/' + creator, 'POST')).status, 204);
+      assert.deepEqual((await (await api(viewer, '/social/follows')).json()).riders.map((person: { riderId: string }) => person.riderId), [creator]);
+      assert.deepEqual((await (await api(creator, '/social/follows?direction=followers')).json()).riders.map((person: { riderId: string }) => person.riderId), [viewer]);
+      assert.deepEqual((await (await followingFeed()).json()).posts.map((post: { id: string }) => post.id), [reel.post.id]);
+      const { rows } = await getPool().query('SELECT 1 FROM friendships WHERE rider_id = $1 AND friend_id = $2', [viewer, creator]);
+      assert.equal(rows.length, 0);
+      for (let run = 0; run < 2; run++) assert.equal((await api(viewer, '/social/follows/' + creator, 'DELETE')).status, 204);
+      assert.deepEqual((await (await followingFeed()).json()).posts, []);
+      assert.equal((await api(viewer, '/social/follows/' + creator, 'POST')).status, 204);
+      assert.equal((await api(creator, '/social/follows/' + viewer, 'POST')).status, 204);
+      assert.equal((await postJson(ctx, creator, '/blocks', { riderId: viewer })).status, 200);
+      assert.deepEqual((await (await api(viewer, '/social/follows')).json()).riders, []);
+      assert.deepEqual((await (await api(creator, '/social/follows')).json()).riders, []);
+      assert.deepEqual((await (await followingFeed()).json()).posts, []);
+      assert.equal((await api(viewer, '/social/follows/' + creator, 'POST')).status, 404);
+    } finally {
+      await getPool().query('DELETE FROM users WHERE id = ANY($1::text[])', [[viewer, creator, bystander]]);
+    }
   });
 
   it('switches uploads and posting on once posting is enabled and storage is configured', async () => {

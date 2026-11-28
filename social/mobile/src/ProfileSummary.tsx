@@ -14,7 +14,7 @@ export type ProfileContentTab = 'Posts' | 'Reels' | 'Saved';
  * Counts are real; never invent a follower count or show ride activity.
  */
 export function ProfileSummary({
-  accountProfile, username, tab, postCount, friendCount, followingCount,
+  accountProfile, username, tab, postCount, friendCount, followingCount, followersCount,
   onTab, onConnections, onEdit, onSettings,
 }: {
   accountProfile: RiderProfile | null;
@@ -23,8 +23,8 @@ export function ProfileSummary({
   postCount: number | null;
   friendCount: number;
   tab: ProfileContentTab;
-  /** Demo follows exist only in the screenshot build. */
-  followingCount?: number;
+  followingCount?: number | null;
+  followersCount?: number | null;
   onTab: (next: ProfileContentTab) => void;
   onConnections: (kind: ConnectionKind) => void;
   onEdit: () => void;
@@ -38,8 +38,10 @@ export function ProfileSummary({
   const stats = [
     { name: 'View posts', value: postCount === null ? '–' : String(postCount), label: postCount === 1 ? 'Post' : 'Posts',
       action: () => onTab('Posts') },
-    ...(followingCount === undefined ? [] : [{ name: 'View following', value: String(followingCount),
+    ...(followingCount === undefined ? [] : [{ name: 'View following', value: followingCount === null ? '–' : String(followingCount),
       label: 'Following', action: () => onConnections('Following') }]),
+    ...(followersCount === undefined ? [] : [{ name: 'View followers', value: followersCount === null ? '–' : String(followersCount),
+      label: 'Followers', action: () => onConnections('Followers') }]),
     { name: 'View friends', value: String(friendCount), label: friendCount === 1 ? 'Friend' : 'Friends',
       action: () => onConnections('Friends') },
   ];

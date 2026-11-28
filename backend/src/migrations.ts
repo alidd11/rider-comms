@@ -1402,4 +1402,19 @@ export const MIGRATIONS: Migration[] = [
           'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change'));
     `,
   },
+  {
+    name: '0075_social_follows',
+    sql: `
+      CREATE TABLE IF NOT EXISTS social_follows (
+        follower_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        followed_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (follower_id, followed_id),
+        CHECK (follower_id <> followed_id)
+      );
+      CREATE INDEX IF NOT EXISTS social_follows_followed_idx ON social_follows (followed_id, follower_id);
+      ALTER TABLE social_rate_events DROP CONSTRAINT IF EXISTS social_rate_events_action_check;
+      ALTER TABLE social_rate_events ADD CONSTRAINT social_rate_events_action_check
+        CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post', 'social_follow'));
+    `,
+  },
 ];
