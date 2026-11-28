@@ -101,3 +101,7 @@ permitted bus-lane signage/TRO evidence, rerouting, alternatives, physical
 device tests, accessibility, licence review and PWA/native parity. The
 separate Tolls #566 workstream owns charging exemptions; do not infer them
 here. Keep `RIDER_MAPS_RELEASED` and `RIDER_LANE_GUIDANCE_RELEASED` false.
+
+## Route progress research
+
+The new offline route-progress helper projects fresh, accurate synthetic GPS fixes onto validated route geometry, rejects ambiguous loop/parallel matches and implausible jumps, and emits a reroute candidate only after three off-corridor observations over at least four seconds. The thresholds (10s freshness, 35m accuracy, 45m corridor) are uncalibrated research defaults, not release-approved values. Geometric projection is not directed-edge map matching. No GPS collection, reroute request, arrival decision, voice guidance or client import. Recreate the tracker on every route revision. Synthetic regression runs in the Maps lint chain.
