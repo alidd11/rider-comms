@@ -8,25 +8,36 @@ if [[ "$RUNNER_OS" != Linux || "$GITHUB_ACTIONS" != true ]]; then
   exit 2
 fi
 work=$(mktemp -d "$RUNNER_TEMP/rider-london-XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
 out="$GITHUB_WORKSPACE/test-results/maps-london-graph"
 mkdir -p "$out"
+stage=initialise
+finish() {
+  local result=$?
+  printf '{"stage":"%s","exitCode":%s,"navigationReady":false}\n' "$stage" "$result" > "$out/experiment-status.json"
+  rm -rf -- "$work"
+}
+trap finish EXIT
 image='ghcr.io/valhalla/valhalla:3.9.3@sha256:09474155aa81dbda1b6bfa7bd32917040dcdf5c7a9a9a6322915fe4703ae19c2'
 source_url='https://download.geofabrik.de/europe/united-kingdom/england/greater-london/greater-london-261101.osm.pbf'
 export work out image source_url
-curl --fail --silent --show-error --location --retry 2 --max-time 240 --max-filesize 200000000 \
+stage=download_pbf
+curl --fail --silent --show-error --location --retry 3 --retry-connrefused --retry-max-time 120 --connect-timeout 15 --max-time 240 --max-filesize 200000000 \
   --proto '=https' --proto-redir '=https' "$source_url" -o "$work/london.osm.pbf"
-curl --fail --silent --show-error --location --retry 2 --max-time 60 --max-filesize 4096 \
+stage=download_publisher_checksum
+curl --fail --silent --show-error --location --retry 3 --retry-connrefused --retry-max-time 90 --connect-timeout 15 --max-time 60 --max-filesize 4096 \
   --proto '=https' --proto-redir '=https' "$source_url.md5" -o "$work/publisher.md5"
+stage=verify_source
 publisher_md5=$(awk 'NR==1{print $1}' "$work/publisher.md5")
 [[ "$publisher_md5" =~ ^[a-fA-F0-9]{32}$ ]]
 [[ "$(md5sum "$work/london.osm.pbf" | awk '{print $1}')" == "$(printf '%s' "$publisher_md5" | tr A-F a-f)" ]]
 pbf_sha=$(sha256sum "$work/london.osm.pbf" | awk '{print $1}')
 downloaded_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 export pbf_sha downloaded_at
+stage=pull_image
 docker pull --platform linux/amd64 "$image"
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
 export image_id
+stage=prepare_wrappers
 # The wrapper paths and hashes bind the fixed image digest and invocation.
 # They are not hashes of the native executable inside the image.
 # No repository mount, Docker socket, tokens, network or published ports.
@@ -71,10 +82,16 @@ writeFileSync(join(out, 'source-provenance.json'), JSON.stringify({
 }, null, 2) + '\n');
 NODE
 cd "$work"
+stage=validate_build_spec
 node "$GITHUB_WORKSPACE/scripts/build-local-map-graph.mjs" --plan "$work/graph-spec.json" > "$out/build-plan.json"
+stage=build_graph
 node "$GITHUB_WORKSPACE/scripts/build-local-map-graph.mjs" --build "$work/graph-spec.json" > "$out/graph-manifest.json"
+stage=validate_routes
 node "$GITHUB_WORKSPACE/scripts/verify-local-valhalla-routes.mjs" --validate "$work/route-suite.json" > "$out/route-validation.json"
+stage=run_routes
 node "$GITHUB_WORKSPACE/scripts/verify-local-valhalla-routes.mjs" --run "$work/route-suite.json" > "$out/route-results.json"
+stage=recheck_source
 [[ "$(sha256sum "$work/london.osm.pbf" | awk '{print $1}')" == "$pbf_sha" ]]
+stage=completed
 # Only the small evidence JSON files are uploaded, never the PBF or graph.
 echo 'Real graph experiment completed; road legality and navigation readiness remain unverified.'
