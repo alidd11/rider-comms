@@ -13,6 +13,8 @@ import { clearLocalDemo } from './src/demoStorage';
 import { clearAccountTextDraft } from './src/textDraftStorage';
 import { CreateComposer } from './src/CreateComposer';
 import { LiveFeed, OwnPosts, useLiveReels } from './src/LiveFeed';
+import { CreatorProfile } from './src/CreatorProfile';
+import { useOpenedReel } from './src/useOpenedReel';
 import type { PostAction } from './src/PostActions';
 import { useSocialFollows } from './src/useSocialFollows';
 import { IdentityAvatar } from './src/IdentityAvatar';
@@ -45,6 +47,7 @@ import type { ConnectionKind } from './src/ProfileConnectionsSheet';
 
 type Screen = 'Home' | 'Reels' | 'Create' | 'Clubs' | 'Shop' | 'Profile' | 'Messages';
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
+type SavedReel = Pick<ReelPreview, 'id' | 'authorId' | 'imageUrl' | 'theme' | 'title'>;
 
 type Tab = { name: Screen; icon: Icon; activeIcon: Icon };
 const coreTabs: Tab[] = [
@@ -292,7 +295,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   const [saved, setSaved] = useState<Set<string>>(() => new Set());
   // A private, in-memory preview: never place a rider's saved-video history in
   // plaintext AsyncStorage/localStorage or pretend it has synced to the server.
-  const [savedReelIds, setSavedReelIds] = useState<Set<string>>(() => new Set());
+  const [savedReels, setSavedReels] = useState<ReadonlyMap<string, SavedReel>>(() => new Map());
   // Shop selections are session-only, but must survive navigating to Home,
   // Profile or Messages and back; ShopScreen itself unmounts between tabs.
   const [shopSaved, setShopSaved] = useState<Set<string>>(() => new Set());
@@ -304,7 +307,10 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   const [profileEditor, setProfileEditor] = useState(false);
   const [settingsPage, setSettingsPage] = useState<'overview' | 'feed' | null>(null);
   const [profileTab, setProfileTab] = useState<ProfileContentTab>('Posts');
-  const [reelStartId, setReelStartId] = useState<string | null>(null);
+  const [reelEntry, setReelEntry] = useState<{
+    id: string; screen: Screen; creator: string | null; brand: boolean;
+  } | null>(null);
+  const reelStartId = reelEntry?.id ?? null;
   const access = useSocialAccess();
   const publishingAllowed = !socialFixturesEnabled && canPublish(access);
   const [removedPosts, setRemovedPosts] = useState<ReadonlySet<string>>(() => new Set());
@@ -327,6 +333,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedCreator, setSelectedCreator] = useState<string | null>(null);
+  const [creatorBack, setCreatorBack] = useState<'Home' | 'Reels'>('Home');
   const [brandPageOpen, setBrandPageOpen] = useState(false);
   const [commentsFor, setCommentsFor] = useState<{ id: string; title: string } | null>(null);
   const [localComments, setLocalComments] = useState<Record<string, CommentPreview[]>>({});
@@ -412,23 +419,17 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     const available = new Map(
       [...reelPreviews, ...liveReels.following, ...liveReels.forYou].filter(isVisible).map(reel => [reel.id, reel]),
     );
-    return [...savedReelIds].reverse().flatMap(id => {
-      const reel = available.get(id);
-      return reel ? [reel] : [];
-    });
-  }, [liveReels.following, liveReels.forYou, reelPreviews, savedReelIds, isVisible]);
-  // Deep-linking from Saved puts the selected eligible Reel first for that
-  // viewing session. A pixel scroll on the first WebKit layout is unreliable
-  // and can clamp to zero before the virtualised content has sized itself.
+    return [...savedReels.values()].reverse().filter(isVisible).map(reel => available.get(reel.id) ?? reel);
+  }, [liveReels.following, liveReels.forYou, reelPreviews, savedReels, isVisible]);
+  const localReel = [...reelPreviews, ...followingReelPreviews].find(reel => reel.id === reelStartId);
+  const { lookup: openedReel, retry: retryOpenedReel } = useOpenedReel(client, localReel ? null : reelEntry);
+  const targetReel = localReel ?? (openedReel.status === 'ready' ? openedReel.reel : undefined);
+  const selectedReel = targetReel && isVisible(targetReel) ? targetReel : undefined;
   const viewingReelPreviews = useMemo(() => {
     const all = [...liveReels.forYou, ...reelPreviews].filter(isVisible);
-    if (!reelStartId) return all;
-    const selected = all.find(reel => reel.id === reelStartId) ??
-      liveReels.following.find(reel => reel.id === reelStartId && isVisible(reel));
-    return selected
-      ? [selected, ...all.filter(reel => reel.id !== reelStartId)]
-      : all;
-  }, [liveReels.following, liveReels.forYou, reelPreviews, reelStartId, isVisible]);
+    // Putting the selected Reel first also avoids relying on an initial WebKit scroll.
+    return selectedReel ? [selectedReel, ...all.filter(reel => reel.id !== selectedReel.id)] : all;
+  }, [liveReels.forYou, reelPreviews, selectedReel, isVisible]);
   const recommendedClubs = useMemo(() =>
     rankClubs(clubCandidates, viewer).flatMap(({item}) => {
       const club = demoClubs.find((c) => c.id === item.id);
@@ -463,9 +464,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   }
 
   function navigate(to: Screen) {
-    // Leaving the saved-video player restores normal For You ranking on the
-    // next ordinary Reels visit. A fresh Saved deep link sets its own target.
-    if (screen === 'Reels' && to !== 'Reels') setReelStartId(null);
+    setReelEntry(null);
     setScreen(to);
     if (to === 'Create') setCreateMode('Post');
     setNotice(null);
@@ -478,6 +477,36 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     setProfileEditor(false);
     setSettingsPage(null);
     setConnectionSheet(null);
+  }
+
+  function openReel(id: string) {
+    navigate('Reels');
+    setReelEntry({ id, screen, creator: selectedCreator, brand: brandPageOpen });
+  }
+
+  function closeOpenedReel() {
+    if (!reelEntry) return;
+    navigate(reelEntry.screen);
+    setSelectedCreator(reelEntry.creator);
+    setBrandPageOpen(reelEntry.brand);
+  }
+
+  function toggleSavedReel({ id, authorId, imageUrl, theme, title }: ReelPreview) {
+    setSavedReels(current => {
+      const next = new Map(current);
+      if (next.has(id)) next.delete(id);
+      else next.set(id, { id, authorId, imageUrl, theme, title });
+      return next;
+    });
+  }
+
+  function removeSavedReel(id: string) {
+    setSavedReels(current => {
+      if (!current.has(id)) return current;
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
   }
 
   function toggleFollow(authorId: string) { toggle(setFollowed, authorId); }
@@ -533,16 +562,18 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     // Only request on screen entry; explicit refresh action reloads.
   }, [screen, client]);
   function openCreator(id: string) {
+    if (id === identity.riderId) {
+      navigate('Profile');
+      return;
+    }
+    navigate('Home');
     if (id === RIDER_BRAND_ID) {
-      navigate('Home');
       setBrandPageOpen(true);
       return;
     }
+    setCreatorBack(screen === 'Reels' ? 'Reels' : 'Home');
     setSelectedCreator(id);
-    setScreen('Home');
-    setNotice(null);
   }
-
 
   function removeFromSocial(postId: string, authorId: string, why: PostAction) {
     setRemovedPosts(current => new Set(current).add(postId));
@@ -550,11 +581,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
       setBlockedAuthors(current => new Set(current).add(authorId));
       socialFollows.refreshFollowingFeed();
     }
-    setSavedReelIds(current => {
-      const next = new Set(current);
-      next.delete(postId);
-      return next;
-    });
+    removeSavedReel(postId);
     if (why === 'deleted' && screen !== 'Profile') {
       setOwnPostCount(count => count === null ? null : Math.max(0, count - 1));
     }
@@ -637,8 +664,15 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     if (brandPageOpen) return <View style={{ paddingHorizontal: 15, paddingTop: 5 }}>
       <RiderBrandPage onBack={() => setBrandPageOpen(false)}
         onStory={() => setSelectedStory(brandStories[0].id)}
-        onReel={(id) => { navigate('Reels'); setReelStartId(id); }} />
+        onReel={openReel} />
     </View>;
+    if (!socialFixturesEnabled && selectedCreator) return <CreatorProfile key={selectedCreator}
+      riderId={selectedCreator} client={client} blocked={blockedAuthors.has(selectedCreator)}
+      followed={followingAuthors.has(selectedCreator)} followPending={socialFollows.pending.has(selectedCreator)}
+      followEnabled={identity.emailVerified && socialFollows.following.status === 'ready'}
+      onToggleFollow={profile => void socialFollows.setFollow(profile, !followingAuthors.has(profile.riderId), banner)}
+      onBack={() => navigate(creatorBack)} onOpenReel={openReel} onRemoved={removeFromSocial}
+      onNotice={banner} isVisible={isVisible}/>;
     const creator = selectedCreator ? demoCreators[selectedCreator] : undefined;
     if (creator) return <View style={{ padding: 18, gap: 14 }}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back to Home feed" onPress={() => setSelectedCreator(null)}>
@@ -704,7 +738,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
 
       {!socialFixturesEnabled ? <>
         <LiveFeed client={client} riderId={identity.riderId} scope="for-you" refreshKey={feedRefresh}
-          onOpenReel={(id) => { setReelStartId(id); navigate('Reels'); }} onNotice={banner}
+          onOpenReel={openReel} onOpenCreator={openCreator} onNotice={banner}
           onRemoved={removeFromSocial} isVisible={isVisible}
           empty={<>
             <RiderBrandFeed onOpen={() => setBrandPageOpen(true)} />
@@ -901,7 +935,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
           onTab={setProfileTab} onConnections={setConnectionSheet} onEdit={() => setProfileEditor(true)}
           onSettings={() => { setNotice(null); setSettingsPage('overview'); }}/>
         {profileTab === 'Posts' && !socialFixturesEnabled ? <OwnPosts client={client} riderId={identity.riderId} refreshKey={feedRefresh}
-          canPublish={publishingAllowed} onDeleted={removeFromSocial} onCount={setOwnPostCount} onNotice={banner} onOpenReel={(id) => { setReelStartId(id); navigate('Reels'); }}
+          canPublish={publishingAllowed} onDeleted={removeFromSocial} onCount={setOwnPostCount} onNotice={banner} onOpenReel={openReel}
           onCreate={() => { navigate('Create'); setCreateMode('Post'); }}/> : null}
         {profileTab === 'Posts' && socialFixturesEnabled ? <View style={{ alignItems: 'center', paddingVertical: 44, gap: 12 }}>
           <Ionicons name="images-outline" size={33} color={C.accent}/>
@@ -912,7 +946,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
           </Pressable>
         </View> : null}
         {profileTab === 'Reels' && !socialFixturesEnabled ? <OwnPosts client={client} riderId={identity.riderId} refreshKey={feedRefresh}
-          canPublish={publishingAllowed} onDeleted={removeFromSocial} onCount={setOwnPostCount} only="reel" onNotice={banner} onOpenReel={(id) => { setReelStartId(id); navigate('Reels'); }}
+          canPublish={publishingAllowed} onDeleted={removeFromSocial} onCount={setOwnPostCount} only="reel" onNotice={banner} onOpenReel={openReel}
           onCreate={() => { navigate('Create'); setCreateMode('Reel'); }}/> : null}
         {profileTab === 'Reels' && socialFixturesEnabled ? <View style={{ alignItems: 'center', paddingVertical: 44, gap: 12 }}>
           <Ionicons name="play-circle-outline" size={33} color={C.accent}/>
@@ -930,7 +964,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
           {savedReelPreviews.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
             {savedReelPreviews.map(reel => <Pressable key={reel.id}
               accessibilityRole="button" accessibilityLabel={'Watch saved Reel ' + reel.id}
-              onPress={() => { setReelStartId(reel.id); navigate('Reels'); }}
+              onPress={() => openReel(reel.id)}
               style={{ width: '47%', minHeight: 225, backgroundColor: C.panel,
                 borderRadius: 16, overflow: 'hidden' }}>
               <Image source={{ uri: reel.imageUrl }} accessibilityLabel={reel.title}
@@ -940,7 +974,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
             </Pressable>)}
           </View> : <Pressable accessibilityRole="button"
             accessibilityLabel="Explore Reels from Saved"
-            onPress={() => { setReelStartId(null); navigate('Reels'); }}
+            onPress={() => navigate('Reels')}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 13,
               backgroundColor: C.panel, borderRadius: 16,
               paddingHorizontal: 15, paddingVertical: 14, minHeight: 78 }}>
@@ -1044,14 +1078,34 @@ function AuthenticatedSocialApp(): React.JSX.Element {
               </CreateRecoveryBoundary>
             ) : screen === 'Reels' ? (
               <View testID="fixed-reels-screen" style={{ flex: 1, minHeight: 0, width: '100%', backgroundColor: '#020406' }}>
-                {liveReels.loading && !reelStartId ?
+                {reelStartId && !selectedReel ? (
+                  <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }}>
+                    {openedReel.status === 'loading' && !targetReel
+                      ? <ActivityIndicator accessibilityLabel="Loading selected Reel" color={C.accent}/>
+                      : <Text accessibilityRole="alert" style={{ color: '#FFFFFF', textAlign: 'center' }}>
+                        {openedReel.status === 'error' ? 'Couldn’t load this Reel.' : 'This Reel is unavailable.'}
+                      </Text>}
+                    {openedReel.status === 'error' ? <Pressable accessibilityRole="button" style={s.cta} onPress={retryOpenedReel}>
+                      <Text style={s.ctaText}>Try again</Text>
+                    </Pressable> : null}
+                    {openedReel.status === 'unavailable' && savedReels.has(reelStartId) ?
+                      <Pressable accessibilityRole="button" style={s.cta} onPress={() => removeSavedReel(reelStartId)}>
+                        <Text style={s.ctaText}>Remove from Saved</Text>
+                      </Pressable> : null}
+                    <Pressable accessibilityRole="button" accessibilityLabel="Back from Reel" onPress={closeOpenedReel}
+                      style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}>
+                      <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Back</Text>
+                    </Pressable>
+                  </View>
+                ) : liveReels.loading && !reelStartId ?
                   <ActivityIndicator accessibilityLabel="Loading Reels" color={C.accent}
-                    style={{ flex: 1 }}/> : <ReelsScreen items={viewingReelPreviews} followingItems={[...liveReels.following, ...followingReelPreviews].filter(reel =>
+                    style={{ flex: 1 }}/> : <ReelsScreen key={reelStartId ?? 'feed'} items={viewingReelPreviews}
+                  onBack={reelEntry ? closeOpenedReel : undefined} followingItems={[...liveReels.following, ...followingReelPreviews].filter(reel =>
                       isVisible(reel) && (socialFixturesEnabled || followingAuthors.has(reel.authorId) || socialFollows.following.status !== 'ready'))}
                   followingFeed={liveReels.followingFeed}
                   riderId={identity.riderId} client={client} onRemoved={removeFromSocial} onNotice={banner}
                   initialReelId={reelStartId} followedAuthors={socialFixturesEnabled ? followed : followingAuthors}
-                  savedReelIds={savedReelIds} onToggleSavedReel={(id) => toggle(setSavedReelIds, id)}
+                  savedReels={savedReels} onToggleSavedReel={toggleSavedReel}
                   followEnabled={socialFixturesEnabled || (identity.emailVerified && socialFollows.following.status === 'ready')}
                   pendingFollows={socialFollows.pending}
                   onToggleFollow={(reel) => {

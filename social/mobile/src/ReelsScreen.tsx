@@ -44,8 +44,8 @@ type Props = {
   items: readonly ReelPreview[];
   followingItems: readonly ReelPreview[];
   initialReelId?: string | null;
-  savedReelIds: ReadonlySet<string>;
-  onToggleSavedReel: (id: string) => void;
+  savedReels: ReadonlyMap<string, unknown>;
+  onToggleSavedReel: (reel: ReelPreview) => void;
   followedAuthors: ReadonlySet<string>;
   onToggleFollow: (reel: ReelPreview) => void;
   followEnabled: boolean;
@@ -54,6 +54,7 @@ type Props = {
   onOpenComments: (id: string, title: string) => void;
   onOpenCreator: (authorId: string) => void;
   onCreateReel: () => void;
+  onBack?: () => void;
 };
 
 function ReelActionButton({
@@ -200,8 +201,8 @@ function ActiveReelVideo({ uri, poster, hasAudio }: Omit<PlaybackProps, 'onRetry
   </View>;
 }
 
-export function ReelsScreen({ items, followingItems, initialReelId, savedReelIds, onToggleSavedReel,
-  followedAuthors, onToggleFollow, followEnabled, pendingFollows, followingFeed, onOpenComments, onOpenCreator, onCreateReel, riderId, client, onRemoved, onNotice }: Props) {
+export function ReelsScreen({ items, followingItems, initialReelId, savedReels, onToggleSavedReel,
+  followedAuthors, onToggleFollow, followEnabled, pendingFollows, followingFeed, onOpenComments, onOpenCreator, onCreateReel, onBack, riderId, client, onRemoved, onNotice }: Props) {
   const insets = useSafeAreaInsets();
   // The image intentionally extends behind the status bar, but controls do not.
   // For installed web PWAs the CSS env() inset is authoritative, not JS insets.
@@ -432,8 +433,8 @@ export function ReelsScreen({ items, followingItems, initialReelId, savedReelIds
                     onPress={() => onOpenComments(reel.id, reel.title)} />
                   <ReelActionButton label={'Share Reel ' + reel.id} icon="paper-plane-outline"
                     onPress={() => explain('share')} />
-                  <ReelActionButton label={'Save Reel ' + reel.id} icon={savedReelIds.has(reel.id) ? 'bookmark' : 'bookmark-outline'}
-                    active={savedReelIds.has(reel.id)} onPress={() => onToggleSavedReel(reel.id)} />
+                  <ReelActionButton label={'Save Reel ' + reel.id} icon={savedReels.has(reel.id) ? 'bookmark' : 'bookmark-outline'}
+                    active={savedReels.has(reel.id)} onPress={() => onToggleSavedReel(reel)} />
                   {reel.published ? <ReelActionButton label={'Reel options ' + reel.id} icon="ellipsis-horizontal"
                     onPress={() => setOptionsReel(reel)} /> : null}
                 </View> : null}
@@ -447,7 +448,10 @@ export function ReelsScreen({ items, followingItems, initialReelId, savedReelIds
         flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
         paddingHorizontal: 18, paddingTop: controlsTop, paddingBottom: 13,
       }}>
-        <View style={{ width: 40 }}/>
+        {onBack ? <Pressable accessibilityRole="button" accessibilityLabel="Back from Reel" onPress={onBack}
+          style={{ minWidth: 40, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="chevron-back" size={26} color="#FFFFFF" style={reelTextShadow}/>
+        </Pressable> : <View style={{ width: 40 }}/>}
         {feedTabs}
         <Pressable accessibilityRole="button" accessibilityLabel="Create Reel"
           onPress={onCreateReel} style={{ minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center' }}>
