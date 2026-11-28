@@ -226,36 +226,59 @@ export function reelPreviewFromPost(post: SocialPost, profile: RiderProfile | un
 }
 
 type LiveReel = ReturnType<typeof reelPreviewFromPost>;
-const emptyReels: { forYou: LiveReel[]; following: LiveReel[] } = { forYou: [], following: [] };
 
-/** Real Reels for the Reels tab: everyone's, and friends'. */
-export function useLiveReels(client: FeedClient, enabled: boolean, refreshKey = 0) {
-  const [reels, setReels] = useState<typeof emptyReels | null>(null);
-  // Video links expire, so the Reels are fetched again before they do.
-  const [linkRound, setLinkRound] = useState(0);
+/** Load a single Reel feed, keeping its signed media links fresh. */
+function useReelFeed(client: FeedClient, enabled: boolean, scope: 'reels' | 'following-reels', refresh: number) {
+  const [items, setItems] = useState<LiveReel[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const request = useRef(0);
+  const failedPage = useRef<string | null>(null);
+
+  const load = useCallback(async (after: string | null = null) => {
+    const id = ++request.current;
+    setStatus('loading');
+    try {
+      const page = await client.socialFeed(scope, after);
+      const authors = [...new Set(page.posts.map(post => post.authorId))];
+      const profiles = authors.length ? await client.riderProfiles(authors).catch(() => ({} as Record<string, RiderProfile>)) : {};
+      if (id !== request.current) return;
+      const reels = page.posts.map(post => reelPreviewFromPost(post, profiles[post.authorId], client));
+      setItems(current => after ? [...current, ...reels.filter(reel => !current.some(old => old.id === reel.id))] : reels);
+      setCursor(page.nextCursor);
+      setStatus('ready');
+    } catch (error) {
+      if (id !== request.current) return;
+      // Without media storage, there are no rider Reels and editorial clips can still play.
+      if (error instanceof AccountApiError && error.code === 'social_media_not_configured') {
+        setItems([]);
+        setCursor(null);
+        setStatus('ready');
+      } else {
+        failedPage.current = after;
+        setStatus('error');
+      }
+    }
+  }, [client, scope]);
+
   useEffect(() => {
     if (!enabled) return;
-    const timer = setInterval(() => setLinkRound(round => round + 1), MEDIA_LINK_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [enabled]);
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    void Promise.all([client.socialFeed('reels'), client.socialFeed('following')]).then(async ([everyone, friends]) => {
-      const followingReels = friends.posts.filter(post => post.kind === 'reel');
-      const ids = [...new Set([...everyone.posts, ...followingReels].map(post => post.authorId))];
-      const names = ids.length ? await client.riderProfiles(ids).catch(() => ({} as Record<string, RiderProfile>)) : {};
-      if (!live) return;
-      setReels({
-        forYou: everyone.posts.map(post => reelPreviewFromPost(post, names[post.authorId], client)),
-        following: followingReels.map(post => reelPreviewFromPost(post, names[post.authorId], client)),
-      });
-    }, () => {
-      if (live) setReels(current => current ?? emptyReels);
-    });
-    return () => { live = false; };
-  }, [client, enabled, refreshKey, linkRound]);
-  return { ...(reels ?? emptyReels), loading: enabled && reels === null };
+    void load();
+    const timer = setInterval(() => void load(), MEDIA_LINK_REFRESH_MS);
+    return () => {
+      clearInterval(timer);
+      request.current++;
+    };
+  }, [enabled, load, refresh]);
+
+  return { items, status, hasMore: cursor !== null, loadMore: () => void load(cursor), retry: () => void load(failedPage.current) };
+}
+
+export function useLiveReels(client: FeedClient, enabled: boolean, refreshKey = 0, followRevision = 0) {
+  const everyone = useReelFeed(client, enabled, 'reels', refreshKey);
+  const followingFeed = useReelFeed(client, enabled, 'following-reels', refreshKey + followRevision);
+  return { forYou: everyone.items, following: followingFeed.items, followingFeed,
+    loading: enabled && everyone.status === 'loading' && !everyone.items.length };
 }
 
 /** The rider's own posts on their profile, or only their Reels, where they can also delete them. */

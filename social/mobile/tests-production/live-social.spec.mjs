@@ -55,10 +55,22 @@ async function mockApi(page, state) {
       // Keep returning stale cached feed and inbox pages to exercise the UI's immediate filtering.
       return json(201, { blocked: true });
     }
+    const followed = state.follows ?? (state.following ? [other] : []);
+    if (pathname === '/social/follows') {
+      const riders = searchParams.get('direction') === 'followers' ? [] : followed.map(riderId =>
+        ({ riderId, displayName: 'Sam Rider', handle: 'sam_rides' }));
+      return json(200, { riders, nextCursor: null });
+    }
+    if (pathname === '/social/follows/' + other) {
+      state.follows = method === 'POST' ? [other] : [];
+      return route.fulfill({ status: 204, headers: cors });
+    }
     if (pathname === '/social/feed') {
       const scope = searchParams.get('scope');
-      const posts = state.posts.filter(item => scope === 'reels' ? item.kind === 'reel' :
-        scope !== 'following' || item.authorId === me || state.following);
+      const posts = state.posts.filter(item => {
+        if (scope === 'following-reels') return item.kind === 'reel' && followed.includes(item.authorId);
+        return scope !== 'reels' || item.kind === 'reel';
+      });
       return json(200, { posts, nextCursor: null });
     }
     if (pathname === `/social/riders/${me}/posts`) return json(200, { posts: state.posts.filter((item) => item.authorId === me), nextCursor: null });
@@ -296,4 +308,62 @@ test('blocking a Reel author also hides their other posts and shared inbox previ
   await page.getByRole('tablist', { name: 'Main navigation' }).getByRole('tab', { name: 'Messages' }).click();
   await expect(page.getByText('No conversations yet')).toBeVisible();
   await expect(page.getByText('Previous chat')).toHaveCount(0);
+});
+
+
+test('follow survives reload, drives Following and can be undone from Profile', async ({ page }) => {
+  const reel = post('follow-reel', other, 'A ride worth following', { kind: 'reel' });
+  reel.media[0].kind = 'video';
+  const state = { posts: [reel], calls: [], follows: [] };
+  await mockApi(page, state);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Reels', exact: true }).click();
+  await page.getByRole('tab', { name: 'Following videos' }).click();
+  await expect(page.getByText('No followed Reels yet')).toBeVisible();
+  await page.getByRole('tab', { name: 'For you videos' }).click();
+  await page.getByRole('button', { name: 'Follow @sam_rides', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unfollow @sam_rides' })).toBeVisible();
+  expect(state.follows).toEqual([other]);
+
+  await page.reload();
+  await page.getByRole('tab', { name: 'Reels', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unfollow @sam_rides' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Following videos' }).click();
+  await expect(page.getByTestId('reel-caption-follow-reel')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Profile', exact: true }).click();
+  await page.getByRole('button', { name: 'View following' }).click();
+  await page.getByRole('button', { name: 'Unfollow @sam_rides' }).click();
+  await expect(page.getByText('You aren’t following anyone yet.')).toBeVisible();
+  expect(state.follows).toEqual([]);
+  await page.getByRole('button', { name: 'Close connections' }).click();
+  await page.getByRole('tab', { name: 'Reels', exact: true }).click();
+  await page.getByRole('tab', { name: 'Following videos' }).click();
+  await expect(page.getByText('No followed Reels yet')).toBeVisible();
+});
+
+
+test('Following retries its own request and can load the next page', async ({ page }) => {
+  const first = post('follow-first', other, 'First followed Reel', { kind: 'reel' });
+  const second = post('follow-next', other, 'Next followed Reel', { kind: 'reel' });
+  first.media[0].kind = 'video';
+  second.media[0].kind = 'video';
+  await mockApi(page, { posts: [first], calls: [], follows: [other] });
+  let fail = true;
+  await page.route(backend + '/social/feed?scope=following-reels**', route => {
+    if (fail) return route.fulfill({ status: 503, headers: cors, json: { error: 'internal_error' } });
+    const next = new URL(route.request().url()).searchParams.has('cursor');
+    return route.fulfill({ status: 200, headers: cors,
+      json: { posts: [next ? second : first], nextCursor: next ? null : 'page-two' } });
+  });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Reels', exact: true }).click();
+  await expect(page.getByTestId('reel-caption-follow-first')).toBeVisible();
+  await page.getByRole('tab', { name: 'Following videos' }).click();
+  await expect(page.getByText('Couldn’t load Following')).toBeVisible();
+  fail = false;
+  await page.getByRole('button', { name: 'Retry Following' }).click();
+  await expect(page.getByTestId('reel-caption-follow-first')).toBeVisible();
+  await page.getByRole('button', { name: 'Load more Reels' }).click();
+  await expect(page.getByTestId('reel-caption-follow-next')).toHaveCount(1);
 });

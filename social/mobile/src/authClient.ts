@@ -39,7 +39,7 @@ export function isSocialPilotBootstrap(value: unknown): value is SocialPilotBoot
 }
 export const SOCIAL_UPLOAD_TIMEOUT_MS = 5 * 60_000;
 export type SocialPostKind = 'photo' | 'reel';
-export type SocialFeedScope = 'for-you' | 'following' | 'reels';
+export type SocialFeedScope = 'for-you' | 'following' | 'reels' | 'following-reels';
 export const SOCIAL_REPORT_REASONS = ['harassment', 'unsafe', 'spam', 'sexual', 'other'] as const;
 export type SocialReportReason = typeof SOCIAL_REPORT_REASONS[number];
 export interface SocialUploadedMedia { id: string; kind: 'image' | 'video'; width: number; height: number; durationMs: number | null }
@@ -136,6 +136,7 @@ export function accountErrorMessage(error: unknown): string {
     terms_version_mismatch: 'The Terms have changed. Review the latest version and try again.',
     not_verified: 'Verify your email to message riders.',
     not_friends: 'You can only message your Rider Comms friends.',
+    follow_target_unavailable: 'This rider isn’t available to follow.',
     blocked: 'You can’t message this rider.',
     objectionable_content: 'That message can’t be sent.',
     invalid_message: 'Enter a message between 1 and 1,000 characters.',
@@ -352,6 +353,14 @@ export class RiderAccountClient {
   async createSocialPost(kind: SocialPostKind, caption: string, mediaIds: string[]): Promise<SocialPost> {
     const reply = await this.request<{ post: SocialPost }>('POST', '/social/posts', { kind, caption, mediaIds }, true);
     return reply.post;
+  }
+  async socialFollows(direction: 'following' | 'followers', cursor: string | null) {
+    return this.request<{ riders: SharedFriend[]; nextCursor: string | null }>(
+      'GET', '/social/follows?direction=' + direction + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, true,
+    );
+  }
+  async setSocialFollow(riderId: string, following: boolean): Promise<void> {
+    await this.request(following ? 'POST' : 'DELETE', '/social/follows/' + encodeURIComponent(riderId), undefined, true);
   }
   async socialFeed(scope: SocialFeedScope, cursor?: string | null): Promise<SocialFeedPage> {
     return this.request('GET', '/social/feed?scope=' + scope + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, true);
