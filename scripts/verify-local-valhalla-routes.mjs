@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve, join, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { draftMultiVehicleRoute, validateResearchGraphSnapshot } from '../map-lab/multi-vehicle-routing.mjs';
-import { fromValhallaTrip } from '../map-lab/route-adapters.mjs';
+import { reviewValhallaManeuvers } from '../map-lab/route-maneuvers.mjs';
 import { assertDirectoryOnlyGraphConfig, assertNoUnhashedCompressedTile } from './local-map-graph-isolation.mjs';
 
 export const LOCAL_ROUTE_ACCEPTANCE_RELEASED = false;
@@ -181,12 +181,12 @@ export async function validateLocalRouteSuite(input) {
   return { evidence, cases };
 }
 
-/** Run pinned Valhalla locally and verify route geometry/metrics only. */
+/** Run pinned Valhalla locally and verify route geometry, metrics and maneuver shape coverage. */
 export async function runLocalRouteSuite(input) {
   const { evidence, cases } = await validateLocalRouteSuite(input);
   const results = [];
   for (const scenario of cases) {
-    const run = spawnSync(evidence.servicePath, [evidence.configPath, 'route', JSON.stringify(scenario.request)], {
+    const run = spawnSync(evidence.servicePath, [evidence.configPath, 'route', JSON.stringify({ ...scenario.request, directions_type: 'instructions' })], {
       shell: false, encoding: 'utf8', timeout: 60000, maxBuffer: MAX_RESPONSE_BYTES,
     });
     if (run.error || run.status !== 0 || !run.stdout || run.stdout.length > MAX_RESPONSE_BYTES) {
@@ -194,7 +194,7 @@ export async function runLocalRouteSuite(input) {
     }
     let response;
     try { response = JSON.parse(run.stdout); } catch { throw new Error('Invalid Valhalla JSON route for ' + scenario.id); }
-    const feature = fromValhallaTrip(response);
+    const { feature, maneuvers } = reviewValhallaManeuvers(response);
     const shape = feature.geometry.coordinates;
     const endpoints = [scenario.points[0], scenario.points.at(-1)];
     if (haversineMeters(endpoints[0], shape[0]) > MAX_SNAP_METERS
@@ -204,6 +204,7 @@ export async function runLocalRouteSuite(input) {
     results.push({ caseId: scenario.id, vehicleCategory: scenario.vehicleCategory,
       costing: scenario.request.costing,
       pointCount: shape.length,
+      maneuverCount: maneuvers.length, maneuverShapeCoverageVerified: true,
       distanceMeters: feature.properties.distanceMeters,
       durationSeconds: feature.properties.durationSeconds,
       declaredSource: 'openstreetmap', sourcePbfBytesReverified: false,

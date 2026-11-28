@@ -81,6 +81,10 @@ Valhalla's highway/toll/ferry avoidance flags are **soft preferences**,
 not proof of safe or charge-free travel. A plausible response does not
 prove a physical vehicle may legally use every directed road edge.
 
+## Maneuver evidence (research only)
+
+The runner requests Valhalla's `directions_type: instructions` and validates each leg's bounded maneuver list, finite metrics, plain instruction text and contiguous shape indexes. Local indexes are mapped onto the stitched route's global geometry indexes. Reports include only maneuver counts and shape coverage, not instruction text or coordinates. This does not verify the correctness of a spoken turn, road access, timing, GPS matching, lane guidance or navigation readiness. See https://valhalla.github.io/valhalla/api/route/api-reference/ .
+
 ## Deterministic regression and remaining proof
 
 `node scripts/check-local-valhalla-routes.mjs` runs automatically under

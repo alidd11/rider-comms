@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { reviewValhallaManeuvers } from '../map-lab/route-maneuvers.mjs';
 import { validateLocalRouteSuite, runLocalRouteSuite, LOCAL_ROUTE_ACCEPTANCE_RELEASED } from './verify-local-valhalla-routes.mjs';
 
 // SYNTHETIC: hash-linked route checker tests, never an actual Valhalla graph.
@@ -46,12 +47,12 @@ writeFileSync(servicePath, `#!/usr/bin/env node
 // Fake one-shot service. Emit parseable polyline6 but never represent real roads.
 const req=JSON.parse(process.argv[4]||'null');
 if (process.argv[2]==null||process.argv[3]!=='route'||!req||!Array.isArray(req.locations)) process.exit(7);
-if (!['auto','motorcycle','motor_scooter'].includes(req.costing)) process.exit(8);
+if (!['auto','motorcycle','motor_scooter'].includes(req.costing) || req.directions_type !== 'instructions') process.exit(8);
 const type=req.costing;const opts=req.costing_options?.[type]||{};
 if (type==='motor_scooter' && !Number.isFinite(opts.top_speed)) process.exit(9);
 function encDelta(n){let x=n<0?-n*2-1:n*2;let s='';while(x>=32){s+=String.fromCharCode((32+(x%32))+63);x=Math.floor(x/32);}return s+String.fromCharCode(x+63);}
 let lat=0,lon=0,shape='';for(const p of req.locations){const nextLat=Math.round(p.lat*1e6),nextLon=Math.round(p.lon*1e6);shape+=encDelta(nextLat-lat)+encDelta(nextLon-lon);lat=nextLat;lon=nextLon;}
-process.stdout.write(JSON.stringify({trip:{status:0,units:'kilometers',summary:{length:1.3,time:180},legs:[{shape}]}}));
+process.stdout.write(JSON.stringify({trip:{status:0,units:'kilometers',summary:{length:1.3,time:180},legs:[{shape,maneuvers:[{type:1,instruction:'Synthetic start',length:1.3,time:180,begin_shape_index:0,end_shape_index:req.locations.length-1},{type:4,instruction:'Synthetic arrival',length:0,time:0,begin_shape_index:req.locations.length-1,end_shape_index:req.locations.length-1}]}]}}));
 `, { mode: 0o755 });
 const cases = [
   { id: 'car-central', vehicleCategory: 'car', coordinates: [[-0.1276,51.5072],[-0.12,51.51]], avoidHighways: true },
@@ -74,6 +75,18 @@ assert.equal(result.executableAuthenticityVerified, false);
 assert.ok(result.results.every(r => r.routeResponseShapeVerified && !r.navigationReady
   && !r.roadRestrictionComplianceVerified && !r.laneAccessVerified && !r.tollExemptionVerified));
 assert.ok(result.results.every(r => r.pointCount === 2 && r.distanceMeters === 1300 && r.durationSeconds === 180));
+assert.ok(result.results.every(r => r.maneuverCount === 2 && r.maneuverShapeCoverageVerified));
+// Two tiny, contiguous synthetic legs: polyline6 (0,0) -> (0,0.000001) -> (0,0.000002).
+const start = { type:1, instruction:'Synthetic start', length:1, time:10, begin_shape_index:0, end_shape_index:1 };
+const arrival = { type:4, instruction:'Synthetic arrival', length:0, time:0, begin_shape_index:1, end_shape_index:1 };
+const trip = { status:0, units:'kilometers', summary:{length:2,time:20}, legs:[{shape:'???A',maneuvers:[start,arrival]},{shape:'?A?A',maneuvers:[start,arrival]}] };
+const parsed = reviewValhallaManeuvers({trip});
+assert.deepEqual(parsed.maneuvers.map(m=>[m.beginShapeIndex,m.endShapeIndex]), [[0,1],[1,1],[1,2],[2,2]]);
+assert.equal(parsed.navigationReady,false);
+assert.equal(parsed.legalRoadAccessVerified,false);
+for(const maneuvers of [undefined, [], [{...start,begin_shape_index:1}], [{...start,end_shape_index:2}], [{...start,end_shape_index:0}], [{...start,instruction:''}], [{...start,time:-1}], [{...start,length:NaN}], [start,{...arrival,begin_shape_index:0}]]) {
+  assert.throws(()=>reviewValhallaManeuvers({trip:{...trip,legs:[{...trip.legs[0],maneuvers}]}}));
+}
 const suitePath = join(root, 'suite.json');
 writeFileSync(suitePath, JSON.stringify(suite));
 const cli = new URL('./verify-local-valhalla-routes.mjs', import.meta.url).pathname;
