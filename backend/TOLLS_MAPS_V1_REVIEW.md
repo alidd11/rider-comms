@@ -109,3 +109,7 @@ A zone entry is not enough: a vehicle driven inside a daily zone across London m
 ### Vehicle-binding guard (offline)
 
 Operator-waiver fixtures now require a matching opaque 32-character hexadecimal active vehicle binding supplied separately from the entitlement. Route aggregators override any event-level binding with the caller-supplied active binding. The existing route snapshot and rider preview do not yet supply this binding and therefore cannot grant an individual waiver. A matching token alone does not authenticate an operator or vehicle: the future server-side verifier must mint and resolve these tokens from independently confirmed records and invalidate them on vehicle/entitlement changes. Never use raw registration numbers, VINs, or user IDs as binding tokens. This is not an approved production identity scheme.
+
+### Combined observation projection
+
+`combinedChargeObservations.ts` combines existing bounded crossing observations and exact continuous driving intervals, deduplicating daily exposure by scheme, zone and London date while preserving independent crossing counts and unknown observations. Shared observation IDs must be unique. The caller must still establish route/graph identity and road-level occupancy; this is not connected to the route snapshot or live navigation. Interval waivers are intentionally withheld. Synthetic tests cover midnight, journeys starting inside a zone, separate crossing tolls, unknown intervals and separate CAZ authorities.
