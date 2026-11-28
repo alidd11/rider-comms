@@ -2571,8 +2571,10 @@ html.ride-pill-visible .hud-speed{bottom:164px}
    coloured round icons on the category list, centred titles with back and
    close, values in grey before the chevron. Native: SettingsScreen.tsx. */
 [data-screen="settings"] .settings-page{padding-left:0;padding-right:0;background:var(--settings-page-bg)}
-:root{--settings-page-bg:#000;--settings-group-bg:#202124;--settings-separator:rgb(255 255 255/.1)}
-@media(prefers-color-scheme:light){:root{--settings-page-bg:#f2f2f7;--settings-group-bg:#fff;--settings-separator:rgb(0 0 0/.1)}}
+/* Settings use the app's own page and card colours (brandPalette.json), so
+   they read as part of Rider Comms rather than a generic system screen. */
+:root{--settings-page-bg:var(--bg);--settings-group-bg:var(--surface);--settings-separator:rgb(255 255 255/.08)}
+@media(prefers-color-scheme:light){:root{--settings-separator:rgb(0 0 0/.09)}}
 [data-screen="settings"]{background:var(--settings-page-bg)}
 [data-screen="settings"] .settings-page>.page-header{position:relative;display:grid;grid-template-columns:48px 1fr 48px;align-items:center;margin:0;padding:6px 4px 10px;background:var(--settings-group-bg);border-bottom:1px solid var(--settings-separator)}
 [data-screen="settings"] .settings-page>.page-header h1{margin:0;text-align:center;font-size:1.15rem;font-weight:700;letter-spacing:0}
@@ -3160,7 +3162,7 @@ html.map-day .nav-trip-turns li{border-top-color:rgb(11 18 22/.08)}
 .app-menu-profile-button{display:inline-flex;align-items:center;gap:6px;margin-top:6px;min-height:44px;padding:0 2px;background:transparent;color:var(--accent-ink,var(--accent));font-size:.91rem;font-weight:750}
 .app-menu-profile-button svg{width:16px;height:16px;padding:0;background:transparent;flex:none}
 .app-menu-ride-summary{margin-top:20px}
-.app-menu-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px;padding:0 2px}
+.app-menu-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px;padding:0 5px}
 .app-menu-section-heading h2,.app-menu-group-title{margin:0;color:var(--text-secondary);font-size:.76rem;line-height:1.4;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
 .app-menu-section-heading>span{color:var(--text-muted);font-size:.76rem;font-weight:600;white-space:nowrap}
 .app-menu-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:0;border:1px solid var(--border-soft);border-radius:var(--radius-lg);background:var(--surface);box-shadow:none;overflow:hidden}
