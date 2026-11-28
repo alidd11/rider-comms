@@ -1,3 +1,4 @@
+import { changeFollow, listFollows, SOCIAL_FOLLOW_ID } from '../socialFollowStore.ts';
 import { appSwitches } from '../appSwitches.ts';
 import { noteContentCheck } from '../providerHealth.ts';
 import { Readable } from 'node:stream';
@@ -139,6 +140,26 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
   const viewer = async (): Promise<MediaLinkViewer> =>
     ({ riderId: actorId, sessionId: (await ctx.authStore.sessionIdForToken(bearerToken(req))) ?? '' });
 
+  if (route[0] === 'follows') {
+    if (req.method === 'GET' && route.length === 1) {
+      const direction = url.searchParams.get('direction') ?? 'following';
+      const after = url.searchParams.get('cursor');
+      if (direction !== 'following' && direction !== 'followers') return sendJson(res, 400, { error: 'invalid_direction' });
+      if (after !== null && !SOCIAL_FOLLOW_ID.test(after)) return sendJson(res, 400, { error: 'invalid_cursor' });
+      return sendJson(res, 200, await listFollows(actorId, direction, after));
+    }
+    if (route.length === 2 && (req.method === 'POST' || req.method === 'DELETE')) {
+      const target = route[1];
+      if (!SOCIAL_FOLLOW_ID.test(target) || target === actorId) return sendJson(res, 400, { error: 'invalid_follow_target' });
+      const following = req.method === 'POST';
+      if (following && !(await consumeSocialWrite(res, socialRateLimitStore, actorId, 'social_follow'))) return;
+      return await changeFollow(actorId, target, following)
+        ? sendEmpty(res, 204)
+        : sendJson(res, 404, { error: 'follow_target_unavailable' });
+    }
+    return NOT_HANDLED;
+  }
+
   if (!socialMedia) {
     const known = ['media', 'posts', 'feed', 'riders'].includes(route[0] ?? '');
     return known ? sendJson(res, 503, { error: 'social_media_not_configured' }) : NOT_HANDLED;
@@ -227,7 +248,7 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
   )) {
     const scopeParam = url.searchParams.get('scope') ?? 'for-you';
     const scope = route[0] === 'riders' ? 'author' : scopeParam;
-    if (!['for-you', 'following', 'reels', 'author'].includes(scope) || (route[0] === 'feed' && scope === 'author')) {
+    if (!['for-you', 'following', 'reels', 'following-reels', 'author'].includes(scope) || (route[0] === 'feed' && scope === 'author')) {
       return sendJson(res, 400, { error: 'invalid_scope' });
     }
     const limit = Number(url.searchParams.get('limit') ?? 20);

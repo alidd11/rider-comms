@@ -14,6 +14,7 @@ import { clearAccountTextDraft } from './src/textDraftStorage';
 import { CreateComposer } from './src/CreateComposer';
 import { LiveFeed, OwnPosts, useLiveReels } from './src/LiveFeed';
 import type { PostAction } from './src/PostActions';
+import { useSocialFollows } from './src/useSocialFollows';
 import { IdentityAvatar } from './src/IdentityAvatar';
 import { publishDraft } from './src/publishPost';
 import { prepareMediaForUpload } from './src/prepareMedia';
@@ -315,7 +316,11 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   const [feedRefresh, setFeedRefresh] = useState(0);
   const publishedNotice = useRef<string | null>(null);
   // Existing Reels remain readable when new uploads are paused.
-  const liveReels = useLiveReels(client, !socialFixturesEnabled && (publishingAllowed || screen === 'Reels' || (screen === 'Profile' && profileTab === 'Saved')), feedRefresh);
+  const socialFollows = useSocialFollows(client, !socialFixturesEnabled);
+  const visibleFollowing = socialFollows.following.riders.filter(rider => !blockedAuthors.has(rider.riderId));
+  const visibleFollowers = socialFollows.followers.riders.filter(rider => !blockedAuthors.has(rider.riderId));
+  const followingAuthors = new Set(visibleFollowing.map(rider => rider.riderId));
+  const liveReels = useLiveReels(client, !socialFixturesEnabled && (publishingAllowed || screen === 'Reels' || (screen === 'Profile' && profileTab === 'Saved')), feedRefresh, socialFollows.revision);
   const [connectionSheet, setConnectionSheet] = useState<ConnectionKind | null>(null);
   const [selectedStory, setSelectedStory] = useState<string | null>(null);
   const [marketFilter, setMarketFilter] = useState('All');
@@ -541,7 +546,10 @@ function AuthenticatedSocialApp(): React.JSX.Element {
 
   function removeFromSocial(postId: string, authorId: string, why: PostAction) {
     setRemovedPosts(current => new Set(current).add(postId));
-    if (why === 'blocked') setBlockedAuthors(current => new Set(current).add(authorId));
+    if (why === 'blocked') {
+      setBlockedAuthors(current => new Set(current).add(authorId));
+      socialFollows.refreshFollowingFeed();
+    }
     setSavedReelIds(current => {
       const next = new Set(current);
       next.delete(postId);
@@ -887,7 +895,9 @@ function AuthenticatedSocialApp(): React.JSX.Element {
         <ProfileSummary accountProfile={ownProfile} tab={profileTab} username={identity.username}
           postCount={socialFixturesEnabled ? 0 : ownPostCount}
           friendCount={sharedFriends.length}
-          followingCount={socialFixturesEnabled ? [...followed].filter(id => Boolean(demoCreators[id])).length : undefined}
+          followingCount={socialFixturesEnabled ? [...followed].filter(id => Boolean(demoCreators[id])).length
+            : socialFollows.following.status === 'ready' ? visibleFollowing.length : null}
+          followersCount={socialFixturesEnabled ? undefined : socialFollows.followers.status === 'ready' ? visibleFollowers.length : null}
           onTab={setProfileTab} onConnections={setConnectionSheet} onEdit={() => setProfileEditor(true)}
           onSettings={() => { setNotice(null); setSettingsPage('overview'); }}/>
         {profileTab === 'Posts' && !socialFixturesEnabled ? <OwnPosts client={client} riderId={identity.riderId} refreshKey={feedRefresh}
@@ -1036,11 +1046,19 @@ function AuthenticatedSocialApp(): React.JSX.Element {
               <View testID="fixed-reels-screen" style={{ flex: 1, minHeight: 0, width: '100%', backgroundColor: '#020406' }}>
                 {liveReels.loading && !reelStartId ?
                   <ActivityIndicator accessibilityLabel="Loading Reels" color={C.accent}
-                    style={{ flex: 1 }}/> : <ReelsScreen items={viewingReelPreviews} followingItems={[...liveReels.following, ...followingReelPreviews].filter(isVisible)}
+                    style={{ flex: 1 }}/> : <ReelsScreen items={viewingReelPreviews} followingItems={[...liveReels.following, ...followingReelPreviews].filter(reel =>
+                      isVisible(reel) && (socialFixturesEnabled || followingAuthors.has(reel.authorId) || socialFollows.following.status !== 'ready'))}
+                  followingFeed={liveReels.followingFeed}
                   riderId={identity.riderId} client={client} onRemoved={removeFromSocial} onNotice={banner}
-                  initialReelId={reelStartId} followedAuthors={followed}
+                  initialReelId={reelStartId} followedAuthors={socialFixturesEnabled ? followed : followingAuthors}
                   savedReelIds={savedReelIds} onToggleSavedReel={(id) => toggle(setSavedReelIds, id)}
-                  onToggleFollow={toggleFollow}
+                  followEnabled={socialFixturesEnabled || (identity.emailVerified && socialFollows.following.status === 'ready')}
+                  pendingFollows={socialFollows.pending}
+                  onToggleFollow={(reel) => {
+                    if (socialFixturesEnabled) { toggleFollow(reel.authorId); return; }
+                    void socialFollows.setFollow({ riderId: reel.authorId, displayName: reel.handle, handle: reel.handle },
+                      !followingAuthors.has(reel.authorId), banner);
+                  }}
                   onOpenComments={(id, title) => openComments('reel:' + id, title)}
                   onOpenCreator={openCreator}
                   onCreateReel={() => { navigate('Create'); setCreateMode('Reel'); }} />}
@@ -1060,6 +1078,16 @@ function AuthenticatedSocialApp(): React.JSX.Element {
           onClose={() => setCommentsFor(null)}/> : null}
         {connectionSheet ? <ProfileConnectionsSheet kind={connectionSheet}
           followed={followed} friends={sharedFriends} onToggleFollow={toggleFollow}
+          live={socialFixturesEnabled || connectionSheet === 'Friends' ? undefined : {
+            riders: connectionSheet === 'Following' ? visibleFollowing : visibleFollowers,
+            status: connectionSheet === 'Following' ? socialFollows.following.status : socialFollows.followers.status,
+            retry: connectionSheet === 'Following' ? socialFollows.following.retry : socialFollows.followers.retry,
+            pending: socialFollows.pending,
+            onUnfollow: rider => void socialFollows.setFollow(rider, false, message => {
+              banner(message);
+              setConnectionSheet(null);
+            }),
+          }}
           onClose={() => setConnectionSheet(null)}/> : null}
       </View>
     </SafeAreaView>
