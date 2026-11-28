@@ -98,12 +98,13 @@ describe('offline route multi-charge window projection', () => {
   it('keeps declared passes chargeable; only fresh operator evidence can waive an event', () => {
     const declared = { schemeId: 'london_congestion' as const, vehicleClass: 'car' as const,
       status: 'exempt' as const, source: 'user_declared' as const };
-    const verified = { ...declared, source: 'operator_verified' as const,
+    const verified = { ...declared, source: 'operator_verified' as const, vehicleBindingId: 'a'.repeat(32),
       checkedAt: '2026-11-22T13:00:00Z', validThrough: '2026-11-23' };
     const result = summarizeRouteChargeWindows('car', [
       event('declared', { entitlement: declared }),
       event('verified', { entitlement: verified }),
-    ]);
+    ], 'a'.repeat(32));
+    assert.equal(summarizeRouteChargeWindows('car', [event('unbound', { entitlement: verified })]).results[0]?.assessment.assessment?.outcome, 'possible_charge');
     assert.equal(result.possibleDailyChargeDays, 1);
     assert.equal(result.results[0]?.assessment.assessment?.outcome, 'possible_charge');
     assert.equal(result.results[1]?.assessment.assessment?.outcome, 'verified_exempt');

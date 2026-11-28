@@ -45,6 +45,8 @@ export interface ChargingRule {
   waivingStatuses: ReadonlyArray<'exempt' | 'compliant'>;
 }
 export interface ChargeEntitlement {
+  /** Opaque server-issued vehicle verification identity, never a plate or user ID. */
+  vehicleBindingId?: string;
   schemeId: ChargingSchemeId;
   /** Prevent an exemption issued for one city's CAZ applying to another city. */
   zoneId?: string;
@@ -56,6 +58,8 @@ export interface ChargeEntitlement {
   validThrough?: string; // YYYY-MM-DD, inclusive
 }
 export interface ChargeAssessmentInput {
+  /** Independently supplied active vehicle binding, not copied from entitlement. */
+  activeVehicleBindingId?: string;
   schemeId: ChargingSchemeId;
   passageAt: string; // crossing/zone entry time as an offset-bearing ISO instant; NOT route departure
   vehicleClass: ChargeVehicleClass;
@@ -192,7 +196,10 @@ export function assessChargeExposure(input: ChargeAssessmentInput): ChargeAssess
   }
   // Never treat a user-declared toggle, discount, payment registration or
   // stale/incorrect vehicle entitlement as a verified full exemption.
+  const binding = input.activeVehicleBindingId;
   if (entitlement?.schemeId === schemeId && entitlement.vehicleClass === vehicleClass
+    && typeof binding === 'string' && /^[a-f0-9]{32}$/.test(binding)
+    && entitlement.vehicleBindingId === binding
     && validChargingZoneId(schemeId, entitlement.zoneId)
     && entitlement.zoneId === rule.zoneId
     && entitlement.source === 'operator_verified' && rule.waivingStatuses.includes(entitlement.status as 'exempt' | 'compliant')

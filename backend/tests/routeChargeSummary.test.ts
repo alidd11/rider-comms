@@ -77,11 +77,13 @@ describe('offline future-route charging summary', () => {
       event('off_hours', { rule: limited }),
       event('ordinary'),
       event('exempt', { entitlement: {
-        schemeId: 'london_congestion', vehicleClass: 'car', status: 'exempt', source: 'operator_verified',
+        schemeId: 'london_congestion', vehicleClass: 'car', status: 'exempt', source: 'operator_verified', vehicleBindingId: 'a'.repeat(32),
         checkedAt: '2026-07-05T00:00:00Z', validThrough: '2026-12-31',
       } }),
     ];
-    const out = summarizeRouteChargePassages('car', events);
+    const out = summarizeRouteChargePassages('car', events, 'a'.repeat(32));
+    const unbound = summarizeRouteChargePassages('car', events);
+    assert.equal(unbound.results[2]?.assessment.outcome, 'possible_charge');
     assert.equal(out.possibleDailyChargeDays, 1);
     assert.equal(summarizeRouteChargePassages('motorcycle', [events[1]!]).possibleDailyChargeDays, 0);
     assert.equal(out.needsVerification, true);

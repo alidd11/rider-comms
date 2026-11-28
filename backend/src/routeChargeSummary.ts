@@ -60,6 +60,7 @@ const MAX_PASSAGES = 256;
 export function summarizeRouteChargePassages(
   vehicleClass: ChargeVehicleClass,
   passages: readonly RouteChargePassage[],
+  activeVehicleBindingId?: string,
 ): RouteChargeSummary {
   const empty = (reason: RouteChargeSummary['reason']): RouteChargeSummary => ({
     possibleDailyChargeDays: 0,
@@ -88,7 +89,7 @@ export function summarizeRouteChargePassages(
       ? Boolean(passage.zoneId && passage.rule?.zoneId === passage.zoneId)
       : passage.zoneId === undefined && passage.rule?.zoneId === undefined;
     const assessment = zoneMatches
-      ? assessChargeExposure({ ...passage, vehicleClass })
+      ? assessChargeExposure({ ...passage, vehicleClass, activeVehicleBindingId })
       : { schemeId: passage.schemeId, outcome: 'unknown', reason: 'missing_or_invalid_data' } as ChargeAssessment;
     results.push({ eventId: passage.eventId, schemeId: passage.schemeId,
       ...(passage.zoneId ? { zoneId: passage.zoneId } : {}), assessment });

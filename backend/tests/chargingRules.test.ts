@@ -16,7 +16,9 @@ const congestionRule: ChargingRule = {
   ],
   waivingStatuses: ['exempt'],
 };
+const binding = 'a'.repeat(32);
 const input: ChargeAssessmentInput = {
+  activeVehicleBindingId: binding,
   schemeId: 'london_congestion', passageAt: '2026-01-05T08:00:00Z',
   vehicleClass: 'car', roadEvidence: 'confirmed_crossing', rule: congestionRule,
 };
@@ -94,7 +96,7 @@ describe('future road-charge assessment (never used by live routing)', () => {
   });
   it('rejects stale operator entitlement even within its nominal validity period', () => {
     const valid = { schemeId: 'london_congestion' as const, vehicleClass: 'car' as const,
-      status: 'exempt' as const, source: 'operator_verified' as const,
+      status: 'exempt' as const, source: 'operator_verified' as const, vehicleBindingId: binding,
       checkedAt: '2026-01-01T00:00:00Z', validThrough: '2026-12-31' };
     assert.equal(run({ entitlement: valid }).outcome, 'verified_exempt');
     assert.equal(run({ entitlement: { ...valid, checkedAt: '2025-12-01T00:00:00Z' } })
@@ -127,9 +129,13 @@ describe('future road-charge assessment (never used by live routing)', () => {
   });
   it('accepts only current, same-vehicle, same-scheme operator-verified waivers', () => {
     const official = { schemeId: 'london_congestion' as const, vehicleClass: 'car' as const,
-      status: 'exempt' as const, source: 'operator_verified' as const,
+      status: 'exempt' as const, source: 'operator_verified' as const, vehicleBindingId: binding,
       checkedAt: '2026-01-01T12:00:00Z', validThrough: '2026-12-31' };
     assert.equal(run({ entitlement: official }).outcome, 'verified_exempt');
+    assert.equal(run({ entitlement: official, activeVehicleBindingId: undefined }).outcome, 'possible_charge');
+    assert.equal(run({ entitlement: official, activeVehicleBindingId: 'b'.repeat(32) }).outcome, 'possible_charge');
+    assert.equal(run({ entitlement: { ...official, vehicleBindingId: undefined } }).outcome, 'possible_charge');
+    assert.equal(run({ entitlement: { ...official, vehicleBindingId: 'invalid' }, activeVehicleBindingId: 'invalid' }).outcome, 'possible_charge');
     assert.equal(run({ entitlement: { ...official, zoneId: 'fabricated_zone' } }).outcome, 'possible_charge');
     assert.equal(run({ entitlement: { ...official, zoneId: '' } }).outcome, 'possible_charge');
     assert.equal(run({ entitlement: { ...official, source: 'user_declared' } }).outcome, 'possible_charge');
@@ -148,7 +154,7 @@ describe('future road-charge assessment (never used by live routing)', () => {
     const bradford = { ...congestionRule, schemeId: 'uk_caz' as const, zoneId: 'bradford_caz',
       waivingStatuses: ['exempt', 'compliant'] as const };
     const official = { schemeId: 'uk_caz' as const, zoneId: 'bradford_caz', vehicleClass: 'car' as const,
-      status: 'exempt' as const, source: 'operator_verified' as const,
+      status: 'exempt' as const, source: 'operator_verified' as const, vehicleBindingId: binding,
       checkedAt: '2026-01-01T00:00:00Z', validThrough: '2026-12-31' };
     assert.equal(run({ schemeId: 'uk_caz', rule: { ...bradford, zoneId: undefined } }).outcome, 'unknown');
     assert.equal(run({ schemeId: 'uk_caz', rule: { ...bradford, zoneId: 'Invalid City Name' } }).outcome, 'unknown');
@@ -181,7 +187,7 @@ describe('future road-charge assessment (never used by live routing)', () => {
     assert.equal(oxford('2026-01-05T19:00:00Z').outcome, 'outside_hours');
     const zeroEmission = { schemeId: 'oxford_zez' as const,
       vehicleClass: 'motorcycle' as const, status: 'exempt' as const,
-      source: 'operator_verified' as const,
+      source: 'operator_verified' as const, vehicleBindingId: binding,
       checkedAt: '2026-07-05T00:00:00Z', validThrough: '2026-12-31' };
     assert.equal(oxford('2026-07-06T12:00:00Z',
       { entitlement: zeroEmission }).outcome, 'verified_exempt');
@@ -221,11 +227,11 @@ describe('future road-charge assessment (never used by live routing)', () => {
     assert.equal(run({ schemeId: 'london_ulez', rule: ulez, vehicleClass: 'motorcycle',
       entitlement: riderDeclared }).outcome, 'possible_charge');
     assert.equal(run({ schemeId: 'london_ulez', rule: ulez, vehicleClass: 'motorcycle',
-      entitlement: { ...riderDeclared, source: 'operator_verified',
+      entitlement: { ...riderDeclared, source: 'operator_verified', vehicleBindingId: binding,
         checkedAt: '2026-01-01T00:00:00Z', validThrough: '2026-12-31' } })
       .outcome, 'verified_exempt');
     assert.equal(run({ schemeId: 'london_ulez', rule: ulez, vehicleClass: 'motorcycle',
-      entitlement: { ...riderDeclared, source: 'operator_verified',
+      entitlement: { ...riderDeclared, source: 'operator_verified', vehicleBindingId: binding,
         checkedAt: '2025-10-01T00:00:00Z', validThrough: '2026-12-31' } })
       .outcome, 'possible_charge');
   });
@@ -233,7 +239,7 @@ describe('future road-charge assessment (never used by live routing)', () => {
     const rule: ChargingRule = { ...congestionRule, schemeId: 'london_ulez', unit: 'daily', waivingStatuses: ['exempt', 'compliant'],
       weeklyWindows: Array.from({ length: 7 }, (_, dayOfWeek) => ({ dayOfWeek, startMinute: 0, endMinute: 1440 })) };
     const result = run({ schemeId: 'london_ulez', rule, entitlement: {
-      schemeId: 'london_ulez', vehicleClass: 'car', status: 'compliant', source: 'operator_verified',
+      schemeId: 'london_ulez', vehicleClass: 'car', status: 'compliant', source: 'operator_verified', vehicleBindingId: binding,
       checkedAt: '2026-01-01T00:00:00Z', validThrough: '2026-11-30',
     } });
     assert.equal(result.outcome, 'verified_exempt');

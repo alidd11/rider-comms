@@ -13,7 +13,9 @@ const rule: ChargingRule = {
     ({ dayOfWeek, startMinute: 540, endMinute: 600 })),
   exceptions: [], waivingStatuses: ['exempt'],
 };
+const binding = 'a'.repeat(32);
 const input: ChargePassageWindowInput = {
+  activeVehicleBindingId: binding,
   schemeId: 'london_congestion', vehicleClass: 'car', roadEvidence: 'confirmed_crossing', rule,
   earliestPassageAt: '2026-11-23T09:10:00Z', predictedPassageAt: '2026-11-23T09:12:00Z',
   latestPassageAt: '2026-11-23T09:15:00Z',
@@ -78,9 +80,10 @@ describe('future-only individual charging-passage uncertainty window', () => {
   });
   it('accepts only operator-verified and current exemptions for the whole window', () => {
     const entitlement = { schemeId: 'london_congestion' as const, vehicleClass: 'car' as const,
-      source: 'operator_verified' as const, status: 'exempt' as const,
+      source: 'operator_verified' as const, vehicleBindingId: binding, status: 'exempt' as const,
       checkedAt: '2026-11-22T13:00:00Z', validThrough: '2026-11-23' };
     assert.equal(run({ entitlement }).assessment?.outcome, 'verified_exempt');
+    assert.equal(run({ entitlement, activeVehicleBindingId: 'b'.repeat(32) }).assessment?.outcome, 'possible_charge');
     assert.equal(run({ entitlement: { ...entitlement, checkedAt: '2026-11-25T13:00:00Z' } })
       .assessment?.outcome, 'possible_charge');
   });
@@ -136,7 +139,7 @@ describe('future-only individual charging-passage uncertainty window', () => {
   });
   it('fails closed if operator entitlement review expires inside the interval', () => {
     const entitlement = { schemeId: 'london_congestion' as const,
-      vehicleClass: 'car' as const, source: 'operator_verified' as const,
+      vehicleClass: 'car' as const, source: 'operator_verified' as const, vehicleBindingId: binding,
       status: 'exempt' as const, checkedAt: '2026-11-16T09:12:00Z',
       validThrough: '2026-11-23' };
     const result = run({ rule: allDayRule, entitlement,

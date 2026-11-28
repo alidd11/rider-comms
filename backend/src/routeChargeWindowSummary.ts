@@ -11,7 +11,7 @@ import {
 import { validChargingZoneId, type ChargeVehicleClass,
   type ChargingSchemeId } from './chargingRules.ts';
 
-export interface RouteChargeWindowPassage extends Omit<ChargePassageWindowInput, 'vehicleClass'> {
+export interface RouteChargeWindowPassage extends Omit<ChargePassageWindowInput, 'vehicleClass' | 'activeVehicleBindingId'> {
   /** Unique per observed crossing on this invocation; never a graph edge ID. */
   eventId: string;
   /** Exact authority-specific Clean Air Zone, if and only if scheme is UK CAZ. */
@@ -54,6 +54,7 @@ const MAX_ROUTE_CHARGE_WINDOW_EVENTS = 256;
 export function summarizeRouteChargeWindows(
   vehicleClass: ChargeVehicleClass,
   passages: readonly RouteChargeWindowPassage[],
+  activeVehicleBindingId?: string,
 ): RouteChargeWindowSummary {
   const empty = (reason: RouteChargeWindowSummary['reason']): RouteChargeWindowSummary => ({
     possibleDailyChargeDays: 0, possibleCrossingCharges: 0, unknownEventCount: 0,
@@ -80,7 +81,7 @@ export function summarizeRouteChargeWindows(
         && passage.rule?.zoneId === passage.zoneId
       : passage.zoneId === undefined && passage.rule?.zoneId === undefined;
     const assessment: ChargePassageWindowResult = zoneMatches
-      ? assessChargePassageWindow({ ...passage, vehicleClass })
+      ? assessChargePassageWindow({ ...passage, vehicleClass, activeVehicleBindingId })
       : {
         status: 'unknown', reason: 'unverified_or_conflicting_exposure',
         routeCoverageComplete: false, requiresIndependentRoadAndAuthorityReview: true,
