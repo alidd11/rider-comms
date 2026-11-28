@@ -188,16 +188,16 @@ export function suspensionNote(note: string, until: number | null): string {
   return until === null ? note : `Until ${new Date(until).toISOString().slice(0, 16).replace('T', ' ')} UTC: ${note}`;
 }
 
-export class ModerationStore {
-  private async lockPair(client: PoolClient, a: string, b: string): Promise<void> {
-    await client.query(
-      `SELECT pg_advisory_xact_lock(
-         hashtextextended(LEAST($1::text, $2::text) || ':' || GREATEST($1::text, $2::text), 0)
-       )`,
-      [a, b],
-    );
-  }
+export async function lockRiderPair(client: PoolClient, a: string, b: string): Promise<void> {
+  await client.query(
+    `SELECT pg_advisory_xact_lock(
+       hashtextextended(LEAST($1::text, $2::text) || ':' || GREATEST($1::text, $2::text), 0)
+     )`,
+    [a, b],
+  );
+}
 
+export class ModerationStore {
   /**
    * Blocking is the authoritative relationship teardown for the pair. It
    * shares the same advisory pair lock as friendship creation/removal, so a
@@ -206,10 +206,16 @@ export class ModerationStore {
   async block(riderId: string, blockedRiderId: string): Promise<void> {
     await ensureMigrated();
     return withTransaction(async (client) => {
-      await this.lockPair(client, riderId, blockedRiderId);
+      await lockRiderPair(client, riderId, blockedRiderId);
       const blockInserted = await client.query(
         'INSERT INTO rider_blocks (rider_id, blocked_rider_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (rider_id, blocked_rider_id) DO NOTHING',
         [riderId, blockedRiderId, Date.now()]
+      );
+      await client.query(
+        `DELETE FROM social_follows
+         WHERE (follower_id = $1 AND followed_id = $2)
+            OR (follower_id = $2 AND followed_id = $1)`,
+        [riderId, blockedRiderId],
       );
       const removedFriendships = await client.query(
         `DELETE FROM friendships

@@ -122,7 +122,10 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('GET', '/social/bootstrap', 'Rider Social', 'rider', 'What Rider Social can do for this rider'),
   e('POST', '/social/media', 'Rider Social', 'rider', 'Upload a photo or video'),
   e('POST', '/social/posts', 'Rider Social', 'rider', 'Publish a post'),
-  e('GET', '/social/feed', 'Rider Social', 'rider', 'The feed (for-you, following or reels)'),
+  e('GET', '/social/feed', 'Rider Social', 'rider', 'Social posts and Reel feeds'),
+  e('GET', '/social/follows', 'Rider Social', 'rider', 'List your Social follows or followers'),
+  e('POST', '/social/follows/{riderId}', 'Rider Social', 'rider', 'Follow a rider on Social'),
+  e('DELETE', '/social/follows/{riderId}', 'Rider Social', 'rider', 'Unfollow a rider on Social'),
   e('GET', '/social/riders/{riderId}/posts', 'Rider Social', 'rider', 'A rider\'s posts'),
   e('GET', '/social/posts/{postId}', 'Rider Social', 'rider', 'One post'),
   e('DELETE', '/social/posts/{postId}', 'Rider Social', 'rider', 'Delete your post'),
@@ -215,7 +218,7 @@ export function requiresVerifiedEmail(method: string | undefined, pathname: stri
     '/social/media',
     '/social/posts',
   ].includes(pathname)) return true;
-  return /^\/hazards\/[^/]+\/(confirm|deny)$/.test(pathname) || /^\/social\/posts\/[^/]+\/report$/.test(pathname);
+  return /^\/social\/follows\/[^/]+$/.test(pathname) || /^\/hazards\/[^/]+\/(confirm|deny)$/.test(pathname) || /^\/social\/posts\/[^/]+\/report$/.test(pathname);
 }
 
 

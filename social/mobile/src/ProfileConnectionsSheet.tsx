@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { C } from './styles';
+import { handleWithAt } from './identityDisplay';
 import { demoCreators } from './demoCreators';
 import type { SharedFriend } from './authClient';
 
@@ -14,16 +15,16 @@ type Props = {
   friends: readonly SharedFriend[];
   onToggleFollow: (id: string) => void;
   onClose: () => void;
+  live?: {
+    riders: readonly SharedFriend[];
+    status: 'loading' | 'ready' | 'error';
+    retry: () => void;
+    pending: ReadonlySet<string>;
+    onUnfollow: (rider: SharedFriend) => void;
+  };
 };
 
-/**
- * Relationship boundaries are deliberate:
- * - following is an in-memory social-only sample;
- * - followers require the Social account service;
- * - friends must come from the shared Rider Comms friendship service.
- * Never manufacture real counts, names or cross-app relationships.
- */
-export function ProfileConnectionsSheet({ kind, followed, friends, onToggleFollow, onClose }: Props) {
+export function ProfileConnectionsSheet({ kind, followed, friends, onToggleFollow, onClose, live }: Props) {
   const insets = useSafeAreaInsets();
   const people = Object.values(demoCreators).filter(person => followed.has(person.id));
   const isFollowing = kind === 'Following';
@@ -48,7 +49,7 @@ export function ProfileConnectionsSheet({ kind, followed, friends, onToggleFollo
         <View style={{ gap: 4 }}>
           <Text style={{ color: C.ink, fontWeight: '900', fontSize: 19 }}>{kind}</Text>
           <Text style={{ color: C.muted, fontSize: 12 }}>
-            {isFollowing ? 'Example Social follows' : kind === 'Friends' ? 'Shared Rider Comms friends' : 'Your Social followers'}
+            {isFollowing ? live ? 'Riders you follow on Social' : 'Example Social follows' : kind === 'Friends' ? 'Shared Rider Comms friends' : 'Your Social followers'}
           </Text>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Close connections"
@@ -57,7 +58,27 @@ export function ProfileConnectionsSheet({ kind, followed, friends, onToggleFollo
         </Pressable>
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 19, gap: 15 }}>
-        {kind === 'Friends' && friends.length > 0 ? friends.map(friend => <View
+        {live ? <>
+          {live.status === 'loading' ? <Text style={{ color: C.muted }}>Loading {kind.toLowerCase()}…</Text> : null}
+          {live.status === 'error' ? <Pressable accessibilityRole="button" onPress={live.retry}>
+            <Text style={{ color: C.accent }}>Couldn’t load {kind.toLowerCase()}. Try again</Text>
+          </Pressable> : null}
+          {live.status === 'ready' && live.riders.length === 0 ? <Text style={{ color: C.muted }}>
+            {isFollowing ? 'You aren’t following anyone yet.' : 'No followers yet.'}
+          </Text> : null}
+          {live.riders.map(rider => <View key={rider.riderId} style={{
+            flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48,
+          }}>
+            <Ionicons name="person-circle-outline" size={32} color={C.accent}/>
+            <Text style={{ color: C.ink, flex: 1 }} numberOfLines={1}>{handleWithAt(rider.handle)}</Text>
+            {isFollowing ? <Pressable accessibilityRole="button"
+              accessibilityLabel={'Unfollow ' + handleWithAt(rider.handle)}
+              disabled={live.status !== 'ready' || live.pending.has(rider.riderId)}
+              onPress={() => live.onUnfollow(rider)} style={{ padding: 10 }}>
+              <Text style={{ color: C.accent }}>Unfollow</Text>
+            </Pressable> : null}
+          </View>)}
+        </> : kind === 'Friends' && friends.length > 0 ? friends.map(friend => <View
           key={friend.riderId} style={{ flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 49 }}>
           <Ionicons name="person-circle-outline" size={32} color={C.accent}/>
           <View style={{ gap: 3 }}>
@@ -104,7 +125,7 @@ export function ProfileConnectionsSheet({ kind, followed, friends, onToggleFollo
                 : 'Follow a sample creator from the Home feed to see them here.'}
           </Text>
         </View>}
-        {isFollowing ? <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>
+        {isFollowing && !live ? <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>
           These are sample Social follows on this device. They do not create or change Rider Comms friendships.
         </Text> : null}
       </ScrollView>
