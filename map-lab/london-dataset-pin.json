@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "sourceUrl": "https://download.geofabrik.de/europe/united-kingdom/england/greater-london/greater-london-261101.osm.pbf",
+  "sha256": "75e4840a9c9d957649664ea85b16df02e2f2d5f20ee3ff810410421639ca2616",
+  "license": "ODbL-1.0",
+  "reviewedEvidence": {
+    "head": "73c65e79c36e2287eddf1a5e52b6bbabf75d5ec7",
+    "runId": 46145083578,
+    "artifactId": 15263810264,
+    "downloadedAtUtc": "2026-11-28T12:35:18Z"
+  }
+}

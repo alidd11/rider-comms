@@ -18,21 +18,49 @@ finish() {
 }
 trap finish EXIT
 image='ghcr.io/valhalla/valhalla:3.9.3@sha256:09474155aa81dbda1b6bfa7bd32917040dcdf5c7a9a9a6322915fe4703ae19c2'
-source_url='https://download.geofabrik.de/europe/united-kingdom/england/greater-london/greater-london-261101.osm.pbf'
-export work out image source_url
-stage=download_pbf
-curl --fail --silent --show-error --location --retry 3 --retry-connrefused --retry-max-time 120 --connect-timeout 15 --max-time 240 --max-filesize 200000000 \
-  --proto '=https' --proto-redir '=https' "$source_url" -o "$work/london.osm.pbf"
-stage=download_publisher_checksum
-curl --fail --silent --show-error --location --retry 3 --retry-connrefused --retry-max-time 90 --connect-timeout 15 --max-time 60 --max-filesize 4096 \
-  --proto '=https' --proto-redir '=https' "$source_url.md5" -o "$work/publisher.md5"
-stage=verify_source
-publisher_md5=$(awk 'NR==1{print $1}' "$work/publisher.md5")
-[[ "$publisher_md5" =~ ^[a-fA-F0-9]{32}$ ]]
-[[ "$(md5sum "$work/london.osm.pbf" | awk '{print $1}')" == "$(printf '%s' "$publisher_md5" | tr A-F a-f)" ]]
-pbf_sha=$(sha256sum "$work/london.osm.pbf" | awk '{print $1}')
-downloaded_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-export pbf_sha downloaded_at
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --prepare-data ) ]]; then
+  echo 'Usage: ci-london-map-graph.sh [--prepare-data]' >&2
+  exit 2
+fi
+stage=read_pin
+integrity="$GITHUB_WORKSPACE/scripts/london-dataset-integrity.mjs"
+pin=$(node "$integrity" --pin)
+source_url=$(printf '%s\n' "$pin" | sed -n '1p')
+pbf_sha=$(printf '%s\n' "$pin" | sed -n '2p')
+cache="$RUNNER_TEMP/rider-london-dataset-v1"
+mkdir -p "$cache"
+if [[ -L "$cache" || ! -d "$cache" ]]; then
+  echo 'Invalid dataset cache directory' >&2
+  exit 2
+fi
+if [[ -e "$cache/london.osm.pbf" || -L "$cache/london.osm.pbf" || -e "$cache/downloaded-at.txt" || -L "$cache/downloaded-at.txt" ]]; then
+  stage=verify_cached_source
+  downloaded_at=$(node "$integrity" --verify "$cache/london.osm.pbf")
+else
+  stage=download_pbf
+  curl --fail --silent --show-error --location --retry 3 --retry-connrefused --retry-max-time 120 --connect-timeout 15 --max-time 240 --max-filesize 200000000 \
+    --proto '=https' --proto-redir '=https' "$source_url" -o "$work/london.osm.pbf"
+  stage=download_publisher_checksum
+  curl --fail --silent --show-error --location --retry 3 --retry-connrefused --retry-max-time 90 --connect-timeout 15 --max-time 60 --max-filesize 4096 \
+    --proto '=https' --proto-redir '=https' "$source_url.md5" -o "$work/publisher.md5"
+  stage=verify_downloaded_source
+  publisher_md5=$(awk 'NR==1{print $1}' "$work/publisher.md5")
+  [[ "$publisher_md5" =~ ^[a-fA-F0-9]{32}$ ]]
+  [[ "$(md5sum "$work/london.osm.pbf" | awk '{print $1}')" == "$(printf '%s' "$publisher_md5" | tr A-F a-f)" ]]
+  [[ "$(sha256sum "$work/london.osm.pbf" | awk '{print $1}')" == "$pbf_sha" ]]
+  date -u '+%Y-%m-%dT%H:%M:%SZ' > "$work/downloaded-at.txt"
+  mv -- "$work/london.osm.pbf" "$cache/london.osm.pbf"
+  mv -- "$work/downloaded-at.txt" "$cache/downloaded-at.txt"
+  downloaded_at=$(node "$integrity" --verify "$cache/london.osm.pbf")
+fi
+export work out image source_url pbf_sha downloaded_at
+if [[ ${1:-} == --prepare-data ]]; then
+  stage=dataset_prepared
+  exit 0
+fi
+stage=copy_verified_source
+cp -- "$cache/london.osm.pbf" "$work/london.osm.pbf"
+[[ "$(sha256sum "$work/london.osm.pbf" | awk '{print $1}')" == "$pbf_sha" ]]
 stage=pull_image
 docker pull --platform linux/amd64 "$image"
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
@@ -75,7 +103,8 @@ const suite = { schemaVersion: 1, graphDir, service: pin('valhalla_service'), ca
 writeFileSync(join(work, 'graph-spec.json'), JSON.stringify(spec));
 writeFileSync(join(work, 'route-suite.json'), JSON.stringify(suite));
 writeFileSync(join(out, 'source-provenance.json'), JSON.stringify({
-  sourceUrl: source_url, sha256: pbf_sha, downloadedAtUtc: downloaded_at, publisherMd5Matched: true,
+  sourceUrl: source_url, sha256: pbf_sha, downloadedAtUtc: downloaded_at, publisherMd5Matched: true, integrityBasis: 'independent_pinned_sha256_from_prior_publisher_checked_run',
+  datasetCacheHit: process.env.LONDON_DATASET_CACHE_HIT === 'true',
   attribution: '© OpenStreetMap contributors; extract by Geofabrik, ODbL 1.0',
   image, imageId: image_id, wrapperHashes: { ...spec.tools, service: suite.service },
   containerNetworkDisabled: true, legalRoadAccessVerified: false, navigationReady: false

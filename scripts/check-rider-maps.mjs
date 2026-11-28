@@ -1,3 +1,4 @@
+import './check-london-dataset-integrity.mjs';
 import './check-route-progress.mjs';
 import assert from 'node:assert/strict';
 import './check-map-lanes.mjs';

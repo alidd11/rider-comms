@@ -47,3 +47,15 @@ assert.ok(cron.includes('trap cleanup EXIT'), 'backup cron must clean up after f
 assert.ok(cron.includes('rm -rf -- "$scratch"'), 'backup cron must remove the restored database');
 assert.ok(cron.includes('rm -rf -- "$workdir"'), 'backup cron must remove temporary dump artifacts');
 assert.ok(!cron.includes('scratch=/tmp/verify-pg'), 'backup cron must never reuse fixed scratch cluster');
+
+// External geodata research is intentionally not part of ordinary CI.
+const ci = workflows.find(({path}) => path.endsWith('/ci.yml'))?.source ?? '';
+const graph = ci.slice(ci.indexOf('  maps-london-graph:'),ci.indexOf('\n  verify:'));
+assert.match(graph,/workflow_dispatch/);
+assert.match(graph,/inputs\.maps_research == true/);
+assert.doesNotMatch(graph,/pull_request|restore-keys|continue-on-error/);
+assert.match(graph,/actions\/cache\/restore@/);
+assert.match(graph,/actions\/cache\/save@/);
+assert.match(graph,/--prepare-data/);
+assert.match(graph,/hashFiles\('map-lab\/london-dataset-pin\.json'\)/);
+assert.match(ci,/needs: \[checks, native-bundles, visual\]/);
