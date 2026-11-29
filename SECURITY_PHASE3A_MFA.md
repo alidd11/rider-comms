@@ -19,3 +19,14 @@ Baseline: ff724cbfd2c6a6dbb804424304840f765632c556. Production audit on 29 Novem
 6. Plan key rotation/versioning and recovery drills separately. Do not remove legacy-read support until migration and rollback gates are satisfied.
 
 No production changes, secret creation, migration execution, deployment or merge are authorised by this draft. Preserve separate agents' branches, PWA/native parity, and the zero-new-paid-infrastructure constraint.
+
+## Second increment — operator bulk migration
+
+The explicit operator tool `backend/scripts/staff-mfa-migration.ts` is not invoked at startup. It requires the canonical configured key and validates all records (including existing ciphertext) before writes. It locks the staff MFA table against concurrent writes for the transaction, limits lock waits to three seconds and caps the inventory at 5,000 rows; each SQL statement has a 15-second timeout. Both modes briefly lock writes, so schedule an approved maintenance window even for preflight. It never prints rows, seed values, identifiers or database errors. Check mode is read-only with respect to enrolments; apply mode updates only the secret column in one transaction. The counts describe the transaction snapshot, not historical backups. No key or migration has been applied to production.
+
+Run on disposable PostgreSQL first, from repository root with dependencies installed and the database/key provided securely in the environment:
+
+- `node --experimental-strip-types backend/scripts/staff-mfa-migration.ts --check`
+- `node --experimental-strip-types backend/scripts/staff-mfa-migration.ts --apply --confirm-staff-mfa-migration`
+
+Use the same key as the deployed backend. Do not pass credentials on the command line. If preflight fails, stop; do not replace the key or reset staff accounts to force a pass. After an approved apply, repeat check and expect zero remaining legacy rows; keep the original key available through rollback and recovery. A rollback of the software must never restore plaintext secrets. Tests use a temporary PostgreSQL table to verify no-write preflight, metadata preservation, idempotency, wrong-key rejection, and rollback after a deliberately failed second write. These tests are awaiting exact-head CI; no local PostgreSQL verification has been completed.
