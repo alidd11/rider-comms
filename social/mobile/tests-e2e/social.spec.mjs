@@ -380,12 +380,15 @@ test('device media selection, review and text-only draft are usable without publ
   await expect(page.getByRole('textbox', { name: 'Create caption' })).toHaveValue('Saturday meet preview #');
   await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Save text draft' }).click();
-  await expect(page.getByText(/Photos and videos are not saved/)).toBeVisible();
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByText('Draft saved with your media on this device.')).toBeVisible();
   await page.reload();
   await page.getByRole('tab', { name: 'Create' }).click();
-  await expect(page.getByText('Text draft restored. Select media again.')).toBeVisible();
-  await expect(page.getByText('New post')).toBeVisible();
+  await expect(page.getByText('Draft restored with your media.')).toBeVisible();
+  await expect(page.getByLabel('Selected photo: my-bike.png')).toBeVisible();
+  await page.getByRole('button', { name: 'Review post' }).click();
+  await expect(page.getByRole('textbox', { name: 'Post title' })).toHaveValue('Sunday ride');
+  await expect(page.getByRole('textbox', { name: 'Create caption' })).toHaveValue('Saturday meet preview #');
 });
 
 test('Story editor can replace its chosen image without an extra Remove step', async ({ page }) => {

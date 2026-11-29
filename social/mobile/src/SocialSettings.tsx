@@ -125,7 +125,7 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
     <View style={sectionStyle}>
       <Text style={s.cardHeading}>Privacy on this device</Text>
       <Text style={[s.small, { lineHeight: 19 }]}>
-        Text drafts you haven’t posted stay on this device and aren’t shared.
+        Draft text and media you save stay on this device and aren’t shared.
       </Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Clear local Social drafts"
         onPress={() => { setConfirmClear(true); setNotice(''); }} style={{
@@ -138,7 +138,7 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
       {confirmClear ? <View testID="confirm-clear-social-drafts" style={{
         borderLeftWidth: 2, borderLeftColor: C.danger, paddingLeft: 12, gap: 12 }}>
         <Text style={[s.body, { lineHeight: 21 }]}>
-          Delete your text drafts from this device? Your posts, account, friends and messages
+          Delete your saved text and media drafts from this device? Your posts, account, friends and messages
           won’t be changed.
         </Text>
         <View style={{ flexDirection: 'row', gap: 12 }}>

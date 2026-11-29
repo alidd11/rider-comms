@@ -10,7 +10,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CDark as C, s } from './styles';
 import { cropRect } from './imageEdit';
 import { accountTextDraftKey, LEGACY_UNSCOPED_TEXT_DRAFT } from './createDraftKey';
-import { clearAccountTextDraft, loadAccountTextDraft, saveAccountTextDraft } from './textDraftStorage';
+import { clearAccountTextDraft, loadAccountTextDraft, loadAccountMediaDraft, saveAccountMediaDraft } from './textDraftStorage';
 import { accountErrorMessage } from './authClient';
 import { createPublishAttempt, PublishError, publishableKind } from './publishPost';
 import type { PublishAttempt, PublicationControl, PublicationProgress } from './publishPost';
@@ -97,6 +97,9 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   const [status, setStatus] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const savingDraftRef = useRef(false);
+  const restoredMediaRelease = useRef<(() => void) | null>(null);
   const [ratio, setRatio] = useState<AspectPreset>('original');
   const originals = useRef<Record<string, ComposerMedia>>({});
   const currentMode = useRef(mode);
@@ -119,6 +122,8 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       // apply their results to a discarded draft or an unmounted composer.
       mounted.current = false;
       if (!finalizing.current) publishController.current?.abort();
+      restoredMediaRelease.current?.();
+      restoredMediaRelease.current = null;
       pickerSequence.current++;
       editSequence.current++;
     };
@@ -129,7 +134,29 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
     // A previous preview used one draft for every account on this device.
     // Delete that unscoped cache rather than exposing someone else's words.
     void AsyncStorage.removeItem(LEGACY_UNSCOPED_TEXT_DRAFT).catch(() => {});
-    void loadAccountTextDraft(riderId).then(raw => {
+    void (async () => {
+      const saved = await loadAccountMediaDraft(riderId);
+      if (saved) {
+        if (!mounted || userEditedDraft.current || (initialMode !== 'Post' && initialMode !== saved.mode)) {
+          saved.release?.();
+          return;
+        }
+        restoredMediaRelease.current?.();
+        restoredMediaRelease.current = saved.release ?? null;
+        setMode(saved.mode);
+        setCaption(saved.caption);
+        setTitle(saved.title ?? '');
+        setCategory(saved.category);
+        setAudience(saved.audience);
+        setMedia(saved.media);
+        originals.current = Object.fromEntries(saved.media.map(item => [item.id, item]));
+        setActive(0);
+        setRatio('original');
+        setStage('edit');
+        setStatus('Draft restored with your media.');
+        return;
+      }
+      const raw = await loadAccountTextDraft(riderId);
       if (!mounted || !raw || userEditedDraft.current) return;
       const restored = parseTextDraft(JSON.parse(raw) as unknown);
       if (restored) {
@@ -141,7 +168,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
         setAudience(restored.audience);
         setStatus('Text draft restored. Select media again.');
       }
-    }).catch(() => {});
+    })().catch(() => { if (mounted && !userEditedDraft.current) setStatus('Saved media could not be restored. Your stored draft has not been deleted.'); });
     return () => { mounted = false; };
   }, [draftKey, initialMode]);
 
@@ -301,7 +328,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   const publishTarget = onPublish ? publishableKind({ mode, media }) : null;
 
   async function publish() {
-    if (!onPublish || publishPending.current) return;
+    if (!onPublish || publishPending.current || savingDraftRef.current) return;
     const result = validateDraft({ mode, title, caption, audience: 'public', category, media });
     if (!result.ok) { setStatus(result.error); return; }
     if (paidContent) { setStatus('Paid promotions can’t be posted during the test.'); return; }
@@ -341,16 +368,31 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   }
 
   async function saveTextDraft() {
+    if (savingDraftRef.current || publishPending.current || !media.length) return;
+    if (publishAttempt.current.finalSignature !== null) {
+      setStatus('Your previous publication may have succeeded. Retry it before saving changes.');
+      return;
+    }
+    const valid = validateDraft({ mode, title, caption, category, audience, media });
+    if (!valid.ok) { setStatus(valid.error); return; }
+    savingDraftRef.current = true;
+    setSavingDraft(true);
     try {
-      await saveAccountTextDraft(riderId, JSON.stringify({ mode, title, caption, category, audience }));
-      setStatus('Text draft saved. Photos and videos are not saved; select them again next time.');
+      const saved = await saveAccountMediaDraft(riderId, valid.value);
+      if (!mounted.current) return;
+      setMedia(saved);
+      originals.current = Object.fromEntries(saved.map(item => [item.id, item]));
+      setStatus('Draft saved with your media on this device.');
     } catch {
-      setStatus('Text draft could not be saved on this device.');
+      if (mounted.current) setStatus('Draft could not be saved. Check device storage and try again.');
+    } finally {
+      savingDraftRef.current = false;
+      if (mounted.current) setSavingDraft(false);
     }
   }
 
   function back() {
-    if (publishing || processing || selecting || pickerPending.current) return;
+    if (publishing || savingDraftRef.current || processing || selecting || pickerPending.current) return;
     setStatus(null);
     if (previewOpen) { setPreviewOpen(false); return; }
     if (stage === 'share') setStage('edit');
@@ -404,7 +446,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       <View style={{ flexDirection: 'row', justifyContent: 'space-between',
         alignItems: 'center', paddingHorizontal: 13, minHeight: 58, gap: 12 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back in composer"
-          disabled={publishing || processing || selecting}
+          disabled={publishing || savingDraft || processing || selecting}
           onPress={back} style={{ width: 42, height: 43, alignItems: 'center', justifyContent: 'center' }}>
           <Ionicons name="chevron-back" size={29} color={white}/>
         </Pressable>
@@ -416,7 +458,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
             opacity: processing ? 0.5 : 1 }}>
           <Text style={{ color: heroBg, fontSize: 13, fontWeight: '900' }}>Next</Text>
         </Pressable> : <Pressable accessibilityRole="button" accessibilityLabel="Preview post"
-          disabled={publishing} onPress={() => setPreviewOpen(true)}
+          disabled={publishing || savingDraft} onPress={() => setPreviewOpen(true)}
           style={{ minWidth: 70, minHeight: 42, justifyContent: 'center', alignItems: 'flex-end' }}>
           <Text style={{ color: white, fontSize: 13, fontWeight: '700' }}>Preview</Text>
         </Pressable>}
@@ -495,7 +537,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       </> : null}
 
       {stage === 'share' ? <>
-        <ScrollView nativeID="composer-scroll" testID="composer-scroll" pointerEvents={publishing ? "none" : "auto"} style={{
+        <ScrollView nativeID="composer-scroll" testID="composer-scroll" pointerEvents={publishing || savingDraft ? "none" : "auto"} style={{
           flex: 1, minHeight: 0, backgroundColor: heroBg,
         }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: 17, paddingTop: 10,
@@ -516,7 +558,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
             </View>
             <View style={{ flex: 1, minHeight: 140, gap: 9 }}>
               <Text style={{ color: white, fontSize: 12, fontWeight: '700' }}>Add a title</Text>
-              <TextInput accessibilityLabel="Post title" editable={!publishing} maxLength={MAX_TITLE}
+              <TextInput accessibilityLabel="Post title" editable={!publishing && !savingDraft} maxLength={MAX_TITLE}
                 value={title} onChangeText={value => { userEditedDraft.current = true; setTitle(value); }}
                 placeholder="Give your post a title"
                 placeholderTextColor="#777B81"
@@ -538,7 +580,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
           </View>
 
           <View style={{ gap: 10 }}>
-            <TextInput accessibilityLabel="Create caption" editable={!publishing} multiline value={caption}
+            <TextInput accessibilityLabel="Create caption" editable={!publishing && !savingDraft} multiline value={caption}
               maxLength={MAX_CAPTION} onChangeText={value => { userEditedDraft.current = true; setCaption(value); }}
               placeholder="Write a description…"
               placeholderTextColor="#80858B"
@@ -649,17 +691,17 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center',
           backgroundColor: heroBg, paddingHorizontal: 15, paddingTop: 13, paddingBottom: 3,
           borderTopWidth: 1, borderColor: border }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Save text draft"
-            disabled={publishing} onPress={() => void saveTextDraft()}
+          <Pressable accessibilityRole="button" accessibilityLabel="Save draft"
+            disabled={publishing || savingDraft} onPress={() => void saveTextDraft()}
             style={{ flex: 1, borderRadius: 26, backgroundColor: '#26292C',
               alignItems: 'center', justifyContent: 'center',
               minHeight: 51, flexDirection: 'row', gap: 8 }}>
             <Ionicons name="archive-outline" color={white} size={20}/>
-            <Text style={{ color: white, fontWeight: '800', fontSize: 14 }}>Drafts</Text>
+            <Text style={{ color: white, fontWeight: '800', fontSize: 14 }}>{savingDraft ? 'Saving…' : 'Drafts'}</Text>
           </Pressable>
           {publishTarget && 'kind' in publishTarget ? <Pressable accessibilityRole="button"
             accessibilityLabel={publishing ? 'Posting' : mode === 'Reel' ? 'Share Reel' : 'Share post'}
-            disabled={publishing} accessibilityState={{ disabled: publishing, busy: publishing }}
+            disabled={publishing || savingDraft} accessibilityState={{ disabled: publishing || savingDraft, busy: publishing }}
             onPress={() => void publish()}
             style={{ flex: 1.1, borderRadius: 26, backgroundColor: publishing ? '#2F8F78' : C.accent,
               alignItems: 'center', justifyContent: 'center',
@@ -696,7 +738,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       borderWidth: 1, borderRadius: 17, padding: 16, gap: 12, zIndex: 25 }}>
       <Text style={{ color: white, fontSize: 16, fontWeight: '800' }}>Switch to {pendingMode}?</Text>
       <Text style={{ color: secondary, fontSize: 12, lineHeight: 18 }}>
-        Switching formats will discard the selected media. Nothing has been uploaded.
+        Switching formats will discard the current selection. Your saved draft stays on this device.
       </Text>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Keep current format"

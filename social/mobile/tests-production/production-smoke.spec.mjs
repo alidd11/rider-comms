@@ -308,7 +308,7 @@ test('production: existing Create editor remains usable with an iPhone keyboard-
   await page.setViewportSize({ width: 390, height: 505 });
   await page.getByRole('textbox', { name: 'Create caption' })
     .fill('Preview note with the keyboard open');
-  const save = page.getByRole('button', { name: 'Save text draft' });
+  const save = page.getByRole('button', { name: 'Save draft' });
   await expect(save).toBeVisible();
   const bottom = await save.boundingBox();
   expect(bottom, 'Save draft must remain laid out with the keyboard').not.toBeNull();
@@ -316,7 +316,7 @@ test('production: existing Create editor remains usable with an iPhone keyboard-
   await page.getByRole('radio', { name: 'Audience Only me' }).scrollIntoViewIfNeeded();
   await expect(page.getByRole('radio', { name: 'Audience Only me' })).toBeVisible();
   await save.click();
-  await expect(page.getByText(/Text draft saved/)).toBeVisible();
+  await expect(page.getByText('Draft saved with your media on this device.')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId('create-recovery')).toHaveCount(0);
   await expect(page.getByTestId('social-app-recovery')).toHaveCount(0);
