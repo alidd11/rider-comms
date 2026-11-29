@@ -1,7 +1,7 @@
 import { accountTextDraftKey } from './createDraftKey';
 import { describeMedia, parseDraftRecord } from './mediaDraftRecord';
-import type { RestoredDraft } from './mediaDraftRecord';
-import type { ComposerDraft, ComposerMedia } from './upload';
+import type { MediaDraftInput, RestoredDraft } from './mediaDraftRecord';
+import type { ComposerMedia } from './upload';
 
 const DB_NAME = 'rider-social-local-media-drafts-v1';
 const STORE = 'drafts';
@@ -31,9 +31,9 @@ async function transaction<T>(mode: IDBTransactionMode, action: (store: IDBObjec
   } finally { db.close(); }
 }
 
-export async function writeMediaDraft(riderId: string, draft: ComposerDraft): Promise<ComposerMedia[]> {
+export async function writeMediaDraft(riderId: string, draft: MediaDraftInput): Promise<ComposerMedia[]> {
   const key = accountTextDraftKey(riderId);
-  const { media, ...text } = draft;
+  const { media, paidContent, ...text } = draft;
   const blobs: Blob[] = [];
   const descriptors = [];
   for (const item of media) {
@@ -45,7 +45,7 @@ export async function writeMediaDraft(riderId: string, draft: ComposerDraft): Pr
     descriptors.push(describeMedia(item, blob.size));
     blobs.push(blob);
   }
-  const record = parseDraftRecord({ text, media: descriptors });
+  const record = parseDraftRecord({ text, media: descriptors, paidContent });
   if (!record) throw Error('Invalid draft');
   await transaction('readwrite', store => store.put({ record, blobs }, key));
   return media;
@@ -66,7 +66,7 @@ export async function readMediaDraft(riderId: string): Promise<RestoredDraft | n
       urls.push(uri);
       return { ...item, uri };
     });
-    return { ...record.text, media, release };
+    return { ...record.text, media, paidContent: record.paidContent, release };
   } catch (error) { release(); throw error; }
 }
 

@@ -10,6 +10,8 @@ test('draft record stores only bounded validated descriptors, not original locat
   const record = parseDraftRecord({ text, media: [{ ...media, uri: 'https://example.invalid/private' }] });
   assert.equal(record?.media[0].fileSize, 128);
   assert.equal('uri' in record!.media[0], false);
+  assert.equal(parseDraftRecord({ text, media: [media], paidContent: true })?.paidContent, true);
+  assert.equal(parseDraftRecord({ text, media: [media], paidContent: 'true' }), null);
   assert.equal(parseDraftRecord({ text, media: [{ ...media, id: '../outside' }] }), null);
   assert.equal(parseDraftRecord({ text, media: [{ ...media, fileSize: MAX_IMAGE_BYTES + 1 }] }), null);
   assert.equal(parseDraftRecord({ text, media: [media, media] }), null);

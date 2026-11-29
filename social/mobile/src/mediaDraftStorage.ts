@@ -2,8 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FS from 'expo-file-system/legacy';
 import { accountTextDraftKey } from './createDraftKey';
 import { describeMedia, draftExtension, parseDraftRecord } from './mediaDraftRecord';
-import type { DraftRecord, RestoredDraft } from './mediaDraftRecord';
-import type { ComposerDraft, ComposerMedia } from './upload';
+import type { DraftRecord, MediaDraftInput, RestoredDraft } from './mediaDraftRecord';
+import type { ComposerMedia } from './upload';
 
 const manifestKey = (riderId: string) => accountTextDraftKey(riderId) + '/media-v1';
 function root(riderId: string) {
@@ -20,14 +20,14 @@ async function cleanOtherGenerations(dir: string, keep: string) {
     await FS.deleteAsync(dir + name, { idempotent: true });
 }
 
-export async function writeMediaDraft(riderId: string, draft: ComposerDraft): Promise<ComposerMedia[]> {
+export async function writeMediaDraft(riderId: string, draft: MediaDraftInput): Promise<ComposerMedia[]> {
   const base = root(riderId);
   const generation = Date.now() + '-' + Math.random().toString(36).slice(2);
   const dir = base + generation + '/';
   await FS.makeDirectoryAsync(dir, { intermediates: true });
   let committed = false;
   try {
-    const { media, ...text } = draft;
+    const { media, paidContent, ...text } = draft;
     const descriptors: DraftRecord['media'] = [];
     for (const [index, item] of media.entries()) {
       if (!/^(file|content):\/\//.test(item.uri)) throw Error('Only local media may be saved');
@@ -37,7 +37,7 @@ export async function writeMediaDraft(riderId: string, draft: ComposerDraft): Pr
       if (!info.exists || info.isDirectory) throw Error('Draft file unavailable');
       descriptors.push(describeMedia(item, info.size));
     }
-    const record = parseDraftRecord({ text, media: descriptors });
+    const record = parseDraftRecord({ text, media: descriptors, paidContent });
     if (!record) throw Error('Invalid draft');
     await AsyncStorage.setItem(manifestKey(riderId), JSON.stringify({ generation, record }));
     committed = true;
@@ -64,7 +64,7 @@ export async function readMediaDraft(riderId: string): Promise<RestoredDraft | n
     if (!info.exists || info.isDirectory || info.size !== item.fileSize) throw Error('Saved media unavailable');
     media.push({ ...item, uri });
   }
-  return { ...record.text, media };
+  return { ...record.text, media, paidContent: record.paidContent };
 }
 
 export async function deleteMediaDraft(riderId: string): Promise<void> {

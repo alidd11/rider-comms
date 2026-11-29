@@ -1,9 +1,10 @@
-import { parseTextDraft, validateMedia, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from './upload.ts';
+import { parseTextDraft, validateDraft, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from './upload.ts';
 import type { ComposerMedia, ComposerDraft } from './upload.ts';
 
 export type MediaDescriptor = Omit<ComposerMedia, 'uri'>;
-export type DraftRecord = { text: Omit<ComposerDraft, 'media'>; media: MediaDescriptor[] };
-export type RestoredDraft = ComposerDraft & { release?: () => void };
+export type MediaDraftInput = ComposerDraft & { paidContent?: boolean };
+export type DraftRecord = { text: Omit<ComposerDraft, 'media'>; media: MediaDescriptor[]; paidContent: boolean };
+export type RestoredDraft = MediaDraftInput & { release?: () => void };
 
 export function describeMedia(item: ComposerMedia, size: number): MediaDescriptor {
   if (!Number.isSafeInteger(size) || size <= 0 || size > (item.kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES))
@@ -17,6 +18,7 @@ export function parseDraftRecord(value: unknown): DraftRecord | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as Partial<DraftRecord>;
   const text = parseTextDraft(record.text);
+  if (record.paidContent !== undefined && typeof record.paidContent !== 'boolean') return null;
   if (!text || !Array.isArray(record.media) || record.media.length > 6 || !record.media.length) return null;
   const descriptors: MediaDescriptor[] = [];
   for (const item of record.media) {
@@ -30,8 +32,8 @@ export function parseDraftRecord(value: unknown): DraftRecord | null {
     try { descriptors.push(describeMedia({ ...item, uri: 'local-draft' }, item.fileSize)); }
     catch { return null; }
   }
-  if (!validateMedia(text.mode, descriptors.map(item => ({ ...item, uri: 'local-draft' }))).ok) return null;
-  return { text, media: descriptors };
+  if (!validateDraft({ ...text, media: descriptors.map(item => ({ ...item, uri: 'local-draft' })) }).ok) return null;
+  return { text, media: descriptors, paidContent: record.paidContent === true };
 }
 
 export function draftExtension(item: MediaDescriptor): string {

@@ -148,6 +148,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
         setTitle(saved.title ?? '');
         setCategory(saved.category);
         setAudience(saved.audience);
+        setPaidContent(saved.paidContent === true);
         setMedia(saved.media);
         originals.current = Object.fromEntries(saved.media.map(item => [item.id, item]));
         setActive(0);
@@ -378,7 +379,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
     savingDraftRef.current = true;
     setSavingDraft(true);
     try {
-      const saved = await saveAccountMediaDraft(riderId, valid.value);
+      const saved = await saveAccountMediaDraft(riderId, { ...valid.value, paidContent });
       if (!mounted.current) return;
       setMedia(saved);
       originals.current = Object.fromEntries(saved.map(item => [item.id, item]));
@@ -723,7 +724,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       </> : null}
     </>}
 
-    {status && !publishing ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss composer notice"
+    {status && !publishing && !savingDraft ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss composer notice"
       onPress={() => setStatus(null)}
       style={{ position: 'absolute', left: 12, right: 12, top: stage === 'select' ? 65 : 57,
         backgroundColor: '#24332F', borderRadius: 12, borderWidth: 1,

@@ -389,6 +389,17 @@ test('device media selection, review and text-only draft are usable without publ
   await page.getByRole('button', { name: 'Review post' }).click();
   await expect(page.getByRole('textbox', { name: 'Post title' })).toHaveValue('Sunday ride');
   await expect(page.getByRole('textbox', { name: 'Create caption' })).toHaveValue('Saturday meet preview #');
+  await page.reload();
+  await page.getByRole('tab', { name: 'Profile' }).click();
+  await page.getByRole('button', { name: 'Open settings and privacy' }).click();
+  await page.getByRole('button', { name: 'Clear local Social drafts' }).click();
+  await page.getByRole('button', { name: 'Confirm clear local drafts' }).click();
+  await expect(page.getByText('Drafts cleared.')).toBeVisible();
+  await page.reload();
+  await page.getByRole('tab', { name: 'Create' }).click();
+  await expect(page.getByText('New post')).toBeVisible();
+  await expect(page.getByText('Draft restored with your media.')).toHaveCount(0);
+  await expect(page.getByTestId('media-edit-canvas')).toHaveCount(0);
 });
 
 test('Story editor can replace its chosen image without an extra Remove step', async ({ page }) => {
