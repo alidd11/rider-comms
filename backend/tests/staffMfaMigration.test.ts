@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { PoolClient } from 'pg';
 import { resetDbForTests, withTransaction } from '../src/db.ts';
 import { openSecret, sealSecret } from '../src/staffMfa.ts';
-import { migrateStaffMfaInTransaction } from '../src/staffMfaMigration.ts';
+import { inventoryStaffMfaInTransaction, migrateStaffMfaInTransaction } from '../src/staffMfaMigration.ts';
 
 const seed = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
 const key = Buffer.alloc(32, 7).toString('base64');
@@ -33,6 +33,24 @@ describe('staff MFA bulk migration', { skip: !process.env.DATABASE_URL && 'DATAB
   const snapshot = async (client: PoolClient) => (await client.query<{
     rider_id: string; secret: string; enabled_at: string | null; last_step: string | null; recovery_hashes: string[];
   }>('SELECT * FROM staff_mfa ORDER BY rider_id')).rows;
+
+  it('inventories formats and enrolment states without an encryption key or record changes', async () => {
+    await withTransaction(async (client) => {
+      await fixture(client);
+      await client.query("INSERT INTO staff_mfa VALUES ('d', 'unknown-format', NULL, NULL, ARRAY[]::text[])");
+      const beforeRows = await snapshot(client);
+      const previousKey = process.env.STAFF_MFA_ENCRYPTION_KEY;
+      try {
+        delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+        assert.deepEqual(await inventoryStaffMfaInTransaction(client),
+          { total: 4, enabled: 2, pending: 2, legacy: 2, encrypted: 1, unknown: 1 });
+        assert.deepEqual(await snapshot(client), beforeRows);
+      } finally {
+        if (previousKey === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+        else process.env.STAFF_MFA_ENCRYPTION_KEY = previousKey;
+      }
+    });
+  });
 
   it('preflights without writes, upgrades enabled and pending records, preserves metadata and is idempotent', async () => {
     await withTransaction(async (client) => {
@@ -98,6 +116,27 @@ describe('staff MFA bulk migration', { skip: !process.env.DATABASE_URL && 'DATAB
         if (oldPrevious === undefined) delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
         else process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = oldPrevious;
       }
+    });
+  });
+
+  it('detects an apparently successful write that did not persist the expected ciphertext', async () => {
+    await withTransaction(async (client) => {
+      await fixture(client);
+      await client.query(`CREATE FUNCTION pg_temp.retain_mfa_secret() RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+          NEW.secret := OLD.secret;
+          RETURN NEW;
+        END;
+      $`);
+      await client.query(`CREATE TRIGGER retain_mfa_secret BEFORE UPDATE ON staff_mfa
+        FOR EACH ROW EXECUTE FUNCTION pg_temp.retain_mfa_secret()`);
+      const beforeRows = await snapshot(client);
+      await client.query('SAVEPOINT migration_attempt');
+      await assert.rejects(migrateStaffMfaInTransaction(client, 'apply'), /mfa_migration_incomplete/);
+      await client.query('ROLLBACK TO SAVEPOINT migration_attempt');
+      assert.deepEqual(await snapshot(client), beforeRows);
+      await client.query('DROP TRIGGER retain_mfa_secret ON staff_mfa');
+      await client.query('DROP FUNCTION pg_temp.retain_mfa_secret()');
     });
   });
 
