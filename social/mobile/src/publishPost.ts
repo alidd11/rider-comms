@@ -45,6 +45,9 @@ export type PublishAttempt = {
   finalSignature: string | null;
   busy: boolean;
 };
+export type PublicationProgress = { phase: 'preparing' | 'uploading' | 'publishing'; completed: number; total: number };
+export type PublicationControl = { signal?: AbortSignal; onStage?: (progress: PublicationProgress) => void };
+
 export function createPublishAttempt(): PublishAttempt {
   return { uploaded: new Map(), finalSignature: null, busy: false };
 }
@@ -67,6 +70,7 @@ export async function publishDraft(
   prepare: PrepareMedia,
   onProgress: (message: string) => void = () => {},
   attempt: PublishAttempt = createPublishAttempt(),
+  control: PublicationControl = {},
 ): Promise<SocialPost> {
   if (attempt.busy) throw new PublishError('A publication is already in progress.');
   const target = publishableKind(draft);
@@ -78,24 +82,40 @@ export async function publishDraft(
   const signature = JSON.stringify([target.kind, caption, keys]);
   if (attempt.finalSignature !== null && attempt.finalSignature !== signature)
     throw new PublishError('Your previous publication may have succeeded. Restore the original caption and media to check it before making changes.');
+  const checkCancelled = () => {
+    if (control.signal?.aborted) throw new PublishError('Upload cancelled. Your selected media is still here.');
+  };
+  const stage = (phase: PublicationProgress['phase'], completed: number) =>
+    control.onStage?.({ phase, completed, total: draft.media.length });
+  checkCancelled();
   attempt.busy = true;
   try {
     const ids: string[] = [];
     // Remove obsolete selections; changed files are not accidentally reused.
     for (const key of attempt.uploaded.keys()) if (!keys.includes(key)) attempt.uploaded.delete(key);
     for (const [index, item] of draft.media.entries()) {
+      checkCancelled();
       const key = keys[index];
       const existing = attempt.uploaded.get(key);
-      if (existing) { ids.push(existing); continue; }
+      if (existing) { ids.push(existing); stage('preparing', ids.length); continue; }
+      stage('preparing', ids.length);
       onProgress(item.kind === 'video'
         ? 'Uploading your video. Longer videos take a minute to process…'
         : draft.media.length > 1 ? `Uploading photo ${index + 1} of ${draft.media.length}…` : 'Uploading your photo…');
       const file = await prepare(item);
+      checkCancelled();
       validatePrepared(file, item);
-      const uploaded = await client.uploadSocialMedia(file.body, file.type);
+      stage('uploading', ids.length);
+      const uploaded = await client.uploadSocialMedia(file.body, file.type, control.signal);
       attempt.uploaded.set(key, uploaded.id);
       ids.push(uploaded.id);
+      stage('uploading', ids.length);
+      checkCancelled();
     }
+    checkCancelled();
+    // Publication may already have committed once this request is sent. Never
+    // offer cancellation or abort the final request; rely on exact replay.
+    stage('publishing', ids.length);
     onProgress('Posting…');
     attempt.finalSignature = signature;
     try {
@@ -116,5 +136,8 @@ export async function publishDraft(
         attempt.finalSignature = null;
       throw error;
     }
+  } catch (error) {
+    if (control.signal?.aborted && attempt.finalSignature === null) checkCancelled();
+    throw error;
   } finally { attempt.busy = false; }
 }

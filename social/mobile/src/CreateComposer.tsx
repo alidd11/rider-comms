@@ -13,7 +13,7 @@ import { accountTextDraftKey, LEGACY_UNSCOPED_TEXT_DRAFT } from './createDraftKe
 import { clearAccountTextDraft, loadAccountTextDraft, saveAccountTextDraft } from './textDraftStorage';
 import { accountErrorMessage } from './authClient';
 import { createPublishAttempt, PublishError, publishableKind } from './publishPost';
-import type { PublishAttempt } from './publishPost';
+import type { PublishAttempt, PublicationControl, PublicationProgress } from './publishPost';
 import type { AspectPreset } from './imageEdit';
 import { MAX_CAPTION, MAX_TITLE, moveMedia, parseTextDraft, validateDraft, validateMedia } from './upload';
 import type { Audience, ComposerDraft, ComposerMedia, ComposerMode } from './upload';
@@ -74,7 +74,7 @@ function Tool({ icon, label, onPress, disabled = false }: {
 }
 
 /** Sends the draft to Rider Social; reports progress in words. */
-export type PublishHandler = (draft: ComposerDraft, progress: (message: string) => void, attempt: PublishAttempt) => Promise<void>;
+export type PublishHandler = (draft: ComposerDraft, progress: (message: string) => void, attempt: PublishAttempt, control: PublicationControl) => Promise<void>;
 
 export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPublish }: {
   initialMode?: ComposerMode; onClose: () => void; riderId: string;
@@ -102,6 +102,8 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   const currentMode = useRef(mode);
   currentMode.current = mode;
   const mounted = useRef(true);
+  const publishController = useRef<AbortController | null>(null);
+  const finalizing = useRef(false);
   const pickerSequence = useRef(0);
   const pickerPending = useRef(false);
   const editSequence = useRef(0);
@@ -116,6 +118,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       // File pickers and image manipulation can outlive this screen. Never
       // apply their results to a discarded draft or an unmounted composer.
       mounted.current = false;
+      if (!finalizing.current) publishController.current?.abort();
       pickerSequence.current++;
       editSequence.current++;
     };
@@ -292,6 +295,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   }
 
   const [publishing, setPublishing] = useState(false);
+  const [publication, setPublication] = useState<PublicationProgress | null>(null);
   const publishPending = useRef(false);
   const publishAttempt = useRef(createPublishAttempt());
   const publishTarget = onPublish ? publishableKind({ mode, media }) : null;
@@ -302,9 +306,20 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
     if (!result.ok) { setStatus(result.error); return; }
     if (paidContent) { setStatus('Paid promotions can’t be posted during the test.'); return; }
     publishPending.current = true;
+    finalizing.current = false;
+    const controller = new AbortController();
+    publishController.current = controller;
+    setPublication({ phase: 'preparing', completed: 0, total: media.length });
+    setStatus(null);
     setPublishing(true);
     try {
-      await onPublish(result.value, message => { if (mounted.current) setStatus(message); }, publishAttempt.current);
+      await onPublish(result.value, message => { if (mounted.current) setStatus(message); }, publishAttempt.current, {
+        signal: controller.signal,
+        onStage: progress => {
+          finalizing.current = progress.phase === 'publishing';
+          if (mounted.current) setPublication(progress);
+        },
+      });
       await clearAccountTextDraft(riderId).catch(() => undefined);
       if (mounted.current) onClose();
     } catch (error) {
@@ -312,7 +327,9 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       setStatus(error instanceof PublishError ? error.message : accountErrorMessage(error));
     } finally {
       publishPending.current = false;
-      if (mounted.current) setPublishing(false);
+      publishController.current = null;
+      finalizing.current = false;
+      if (mounted.current) { setPublishing(false); setPublication(null); }
     }
   }
 
@@ -387,7 +404,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       <View style={{ flexDirection: 'row', justifyContent: 'space-between',
         alignItems: 'center', paddingHorizontal: 13, minHeight: 58, gap: 12 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back in composer"
-          disabled={processing || selecting}
+          disabled={publishing || processing || selecting}
           onPress={back} style={{ width: 42, height: 43, alignItems: 'center', justifyContent: 'center' }}>
           <Ionicons name="chevron-back" size={29} color={white}/>
         </Pressable>
@@ -399,7 +416,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
             opacity: processing ? 0.5 : 1 }}>
           <Text style={{ color: heroBg, fontSize: 13, fontWeight: '900' }}>Next</Text>
         </Pressable> : <Pressable accessibilityRole="button" accessibilityLabel="Preview post"
-          onPress={() => setPreviewOpen(true)}
+          disabled={publishing} onPress={() => setPreviewOpen(true)}
           style={{ minWidth: 70, minHeight: 42, justifyContent: 'center', alignItems: 'flex-end' }}>
           <Text style={{ color: white, fontSize: 13, fontWeight: '700' }}>Preview</Text>
         </Pressable>}
@@ -613,6 +630,22 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
           </View>
         </ScrollView>
 
+        {publishing && publication ? <View testID="publication-progress" style={{ backgroundColor: surface, padding: 12, marginHorizontal: 15, gap: 8, borderRadius: 12 }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: white, fontWeight: '800', fontSize: 14 }}>
+            {publication.phase === 'publishing' ? 'Publishing your post…' : publication.phase === 'preparing' ? 'Preparing media…' : 'Uploading and processing media…'}
+          </Text>
+          <View accessibilityRole="progressbar" accessibilityLabel="Media files ready" accessibilityValue={{ min: 0, max: publication.total, now: publication.completed }}
+            style={{ height: 6, backgroundColor: '#43494C', borderRadius: 3, overflow: 'hidden' }}>
+            <View style={{ height: 6, width: (publication.completed / publication.total * 100) + '%', backgroundColor: C.accent }}/>
+          </View>
+          <Text style={{ color: secondary, fontSize: 12 }}>{publication.completed} of {publication.total} files ready</Text>
+          {publication.phase !== 'publishing' ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel upload"
+            onPress={() => { if (!finalizing.current) publishController.current?.abort(); }}
+            style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
+            <Text style={{ color: white, fontWeight: '700' }}>Cancel upload</Text>
+          </Pressable> : <Text style={{ color: secondary, fontSize: 12 }}>Publication is being confirmed. Keep this screen open.</Text>}
+        </View> : null}
+
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center',
           backgroundColor: heroBg, paddingHorizontal: 15, paddingTop: 13, paddingBottom: 3,
           borderTopWidth: 1, borderColor: border }}>
@@ -648,7 +681,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       </> : null}
     </>}
 
-    {status ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss composer notice"
+    {status && !publishing ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss composer notice"
       onPress={() => setStatus(null)}
       style={{ position: 'absolute', left: 12, right: 12, top: stage === 'select' ? 65 : 57,
         backgroundColor: '#24332F', borderRadius: 12, borderWidth: 1,

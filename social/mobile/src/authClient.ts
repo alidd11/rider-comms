@@ -203,7 +203,7 @@ export class RiderAccountClient {
     try { await this.storage.clear(); } finally { this.onExpired?.(); }
   }
   private async request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, required = false,
-    raw?: { body: Blob; contentType: string; timeoutMs: number }): Promise<T> {
+    raw?: { body: Blob; contentType: string; timeoutMs: number; signal?: AbortSignal }): Promise<T> {
     if (required && !this.token) throw new AccountApiError(401, 'not_signed_in');
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (raw) headers['Content-Type'] = raw.contentType;
@@ -213,6 +213,9 @@ export class RiderAccountClient {
     // must resolve to a recoverable connection notice, never a frozen spinner.
     // Redirects remain disabled so Authorization cannot leak to a new origin.
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (raw?.signal?.aborted) throw new AccountConnectionError();
+    raw?.signal?.addEventListener('abort', cancel, { once: true });
     const deadline = setTimeout(() => controller.abort(), raw?.timeoutMs ?? this.requestTimeoutMs);
     try {
       let response: Response;
@@ -245,6 +248,7 @@ export class RiderAccountClient {
       }
     } finally {
       clearTimeout(deadline);
+      raw?.signal?.removeEventListener('abort', cancel);
     }
   }
   private async readIdentity(): Promise<AccountIdentity> {
@@ -346,9 +350,9 @@ export class RiderAccountClient {
     return path.startsWith('/social/media/') ? this.origin + path : '';
   }
   /** Sends one photo or video; the server re-encodes it and strips metadata. */
-  async uploadSocialMedia(file: Blob, contentType: string): Promise<SocialUploadedMedia> {
+  async uploadSocialMedia(file: Blob, contentType: string, signal?: AbortSignal): Promise<SocialUploadedMedia> {
     const reply = await this.request<{ media: SocialUploadedMedia }>('POST', '/social/media', undefined, true,
-      { body: file, contentType, timeoutMs: SOCIAL_UPLOAD_TIMEOUT_MS });
+      { body: file, contentType, timeoutMs: SOCIAL_UPLOAD_TIMEOUT_MS, signal });
     return reply.media;
   }
   async createSocialPost(kind: SocialPostKind, caption: string, mediaIds: string[]): Promise<SocialPost> {

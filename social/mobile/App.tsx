@@ -1174,8 +1174,8 @@ function AuthenticatedSocialApp(): React.JSX.Element {
                     if (publishedNotice.current) banner(publishedNotice.current);
                     publishedNotice.current = null;
                   }}
-                  onPublish={publishingAllowed ? async (draft, progress, attempt) => {
-                    await publishDraft(client, draft, prepareMediaForUpload, progress, attempt);
+                  onPublish={publishingAllowed ? async (draft, progress, attempt, control) => {
+                    await publishDraft(client, draft, prepareMediaForUpload, progress, attempt, control);
                     setFeedRefresh(n => n + 1);
                     publishedNotice.current = draft.mode === 'Reel' ? 'Your Reel is live.' : 'Your post is live.';
                   } : undefined} />

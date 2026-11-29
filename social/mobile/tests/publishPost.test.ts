@@ -100,3 +100,40 @@ test('rejects a combined over-limit caption and empty prepared file before trans
   await assert.rejects(publishDraft(client, draft('Post', [photo('a')]), prepare), /empty or too large/);
   assert.equal(uploads, 0);
 });
+
+test('cancel during an upload prevents publication and retains only confirmed media for retry', async () => {
+  const attempt = createPublishAttempt();
+  const controller = new AbortController();
+  const uploaded: string[] = [];
+  let posts = 0;
+  const client = {
+    uploadSocialMedia: async (body: Blob, _type: string, signal?: AbortSignal) => {
+      const id = await body.text();
+      uploaded.push(id);
+      if (id === 'b' && signal) { controller.abort(); throw new Error('aborted'); }
+      return { id, kind: 'image' as const, width: 1, height: 1, durationMs: null };
+    },
+    createSocialPost: async () => { posts++; return { id: 'post' } as never; },
+  };
+  const input = draft('Post', [photo('a'), photo('b')]);
+  const prepare = async (item: ComposerMedia) => ({ body: new Blob([item.id]), type: 'image/jpeg' });
+  await assert.rejects(publishDraft(client, input, prepare, undefined, attempt, { signal: controller.signal }), /cancelled/);
+  assert.equal(posts, 0);
+  assert.equal(attempt.uploaded.size, 1);
+  const stages: string[] = [];
+  await publishDraft(client, input, prepare, undefined, attempt, { onStage: state => stages.push(state.phase + ':' + state.completed) });
+  assert.deepEqual(uploaded, ['a', 'b', 'b']);
+  assert.deepEqual(stages, ['preparing:1', 'preparing:1', 'uploading:1', 'uploading:2', 'publishing:2']);
+  assert.equal(posts, 1);
+});
+
+test('cancellation during preparation never sends media', async () => {
+  const controller = new AbortController();
+  let uploads = 0;
+  const client = { uploadSocialMedia: async () => { uploads++; return {} as never; }, createSocialPost: async () => { throw Error('unexpected publish'); } };
+  await assert.rejects(publishDraft(client, draft('Post', [photo('a')]), async () => {
+    controller.abort();
+    return { body: new Blob(['a']), type: 'image/jpeg' };
+  }, undefined, createPublishAttempt(), { signal: controller.signal }), /cancelled/);
+  assert.equal(uploads, 0);
+});
