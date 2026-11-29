@@ -1467,4 +1467,25 @@ export const MIGRATIONS: Migration[] = [
           'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change'));
     `,
   },
+  {
+    // Internal-only resumable intake manifests. Raw media is not stored in
+    // Postgres. Keep a tombstone after account deletion until quarantine
+    // cleanup succeeds, so reserved capacity cannot be released early.
+    name: '0078_social_upload_sessions',
+    sql: `
+      CREATE TABLE social_upload_sessions (
+        id UUID PRIMARY KEY,
+        owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        mime TEXT NOT NULL CHECK (mime IN ('image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime', 'video/webm')),
+        total_bytes INTEGER NOT NULL CHECK (total_bytes BETWEEN 1 AND 209715200),
+        received_bytes INTEGER NOT NULL DEFAULT 0 CHECK (received_bytes >= 0 AND received_bytes <= total_bytes),
+        receipts JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(receipts) = 'array' AND jsonb_array_length(receipts) <= 50),
+        expires_at BIGINT NOT NULL CHECK (expires_at > 0),
+        cancelled BOOLEAN NOT NULL DEFAULT FALSE,
+        CHECK (mime LIKE 'video/%' OR total_bytes <= 20971520)
+      );
+      CREATE INDEX social_upload_sessions_owner_idx ON social_upload_sessions(owner_id);
+      CREATE INDEX social_upload_sessions_expiry_idx ON social_upload_sessions(expires_at, id);
+    `,
+  },
 ];
