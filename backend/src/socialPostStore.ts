@@ -273,7 +273,7 @@ export class SocialPostStore {
   async feed(
     viewerId: string,
     scope: SocialFeedScope,
-    options: { authorId?: string; cursor?: string; limit?: number } = {},
+    options: { authorId?: string; cursor?: string; limit?: number; query?: string } = {},
   ): Promise<SocialFeedPage> {
     await ensureMigrated();
     const limit = Math.min(Math.max(options.limit ?? 20, 1), FEED_PAGE_MAX);
@@ -289,6 +289,10 @@ export class SocialPostStore {
     } else if (scope === 'author') {
       values.push(options.authorId ?? '');
       where.push(`p.author_id = $${values.length}`);
+    }
+    if (options.query) {
+      values.push('%' + options.query.replace(/[\\%_]/g, character => '\\' + character) + '%');
+      where.push(`p.caption ILIKE $${values.length}`);
     }
     const saved = scope === 'saved';
     const createdAt = saved ? 'saved.created_at' : 'p.created_at';

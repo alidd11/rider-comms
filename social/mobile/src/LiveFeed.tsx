@@ -5,6 +5,7 @@ import { AccountApiError, accountErrorMessage } from './authClient';
 import type { RiderAccountClient, RiderProfile, SocialFeedScope, SocialPost } from './authClient';
 import { C, s } from './styles';
 import { handleWithAt } from './identityDisplay';
+import { SocialShareButton } from './SocialShareButton';
 import { IdentityAvatar } from './IdentityAvatar';
 import { PostReactionRow, usePostEngagement } from './SocialEngagement';
 import { PostActions } from './PostActions';
@@ -109,6 +110,7 @@ export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemove
       </View> : null}
     </View>}
 
+    <SocialShareButton destination={{ kind: 'post', id: post.id }} label={'Share post ' + post.id}/>
     <PostReactionRow post={post} onNotice={onNotice}/>
     {post.caption ? <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Show less caption' : 'Read full caption'}
       onPress={() => setExpanded(value => !value)} style={{ paddingHorizontal: 14, paddingTop: 10 }}>

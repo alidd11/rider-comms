@@ -13,6 +13,7 @@ type Props = {
   kind: ConnectionKind;
   followed: ReadonlySet<string>;
   friends: readonly SharedFriend[];
+  onOpenCreator: (id: string) => void;
   onToggleFollow: (id: string) => void;
   onClose: () => void;
   live?: {
@@ -24,7 +25,7 @@ type Props = {
   };
 };
 
-export function ProfileConnectionsSheet({ kind, followed, friends, onToggleFollow, onClose, live }: Props) {
+export function ProfileConnectionsSheet({ kind, followed, friends, onToggleFollow, onOpenCreator, onClose, live }: Props) {
   const insets = useSafeAreaInsets();
   const people = Object.values(demoCreators).filter(person => followed.has(person.id));
   const isFollowing = kind === 'Following';
@@ -69,8 +70,11 @@ export function ProfileConnectionsSheet({ kind, followed, friends, onToggleFollo
           {live.riders.map(rider => <View key={rider.riderId} style={{
             flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48,
           }}>
-            <Ionicons name="person-circle-outline" size={32} color={C.accent}/>
-            <Text style={{ color: C.ink, flex: 1 }} numberOfLines={1}>{handleWithAt(rider.handle)}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={'View profile for ' + handleWithAt(rider.handle)}
+              onPress={() => onOpenCreator(rider.riderId)} style={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Ionicons name="person-circle-outline" size={32} color={C.accent}/>
+              <Text style={{ color: C.ink, flex: 1 }} numberOfLines={1}>{handleWithAt(rider.handle)}</Text>
+            </Pressable>
             {isFollowing ? <Pressable accessibilityRole="button"
               accessibilityLabel={'Unfollow ' + handleWithAt(rider.handle)}
               disabled={live.status !== 'ready' || live.pending.has(rider.riderId)}

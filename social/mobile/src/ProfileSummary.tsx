@@ -5,6 +5,7 @@ import { C } from './styles';
 import type { ConnectionKind } from './ProfileConnectionsSheet';
 import type { RiderProfile } from './authClient';
 import { handleWithAt } from './identityDisplay';
+import { SocialShareButton } from './SocialShareButton';
 import { IdentityAvatar } from './IdentityAvatar';
 
 export type ProfileContentTab = 'Posts' | 'Reels' | 'Saved';
@@ -56,6 +57,7 @@ export function ProfileSummary({
       justifyContent: 'space-between', minHeight: 48, marginBottom: 16 }}>
       <Text numberOfLines={1} style={{ color: C.ink, fontSize: 22,
         flex: 1, fontWeight: '800', letterSpacing: -0.8 }}>{handle}</Text>
+      {accountProfile ? <SocialShareButton destination={{ kind: 'profile', id: accountProfile.riderId }} label="Share my profile"/> : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Open settings and privacy"
         onPress={onSettings} style={{ width: 44, height: 44,
           alignItems: 'center', justifyContent: 'center', borderRadius: 13 }}>

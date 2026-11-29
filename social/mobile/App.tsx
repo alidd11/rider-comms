@@ -1,6 +1,6 @@
 import '@expo/metro-runtime';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Platform, ScrollView, StatusBar, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, AppState, Image, Platform, ScrollView, StatusBar, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { C, colorScheme, s } from './src/styles';
@@ -12,6 +12,9 @@ import { socialFixturesEnabled } from './src/testFixtureMode';
 import { clearLocalDemo } from './src/demoStorage';
 import { clearAccountTextDraft } from './src/textDraftStorage';
 import { CreateComposer } from './src/CreateComposer';
+import { RiderSearch } from './src/RiderSearch';
+import { PostDetail } from './src/PostDetail';
+import { useSocialLinks } from './src/useSocialLinks';
 import { LiveFeed, OwnPosts, SavedPosts, useLiveReels } from './src/LiveFeed';
 import { SocialEngagementProvider } from './src/SocialEngagement';
 import { CreatorProfile } from './src/CreatorProfile';
@@ -336,6 +339,8 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   const [selectedCreator, setSelectedCreator] = useState<string | null>(null);
   const [creatorBack, setCreatorBack] = useState<'Home' | 'Reels'>('Home');
   const [brandPageOpen, setBrandPageOpen] = useState(false);
+  const [riderSearchOpen, setRiderSearchOpen] = useState(false);
+  const [selectedPost, setSelectedPost] = useState<string | null>(null);
   const [commentsFor, setCommentsFor] = useState<{ id: string; title: string } | null>(null);
   const [localComments, setLocalComments] = useState<Record<string, CommentPreview[]>>({});
   const [loadedFriends, setSharedFriends] = useState<SharedFriend[]>([]);
@@ -346,6 +351,9 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   const [sharedProfiles, setSharedProfiles] = useState<Record<string, RiderProfile>>({});
   const [sharedLoading, setSharedLoading] = useState(false);
   const sharedRefreshInFlight = useRef(false);
+  const [friendCursor, setFriendCursor] = useState<string | null>(null);
+  const [conversationCursor, setConversationCursor] = useState<string | null>(null);
+  const [moreLoading, setMoreLoading] = useState(false);
   const [sharedError, setSharedError] = useState<string | null>(null);
   const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
   // The rider's real post count, once their posts have loaded.
@@ -474,6 +482,8 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     setSelectedStory(null);
     setSelectedCreator(null);
     setBrandPageOpen(false);
+    setRiderSearchOpen(false);
+    setSelectedPost(null);
     setCommentsFor(null);
     setProfileEditor(false);
     setSettingsPage(null);
@@ -528,6 +538,8 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     try {
       const [friends, conversations] = await Promise.all([client.friends(), client.conversations()]);
       setSharedFriends(friends.friends);
+      setFriendCursor(friends.nextCursor ?? null);
+      setConversationCursor(conversations.nextCursor ?? null);
       setSharedConversations(conversations.conversations);
       const peerIds = [...new Set([
         ...friends.friends.map(item => item.riderId),
@@ -547,6 +559,8 @@ function AuthenticatedSocialApp(): React.JSX.Element {
       // Do not keep rendering stale conversation previews after refresh fails.
       // The friendship graph may have changed while the client was offline.
       setSharedFriends([]);
+      setFriendCursor(null);
+      setConversationCursor(null);
       setSharedConversations([]);
       setSharedProfiles({});
       setSharedError(cause instanceof Error && 'status' in cause && cause.status === 403
@@ -562,6 +576,47 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     void loadSharedReadOnly();
     // Only request on screen entry; explicit refresh action reloads.
   }, [screen, client]);
+  async function loadMoreShared(kind: 'friends' | 'conversations') {
+    const cursor = kind === 'friends' ? friendCursor : conversationCursor;
+    if (!cursor || sharedRefreshInFlight.current) return;
+    sharedRefreshInFlight.current = true;
+    setMoreLoading(true);
+    try {
+      if (kind === 'friends') {
+        const page = await client.friends(cursor);
+        setSharedFriends(previous => [...new Map([...previous, ...page.friends].map(person => [person.riderId, person])).values()]);
+        setFriendCursor(page.nextCursor ?? null);
+      } else {
+        const page = await client.conversations(cursor);
+        setSharedConversations(previous => [...new Map(
+          [...previous, ...page.conversations].map(item => [item.friend.riderId, item]),
+        ).values()]);
+        setConversationCursor(page.nextCursor ?? null);
+      }
+    } catch (cause) {
+      banner(accountErrorMessage(cause));
+    } finally {
+      sharedRefreshInFlight.current = false;
+      setMoreLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (screen !== 'Messages') return;
+    const visible = () => Platform.OS === 'web'
+      ? typeof document !== 'undefined' && document.visibilityState === 'visible'
+      : AppState.currentState === 'active';
+    const refresh = () => { if (visible()) void loadSharedReadOnly(); };
+    const timer = setInterval(refresh, 30000);
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    if (Platform.OS === 'web' && typeof document !== 'undefined') document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+      if (Platform.OS === 'web' && typeof document !== 'undefined') document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [screen, client]);
+
   function openCreator(id: string) {
     if (id === identity.riderId) {
       navigate('Profile');
@@ -575,6 +630,12 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     setCreatorBack(screen === 'Reels' ? 'Reels' : 'Home');
     setSelectedCreator(id);
   }
+
+  useSocialLinks(destination => {
+    if (destination.kind === 'profile') openCreator(destination.id);
+    else if (destination.kind === 'reel') openReel(destination.id);
+    else { navigate('Home'); setSelectedPost(destination.id); }
+  });
 
   function removeFromSocial(postId: string, authorId: string, why: PostAction) {
     setRemovedPosts(current => new Set(current).add(postId));
@@ -662,6 +723,11 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   }
 
   function renderHome() {
+    if (riderSearchOpen) return <RiderSearch client={client} onBack={() => navigate('Home')} onOpen={openCreator}
+      riderId={identity.riderId} onOpenReel={openReel} onNotice={banner} onRemoved={removeFromSocial} isVisible={isVisible}/>;
+    if (selectedPost) return <PostDetail key={selectedPost} id={selectedPost} client={client} riderId={identity.riderId}
+      isVisible={isVisible} onBack={() => navigate('Home')} onOpenCreator={openCreator} onOpenReel={openReel}
+      onNotice={banner} onRemoved={removeFromSocial}/>;
     if (brandPageOpen) return <View style={{ paddingHorizontal: 15, paddingTop: 5 }}>
       <RiderBrandPage onBack={() => setBrandPageOpen(false)}
         onStory={() => setSelectedStory(brandStories[0].id)}
@@ -1014,7 +1080,9 @@ function AuthenticatedSocialApp(): React.JSX.Element {
       emailVerified={identity.emailVerified} client={client}
       conversations={sharedConversations} friends={sharedFriends} profiles={sharedProfiles}
       loading={sharedLoading} error={sharedError}
-      onRefresh={loadSharedReadOnly}/>;
+      onRefresh={loadSharedReadOnly} moreLoading={moreLoading} partial={Boolean(friendCursor || conversationCursor)}
+      onMoreFriends={friendCursor ? () => void loadMoreShared('friends') : undefined}
+      onMoreConversations={conversationCursor ? () => void loadMoreShared('conversations') : undefined}/>;
   }
 
   const activeStories = socialFixturesEnabled ? demoStories : brandStories;
@@ -1038,6 +1106,8 @@ function AuthenticatedSocialApp(): React.JSX.Element {
             <Text accessibilityRole="header" style={[s.title, { marginRight: 'auto' }]}>
               {screen === 'Shop' ? 'Shop' : 'Clubs & events'}
             </Text> : <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />}
+          {!socialFixturesEnabled && screen === 'Home' ? <IconButton name="search-outline" label="Find riders"
+            onPress={() => { navigate('Home'); setRiderSearchOpen(true); }}/> : null}
           {socialFixturesEnabled ? <View style={s.headerTools}>
             <IconButton name="chatbubble-ellipses-outline" label="Open messages" onPress={() => navigate('Messages')} />
             <IconButton name="person-circle-outline" label="Open profile" onPress={() => navigate('Profile')} />
@@ -1134,7 +1204,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
           onSubmit={value => addComment(commentsFor.id, value)}
           onClose={() => setCommentsFor(null)}/> : null}
         {connectionSheet ? <ProfileConnectionsSheet kind={connectionSheet}
-          followed={followed} friends={sharedFriends} onToggleFollow={toggleFollow}
+          followed={followed} friends={sharedFriends} onToggleFollow={toggleFollow} onOpenCreator={openCreator}
           live={socialFixturesEnabled || connectionSheet === 'Friends' ? undefined : {
             riders: connectionSheet === 'Following' ? visibleFollowing : visibleFollowers,
             status: connectionSheet === 'Following' ? socialFollows.following.status : socialFollows.followers.status,

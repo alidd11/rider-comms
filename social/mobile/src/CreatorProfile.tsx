@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AccountApiError } from './authClient';
 import type { RiderAccountClient, RiderProfile, SocialPost } from './authClient';
 import { handleWithAt } from './identityDisplay';
+import { SocialShareButton } from './SocialShareButton';
 import { IdentityAvatar } from './IdentityAvatar';
 import { LivePostCard, useLiveFeed } from './LiveFeed';
 import type { PostAction } from './PostActions';
@@ -79,6 +80,7 @@ export function CreatorProfile({ riderId, client, blocked, followed, followEnabl
           <Text style={followed ? s.ghostText : s.ctaText}>{followed ? 'Following' : 'Follow'}</Text>
         </Pressable> : null}
       </View>
+      <SocialShareButton destination={{ kind: 'profile', id: profile.riderId }} label="Share rider profile"/>
       <CreatorPosts client={client} profile={profile} {...posts}/>
     </> : null}
   </View>;
