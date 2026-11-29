@@ -8,9 +8,10 @@ Scope: one draft PR for native and PWA public Nearby Voice, preserving private r
 - [x] Prevent overlapping native GPS polling; serialize presence POST/DELETE and roll back failed first joins.
 - [x] Add focused native regression test cases (CI and native builds passed at `0cdc4bd`).
 - [ ] Review cancellation/session generation and consent across both clients, including rapid rejoin, logout and private ride handover.
-- [x] Implement reciprocal capped peer selection with bilateral block filtering and a crowded-graph regression test (new-head CI pending).
+- [x] Implement reciprocal capped peer selection with bilateral block filtering and a crowded-graph regression test (all four workflows passed at `95405ca`).
 - [ ] Verify dense rider topology under load and authoritative revocation, including rank changes and stale presence.
-- [ ] Separate room connection, remote participant, subscribed audio and microphone readiness; reconcile muted peers and renew credentials.
+- [x] Native: distinguish room transport from remote participant presence; reconcile muted peers, release unused audio sessions, require fresh tokens on unmute and guard late room callbacks (new-head CI pending).
+- [ ] Verify actual subscribed audio and microphone readiness, PWA parity, reconnect behaviour and multi-peer physical audio.
 - [ ] Evaluate shared microphone capture/VOX and Bluetooth routing/recovery; validate wind noise, headset and volume controls.
 - [ ] Verify Ride Safe transition, mute/leave and navigation independence.
 - [ ] Improve native/PWA connection states, accessible voice controls, mic test, sensitivity, connection quality and optional features (push-to-talk, cues, friends-only).

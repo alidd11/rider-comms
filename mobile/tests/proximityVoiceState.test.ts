@@ -4,6 +4,7 @@ import {
   DEFAULT_PROXIMITY_VOICE_AUTHORIZATION_LEASE_MS,
   DEFAULT_PROXIMITY_VOICE_REFRESH_MS,
   formatActiveSpeakerSummary,
+  eligibleVoicePeerIds,
   proximityVoiceStatus,
   prunePeerSet,
   resolveProximityVoiceRetryDelay,
@@ -42,6 +43,29 @@ describe('proximity voice state', () => {
       [...prunePeerSet(new Set(['a', 'b', 'c']), new Set(['b', 'd']))],
       ['b'],
     );
+  });
+
+  it('excludes muted and duplicate peers from the audio-session roster', () => {
+    assert.deepEqual([...eligibleVoicePeerIds(['a', 'b', 'a', 'c'], new Set(['b', 'c']))], ['a']);
+    assert.equal(eligibleVoicePeerIds(['a'], new Set(['a'])).size, 0);
+    assert.equal(eligibleVoicePeerIds([], new Set()).size, 0);
+  });
+
+  it('distinguishes waiting for a remote rider from connected voice and muted peers', () => {
+    const base = {
+      error: false,
+      authorizationExpired: false,
+      manuallyMuted: false,
+      localSpeaking: false,
+      remoteSpeakingNames: [],
+      connectedCount: 0,
+      pendingCount: 1,
+    };
+    assert.equal(proximityVoiceStatus(base), 'Connecting Nearby Voice');
+    assert.equal(proximityVoiceStatus({ ...base, transportCount: 1 }), 'Nearby Voice · Waiting for rider');
+    assert.equal(proximityVoiceStatus({ ...base, transportCount: 1, manuallyMuted: true }), 'Nearby Voice · Mic muted');
+    assert.equal(proximityVoiceStatus({ ...base, pendingCount: 0, mutedCount: 2 }), 'Nearby Voice · Riders muted');
+    assert.equal(proximityVoiceStatus({ ...base, connectedCount: 1, transportCount: 1 }), 'Nearby Voice · Listening');
   });
 
   it('formats active-speaker summaries for one, two, and larger groups', () => {

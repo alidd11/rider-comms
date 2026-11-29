@@ -4,7 +4,8 @@ import { useVoiceMute } from './VoiceMuteContext';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { LiveKitRoom } from '@livekit/react-native';
+import { LiveKitRoom, useConnectionState, useRemoteParticipants } from '@livekit/react-native';
+import { ConnectionState } from 'livekit-client';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError, type ProximityVoiceConnection } from '../api/client';
 import { acquireVoiceAudioSession, releaseVoiceAudioSession } from '../audio/audioSession';
@@ -14,6 +15,7 @@ import { ActiveSpeakerBridge } from './ActiveSpeakerBridge';
 import {
   DEFAULT_PROXIMITY_VOICE_REFRESH_MS,
   formatActiveSpeakerSummary,
+  eligibleVoicePeerIds,
   proximityVoiceStatus,
   prunePeerSet,
   resolveProximityVoiceRetryDelay,
@@ -45,6 +47,24 @@ function VoiceActivityBridge({
   return null;
 }
 
+/** A connected local transport does not mean the other rider is present. */
+function PeerPresenceBridge({ peerId, onPresenceChange }: {
+  peerId: string;
+  onPresenceChange: (present: boolean) => void;
+}): null {
+  const participants = useRemoteParticipants();
+  const connectionState = useConnectionState();
+  const present = connectionState === ConnectionState.Connected
+    && participants.some((participant) => participant.identity === peerId);
+  const callback = React.useRef(onPresenceChange);
+  callback.current = onPresenceChange;
+  React.useEffect(() => {
+    callback.current(present);
+    return () => callback.current(false);
+  }, [present]);
+  return null;
+}
+
 /**
  * Connects the native app to one LiveKit room per currently authorised
  * proximity peer. Pair isolation is deliberate: even a modified client can
@@ -65,7 +85,8 @@ export function ProximityVoice({
   const { activeRide } = useRide();
   const active = enabled && !activeRide;
   const [connections, setConnections] = React.useState<ProximityVoiceConnection[]>([]);
-  const [connectedPeers, setConnectedPeers] = React.useState<Set<string>>(new Set());
+  const [roomConnectedPeers, setConnectedPeers] = React.useState<Set<string>>(new Set());
+  const [remotePeers, setRemotePeers] = React.useState<Set<string>>(new Set());
   const [speakingPeers, setSpeakingPeers] = React.useState<Set<string>>(new Set());
   const [localSpeakingPeers, setLocalSpeakingPeers] = React.useState<Set<string>>(new Set());
   const [peerNames, setPeerNames] = React.useState<Map<string, string>>(new Map());
@@ -84,6 +105,16 @@ export function ProximityVoice({
   const [peopleOpen, setPeopleOpen] = React.useState(false);
   const { lockedForSafety } = useMovementSafety();
   const insets = useSafeAreaInsets();
+  const eligiblePeerIds = React.useMemo(
+    () => eligibleVoicePeerIds(active ? connections.map((connection) => connection.peerId) : [], mutedPeers),
+    [active, connections, mutedPeers],
+  );
+  const connectedPeers = React.useMemo(() => prunePeerSet(roomConnectedPeers, eligiblePeerIds), [roomConnectedPeers, eligiblePeerIds]);
+  const availablePeers = React.useMemo(() => prunePeerSet(remotePeers, connectedPeers), [remotePeers, connectedPeers]);
+  // Ignore callbacks from intentionally muted, removed or replaced rooms.
+  const activeRoomTokens = React.useRef(new Map<string, string>());
+  activeRoomTokens.current = new Map(connections.filter((connection) => eligiblePeerIds.has(connection.peerId))
+    .map((connection) => [connection.peerId, connection.token]));
   const authorizationLeaseTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasAuthorizedOnce = React.useRef(false);
   const peerRosterKey = React.useMemo(
@@ -105,7 +136,9 @@ export function ProximityVoice({
   const expireAuthorizationLease = React.useCallback(() => {
     authorizationLeaseTimer.current = undefined;
     setConnections([]);
+    activeRoomTokens.current.clear();
     setConnectedPeers(new Set());
+    setRemotePeers(new Set());
     setSpeakingPeers(new Set());
     setLocalSpeakingPeers(new Set());
     setPeerNames(new Map());
@@ -145,13 +178,18 @@ export function ProximityVoice({
       clearAuthorizationLease();
       hasAuthorizedOnce.current = false;
       setConnections([]);
+      activeRoomTokens.current.clear();
       setConnectedPeers(new Set());
+      setRemotePeers(new Set());
       setSpeakingPeers(new Set());
       setLocalSpeakingPeers(new Set());
       setPeerNames(new Map());
       setError(null);
       setAudioSessionError(null);
       setAuthorizationExpired(false);
+      setMutedPeers(new Set());
+      setRecentPeers(new Map());
+      setPeopleOpen(false);
       setManuallyMuted(false);
       return;
     }
@@ -182,6 +220,7 @@ export function ProximityVoice({
             return response.connections.map((connection) => previous.get(connection.peerId) ?? connection);
           });
           setConnectedPeers((current) => prunePeerSet(current, authorisedPeerIds));
+          setRemotePeers((current) => prunePeerSet(current, authorisedPeerIds));
           setSpeakingPeers((current) => prunePeerSet(current, authorisedPeerIds));
           setLocalSpeakingPeers((current) => prunePeerSet(current, authorisedPeerIds));
           setPeerNames((current) => new Map(
@@ -257,7 +296,7 @@ export function ProximityVoice({
     return () => { cancelled = true; };
   }, [active, client, connectionRosterKey]);
 
-  const needsAudioSession = active && connections.length > 0;
+  const needsAudioSession = eligiblePeerIds.size > 0;
   React.useEffect(() => {
     if (!needsAudioSession) {
       setAudioSessionReady(false);
@@ -296,14 +335,14 @@ export function ProximityVoice({
 
   if (!active) return null;
 
-  const speakingPeerIds = [...speakingPeers].filter((peerId) => connectedPeers.has(peerId));
+  const speakingPeerIds = [...speakingPeers].filter((peerId) => availablePeers.has(peerId));
   const speakingNames = speakingPeerIds.map((peerId) => peerNames.get(peerId) ?? 'Nearby rider');
   const speakingSummary = formatActiveSpeakerSummary(speakingNames);
-  const localSpeaking = [...localSpeakingPeers].some((peerId) => connectedPeers.has(peerId));
+  const localSpeaking = !manuallyMuted && [...localSpeakingPeers].some((peerId) => availablePeers.has(peerId));
   const partialConnectionIssue = Boolean(error && connectedPeers.size > 0 && !audioSessionError && !authorizationExpired);
   const statusHasIssue = Boolean(error || audioSessionError || authorizationExpired);
   const statusText = partialConnectionIssue
-    ? `Nearby Voice · ${connectedPeers.size} connected · Reconnecting`
+    ? `Nearby Voice · ${availablePeers.size} available · Reconnecting`
     : paused && !statusHasIssue && connectedPeers.size === 0
       ? 'Nearby Voice is paused right now'
       : proximityVoiceStatus({
@@ -312,8 +351,10 @@ export function ProximityVoice({
       manuallyMuted,
       localSpeaking,
       remoteSpeakingNames: speakingNames,
-      connectedCount: connectedPeers.size,
-      pendingCount: connections.length,
+      connectedCount: availablePeers.size,
+      pendingCount: eligiblePeerIds.size,
+      transportCount: connectedPeers.size,
+      mutedCount: connections.length - eligiblePeerIds.size,
     });
   const voiceControlEnabled = connectedPeers.size > 0 || statusHasIssue;
   const voiceControlLabel = audioSessionError
@@ -329,7 +370,7 @@ export function ProximityVoice({
             ? `${statusText} — tap to unmute microphone`
             : speakingNames.length > 0
               ? `${statusText} — tap to mute microphone`
-              : 'Listening hands-free. Tap to mute.'
+              : `${statusText} · Tap to mute microphone`
           : statusText;
   const displayStatusText = statusHasIssue
     ? `${statusText} · Tap to retry`
@@ -339,7 +380,9 @@ export function ProximityVoice({
       setError(null);
       setAudioSessionError(null);
       setConnections([]);
+      activeRoomTokens.current.clear();
       setConnectedPeers(new Set());
+      setRemotePeers(new Set());
       setSpeakingPeers(new Set());
       setLocalSpeakingPeers(new Set());
       setPeerNames(new Map());
@@ -357,6 +400,29 @@ export function ProximityVoice({
     }
     if (connectedPeers.size > 0) {
       setManuallyMuted((muted) => !muted);
+    }
+  };
+
+  const changePeerMute = (peerId: string, muted: boolean) => {
+    activeRoomTokens.current.delete(peerId);
+    setMutedPeers((current) => {
+      const next = new Set(current);
+      if (muted) next.add(peerId); else next.delete(peerId);
+      return next;
+    });
+    const withoutPeer = (current: Set<string>) => {
+      const next = new Set(current);
+      next.delete(peerId);
+      return next;
+    };
+    setConnectedPeers(withoutPeer);
+    setRemotePeers(withoutPeer);
+    setSpeakingPeers(withoutPeer);
+    setLocalSpeakingPeers(withoutPeer);
+    if (!muted) {
+      // A credential retained while muted may already have expired.
+      setConnections((current) => current.filter((item) => item.peerId !== peerId));
+      setRefreshVersion((version) => version + 1);
     }
   };
 
@@ -421,20 +487,24 @@ export function ProximityVoice({
         statusOf={(peerId) => {
           if (mutedPeers.has(peerId)) return 'Muted';
           if (!connections.some((connection) => connection.peerId === peerId)) return 'Out of range';
-          return connectedPeers.has(peerId) ? 'On voice' : 'Connecting';
+          return availablePeers.has(peerId) ? 'On voice' : connectedPeers.has(peerId) ? 'Waiting for rider' : 'Connecting';
         }}
-        onToggleMute={(peerId) => setMutedPeers((current) => {
-          const next = new Set(current);
-          if (next.has(peerId)) next.delete(peerId); else next.add(peerId);
-          return next;
-        })}
+        onToggleMute={(peerId) => changePeerMute(peerId, !mutedPeers.has(peerId))}
         onBlocked={(peerId) => {
-          setMutedPeers((current) => new Set(current).add(peerId));
+          changePeerMute(peerId, true);
           setRefreshVersion((version) => version + 1);
         }}
       />
-      {connections.filter((connection) => !mutedPeers.has(connection.peerId)).map((connection) => {
+      {connections.filter((connection) => eligiblePeerIds.has(connection.peerId)).map((connection) => {
+        const isCurrentRoom = () => activeRoomTokens.current.get(connection.peerId) === connection.token;
         const retryPeer = () => {
+          if (!isCurrentRoom()) return;
+          activeRoomTokens.current.delete(connection.peerId);
+          setRemotePeers((current) => {
+            const next = new Set(current);
+            next.delete(connection.peerId);
+            return next;
+          });
           setConnectedPeers((current) => {
             const next = new Set(current);
             next.delete(connection.peerId);
@@ -444,7 +514,7 @@ export function ProximityVoice({
           handleLocalSpeaking(connection.peerId, false);
           // Remove the failed credential so the refresh cannot preserve it;
           // the next authorised roster response will supply a fresh token.
-          setConnections((current) => current.filter((item) => item.peerId !== connection.peerId));
+          setConnections((current) => current.filter((item) => item.peerId !== connection.peerId || item.token !== connection.token));
           setRefreshVersion((version) => version + 1);
         };
         return (
@@ -454,16 +524,30 @@ export function ProximityVoice({
           token={connection.token}
           connect={audioSessionReady}
           onConnected={() => {
+            if (!isCurrentRoom()) return;
             setError(null);
             setConnectedPeers((current) => new Set(current).add(connection.peerId));
           }}
           onDisconnected={retryPeer}
           onError={() => {
+            if (!isCurrentRoom()) return;
             setError('Couldn’t connect to Nearby Voice.');
             retryPeer();
           }}
           onMediaDeviceFailure={() => setAudioSessionError('Microphone or audio device became unavailable.')}
         >
+          <PeerPresenceBridge
+            peerId={connection.peerId}
+            onPresenceChange={(present) => {
+              if (!isCurrentRoom()) return;
+              setRemotePeers((current) => {
+                if (current.has(connection.peerId) === present) return current;
+                const next = new Set(current);
+                if (present) next.add(connection.peerId); else next.delete(connection.peerId);
+                return next;
+              });
+            }}
+          />
           <VoiceActivityBridge
             enabled={!manuallyMuted}
             onError={(message) => setAudioSessionError(message || 'Microphone is unavailable.')}
