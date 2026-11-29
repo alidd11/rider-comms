@@ -448,3 +448,34 @@ test('Following retries its own request and can load the next page', async ({ pa
   await page.getByRole('button', { name: 'Load more Reels' }).click();
   await expect(page.getByTestId('reel-caption-follow-next')).toHaveCount(1);
 });
+
+test('For you retries independently and appends older Reel pages', async ({ page }) => {
+  const first = post('for-you-first', other, 'First discovery Reel', { kind: 'reel' });
+  const second = post('for-you-next', other, 'Older discovery Reel', { kind: 'reel' });
+  first.media[0].kind = second.media[0].kind = 'video';
+  await mockApi(page, { posts: [], calls: [], follows: [] });
+  let fail = true;
+  const cursors = [];
+  await page.route(backend + '/social/feed?scope=reels**', route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    cursors.push(cursor);
+    if (fail) return route.fulfill({ status: 503, headers: cors, json: { error: 'internal_error' } });
+    return route.fulfill({ status: 200, headers: cors,
+      json: { posts: cursor ? [first, second] : [first], nextCursor: cursor ? null : 'older' } });
+  });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Reels', exact: true }).click();
+  await expect(page.getByText('Couldn’t load For you')).toBeVisible();
+  await page.getByRole('tab', { name: 'Following videos' }).click();
+  await expect(page.getByText('No followed Reels yet')).toBeVisible();
+  await page.getByRole('tab', { name: 'For you videos' }).click();
+  fail = false;
+  await page.getByRole('button', { name: 'Retry For you' }).click();
+  await expect(page.getByTestId('reel-caption-for-you-first')).toBeVisible();
+  await page.getByRole('button', { name: 'Next Reel', exact: true }).click();
+  await page.getByRole('button', { name: 'Next Reel', exact: true }).click();
+  await page.getByRole('button', { name: 'Load more Reels' }).click();
+  await expect(page.getByTestId('reel-caption-for-you-next')).toHaveCount(1);
+  await expect(page.getByTestId('reel-caption-for-you-first')).toHaveCount(1);
+  expect(cursors).toEqual([null, null, 'older']);
+});
