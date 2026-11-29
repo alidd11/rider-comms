@@ -253,9 +253,9 @@ describe('Rider Social posts', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     assert.equal(created.post.authorId, 'social_a');
     assert.match(created.post.media[0]!.url, /^\/social\/media\/[0-9a-f-]{36}\/file\?v=social_a&s=[0-9a-f-]{36}&exp=\d+&sig=/);
     assert.equal(created.post.media[0]!.posterUrl, null);
-    // An upload can only be used once.
+    // Attached media cannot create a different post; an exact replay returns the original.
     const again = await postJson(ctx, 'social_a', '/social/posts', { kind: 'photo', caption: '', mediaIds: [uploaded.id] });
-    assert.equal(again.status, 404);
+    assert.equal(again.status, 400);
   });
 
   it('processes a Reel with its poster, choosing the demuxer from the declared type', async () => {

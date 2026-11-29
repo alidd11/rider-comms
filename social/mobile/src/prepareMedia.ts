@@ -7,7 +7,7 @@ const PHOTO_MAX_EDGE = 2048;
 
 async function blobOf(uri: string): Promise<Blob> {
   const response = await fetch(uri);
-  if (!response.ok) throw new Error('Selected media is unavailable');
+  if (!response.ok && response.status !== 0) throw new Error('Selected media is unavailable');
   return response.blob();
 }
 

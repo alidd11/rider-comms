@@ -1,6 +1,6 @@
 import type { RiderAccountClient, SocialPost } from './authClient';
 import type { ComposerDraft, ComposerMedia } from './upload';
-import { combinedCaption, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, validateDraft } from './upload';
+import { combinedCaption, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, validateDraft } from './upload.ts';
 
 /** A file ready to send: its bytes and the type the server checks them against. */
 export interface Uploadable { body: Blob; type: string }
