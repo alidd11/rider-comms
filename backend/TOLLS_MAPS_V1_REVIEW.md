@@ -117,3 +117,7 @@ Operator-waiver fixtures now require a matching opaque 32-character hexadecimal 
 ### Combined snapshot coherence (offline)
 
 The new `reviewCombinedRouteSnapshot` first applies the existing crossing snapshot fence, then checks each driving interval's route/revision/graph and bounded directed-edge IDs and duration, and rejects duplicate observation IDs across kinds. This connects the combined projection to the experimental snapshot contract only. Declared edge IDs do not prove occupancy or direction, and no operator waiver is granted by this wrapper until trusted binding issuance exists. No live integration or approved cross-PR contract.
+
+### Graph-bound crossing candidates (offline)
+
+`graphChargeGates.ts` indexes synthetic per-crossing tunnel/bridge gates by exact graph-build SHA and directed edge, checks route/revision coherence, full traversal, bounded ordered ETA envelopes, authority evidence freshness and validity dates. Repeated traversals retain separate occurrence IDs; duplicates and ambiguous duplicate scheme-edge mappings fail closed. Partial, unmatched and stale observations remain unknown. Candidate roadEvidence is always `unknown`; never use candidate counts as charge totals. Real Valhalla traversals, independently reviewed graph-to-operator correspondence and daily-zone occupancy mappings are still missing. No live integration, pricing or released cross-PR contract.
