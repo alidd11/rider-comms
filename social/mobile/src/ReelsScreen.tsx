@@ -36,6 +36,8 @@ const reelTextShadow = {
   textShadowOffset: { width: 0, height: 1 },
   textShadowRadius: 5,
 } as const;
+type ReelFeed = { status: 'loading' | 'ready' | 'error'; hasMore: boolean; loadMore: () => void; retry: () => void };
+
 type Props = {
   riderId: string;
   client: PostActionClient;
@@ -50,7 +52,8 @@ type Props = {
   onToggleFollow: (reel: ReelPreview) => void;
   followEnabled: boolean;
   pendingFollows: ReadonlySet<string>;
-  followingFeed: { status: 'loading' | 'ready' | 'error'; hasMore: boolean; loadMore: () => void; retry: () => void };
+  followingFeed: ReelFeed;
+  forYouFeed: ReelFeed;
   onOpenComments: (id: string, title: string) => void;
   onOpenCreator: (authorId: string) => void;
   onCreateReel: () => void;
@@ -202,7 +205,7 @@ function ActiveReelVideo({ uri, poster, hasAudio }: Omit<PlaybackProps, 'onRetry
 }
 
 export function ReelsScreen({ items, followingItems, initialReelId, savedReels, onToggleSavedReel,
-  followedAuthors, onToggleFollow, followEnabled, pendingFollows, followingFeed, onOpenComments, onOpenCreator, onCreateReel, onBack, riderId, client, onRemoved, onNotice }: Props) {
+  followedAuthors, onToggleFollow, followEnabled, pendingFollows, followingFeed, forYouFeed, onOpenComments, onOpenCreator, onCreateReel, onBack, riderId, client, onRemoved, onNotice }: Props) {
   const insets = useSafeAreaInsets();
   // The image intentionally extends behind the status bar, but controls do not.
   // For installed web PWAs the CSS env() inset is authoritative, not JS insets.
@@ -298,14 +301,16 @@ export function ReelsScreen({ items, followingItems, initialReelId, savedReels, 
     if (action === 'share') setNotice('Sharing isn’t available yet.');
   };
 
-  const followingStatus = feedMode === 'following' && !socialFixturesEnabled ? followingFeed.status : 'ready';
-  const followingAction = followingStatus === 'error' ? followingFeed.retry : followingFeed.loadMore;
-  const followingActionLabel = followingStatus === 'error' ? 'Retry Following' : 'Load more Reels';
+  const feed = feedMode === 'following' ? followingFeed : forYouFeed;
+  const feedLabel = feedMode === 'following' ? 'Following' : 'For you';
+  const feedStatus = socialFixturesEnabled ? 'ready' : feed.status;
+  const feedAction = feedStatus === 'error' ? feed.retry : feed.loadMore;
+  const feedActionLabel = feedStatus === 'error' ? 'Retry ' + feedLabel : 'Load more Reels';
 
   if (!activeItems.length) {
     // A new account has no published videos. Give this full-screen route a
     // usable exit to Create instead of a nearly empty dark viewport.
-    return <View testID="reels-empty-state" style={{
+    return <View key="empty" testID="reels-empty-state" style={{
       flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center',
       backgroundColor: '#05070A', paddingHorizontal: 24, paddingVertical: 16, gap: 11,
       overflow: 'hidden',
@@ -319,24 +324,24 @@ export function ReelsScreen({ items, followingItems, initialReelId, savedReels, 
       </View>
       <Text style={{ color: C.ink, fontWeight: '900', fontSize: 20,
         letterSpacing: -0.4, textAlign: 'center' }}>
-        {followingStatus === 'loading' ? 'Loading Following…' : followingStatus === 'error' ? 'Couldn’t load Following'
+        {feedStatus === 'loading' ? 'Loading ' + feedLabel + '…' : feedStatus === 'error' ? 'Couldn’t load ' + feedLabel
           : feedMode === 'following' ? 'No followed Reels yet' : 'No Reels yet'}
       </Text>
       <Text style={{ color: '#ABB6BE', fontSize: 14, textAlign: 'center',
         lineHeight: 21, maxWidth: 310 }}>
-        {followingStatus === 'error' ? 'Check your connection and try again.'
+        {feedStatus === 'error' ? 'Check your connection and try again.'
           : feedMode === 'following' ? 'Reels from riders you follow will appear here.'
           : 'Reels riders share will appear here.'}
       </Text>
       <Pressable accessibilityRole="button"
-        accessibilityLabel={followingStatus === 'error' ? 'Retry Following' : feedMode === 'following' ? 'Explore For you Reels' : 'Create Reel'}
-        onPress={followingStatus === 'error' ? followingFeed.retry : feedMode === 'following' ? () => changeFeed('forYou') : onCreateReel}
+        accessibilityLabel={feedStatus === 'error' ? feedActionLabel : feedMode === 'following' ? 'Explore For you Reels' : 'Create Reel'}
+        onPress={feedStatus === 'error' ? feed.retry : feedMode === 'following' ? () => changeFeed('forYou') : onCreateReel}
         style={{ minHeight: 50, minWidth: 193, paddingHorizontal: 23,
           borderRadius: 999, backgroundColor: C.accent, alignItems: 'center',
           justifyContent: 'center', marginTop: 10, flexDirection: 'row', gap: 9 }}>
         <Ionicons name={feedMode === 'following' ? 'compass-outline' : 'add'} size={21} color={C.accentText}/>
         <Text style={{ color: C.accentText, fontWeight: '900', fontSize: 15 }}>
-          {followingStatus === 'error' ? 'Try again' : feedMode === 'following' ? 'Explore For you' : 'Create a Reel'}
+          {feedStatus === 'error' ? 'Try again' : feedMode === 'following' ? 'Explore For you' : 'Create a Reel'}
         </Text>
       </Pressable>
       <View pointerEvents="box-none" style={{
@@ -347,7 +352,7 @@ export function ReelsScreen({ items, followingItems, initialReelId, savedReels, 
   }
 
   return (
-    <View nativeID="social-reels-viewport" testID="reels-viewport"
+    <View key="player" nativeID="social-reels-viewport" testID="reels-viewport"
       onLayout={event => {
         const next = Math.floor(event.nativeEvent.layout.height);
         if (next !== height && next > 0) setHeight(next);
@@ -458,13 +463,21 @@ export function ReelsScreen({ items, followingItems, initialReelId, savedReels, 
           <Ionicons name="camera-outline" size={26} color="#FFFFFF" style={reelTextShadow} />
         </Pressable>
       </View>
-      {feedMode === 'following' && !socialFixturesEnabled && activeIndex >= activeItems.length - 1 &&
-        followingStatus !== 'loading' && (followingStatus === 'error' || followingFeed.hasMore) ?
-        <Pressable accessibilityRole="button" onPress={followingAction} style={{
+      {!socialFixturesEnabled && feedStatus === 'loading' ? <View accessibilityRole="progressbar"
+        accessibilityLabel={'Loading ' + feedLabel} style={{
+          position: 'absolute', top: controlsTop + 48, alignSelf: 'center', padding: 10,
+          backgroundColor: '#000000C0', borderRadius: 16,
+        }}><ActivityIndicator color="#FFFFFF"/></View> : null}
+      {!socialFixturesEnabled && feedStatus !== 'loading' &&
+        (feedStatus === 'error' || (activeIndex >= activeItems.length - 1 && feed.hasMore)) ?
+        <Pressable accessibilityRole="button" accessibilityLabel={feedActionLabel} onPress={feedAction} style={{
           position: 'absolute', top: controlsTop + 48, alignSelf: 'center',
-          backgroundColor: '#000000C0', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 20,
+          backgroundColor: '#000000E0', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 20,
         }}>
-          <Text style={{ color: '#fff', fontWeight: '700' }}>{followingActionLabel}</Text>
+          {feedStatus === 'error' ? <Text accessibilityRole="alert" style={{ color: '#FFFFFF', marginBottom: 4 }}>
+            Couldn’t load {feedLabel}
+          </Text> : null}
+          <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{feedActionLabel}</Text>
         </Pressable> : null}
       {notice ? <Pressable nativeID="social-reels-notice" accessibilityRole="button" accessibilityLabel="Dismiss Reel notice"
         onPress={() => setNotice(null)}
