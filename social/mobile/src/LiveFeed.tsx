@@ -242,9 +242,11 @@ function useReelFeed(client: FeedClient, enabled: boolean, scope: 'reels' | 'fol
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const request = useRef(0);
   const failedPage = useRef<string | null>(null);
+  const pending = useRef(false);
 
   const load = useCallback(async (after: string | null = null) => {
     const id = ++request.current;
+    pending.current = true;
     setStatus('loading');
     try {
       const page = await client.socialFeed(scope, after);
@@ -266,6 +268,8 @@ function useReelFeed(client: FeedClient, enabled: boolean, scope: 'reels' | 'fol
         failedPage.current = after;
         setStatus('error');
       }
+    } finally {
+      if (id === request.current) pending.current = false;
     }
   }, [client, scope]);
 
@@ -279,14 +283,16 @@ function useReelFeed(client: FeedClient, enabled: boolean, scope: 'reels' | 'fol
     };
   }, [enabled, load, refresh]);
 
-  return { items, status, hasMore: cursor !== null, loadMore: () => void load(cursor), retry: () => void load(failedPage.current) };
+  return { items, status, hasMore: cursor !== null,
+    loadMore: () => { if (cursor && !pending.current) void load(cursor); },
+    retry: () => { if (!pending.current) void load(failedPage.current); },
+  };
 }
 
 export function useLiveReels(client: FeedClient, enabled: boolean, refreshKey = 0, followRevision = 0) {
   const everyone = useReelFeed(client, enabled, 'reels', refreshKey);
   const followingFeed = useReelFeed(client, enabled, 'following-reels', refreshKey + followRevision);
-  return { forYou: everyone.items, following: followingFeed.items, followingFeed,
-    loading: enabled && everyone.status === 'loading' && !everyone.items.length };
+  return { forYou: everyone.items, following: followingFeed.items, forYouFeed: everyone, followingFeed };
 }
 
 /** The rider's own posts on their profile, or only their Reels, where they can also delete them. */
