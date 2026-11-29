@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { ScrollViewInstance } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C, s } from './styles';
@@ -18,6 +18,10 @@ type Props = {
   loading: boolean;
   error: string | null;
   onRefresh: () => Promise<void>;
+  onMoreConversations?: () => void;
+  onMoreFriends?: () => void;
+  moreLoading?: boolean;
+  partial?: boolean;
 };
 const messageText = (error: unknown, verified: boolean): string => {
   if (error instanceof AccountApiError) {
@@ -33,7 +37,7 @@ const messageText = (error: unknown, verified: boolean): string => {
 /** Uses the existing direct-message API and Rider Comms friendships. Not a Social inbox. */
 export function SharedMessagesScreen({
   ownRiderId, emailVerified, client, conversations, friends, profiles,
-  loading, error, onRefresh,
+  loading, error, onRefresh, onMoreConversations, onMoreFriends, moreLoading, partial,
 }: Props) {
   const [active, setActive] = useState<string | null>(null);
   const [thread, setThread] = useState<DirectMessage[]>([]);
@@ -44,7 +48,17 @@ export function SharedMessagesScreen({
   const [threadError, setThreadError] = useState<string | null>(null);
   const [threadLoadFailed, setThreadLoadFailed] = useState(false);
   const [threadAttempt, setThreadAttempt] = useState(0);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const olderPending = useRef(false);
+  const latestPending = useRef(false);
+  const nearBottom = useRef(true);
+  const contentHeight = useRef(0);
+  const scrollY = useRef(0);
+  const olderAnchor = useRef<{ height: number; offset: number } | null>(null);
   const requestId = useRef(0);
+  const threadRef = useRef(thread);
+  useEffect(() => { threadRef.current = thread; }, [thread]);
   const messageScrollRef = useRef<ScrollViewInstance>(null);
   const scrollToLatestRef = useRef(false);
   const otherFriends = friends.filter(person =>
@@ -67,7 +81,7 @@ export function SharedMessagesScreen({
     if (!active || loading) return;
     const stillAvailable = friends.some(item => item.riderId === active) ||
       conversations.some(item => item.friend.riderId === active);
-    if (!error && stillAvailable) return;
+    if (!error && (stillAvailable || partial)) return;
     // A refresh can revoke friendship access or fail while the server state
     // has changed. Close the old thread rather than displaying stale private
     // messages or allowing another send based on an outdated relationship.
@@ -76,7 +90,7 @@ export function SharedMessagesScreen({
     setThread([]);
     setThreadOwner(null);
     setDraft('');
-  }, [active, loading, error, friends, conversations]);
+  }, [active, loading, error, friends, conversations, partial]);
 
   useEffect(() => {
     // Prevent a slow response from an older thread from appearing under a
@@ -101,18 +115,95 @@ export function SharedMessagesScreen({
     setThreadLoadFailed(false);
     setDraft('');
     scrollToLatestRef.current = true;
-    void client.messageThread(active).then(page => {
-      if (requestId.current !== id) return;
-      scrollToLatestRef.current = true;
-      setThread(page.messages);
-      setThreadOwner(active);
-    }).catch(cause => {
-      if (requestId.current !== id) return;
-      setThreadError(messageText(cause, emailVerified));
-      setThreadLoadFailed(true);
-    }).finally(() => { if (requestId.current === id) setThreadLoading(false); });
-    return () => { requestId.current += 1; };
+    nearBottom.current = true;
+    olderAnchor.current = null;
+    setCursor(null);
+    olderPending.current = false;
+    latestPending.current = false;
+    setOlderLoading(false);
+    const currentRider = active;
+    const visible = () => Platform.OS === 'web'
+      ? typeof document !== 'undefined' && document.visibilityState === 'visible'
+      : AppState.currentState === 'active';
+
+    async function loadLatest(initial = false) {
+      if (latestPending.current || olderPending.current || (!initial && !visible())) return;
+      latestPending.current = true;
+      try {
+        const page = await client.messageThread(currentRider);
+        const messages = [...page.messages];
+        const known = new Set(threadRef.current.map(message => message.id));
+        let before = page.nextCursor;
+        // Catch up after a long suspension without losing a burst larger than one page.
+        while (!initial && known.size && before && !messages.some(message => known.has(message.id))) {
+          const older = await client.messageThread(currentRider, before);
+          if (requestId.current !== id) return;
+          messages.unshift(...older.messages);
+          before = older.nextCursor;
+        }
+        if (requestId.current !== id) return;
+        scrollToLatestRef.current = initial || nearBottom.current;
+        setThread(previous => initial ? messages : [...new Map(
+          [...previous, ...messages].map(message => [message.id, message]),
+        ).values()].sort((a, b) => a.createdAt - b.createdAt));
+        if (initial) setCursor(page.nextCursor);
+        setThreadOwner(currentRider);
+        setThreadLoadFailed(false);
+        setThreadError(null);
+        if (visible()) void client.markMessagesRead(currentRider).catch(() => undefined);
+      } catch (cause) {
+        if (requestId.current !== id) return;
+        setThreadError(messageText(cause, emailVerified));
+        setThreadLoadFailed(true);
+        if (cause instanceof AccountApiError && [401, 403, 404].includes(cause.status)) {
+          setThread([]);
+          setThreadOwner(null);
+          setCursor(null);
+        }
+      } finally {
+        if (requestId.current === id) {
+          latestPending.current = false;
+          setThreadLoading(false);
+        }
+      }
+    }
+    void loadLatest(true);
+    const timer = setInterval(() => void loadLatest(), 5000);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void loadLatest();
+    });
+    const resumed = () => { if (visible()) void loadLatest(); };
+    if (Platform.OS === 'web' && typeof document !== 'undefined') document.addEventListener('visibilitychange', resumed);
+    return () => {
+      requestId.current += 1;
+      clearInterval(timer);
+      subscription.remove();
+      if (Platform.OS === 'web' && typeof document !== 'undefined') document.removeEventListener('visibilitychange', resumed);
+    };
   }, [active, client, emailVerified, threadAttempt]);
+
+  async function loadOlder() {
+    if (!active || !cursor || olderPending.current || latestPending.current) return;
+    const id = requestId.current;
+    olderPending.current = true;
+    setOlderLoading(true);
+    setThreadError(null);
+    try {
+      const page = await client.messageThread(active, cursor);
+      if (id !== requestId.current) return;
+      olderAnchor.current = { height: contentHeight.current, offset: scrollY.current };
+      scrollToLatestRef.current = false;
+      setThread(previous => [...new Map([...page.messages, ...previous].map(message => [message.id, message])).values()]);
+      setCursor(page.nextCursor);
+    } catch (cause) {
+      if (id === requestId.current) setThreadError(messageText(cause, emailVerified));
+    } finally {
+      if (id === requestId.current) {
+        olderPending.current = false;
+        setOlderLoading(false);
+      }
+    }
+  }
 
   async function send(): Promise<void> {
     if (!active || sending || !emailVerified) return;
@@ -165,12 +256,28 @@ export function SharedMessagesScreen({
         style={{ flex: 1, minHeight: 0 }}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingVertical: 12, gap: 10 }}
-        onContentSizeChange={() => {
-          if (!scrollToLatestRef.current) return;
-          scrollToLatestRef.current = false;
-          messageScrollRef.current?.scrollToEnd({ animated: false });
+        onScroll={event => {
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          scrollY.current = contentOffset.y;
+          nearBottom.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 100;
+        }}
+        scrollEventThrottle={100}
+        onContentSizeChange={(_, height) => {
+          contentHeight.current = height;
+          if (olderAnchor.current) {
+            const anchor = olderAnchor.current;
+            olderAnchor.current = null;
+            messageScrollRef.current?.scrollTo({ y: Math.max(0, height - anchor.height + anchor.offset), animated: false });
+          } else if (scrollToLatestRef.current) {
+            scrollToLatestRef.current = false;
+            messageScrollRef.current?.scrollToEnd({ animated: false });
+          }
         }}
         showsVerticalScrollIndicator={false}>
+        {cursor ? <Pressable accessibilityRole="button" accessibilityLabel="Load older messages"
+          disabled={olderLoading} onPress={() => void loadOlder()} style={s.ghost}>
+          <Text style={s.ghostText}>{olderLoading ? 'Loading…' : 'Older messages'}</Text>
+        </Pressable> : null}
         {threadLoading ? <ActivityIndicator color={C.accent}/> : null}
         {!threadLoading && !threadError && threadOwner === active && !visibleThread.length ? <Text style={s.muted}>
           No messages yet.
@@ -297,6 +404,10 @@ export function SharedMessagesScreen({
           </Pressable>;
         })}
       </View> : null}
+      {onMoreConversations ? <Pressable accessibilityRole="button" disabled={moreLoading}
+        onPress={onMoreConversations} style={s.ghost}><Text style={s.ghostText}>More conversations</Text></Pressable> : null}
+      {onMoreFriends ? <Pressable accessibilityRole="button" disabled={moreLoading}
+        onPress={onMoreFriends} style={s.ghost}><Text style={s.ghostText}>More friends</Text></Pressable> : null}
     </ScrollView>
   </View>;
 }

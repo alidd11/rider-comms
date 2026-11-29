@@ -391,13 +391,13 @@ export class RiderAccountClient {
   async blockRider(riderId: string): Promise<void> {
     await this.request('POST', '/blocks', { riderId }, true);
   }
-  async friends(): Promise<{ friends: SharedFriend[]; nextCursor?: string | null }> {
+  async friends(before?: string | null): Promise<{ friends: SharedFriend[]; nextCursor?: string | null }> {
     const riderId = this.user?.riderId;
     if (!riderId) throw new AccountApiError(401, 'not_signed_in');
-    return this.request('GET', '/riders/' + encodeURIComponent(riderId) + '/friends?limit=50', undefined, true);
+    return this.request('GET', '/riders/' + encodeURIComponent(riderId) + '/friends?limit=50' + (before ? '&before=' + encodeURIComponent(before) : ''), undefined, true);
   }
-  async conversations(): Promise<{ conversations: SharedConversation[]; nextCursor?: string | null }> {
-    return this.request('GET', '/conversations?limit=50', undefined, true);
+  async conversations(before?: string | null): Promise<{ conversations: SharedConversation[]; nextCursor?: string | null }> {
+    return this.request('GET', '/conversations?limit=50' + (before ? '&before=' + encodeURIComponent(before) : ''), undefined, true);
   }
   /** Profile identity always comes from Rider Comms, never a local Social alias. */
   async ownProfile(): Promise<RiderProfile> {
@@ -411,6 +411,14 @@ export class RiderAccountClient {
     if (!riderId) throw new AccountApiError(401, 'not_signed_in');
     return this.request('PUT', '/riders/' + encodeURIComponent(riderId) + '/profile', changes, true);
   }
+  async findSocialPosts(query: string, cursor?: string | null): Promise<SocialFeedPage> {
+    return this.request('GET', '/social/feed?scope=for-you&q=' + encodeURIComponent(query.trim()) +
+      (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, true);
+  }
+  async findSocialRiders(query: string, cursor?: string | null): Promise<{ riders: SharedFriend[]; nextCursor: string | null }> {
+    return this.request('GET', '/social/search?q=' + encodeURIComponent(query.trim()) +
+      (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, true);
+  }
   async riderProfile(riderId: string): Promise<RiderProfile> {
     if (!riderId.trim()) throw new AccountApiError(400, 'invalid_rider_id');
     return this.request('GET', '/profiles/' + encodeURIComponent(riderId), undefined, true);
@@ -423,10 +431,13 @@ export class RiderAccountClient {
       '/profiles/batch', { riderIds: ids }, true);
     return page.profiles;
   }
-  async messageThread(withRiderId: string): Promise<MessageThreadPage> {
+  async messageThread(withRiderId: string, before?: string | null): Promise<MessageThreadPage> {
     if (!withRiderId.trim()) throw new AccountApiError(400, 'invalid_rider_id');
     return this.request('GET', '/messages?withRiderId=' +
-      encodeURIComponent(withRiderId) + '&limit=50', undefined, true);
+      encodeURIComponent(withRiderId) + '&limit=50' + (before ? '&before=' + encodeURIComponent(before) : ''), undefined, true);
+  }
+  async markMessagesRead(withRiderId: string): Promise<void> {
+    await this.request('POST', '/messages/read', { withRiderId }, true);
   }
   async sendMessage(toRiderId: string, text: string): Promise<DirectMessage> {
     const message = text.trim();

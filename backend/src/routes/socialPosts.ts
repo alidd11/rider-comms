@@ -1,3 +1,4 @@
+import { findSocialRiders } from '../socialDiscovery.ts';
 import { changeFollow, listFollows, SOCIAL_FOLLOW_ID } from '../socialFollowStore.ts';
 import { appSwitches } from '../appSwitches.ts';
 import { noteContentCheck } from '../providerHealth.ts';
@@ -160,6 +161,14 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
     return NOT_HANDLED;
   }
 
+  if (req.method === 'GET' && route[0] === 'search' && route.length === 1) {
+    const query = (url.searchParams.get('q') ?? '').trim();
+    const after = url.searchParams.get('cursor');
+    if (query.length < 3 || query.length > 40) return sendJson(res, 400, { error: 'query must be 3 to 40 characters' });
+    if (after !== null && !SOCIAL_FOLLOW_ID.test(after)) return sendJson(res, 400, { error: 'invalid_cursor' });
+    return sendJson(res, 200, await findSocialRiders(actorId, query, after));
+  }
+
   if (!socialMedia) {
     const known = ['media', 'posts', 'feed', 'riders'].includes(route[0] ?? '');
     return known ? sendJson(res, 503, { error: 'social_media_not_configured' }) : NOT_HANDLED;
@@ -251,13 +260,17 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
     if (!['for-you', 'following', 'reels', 'following-reels', 'saved', 'author'].includes(scope) || (route[0] === 'feed' && scope === 'author')) {
       return sendJson(res, 400, { error: 'invalid_scope' });
     }
+    const query = url.searchParams.get('q')?.trim();
+    if (query !== undefined && (query.length < 3 || query.length > 100)) {
+      return sendJson(res, 400, { error: 'query must be 3 to 100 characters' });
+    }
     const limit = Number(url.searchParams.get('limit') ?? 20);
     if (!Number.isInteger(limit) || limit < 1 || limit > 30) return sendJson(res, 400, { error: 'limit must be an integer from 1 to 30' });
     try {
       const page = await socialPostStore.feed(actorId, scope as 'for-you', {
         authorId: route[0] === 'riders' ? decodeURIComponent(route[1]) : undefined,
         cursor: url.searchParams.get('cursor') ?? undefined,
-        limit,
+        limit, query,
       });
       return sendJson(res, 200, pageWithLinks(socialMedia, await viewer(), page));
     } catch (error) {

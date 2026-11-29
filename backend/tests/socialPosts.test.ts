@@ -102,6 +102,17 @@ describe('Rider Social posts', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     Object.assign(media.state, { failPut: false, failPutMime: null, failGet: false, imageError: null, videoError: null, videoContainers: [], scanVerdict: 'allowed', scanned: [] });
   });
 
+  it('searches visible captions with literal wildcard characters', async () => {
+    const exact = await photoPost(ctx, 'social_a', 'A ride to Box_Hill');
+    await photoPost(ctx, 'social_a', 'A ride to Box Hill');
+    const page = await feed(ctx, 'social_b', 'scope=for-you&q=Box_Hill');
+    assert.deepEqual(page.posts.map(post => post.id), [exact.id]);
+    assert.equal((await authenticatedFetch(ctx, 'social_b', '/social/feed?q=ab')).status, 400);
+    assert.equal((await authenticatedFetch(ctx, 'social_b', '/social/feed?q=' + 'x'.repeat(101))).status, 400);
+    await postJson(ctx, 'social_b', '/blocks', { riderId: 'social_a' });
+    assert.equal((await feed(ctx, 'social_b', 'scope=for-you&q=Box_Hill')).posts.length, 0);
+  });
+
   it('persists idempotent likes and private saved posts with visibility and deletion checks', async () => {
     await getPool().query(`INSERT INTO users (id, username, password_hash, email_verified_at, terms_version)
       VALUES ('social_a', 'engagea', '', now(), $1), ('social_b', 'engageb', '', now(), $1)
