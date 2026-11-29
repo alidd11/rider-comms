@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react-native';
-import { useVoiceActivity } from '../../src/audio/useVoiceActivity';
+import { createVoiceTransmitController, useVoiceActivity } from '../../src/audio/useVoiceActivity';
+import type { LocalAudioTrack } from 'livekit-client';
 
 const mockUseConnectionState = jest.fn();
 const mockUseLocalParticipant = jest.fn();
@@ -265,4 +266,85 @@ test('stops a microphone track that finished creating after the screen closed', 
 
   expect(track.stop).toHaveBeenCalled();
   expect(publishTrack).not.toHaveBeenCalled();
+});
+
+
+function controllerFor(track: ReturnType<typeof fakeTrack>, onError = jest.fn()) {
+  return createVoiceTransmitController(track as unknown as LocalAudioTrack, onError);
+}
+
+test('orders a manual close after an already pending native unmute', async () => {
+  let finishUnmute!: () => void;
+  const track = fakeTrack({
+    unmute: jest.fn(() => new Promise<void>((resolve) => { finishUnmute = resolve; })),
+  });
+  const controller = controllerFor(track);
+  controller.setOpen(true);
+  expect(track.unmute).toHaveBeenCalledTimes(1);
+  controller.setOpen(false);
+  controller.close();
+  controller.setOpen(true); // a disposed room cannot reopen
+  expect(track.mute).not.toHaveBeenCalled();
+  await act(async () => { finishUnmute(); });
+  expect(track.mute).toHaveBeenCalledTimes(1);
+  expect(track.unmute).toHaveBeenCalledTimes(1);
+});
+
+test('coalesces redundant gate requests while the native operation is pending', async () => {
+  let finishMute!: () => void;
+  const track = fakeTrack({
+    mute: jest.fn(() => new Promise<void>((resolve) => { finishMute = resolve; })),
+  });
+  const controller = controllerFor(track);
+  controller.setOpen(false);
+  controller.setOpen(true);
+  controller.setOpen(false);
+  await act(async () => { finishMute(); });
+  expect(track.mute).toHaveBeenCalledTimes(1);
+  expect(track.unmute).not.toHaveBeenCalled();
+});
+
+test('stops capture and refuses future transmission if a native mute fails', async () => {
+  const error = new Error('mute failed');
+  const track = fakeTrack({ mute: jest.fn(async () => { throw error; }) });
+  const onError = jest.fn();
+  const controller = controllerFor(track, onError);
+  await act(async () => { controller.setOpen(false); });
+  expect(track.stop).toHaveBeenCalledTimes(1);
+  expect(onError).toHaveBeenCalledWith(error);
+  expect(controller.failed).toBe(true);
+  controller.setOpen(true);
+  expect(track.unmute).not.toHaveBeenCalled();
+});
+
+test('closes the microphone on disconnect and re-arms the speech gate on reconnect', async () => {
+  const track = fakeTrack();
+  setParticipant({ track });
+  const { result, rerender } = await renderVoiceActivity({ enabled: true });
+  await openMic(rerender);
+  expect(result.current).toBe(true);
+  mockUseConnectionState.mockReturnValue(DISCONNECTED);
+  await rerender({ enabled: true });
+  expect(result.current).toBe(false);
+  expect(track.mute).toHaveBeenCalledTimes(2);
+  mockUseConnectionState.mockReturnValue(CONNECTED);
+  await rerender({ enabled: true });
+  expect(result.current).toBe(false);
+  await act(async () => { jest.advanceTimersByTime(200); });
+  expect(track.unmute).toHaveBeenCalledTimes(1);
+});
+
+test('does not carry an open speech decision over to a replacement microphone', async () => {
+  const previousTrack = fakeTrack();
+  const nextTrack = fakeTrack();
+  setParticipant({ track: previousTrack });
+  const { result, rerender } = await renderVoiceActivity({ enabled: true });
+  await openMic(rerender);
+  expect(result.current).toBe(true);
+  setParticipant({ track: nextTrack });
+  await rerender({ enabled: true });
+  expect(result.current).toBe(false);
+  expect(previousTrack.mute).toHaveBeenCalledTimes(2);
+  expect(nextTrack.mute).toHaveBeenCalled();
+  expect(nextTrack.unmute).not.toHaveBeenCalled();
 });
