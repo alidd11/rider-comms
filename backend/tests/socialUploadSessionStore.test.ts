@@ -42,7 +42,7 @@ describe('durable Social upload manifests', { skip: !hasDatabase && 'DATABASE_UR
   });
   after(async () => {
     await getPool().query('DELETE FROM social_upload_sessions');
-    await getPool().query('DELETE FROM users WHERE id = ANY($1::text[])', [[owner, other]]);
+    await getPool().query("DELETE FROM users WHERE id = ANY($1::text[]) OR id LIKE 'upload_session_quota_%'", [[owner, other]]);
     await resetDbForTests();
   });
 
@@ -93,6 +93,24 @@ describe('durable Social upload manifests', { skip: !hasDatabase && 'DATABASE_UR
     await store.start(owner, 'image/jpeg', 1, now);
     assert.deepEqual(await store.sweep(now + SOCIAL_UPLOAD_TTL_MS), { purged: UPLOAD_QUOTA.accountSessions, deferred: 0 });
     for (const [time, limit] of [[NaN, 1], [-1, 1], [now, 0], [now, 17], [now, 1.5]]) await assert.rejects(store.sweep(time, limit), RangeError);
+  });
+
+  it('enforces declared byte quotas and global session limits across accounts', async () => {
+    const maxVideo = 200 * 1024 * 1024;
+    await store.start(owner, 'video/mp4', maxVideo, now);
+    await store.start(owner, 'video/mp4', maxVideo, now);
+    await assert.rejects(store.start(owner, 'image/jpeg', 1, now), UploadCapacityError);
+    await store.start(other, 'video/mp4', maxVideo, now);
+    await store.start(other, 'video/mp4', maxVideo, now);
+    const riders = Array.from({ length: UPLOAD_QUOTA.globalSessions }, (_, i) => 'upload_session_quota_' + i);
+    for (const id of riders) await getPool().query(
+      'INSERT INTO users (id, username, password_hash) VALUES ($1, $1, $2) ON CONFLICT (id) DO NOTHING', [id, 'test-only']);
+    await store.start(riders[0], 'video/mp4', maxVideo, now);
+    await assert.rejects(store.start(riders[1], 'video/mp4', maxVideo, now), UploadCapacityError);
+    await store.sweep(now + SOCIAL_UPLOAD_TTL_MS, 16);
+    await Promise.all(riders.map(id => store.start(id, 'image/jpeg', 1, now)));
+    await assert.rejects(store.start(owner, 'image/jpeg', 1, now), UploadCapacityError);
+    assert.deepEqual(await store.sweep(now + SOCIAL_UPLOAD_TTL_MS, 16), { purged: 16, deferred: 0 });
   });
 
   it('retains a cleanup tombstone after account deletion and purges the raw data', async () => {
