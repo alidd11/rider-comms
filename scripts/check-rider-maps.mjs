@@ -288,3 +288,10 @@ assert.match(html, /not road-matched/);
 assert.doesNotMatch(html + js + css, /googleapis\.com|google\.maps|maps\.google\.com/i, 'The experimental map must not fetch Google Maps content');
 assert.doesNotMatch(html + js, /getCurrentPosition|watchPosition|localStorage|sessionStorage/, 'The map lab must not collect or persist rider positions');
 console.log('Rider Comms Maps: isolated prototype, synthetic overlay, open-route provenance and provider guards validated.');
+
+// Preview changes must be present in both standalone research and isolated PWA copy.
+for (const previewStyle of [css, read('../docs/map-beta/preview.css')]) {
+  assert.match(previewStyle, /Compact cockpit controls/);
+  assert.match(previewStyle, /\.segmented button, \.map-options > summary \{ min-height: 44px; \}/);
+}
+assert.match(read('../tests/visual/map-beta-layout.spec.js'), /320,height:568/);

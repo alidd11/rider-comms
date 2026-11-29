@@ -21,6 +21,8 @@
     .reload-beta{font:inherit;flex:none;min-height:44px;padding:11px 13px;border:1px solid #4c8196;border-radius:10px;background:#193b4b;color:#e7f6ff;cursor:pointer}
     .reload-beta:hover{border-color:#65c5df}
     #mapBetaSandbox{border:0;width:100%;flex:1;min-height:0;background:#102634}
+    @media(max-width:420px){header{gap:8px;padding:8px max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left));flex-wrap:wrap}header>div:first-child{flex:1 1 100%}.launcher-actions{width:100%;justify-content:stretch}.launcher-actions>*{flex:1;text-align:center;padding-inline:8px;white-space:nowrap}}
+    @media(max-height:420px) and (min-width:480px){header{padding-block:5px}footer{padding-block:4px}}
     footer{padding:7px 12px max(7px,env(safe-area-inset-bottom));background:#102633;color:#c6dae1;font-size:10px;text-align:center}
   </style>
 </head>

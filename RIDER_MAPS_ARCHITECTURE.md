@@ -193,3 +193,7 @@ The initial `docs/map-beta/` was a direct top-level Rider Comms origin document 
 - Only car and clearly selected motorcycle-small/large categories can produce this draft identity. Moped and scooter require separate, authority-specific vehicle classification and return `needs_scheme_specific_vehicle_review` with **no identity**. A declared motorcycle category is **not** proof of a legal exemption, compliance or charging waiver.
 - No road observations, directed-edge IDs, charge rules, entitlements, fees or route-wide assessments are created. All outputs retain `productionApproved:false`, `tollFreeRouteVerified:false` and `navigationReady:false`; even a valid hash string is not proof of a genuine graph.
 - This is **not** an approved production adapter or a link between released clients. It is intended only for eventual cross-PR synthetic compatibility testing after Tolls #566 is reconciled with main. `MAPS_CHARGE_HANDOFF_RELEASED=false` and all existing Maps/lane feature gates stay disabled.
+
+### Compact preview layout pass
+
+The isolated map preview now uses 44px appearance controls, safe-area-aware panel bounds, persistent preview labelling on narrow screens, and a compact landscape layout. The launcher actions wrap intentionally at small widths. Added offline browser layout regression checks at 320×568, 390×844 and 667×375. Actual live tile screenshots and physical iPhone validation remain outstanding; no production map UI changed.
