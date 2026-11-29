@@ -1,3 +1,5 @@
+import { SocialReactionButton } from './SocialEngagement';
+import type { Engagement } from './SocialEngagement';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, ImageBackground, Linking, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +23,7 @@ export type ReelPreview = {
   hasAudio?: boolean;
   editorialPreview?: boolean;
   published?: boolean;
+  engagement?: Engagement;
   clipSourceUrl?: string;
   clipCredit?: string;
   theme: string;
@@ -432,14 +435,16 @@ export function ReelsScreen({ items, followingItems, initialReelId, savedReels, 
                   </Pressable> : null}
                 </View>
                 {!reel.editorialPreview ? <View style={{ position: 'absolute', right: 9, bottom: 23, gap: 13, alignItems: 'center' }}>
-                  <ReelActionButton label={'Like Reel ' + reel.id} icon={likes.has(reel.id) ? 'heart' : 'heart-outline'}
-                    active={likes.has(reel.id)} onPress={() => toggle(setLikes, reel.id)} />
+                  {reel.published ? <SocialReactionButton id={reel.id} kind="like" initial={reel.engagement} reel onNotice={onNotice}/>
+                    : <ReelActionButton label={'Like Reel ' + reel.id} icon={likes.has(reel.id) ? 'heart' : 'heart-outline'}
+                    active={likes.has(reel.id)} onPress={() => toggle(setLikes, reel.id)} />}
                   <ReelActionButton label={'Comment on Reel ' + reel.id} icon="chatbubble-outline"
                     onPress={() => onOpenComments(reel.id, reel.title)} />
                   <ReelActionButton label={'Share Reel ' + reel.id} icon="paper-plane-outline"
                     onPress={() => explain('share')} />
-                  <ReelActionButton label={'Save Reel ' + reel.id} icon={savedReels.has(reel.id) ? 'bookmark' : 'bookmark-outline'}
-                    active={savedReels.has(reel.id)} onPress={() => onToggleSavedReel(reel)} />
+                  {reel.published ? <SocialReactionButton id={reel.id} kind="save" initial={reel.engagement} reel onNotice={onNotice}/>
+                    : <ReelActionButton label={'Save Reel ' + reel.id} icon={savedReels.has(reel.id) ? 'bookmark' : 'bookmark-outline'}
+                    active={savedReels.has(reel.id)} onPress={() => onToggleSavedReel(reel)} />}
                   {reel.published ? <ReelActionButton label={'Reel options ' + reel.id} icon="ellipsis-horizontal"
                     onPress={() => setOptionsReel(reel)} /> : null}
                 </View> : null}

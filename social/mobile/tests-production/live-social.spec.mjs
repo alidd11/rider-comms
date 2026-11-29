@@ -26,6 +26,7 @@ function post(id, authorId, caption, extra = {}) {
     id, authorId, kind: 'photo', caption, createdAt: Date.now() - 5 * 60_000, hidden: false,
     media: [{ id: id + '-m', kind: 'image', width: 1600, height: 1200, durationMs: null,
       url: `/social/media/${id}-m/file?v=${me}&exp=1&sig=x`, posterUrl: null }],
+    engagement: { liked: false, saved: false, likes: 0 },
     ...extra,
   };
 }
@@ -72,6 +73,7 @@ async function mockApi(page, state) {
     if (pathname === '/social/feed') {
       const scope = searchParams.get('scope');
       const posts = state.posts.filter(item => {
+        if (scope === 'saved') return item.engagement.saved;
         if (state.outsideFeed?.includes(item.id)) return false;
         if (scope === 'following-reels') return item.kind === 'reel' && followed.includes(item.authorId);
         return scope !== 'reels' || item.kind === 'reel';
@@ -96,6 +98,16 @@ async function mockApi(page, state) {
       state.reports.push({ id: report[1], ...request.postDataJSON() });
       state.posts = state.posts.filter((item) => item.id !== report[1]);
       return json(202, { reported: true });
+    }
+    const reaction = /^\/social\/posts\/([^/]+)\/(like|save)$/.exec(pathname);
+    if (reaction) {
+      const selected = state.posts.find(item => item.id === reaction[1]);
+      if (!selected) return json(404, { error: 'not_found' });
+      if (reaction[2] === 'like') {
+        selected.engagement.liked = method === 'POST';
+        selected.engagement.likes = selected.engagement.liked ? 1 : 0;
+      } else selected.engagement.saved = method === 'POST';
+      return route.fulfill({ status: 204, headers: cors });
     }
     const remove = /^\/social\/posts\/([^/]+)$/.exec(pathname);
     if (remove && method === 'GET') {
@@ -261,6 +273,7 @@ test('a saved rider Reel appears in the profile and opens the right video', asyn
   await page.goto('/');
   await page.getByRole('tab', { name: 'Reels' }).click();
   await page.getByRole('button', { name: 'Save Reel saved-rider-reel' }).click();
+  await expect(page.getByRole('button', { name: 'Save Reel saved-rider-reel' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('tab', { name: 'Home' }).click();
   await page.getByRole('tablist', { name: 'Main navigation' }).getByRole('tab', { name: 'Profile' }).click();
   await page.getByRole('tab', { name: 'Saved profile tab' }).click();
@@ -285,6 +298,7 @@ test('opens an older profile Reel by ID and handles it being removed', async ({ 
   expect(state.calls).toContain('GET /social/posts/older-reel');
 
   await page.getByRole('button', { name: 'Save Reel older-reel' }).click();
+  await expect(page.getByRole('button', { name: 'Save Reel older-reel' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Back from Reel' }).click();
   await expect(page.getByTestId('live-post-older-reel')).toBeVisible();
   await page.getByRole('tab', { name: 'Saved profile tab' }).click();
@@ -297,7 +311,6 @@ test('opens an older profile Reel by ID and handles it being removed', async ({ 
   await expect(page.getByText('This Reel is unavailable.')).toBeVisible();
   await expect(page.getByTestId('reel-caption-newer-reel')).toHaveCount(0);
   await expect(page.locator('video')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Remove from Saved' }).click();
   await page.getByRole('button', { name: 'Back from Reel' }).click();
   await expect(saved).toHaveCount(0);
 });
@@ -363,7 +376,7 @@ test('reports a Reel and omits it from both feeds and Saved', async ({ page }) =
   await page.getByRole('tab', { name: 'Home', exact: true }).click();
   await page.getByRole('tablist', { name: 'Main navigation' }).getByRole('tab', { name: 'Profile' }).click();
   await page.getByRole('tab', { name: 'Saved profile tab' }).click();
-  await expect(page.getByText('No saved Reels yet')).toBeVisible();
+  await expect(page.getByText('No saved posts yet')).toBeVisible();
 });
 
 test('blocking a Reel author also hides their other posts and shared inbox preview', async ({ page }) => {
@@ -447,6 +460,26 @@ test('Following retries its own request and can load the next page', async ({ pa
   await expect(page.getByTestId('reel-caption-follow-first')).toBeVisible();
   await page.getByRole('button', { name: 'Load more Reels' }).click();
   await expect(page.getByTestId('reel-caption-follow-next')).toHaveCount(1);
+});
+
+
+test('likes and saved posts survive a fresh app session', async ({ page }) => {
+  const state = { posts: [post('persisted-photo', other, 'Keep this ride')], calls: [] };
+  await mockApi(page, state);
+  await page.goto('/');
+  const card = page.getByTestId('live-post-persisted-photo');
+  await card.getByRole('button', { name: 'Like post persisted-photo' }).click();
+  await expect(card.getByRole('button', { name: 'Like post persisted-photo' })).toHaveAttribute('aria-pressed', 'true');
+  await card.getByRole('button', { name: 'Save post persisted-photo' }).click();
+  await expect(card.getByRole('button', { name: 'Save post persisted-photo' })).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await expect(card.getByRole('button', { name: 'Like post persisted-photo' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('tab', { name: 'Profile', exact: true }).click();
+  await page.getByRole('tab', { name: 'Saved profile tab' }).click();
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: 'Save post persisted-photo' }).click();
+  await expect(page.getByText('No saved posts yet')).toBeVisible();
+  expect(state.calls).toContain('DELETE /social/posts/persisted-photo/save');
 });
 
 test('For you retries independently and appends older Reel pages', async ({ page }) => {

@@ -1417,4 +1417,25 @@ export const MIGRATIONS: Migration[] = [
         CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post', 'social_follow'));
     `,
   },
+  {
+    name: '0076_social_post_reactions',
+    sql: `
+      CREATE TABLE social_post_likes (
+        post_id UUID NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (post_id, rider_id)
+      );
+      CREATE INDEX social_post_likes_rider_idx ON social_post_likes (rider_id);
+      CREATE TABLE social_post_saves (
+        post_id UUID NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at BIGINT NOT NULL,
+        PRIMARY KEY (post_id, rider_id)
+      );
+      CREATE INDEX social_post_saves_rider_idx ON social_post_saves (rider_id, created_at DESC, post_id DESC);
+      ALTER TABLE social_rate_events DROP CONSTRAINT IF EXISTS social_rate_events_action_check;
+      ALTER TABLE social_rate_events ADD CONSTRAINT social_rate_events_action_check
+        CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post', 'social_follow', 'social_reaction'));
+    `,
+  },
 ];
