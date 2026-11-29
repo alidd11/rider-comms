@@ -125,3 +125,7 @@ The new `reviewCombinedRouteSnapshot` first applies the existing crossing snapsh
 ### Vehicle/profile-bound graph screening (offline)
 
 The graph crossing screen now requires the same schema-v1 identity fields as the crossing snapshot and Maps identity handoff: route ID/revision, exact graph build SHA, costing profile revision and charge vehicle class. An unsupported schema or vehicle, or mismatch in costing profile/vehicle, blocks screening; a screened result copies the declared identity to bind later review. No road evidence is promoted and no route coverage or entitlement is established. Maps must still supply real independently reviewed directed traversals, and scooter/moped class mapping remains unresolved.
+
+### Graph daily-zone screening (offline)
+
+A separate daily-zone catalogue can now screen declared directed edges for London congestion/ULEZ/LEZ, English CAZ and Oxford ZEZ. This is not an occupancy detector yet: a passage ETA does not prove a continuous driving interval, so candidates carry unknown road evidence and cannot feed verified interval assessments. Boundary, partial, unmatched and stale mappings stay uncertain; outside mappings do not clear a route. Synthetic fixtures only. Shared graph/route/vehicle/profile validation also guards the existing crossing screen. The bounds of 32,768 mappings and 256 candidates are research limits, not production sizing.
