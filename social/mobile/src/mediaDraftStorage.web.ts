@@ -5,7 +5,9 @@ import type { ComposerMedia } from './upload';
 
 const DB_NAME = 'rider-social-local-media-drafts-v1';
 const STORE = 'drafts';
-type Stored = { record: unknown; blobs: Blob[] };
+// Store plain structured-clone byte buffers instead of Blob handles. WebKit
+// can reject Blob writes in ephemeral/browser storage contexts.
+type Stored = { record: unknown; files?: { bytes: ArrayBuffer; type: string }[]; blobs?: Blob[] };
 
 async function openDb(): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') throw Error('Local draft storage unavailable');
@@ -34,20 +36,21 @@ async function transaction<T>(mode: IDBTransactionMode, action: (store: IDBObjec
 export async function writeMediaDraft(riderId: string, draft: MediaDraftInput): Promise<ComposerMedia[]> {
   const key = accountTextDraftKey(riderId);
   const { media, paidContent, ...text } = draft;
-  const blobs: Blob[] = [];
+  const files: { bytes: ArrayBuffer; type: string }[] = [];
   const descriptors = [];
   for (const item of media) {
     // The picker produces blob/data URLs, never fetch arbitrary remote URLs.
     if (!item.uri.startsWith('blob:') && !/^data:(image|video)\//i.test(item.uri)) throw Error('Only local media may be saved');
     const response = await fetch(item.uri);
     if (!response.ok) throw Error('Selected media unavailable');
-    const blob = await response.blob();
-    descriptors.push(describeMedia(item, blob.size));
-    blobs.push(blob);
+    // Read the bytes while the local picker URL is still available.
+    const bytes = await response.arrayBuffer();
+    descriptors.push(describeMedia(item, bytes.byteLength));
+    files.push({ bytes, type: response.headers.get('Content-Type')?.split(';')[0] || item.mimeType || '' });
   }
   const record = parseDraftRecord({ text, media: descriptors, paidContent });
   if (!record) throw Error('Invalid draft');
-  await transaction('readwrite', store => store.put({ record, blobs }, key));
+  await transaction('readwrite', store => store.put({ record, files }, key));
   return media;
 }
 
@@ -55,14 +58,26 @@ export async function readMediaDraft(riderId: string): Promise<RestoredDraft | n
   const value: Stored | undefined = await transaction('readonly', store => store.get(accountTextDraftKey(riderId)));
   if (value === undefined) return null;
   const record = parseDraftRecord(value.record);
-  if (!record || !Array.isArray(value.blobs) || value.blobs.length !== record.media.length ||
-      value.blobs.some((blob, i) => !(blob instanceof Blob) || blob.size !== record.media[i].fileSize))
-    throw Error('Saved media unavailable');
+  if (!record) throw Error('Saved media unavailable');
+  // Keep compatibility with media drafts saved by the earlier Blob format.
+  let blobs: Blob[];
+  if (Array.isArray(value.files)) {
+    if (value.files.length !== record.media.length || value.files.some((file, i) =>
+      !file || !(file.bytes instanceof ArrayBuffer) || typeof file.type !== 'string' ||
+      file.bytes.byteLength !== record.media[i].fileSize))
+      throw Error('Saved media unavailable');
+    blobs = value.files.map(file => new Blob([file.bytes], { type: file.type }));
+  } else {
+    if (!Array.isArray(value.blobs) || value.blobs.length !== record.media.length ||
+        value.blobs.some((blob, i) => !(blob instanceof Blob) || blob.size !== record.media[i].fileSize))
+      throw Error('Saved media unavailable');
+    blobs = value.blobs;
+  }
   const urls: string[] = [];
   const release = () => { for (const url of urls) URL.revokeObjectURL(url); };
   try {
     const media = record.media.map((item, index) => {
-      const uri = URL.createObjectURL(value.blobs[index]);
+      const uri = URL.createObjectURL(blobs[index]);
       urls.push(uri);
       return { ...item, uri };
     });
