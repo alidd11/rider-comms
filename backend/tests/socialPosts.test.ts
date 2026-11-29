@@ -102,6 +102,56 @@ describe('Rider Social posts', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     Object.assign(media.state, { failPut: false, failPutMime: null, failGet: false, imageError: null, videoError: null, videoContainers: [], scanVerdict: 'allowed', scanned: [] });
   });
 
+  it('persists idempotent likes and private saved posts with visibility and deletion checks', async () => {
+    await getPool().query(`INSERT INTO users (id, username, password_hash, email_verified_at, terms_version)
+      VALUES ('social_a', 'engagea', '', now(), $1), ('social_b', 'engageb', '', now(), $1)
+      ON CONFLICT (id) DO NOTHING`, [TERMS_VERSION]);
+    const published = await photoPost(ctx, 'social_a', 'A saved ride');
+    const id = published.id;
+    for (const action of ['like', 'save']) {
+      const replies = await Promise.all([postJson(ctx, 'social_b', `/social/posts/${id}/${action}`, {}),
+        postJson(ctx, 'social_b', `/social/posts/${id}/${action}`, {})]);
+      assert.deepEqual(replies.map(reply => reply.status), [204, 204]);
+    }
+    const read = await (await authenticatedFetch(ctx, 'social_b', `/social/posts/${id}`)).json() as
+      { post: { engagement: { liked: boolean; saved: boolean; likes: number } } };
+    assert.deepEqual(read.post.engagement, { liked: true, saved: true, likes: 1 });
+    const author = await (await authenticatedFetch(ctx, 'social_a', `/social/posts/${id}`)).json() as typeof read;
+    assert.deepEqual(author.post.engagement, { liked: false, saved: false, likes: 1 });
+    assert.equal((await feed(ctx, 'social_b', 'scope=saved')).posts[0].id, id);
+    assert.equal((await feed(ctx, 'social_a', 'scope=saved')).posts.length, 0);
+
+    assert.equal((await authenticatedFetch(ctx, 'social_b', `/social/posts/${id}/like`, { method: 'DELETE' })).status, 204);
+    assert.equal((await authenticatedFetch(ctx, 'social_b', `/social/posts/${id}/save`, { method: 'DELETE' })).status, 204);
+    assert.equal((await feed(ctx, 'social_b', 'scope=saved')).posts.length, 0);
+    await postJson(ctx, 'social_b', `/social/posts/${id}/save`, {});
+    await postJson(ctx, 'social_b', '/blocks', { riderId: 'social_a' });
+    assert.equal((await feed(ctx, 'social_b', 'scope=saved')).posts.length, 0);
+    assert.equal((await postJson(ctx, 'social_b', `/social/posts/${id}/like`, {})).status, 404);
+    assert.equal((await postJson(ctx, 'social_b', '/social/posts/not-a-post/like', {})).status, 404);
+    assert.equal((await postJson(ctx, 'social_c', '/social/posts/00000000-0000-0000-0000-000000000000/save', {})).status, 404);
+    assert.equal((await authenticatedFetch(ctx, 'social_a', `/social/posts/${id}`, { method: 'DELETE' })).status, 204);
+    assert.equal((await getPool().query('SELECT 1 FROM social_post_saves WHERE post_id = $1', [id])).rows.length, 0);
+  });
+
+  it('pages private bookmarks by save time and deduplicates repeated saves', async () => {
+    await getPool().query(`INSERT INTO users (id, username, password_hash, email_verified_at, terms_version)
+      VALUES ('social_a', 'engagea', '', now(), $1), ('social_b', 'engageb', '', now(), $1)
+      ON CONFLICT (id) DO NOTHING`, [TERMS_VERSION]);
+    const first = await photoPost(ctx, 'social_a', 'First');
+    const second = await photoPost(ctx, 'social_a', 'Second');
+    await postJson(ctx, 'social_b', `/social/posts/${second.id}/save`, {});
+    await postJson(ctx, 'social_b', `/social/posts/${first.id}/save`, {});
+    await getPool().query('UPDATE social_post_saves SET created_at = 1 WHERE post_id = $1', [second.id]);
+    const page = await feed(ctx, 'social_b', 'scope=saved&limit=1');
+    assert.equal(page.posts[0].id, first.id);
+    assert.ok(page.nextCursor);
+    const next = await feed(ctx, 'social_b', 'scope=saved&limit=1&cursor=' + page.nextCursor);
+    assert.equal(next.posts[0].id, second.id);
+    assert.equal(next.nextCursor, null);
+    assert.equal((await feed(ctx, 'social_b', 'scope=saved&limit=30')).posts.length, 2);
+  });
+
   it('persists standalone follows and filters the Reel feed to followed authors', async () => {
     const viewer = 'rider_follow_viewer';
     const creator = 'rider_follow_creator';

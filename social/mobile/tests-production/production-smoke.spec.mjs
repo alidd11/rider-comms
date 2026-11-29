@@ -189,8 +189,8 @@ test('production: every major route and empty state is visible, navigable and er
   await expect(page.getByText('Your Reels will appear here')).toBeVisible();
   await verifyScreen(page, testInfo, 'profile-reels');
   await page.getByRole('tab', { name: 'Saved profile tab' }).click();
-  await expect(page.getByTestId('profile-saved-reels')).toBeVisible();
-  await expect(page.getByText('No saved Reels yet')).toBeVisible();
+  await expect(page.getByTestId('profile-saved-posts')).toBeVisible();
+  await expect(page.getByText('No saved posts yet')).toBeVisible();
   const exploreSaved = page.getByRole('button', { name: 'Explore Reels from Saved' });
   await expect(exploreSaved).toBeVisible();
   const savedBounds = await exploreSaved.boundingBox();

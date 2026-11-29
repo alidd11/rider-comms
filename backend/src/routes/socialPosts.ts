@@ -248,7 +248,7 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
   )) {
     const scopeParam = url.searchParams.get('scope') ?? 'for-you';
     const scope = route[0] === 'riders' ? 'author' : scopeParam;
-    if (!['for-you', 'following', 'reels', 'following-reels', 'author'].includes(scope) || (route[0] === 'feed' && scope === 'author')) {
+    if (!['for-you', 'following', 'reels', 'following-reels', 'saved', 'author'].includes(scope) || (route[0] === 'feed' && scope === 'author')) {
       return sendJson(res, 400, { error: 'invalid_scope' });
     }
     const limit = Number(url.searchParams.get('limit') ?? 20);
@@ -269,6 +269,12 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
   if (route[0] === 'posts' && route.length >= 2) {
     const postId = route[1];
     if (!isSocialId(postId)) return sendJson(res, 404, { error: 'not_found' });
+    if (route.length === 3 && (route[2] === 'like' || route[2] === 'save') &&
+        (req.method === 'POST' || req.method === 'DELETE')) {
+      if (!(await consumeSocialWrite(res, socialRateLimitStore, actorId, 'social_reaction'))) return;
+      return await socialPostStore.setReaction(actorId, postId, route[2], req.method === 'POST')
+        ? sendEmpty(res, 204) : sendJson(res, 404, { error: 'not_found' });
+    }
     if (req.method === 'GET' && route.length === 2) {
       const post = await socialPostStore.getPost(actorId, postId);
       return post ? sendJson(res, 200, { post: withLinks(socialMedia, await viewer(), post) }) : sendJson(res, 404, { error: 'not_found' });
