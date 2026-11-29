@@ -1,0 +1,17 @@
+# Resumable Social upload — implementation boundary
+
+This increment adds the tested protocol and shared native/PWA transfer loop, **not a live endpoint**. Existing one-request upload remains unchanged. No production flag, new public URL, storage credentials, raw object upload or migration is introduced.
+
+- Fixed 4 MiB chunks, final chunk may be shorter, original 20 MiB image / 200 MiB video caps; at most 50 chunks per video. Proposed absolute session TTL: six hours.
+- Server-created random identifier, authenticated account ownership on every operation, contiguous server-confirmed byte offset, SHA-256 of actual bytes on the server, immutable exact replay or conflict. Client progress is confirmed bytes / total. It can recover a lost chunk acknowledgement by querying status, then continue at the confirmed offset.
+- No raw bytes are served or written through the existing processed-object transport. Assemble verified chunks into the existing private staging pipeline, verify full length and file signature, then use existing decoder, metadata stripping, scanning, moderation, reservation, storage and account checks.
+
+## Before routing any client traffic
+
+Implement a durable database manifest plus isolated quarantine adapter with explicit deployment approval; current ephemeral per-instance temp directories cannot guarantee cross-replica or restart recovery. The existing processed-only bucket interface must not accept unprocessed files. A separate restricted quarantine prefix or existing private persistent volume requires a documented retention/security and capacity review. No new paid service is assumed.
+
+Reserve per-account and global bytes/session counts atomically, including incomplete attempts. Serialize chunk commits with a per-session lock/lease and durable receipt; prevent race/overwrite even after process death. Pre-reserve bounded storage keys before writes; retry and reconcile storage writes and manifest commits. Enqueue expiry, cancellation and account-deletion cleanup transactionally, with retryable deletion and replica-safe leases. Rate-limit session starts, status, bytes and finalization separately; do not consume the full existing upload quota per chunk.
+
+A proposed authenticated endpoint family is POST /social/upload-sessions, GET /social/upload-sessions/:id, PUT /social/upload-sessions/:id/chunk with exact offset and Content-Length, POST /social/upload-sessions/:id/complete and DELETE /social/upload-sessions/:id. These routes are **not implemented**. Gate all writes on existing Social entitlement, verified session, posting switch and scanner availability. Do not add cross-origin credentials or expose object keys. Finalization must be transactionally idempotent and lease-protected, return the same media identifier after a lost response, and never publish a post without the current account checks. Persist the prepared-file fingerprint and session identifier account-locally; never resume another file merely because size matches. The current transfer loop requires the exact same prepared bytes.
+
+Test two accounts, stale sessions, concurrent starts/chunks/finalize, cancellation, restart/replica recovery, checksum corruption, quota exhaustion, cleanup failures, lost replies, permission revocation and production WebKit/native network transitions. Enable only after production resource and storage verification. No implementation in this increment changes upload eligibility or the existing scanner.
