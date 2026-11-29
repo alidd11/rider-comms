@@ -346,7 +346,7 @@ test('media-first home removes intro and keeps content close to top', async ({ p
   await page.screenshot({ path: 'test-results/screenshots/' + testInfo.project.name + '-feed-first.png' });
 });
 
-test('device media selection, review and text-only draft are usable without publishing', async ({ page }, testInfo) => {
+test('device media selection, review, persistent draft restore and deletion work without publishing', async ({ page }, testInfo) => {
   await page.goto('/');
   await page.getByRole('tab', { name: 'Create' }).click();
   await expect(page.getByText('New post')).toBeVisible();
@@ -390,11 +390,25 @@ test('device media selection, review and text-only draft are usable without publ
   await expect(page.getByRole('textbox', { name: 'Post title' })).toHaveValue('Sunday ride');
   await expect(page.getByRole('textbox', { name: 'Create caption' })).toHaveValue('Saturday meet preview #');
   await page.reload();
-  await page.getByRole('tab', { name: 'Profile' }).click();
+  await page.getByRole('button', { name: 'Open profile' }).click();
   await page.getByRole('button', { name: 'Open settings and privacy' }).click();
   await page.getByRole('button', { name: 'Clear local Social drafts' }).click();
   await page.getByRole('button', { name: 'Confirm clear local drafts' }).click();
   await expect(page.getByText('Drafts cleared.')).toBeVisible();
+  // Confirm deletion from the durable store, rather than only testing the
+  // initial empty UI before asynchronous draft restoration finishes.
+  const remainingDraft = await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = window.indexedDB.open('rider-social-local-media-drafts-v1', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('drafts', 'readonly');
+      const read = tx.objectStore('drafts').get('@rider-comms/social/create-text-draft-v2/rider_abcd1234');
+      tx.oncomplete = () => { db.close(); resolve(read.result !== undefined); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }));
+  expect(remainingDraft).toBe(false);
   await page.reload();
   await page.getByRole('tab', { name: 'Create' }).click();
   await expect(page.getByText('New post')).toBeVisible();
