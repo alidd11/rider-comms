@@ -1,0 +1,22 @@
+# Nearby Voice reliability programme
+
+Scope: one draft PR for native and PWA public Nearby Voice, preserving private ride voice, privacy-isolated LiveKit rooms, the opt-in Ride Safe 8 mph policy and existing infrastructure.
+
+## Delivery checklist
+
+- [x] Initial native Go Live requires server-accepted GPS/presence.
+- [x] Prevent overlapping native GPS polling; serialize presence POST/DELETE and roll back failed first joins.
+- [x] Add focused native regression test cases (execution pending).
+- [ ] Review cancellation/session generation and consent across both clients, including rapid rejoin, logout and private ride handover.
+- [ ] Make capped peer selection reciprocal; verify dense rider topology and server-side revocation.
+- [ ] Separate room connection, remote participant, subscribed audio and microphone readiness; reconcile muted peers and renew credentials.
+- [ ] Evaluate shared microphone capture/VOX and Bluetooth routing/recovery; validate wind noise, headset and volume controls.
+- [ ] Verify Ride Safe transition, mute/leave and navigation independence.
+- [ ] Improve native/PWA connection states, accessible voice controls, mic test, sensitivity, connection quality and optional features (push-to-talk, cues, friends-only).
+- [ ] Add privacy-preserving Staff Hub voice/connectivity metrics, coordinate with PR #652 before editing shared dashboard files.
+- [ ] Confirm background/locked-screen and external navigation capabilities; communicate platform limitations rather than promise impossible PWA parity.
+- [ ] Regression tests, exact-head CI, actual two-way audio on iOS/Android/PWA, Bluetooth helmet and wind testing, cellular/Wi-Fi switching and crowded sessions.
+
+## Merge policy
+
+Draft until all scope is implemented or explicitly agreed deferred, exact-head checks pass, and physical-device gaps are disclosed. No production deployment or merge without owner approval. No new paid infrastructure. Pull latest main before each round; no force-push or rebase; only retry failed infrastructure jobs once. Coordinate shared files with other open PRs.
