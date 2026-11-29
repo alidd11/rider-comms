@@ -66,3 +66,47 @@ export function draftMapsChargeIdentity(input) {
     assurance,
   };
 }
+
+// UTC-only transport subset of the backend's offset-bearing instant contract.
+// Canonical seconds or milliseconds; reject normalised invalid calendar dates.
+function traversalInstant(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return null;
+  const time = Date.parse(value);
+  const canonical = value.length === 20 ? value.replace(/Z$/, '.000Z') : value;
+  return Number.isFinite(time) && new Date(time).toISOString() === canonical ? time : null;
+}
+
+const EDGE_KEYS = ['occurrenceId','directedEdgeId','direction','traversal',
+  'earliestPassageAt','predictedPassageAt','latestPassageAt'];
+
+/** Research-only transport of declared edge occurrences, NOT extraction from
+ * Valhalla or proof of a road match. The backend must independently validate
+ * the active identity, graph, source, direction and timing before any review.
+ * No coordinates, rider data, legal access, fees or exemption declarations. */
+export function draftMapsChargeTraversal(input, edges) {
+  const handoff = draftMapsChargeIdentity(input);
+  if (!handoff.identity) return { ...handoff, traversal: null };
+  if (!Array.isArray(edges) || edges.length < 1 || edges.length > 4096)
+    throw new RangeError('Traversal must contain 1–4096 edge occurrences');
+  const seen = new Set(), copied = [];
+  let previous = null;
+  for (const edge of edges) {
+    if (!record(edge) || Object.keys(edge).length !== EDGE_KEYS.length
+      || EDGE_KEYS.some(key => !Object.hasOwn(edge,key))
+      || typeof edge.occurrenceId !== 'string' || !ROUTE_TOKEN.test(edge.occurrenceId)
+      || seen.has(edge.occurrenceId) || typeof edge.directedEdgeId !== 'string'
+      || !ROUTE_TOKEN.test(edge.directedEdgeId) || !['forward','reverse'].includes(edge.direction)
+      || !['full','partial','unknown'].includes(edge.traversal))
+      throw new TypeError('Invalid or duplicate edge occurrence');
+    const start = traversalInstant(edge.earliestPassageAt);
+    const predicted = traversalInstant(edge.predictedPassageAt);
+    const end = traversalInstant(edge.latestPassageAt);
+    if (start === null || predicted === null || end === null || start > predicted
+      || predicted > end || end - start > 120 * 60_000 || (previous !== null && predicted < previous))
+      throw new RangeError('Invalid traversal passage window');
+    seen.add(edge.occurrenceId);
+    previous = predicted;
+    copied.push(Object.fromEntries(EDGE_KEYS.map(key => [key,edge[key]])));
+  }
+  return { ...handoff, status: 'research_traversal_only', traversal: { ...handoff.identity, edges: copied } };
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MAPS_CHARGE_HANDOFF_RELEASED, draftMapsChargeIdentity } from '../map-lab/charge-handoff.mjs';
+import { MAPS_CHARGE_HANDOFF_RELEASED, draftMapsChargeIdentity, draftMapsChargeTraversal } from '../map-lab/charge-handoff.mjs';
 
 const hash = (character) => character.repeat(64);
 const graphSnapshot = {
@@ -49,9 +49,32 @@ for (const invalid of [
   { ...input, graphSnapshot: { ...graphSnapshot, source: { ...graphSnapshot.source,
     sha256: hash('c') } } },
 ]) assert.throws(() => draftMapsChargeIdentity(invalid));
+const edge = { occurrenceId:'first', directedEdgeId:'edge-1', direction:'forward', traversal:'full',
+  earliestPassageAt:'2026-11-28T12:00:00Z', predictedPassageAt:'2026-11-28T12:01:00Z',
+  latestPassageAt:'2026-11-28T12:02:00Z' };
+const nextEdge = {...edge, occurrenceId:'second', direction:'reverse', traversal:'partial'};
+const traversal = draftMapsChargeTraversal(input,[edge,nextEdge]);
+assert.equal(traversal.status,'research_traversal_only');
+assert.deepEqual(traversal.traversal,{...result.identity,edges:[edge,nextEdge]});
+assert.notEqual(traversal.traversal.edges[0],edge);
+for (const value of Object.values(traversal.assurance)) assert.equal(value,false);
+const mutable = {...edge};
+const copied = draftMapsChargeTraversal(input,[mutable]);
+mutable.directedEdgeId='changed';
+assert.equal(copied.traversal.edges[0].directedEdgeId,'edge-1');
+assert.equal(draftMapsChargeTraversal({...input,vehicleCategory:'scooter'},[edge]).traversal,null);
+for (const bad of [[],Array(1),[edge,edge],[{...edge,fee:0}],[{...edge,direction:'both'}],
+  [{...edge,earliestPassageAt:'2026-02-30T00:00:00Z'}],
+  [{...edge,predictedPassageAt:'2026-11-28T24:00:00Z'}],
+  [{...edge,predictedPassageAt:'2026-11-28T12:01:00'}],
+  [{...edge,latestPassageAt:'2026-11-28T15:00:00Z'}],
+  [edge,{...nextEdge,predictedPassageAt:'2026-11-28T12:00:30Z'}],
+  [{...edge,latestPassageAt:'2026-11-28T12:00:00Z'}]]) {
+  assert.throws(()=>draftMapsChargeTraversal(input,bad));
+}
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 for (const path of ['../docs/app.js', '../docs/map-beta/preview.mjs',
   '../mobile/src/screens/SettingsScreen.tsx']) {
-  assert.doesNotMatch(read(path), /draftMapsChargeIdentity|charge-handoff\.mjs/);
+  assert.doesNotMatch(read(path), /draftMapsChargeIdentity|draftMapsChargeTraversal|charge-handoff\.mjs/);
 }
 console.log('Maps-to-Tolls v1 research identity only; unresolved vehicles and real-world evidence fail closed.');
