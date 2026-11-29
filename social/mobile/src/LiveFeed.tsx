@@ -6,6 +6,7 @@ import type { RiderAccountClient, RiderProfile, SocialFeedScope, SocialPost } fr
 import { C, s } from './styles';
 import { handleWithAt } from './identityDisplay';
 import { IdentityAvatar } from './IdentityAvatar';
+import { PostReactionRow, usePostEngagement } from './SocialEngagement';
 import { PostActions } from './PostActions';
 import type { PostAction } from './PostActions';
 
@@ -38,9 +39,10 @@ function authorLabel(profile: RiderProfile | undefined): { name: string; handle:
   return { name: profile.displayName || handle, handle };
 }
 
-export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemoved, onNotice, onStaleMedia, onOpenCreator }: {
+export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemoved, onNotice, onStaleMedia, onOpenCreator, saved = false }: {
   post: SocialPost; profile?: RiderProfile; mine: boolean; client: FeedClient;
   onOpenReel?: (postId: string) => void;
+  saved?: boolean;
   onOpenCreator?: (authorId: string) => void;
   /** A photo didn't load, most likely because its link expired: fetch the post again. */
   onStaleMedia?: (postId: string) => void;
@@ -87,7 +89,7 @@ export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemove
       <Text style={[s.small, { color: C.warning }]}>Hidden from others while we review reports about it.</Text>
     </View> : null}
 
-    {post.kind === 'reel' && first ? <Pressable accessibilityRole="button" accessibilityLabel={'Watch Reel by ' + (author.handle || author.name)}
+    {post.kind === 'reel' && first ? <Pressable accessibilityRole="button" accessibilityLabel={saved ? 'Watch saved Reel ' + post.id : 'Watch Reel by ' + (author.handle || author.name)}
       onPress={() => onOpenReel?.(post.id)}
       style={{ width: '100%', aspectRatio: 0.8, backgroundColor: '#000' }}>
       {first.posterUrl ? <Image source={{ uri: client.socialMediaUrl(first.posterUrl) }} resizeMode="cover"
@@ -107,6 +109,7 @@ export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemove
       </View> : null}
     </View>}
 
+    <PostReactionRow post={post} onNotice={onNotice}/>
     {post.caption ? <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Show less caption' : 'Read full caption'}
       onPress={() => setExpanded(value => !value)} style={{ paddingHorizontal: 14, paddingTop: 10 }}>
       <Text style={s.body} numberOfLines={expanded ? undefined : 2}>
@@ -187,7 +190,7 @@ export function useLiveFeed(client: FeedClient, source: SocialFeedScope | { ride
 
 /** Home's real feed: For you (everyone in the test) and Following (friends). */
 export function LiveFeed({ client, riderId, scope, refreshKey, empty, onOpenReel, onNotice, onRemoved, isVisible, onOpenCreator }: {
-  client: FeedClient; riderId: string; scope: 'for-you' | 'following'; refreshKey: number; empty: React.ReactNode;
+  client: FeedClient; riderId: string; scope: 'for-you' | 'following' | 'saved'; refreshKey: number; empty: React.ReactNode;
   onOpenReel: (postId: string) => void; onNotice: (message: string) => void;
   onRemoved: (postId: string, authorId: string, why: PostAction) => void;
   isVisible: (post: SocialPost) => boolean;
@@ -207,7 +210,7 @@ export function LiveFeed({ client, riderId, scope, refreshKey, empty, onOpenReel
       ? <Text style={[s.muted, { padding: 18, textAlign: 'center' }]}>Posts from your Rider Comms friends will show here.</Text>
       : empty) : null}
     {visiblePosts.map(post => <LivePostCard key={post.id} post={post} profile={feed.profiles[post.authorId]}
-      mine={post.authorId === riderId} client={client} onOpenReel={onOpenReel} onOpenCreator={onOpenCreator} onNotice={onNotice} onStaleMedia={feed.refreshPost}
+      mine={post.authorId === riderId} saved={scope === 'saved'} client={client} onOpenReel={onOpenReel} onOpenCreator={onOpenCreator} onNotice={onNotice} onStaleMedia={feed.refreshPost}
       onRemoved={(postId, why) => onRemoved(postId, post.authorId, why)}/>)}
     {feed.hasMore && feed.state === 'ready' ? <Pressable accessibilityRole="button" accessibilityLabel="Load more posts"
       style={[s.ghost, { marginHorizontal: 16, marginBottom: 20 }]} onPress={feed.loadMore}>
@@ -223,6 +226,7 @@ export function reelPreviewFromPost(post: SocialPost, profile: RiderProfile | un
   return {
     id: post.id,
     published: true,
+    engagement: post.engagement,
     authorId: post.authorId,
     handle: author.handle || author.name,
     title: post.caption || 'Reel',
@@ -332,5 +336,24 @@ export function OwnPosts({ client, riderId, refreshKey, only, canPublish, onCoun
       style={[s.ghost, { marginHorizontal: 16 }]} onPress={feed.loadMore}>
       <Text style={s.ghostText}>More posts</Text>
     </Pressable> : null}
+  </View>;
+}
+
+export function SavedPosts({ client, riderId, onOpenReel, onNotice, onRemoved, isVisible, onOpenCreator, onExplore }: {
+  client: FeedClient; riderId: string; onExplore: () => void; onOpenCreator: (id: string) => void; onOpenReel: (id: string) => void; onNotice: (message: string) => void;
+  onRemoved: (postId: string, authorId: string, why: PostAction) => void; isVisible: (post: SocialPost) => boolean;
+}) {
+  const { revision } = usePostEngagement('');
+  return <View testID="profile-saved-posts" style={{ gap: 14, paddingVertical: 12 }}>
+    <Text accessibilityRole="header" style={s.sectionTitle}>Saved posts</Text>
+    <Text style={s.small}>Only you can see your saved posts.</Text>
+    <LiveFeed client={client} riderId={riderId} scope="saved" refreshKey={revision}
+      onOpenReel={onOpenReel} onOpenCreator={onOpenCreator} onNotice={onNotice} onRemoved={onRemoved} isVisible={isVisible}
+      empty={<View style={{ gap: 16, alignItems: 'center', paddingVertical: 24 }}>
+        <Text style={s.muted}>No saved posts yet</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Explore Reels from Saved" style={s.cta} onPress={onExplore}>
+          <Text style={s.ctaText}>Explore Reels</Text>
+        </Pressable>
+      </View>}/>
   </View>;
 }
