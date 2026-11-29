@@ -319,6 +319,14 @@ test('inbox and friends can load pages after the initial fifty records', async (
   await expect(page.getByRole('button', { name: 'Open conversation with Bob Rider' })).toBeVisible();
   await page.getByRole('button', { name: 'More friends' }).click();
   await expect(page.getByRole('button', { name: 'More friends' })).toHaveCount(0);
+  const refreshedOlderPage = page.waitForResponse(response =>
+    response.url().includes('/conversations?') &&
+    new URL(response.url()).searchParams.get('before') === 'older-inbox');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await refreshedOlderPage;
+  await expect(page.getByRole('button', { name: 'More conversations' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'More friends' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open conversation with Bob Rider' })).toBeVisible();
   await page.getByRole('button', { name: 'Open conversation with Bob Rider' }).click();
   await expect(page.getByText('Bob private message')).toBeVisible();
 });

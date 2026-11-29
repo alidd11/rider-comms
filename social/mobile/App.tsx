@@ -351,6 +351,8 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   const [sharedProfiles, setSharedProfiles] = useState<Record<string, RiderProfile>>({});
   const [sharedLoading, setSharedLoading] = useState(false);
   const sharedRefreshInFlight = useRef(false);
+  const friendPageDepth = useRef(1);
+  const conversationPageDepth = useRef(1);
   const [friendCursor, setFriendCursor] = useState<string | null>(null);
   const [conversationCursor, setConversationCursor] = useState<string | null>(null);
   const [moreLoading, setMoreLoading] = useState(false);
@@ -536,7 +538,33 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     setSharedLoading(true);
     setSharedError(null);
     try {
-      const [friends, conversations] = await Promise.all([client.friends(), client.conversations()]);
+      // Reconcile the same number of pages the rider has opened. Appending stale
+      // cached pages would retain revoked friendships; replacing with page one
+      // would make the older conversations disappear on every poll.
+      const [friends, conversations] = await Promise.all([
+        (async () => {
+          const first = await client.friends();
+          const all = [...first.friends];
+          let nextCursor = first.nextCursor ?? null;
+          for (let n = 1; n < friendPageDepth.current && nextCursor; n++) {
+            const page = await client.friends(nextCursor);
+            all.push(...page.friends);
+            nextCursor = page.nextCursor ?? null;
+          }
+          return { friends: [...new Map(all.map(person => [person.riderId, person])).values()], nextCursor };
+        })(),
+        (async () => {
+          const first = await client.conversations();
+          const all = [...first.conversations];
+          let nextCursor = first.nextCursor ?? null;
+          for (let n = 1; n < conversationPageDepth.current && nextCursor; n++) {
+            const page = await client.conversations(nextCursor);
+            all.push(...page.conversations);
+            nextCursor = page.nextCursor ?? null;
+          }
+          return { conversations: [...new Map(all.map(item => [item.friend.riderId, item])).values()], nextCursor };
+        })(),
+      ]);
       setSharedFriends(friends.friends);
       setFriendCursor(friends.nextCursor ?? null);
       setConversationCursor(conversations.nextCursor ?? null);
@@ -586,12 +614,14 @@ function AuthenticatedSocialApp(): React.JSX.Element {
         const page = await client.friends(cursor);
         setSharedFriends(previous => [...new Map([...previous, ...page.friends].map(person => [person.riderId, person])).values()]);
         setFriendCursor(page.nextCursor ?? null);
+        friendPageDepth.current += 1;
       } else {
         const page = await client.conversations(cursor);
         setSharedConversations(previous => [...new Map(
           [...previous, ...page.conversations].map(item => [item.friend.riderId, item]),
         ).values()]);
         setConversationCursor(page.nextCursor ?? null);
+        conversationPageDepth.current += 1;
       }
     } catch (cause) {
       banner(accountErrorMessage(cause));

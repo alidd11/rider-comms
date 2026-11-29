@@ -54,20 +54,8 @@ export function ProfileSummary({
 
   return <View testID="social-profile-summary" style={{ gap: 0 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center',
-      justifyContent: 'space-between', minHeight: 48, marginBottom: 16 }}>
-      <Text numberOfLines={1} style={{ color: C.ink, fontSize: 22,
-        flex: 1, fontWeight: '800', letterSpacing: -0.8 }}>{handle}</Text>
-      {accountProfile ? <SocialShareButton destination={{ kind: 'profile', id: accountProfile.riderId }} label="Share my profile"/> : null}
-      <Pressable accessibilityRole="button" accessibilityLabel="Open settings and privacy"
-        onPress={onSettings} style={{ width: 44, height: 44,
-          alignItems: 'center', justifyContent: 'center', borderRadius: 13 }}>
-        <Ionicons name="menu-outline" size={27} color={C.ink} />
-      </Pressable>
-    </View>
-
-    <View style={{ flexDirection: 'row', alignItems: 'center',
-      justifyContent: 'space-between', marginBottom: 17, gap: 12 }}>
-      <View style={{ width: 85, height: 85, borderRadius: 43,
+      justifyContent: 'space-between', marginBottom: 8, gap: 12 }}>
+      <View testID="profile-avatar" style={{ width: 85, height: 85, borderRadius: 43,
         borderWidth: 2, borderColor: C.accent, padding: 3,
         alignItems: 'center', justifyContent: 'center' }}>
         <IdentityAvatar name={accountProfile?.displayName || username} avatarId={accountProfile?.avatarId} size={75} />
@@ -86,19 +74,33 @@ export function ProfileSummary({
       </View>
     </View>
 
-    {showDisplayName || bio ? <View style={{ gap: 4, marginBottom: 16 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 }}>
+      <Text testID="profile-username" numberOfLines={2} style={{ color: C.ink, fontSize: 19,
+        flex: 1, fontWeight: '800', letterSpacing: -0.5 }}>{handle}</Text>
+      {accountProfile ? <SocialShareButton destination={{ kind: 'profile', id: accountProfile.riderId }} label="Share my profile"/> : null}
+    </View>
+
+    {showDisplayName || bio ? <View style={{ gap: 4, marginBottom: 12 }}>
       {showDisplayName ? <Text testID="profile-display-name"
         style={{ color: C.ink, fontSize: 15, fontWeight: '800' }}>{name}</Text> : null}
       {bio ? <Text testID="profile-bio" style={{ color: C.ink, fontSize: 13,
         lineHeight: 19 }}>{bio}</Text> : null}
     </View> : null}
 
-    <Pressable accessibilityRole="button" accessibilityLabel="Edit profile"
-      onPress={onEdit} style={{ width: '100%', height: 45,
-        borderRadius: 12, backgroundColor: C.card,
-        justifyContent: 'center', alignItems: 'center', marginBottom: 20 }}>
-      <Text style={{ fontSize: 13, fontWeight: '800', color: C.ink }}>Edit profile</Text>
-    </Pressable>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, marginBottom: 20 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Edit profile"
+        onPress={onEdit} style={{ flex: 1, minHeight: 45,
+          borderRadius: 12, backgroundColor: C.card,
+          justifyContent: 'center', alignItems: 'center' }}>
+        <Text style={{ fontSize: 13, fontWeight: '800', color: C.ink }}>Edit profile</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Open settings and privacy"
+        onPress={onSettings} style={{ width: 45, height: 45,
+          borderRadius: 12, backgroundColor: C.card,
+          alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons name="settings-outline" size={22} color={C.ink}/>
+      </Pressable>
+    </View>
 
     <View accessibilityRole="tablist" accessibilityLabel="Profile content" style={{ flexDirection: 'row', borderTopWidth: 1,
       borderBottomWidth: 1, borderColor: C.border }}>
