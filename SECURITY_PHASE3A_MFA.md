@@ -1,0 +1,21 @@
+# Security Phase 3A — Staff MFA encryption (draft)
+
+Baseline: ff724cbfd2c6a6dbb804424304840f765632c556. Production audit on 29 November 2026 confirmed that STAFF_MFA_ENCRYPTION_KEY is absent. Existing code permits plaintext TOTP secret storage. The number of affected enrolments is unknown; no live records have been read.
+
+## First increment
+
+- Require a canonical base64-encoded 32-byte AES-256-GCM key for new secret writes; refuse malformed and absent keys.
+- Preserve legacy plaintext reads for already-enabled staff to avoid a lockout during rollout. On successful TOTP/recovery-code verification, upgrade the legacy secret inside the existing row-locked transaction when the key is configured. Confirmation of a legacy pending enrolment requires encryption.
+- Keep the existing v1 ciphertext format so existing encrypted enrolments remain readable with their original key. Do not rotate that key blindly.
+- Unit and synthetic PostgreSQL HTTP regressions cover key validity, authenticated ciphertext, no plaintext enrolment writes, and successful proof-gated upgrade with recovery replay protection.
+
+## Explicit remaining gates (not release approval)
+
+1. Complete a bulk migration design/tool that includes inactive staff and pending enrolments; use a transaction, bounded locking, ciphertext verification, count-only results, and idempotency. Verify interruption and rollback on disposable PostgreSQL; do not use production as a test target. Lazy migration alone does not close this finding.
+2. Provide a controlled configuration-error response and Staff Hub user experience for unavailable encryption, coordinating overlapping routes/UI files.
+3. Confirm test coverage across other enrolment callers, and run full exact-head CI and isolated security checks. GitHub connector changes cannot substitute for a local checkout and full tests.
+4. Prepare the owner-approved release order: inventory formats by counts only; provision a secure random 32-byte key through Railway's secret management, retain a protected recovery copy outside the database and repository, and confirm the key matches any existing ciphertext. Deploy compatible code only after configuration and rollback readiness. Never print a key, TOTP seed, recovery code, or database credential.
+5. Complete bulk migration, verify zero plaintext records by counts, test authorised synthetic staff and recovery, verify production health without accessing genuine staff secrets, and record the outcome. Older backups can still contain legacy plaintext until their retention expires; document this residual exposure.
+6. Plan key rotation/versioning and recovery drills separately. Do not remove legacy-read support until migration and rollback gates are satisfied.
+
+No production changes, secret creation, migration execution, deployment or merge are authorised by this draft. Preserve separate agents' branches, PWA/native parity, and the zero-new-paid-infrastructure constraint.

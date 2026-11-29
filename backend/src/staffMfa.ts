@@ -8,10 +8,10 @@ import { sessionTokenHash } from './authStore.ts';
  * Authy expect). Once a staff member turns it on, every staff request from a
  * session that has not passed a code is refused with `mfa_required`.
  *
- * The shared secret is encrypted with AES-256-GCM when STAFF_MFA_ENCRYPTION_KEY
- * (32 bytes, base64) is set; without it, it is stored as is in the database,
- * which is still only reachable by the backend. Recovery codes are stored
- * only as SHA-256 hashes and each works once.
+ * New shared secrets require AES-256-GCM encryption with a canonical base64
+ * 32-byte STAFF_MFA_ENCRYPTION_KEY. Existing plain: records remain readable
+ * for login compatibility and are upgraded after successful verification
+ * once a key is configured. Recovery codes are SHA-256 hashes and work once.
  */
 export const TOTP_STEP_SECONDS = 30;
 export const TOTP_DIGITS = 6;
@@ -92,12 +92,13 @@ function encryptionKey(): Buffer | null {
   const raw = process.env.STAFF_MFA_ENCRYPTION_KEY;
   if (!raw) return null;
   const key = Buffer.from(raw, 'base64');
-  return key.length === 32 ? key : null;
+  // Buffer's decoder tolerates malformed input; require the canonical value.
+  return key.length === 32 && key.toString('base64') === raw ? key : null;
 }
 
 export function sealSecret(secret: string): string {
   const key = encryptionKey();
-  if (!key) return 'plain:' + secret;
+  if (!key) throw new Error('mfa_encryption_unavailable');
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   const body = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
@@ -112,6 +113,14 @@ export function openSecret(sealed: string): string {
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
   decipher.setAuthTag(Buffer.from(tag, 'base64'));
   return Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8');
+}
+
+/** Upgrade a legacy record only after its owner proves possession of a
+ * valid code, inside the same locked database transaction. If the key is
+ * not configured yet, preserve existing sign-in rather than lock staff out.
+ * This is not a substitute for the planned bulk migration. */
+function upgradeVerifiedSecret(sealed: string): string {
+  return sealed.startsWith('plain:') && encryptionKey() ? sealSecret(openSecret(sealed)) : sealed;
 }
 
 type MfaRow = { rider_id: string; secret: string; enabled_at: string | null; last_step: string | null; recovery_hashes: string[] };
@@ -171,8 +180,8 @@ export class StaffMfaStore {
       if (step === null) return { error: 'invalid_code' as const };
       const recoveryCodes = newRecoveryCodes();
       await client.query(
-        'UPDATE staff_mfa SET enabled_at = $2, last_step = $3, recovery_hashes = $4 WHERE rider_id = $1',
-        [riderId, Date.now(), step, recoveryCodes.map(hashRecovery)],
+        'UPDATE staff_mfa SET enabled_at = $2, last_step = $3, recovery_hashes = $4, secret = $5 WHERE rider_id = $1',
+        [riderId, Date.now(), step, recoveryCodes.map(hashRecovery), row.secret.startsWith('plain:') ? sealSecret(openSecret(row.secret)) : row.secret],
       );
       return { recoveryCodes };
     });
@@ -198,12 +207,12 @@ export class StaffMfaStore {
       const step = matchTotp(openSecret(row.secret), trimmed);
       if (step !== null) {
         if (row.last_step !== null && step <= Number(row.last_step)) return false;
-        await client.query('UPDATE staff_mfa SET last_step = $2 WHERE rider_id = $1', [riderId, step]);
+        await client.query('UPDATE staff_mfa SET last_step = $2, secret = $3 WHERE rider_id = $1', [riderId, step, upgradeVerifiedSecret(row.secret)]);
         return true;
       }
       const hash = hashRecovery(trimmed);
       if (!row.recovery_hashes.includes(hash)) return false;
-      await client.query('UPDATE staff_mfa SET recovery_hashes = array_remove(recovery_hashes, $2) WHERE rider_id = $1', [riderId, hash]);
+      await client.query('UPDATE staff_mfa SET recovery_hashes = array_remove(recovery_hashes, $2), secret = $3 WHERE rider_id = $1', [riderId, hash, upgradeVerifiedSecret(row.secret)]);
       return true;
     });
     await this.record(riderId, ok ? 'mfa_verified' : 'mfa_failed');
