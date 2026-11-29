@@ -6,9 +6,10 @@ Scope: one draft PR for native and PWA public Nearby Voice, preserving private r
 
 - [x] Initial native Go Live requires server-accepted GPS/presence.
 - [x] Prevent overlapping native GPS polling; serialize presence POST/DELETE and roll back failed first joins.
-- [x] Add focused native regression test cases (execution pending).
+- [x] Add focused native regression test cases (CI and native builds passed at `0cdc4bd`).
 - [ ] Review cancellation/session generation and consent across both clients, including rapid rejoin, logout and private ride handover.
-- [ ] Make capped peer selection reciprocal; verify dense rider topology and server-side revocation.
+- [x] Implement reciprocal capped peer selection with bilateral block filtering and a crowded-graph regression test (new-head CI pending).
+- [ ] Verify dense rider topology under load and authoritative revocation, including rank changes and stale presence.
 - [ ] Separate room connection, remote participant, subscribed audio and microphone readiness; reconcile muted peers and renew credentials.
 - [ ] Evaluate shared microphone capture/VOX and Bluetooth routing/recovery; validate wind noise, headset and volume controls.
 - [ ] Verify Ride Safe transition, mute/leave and navigation independence.
