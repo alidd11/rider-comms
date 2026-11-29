@@ -3,6 +3,7 @@
 import { parseChargeInstant } from './chargeInstant.ts';
 import { londonChargingDate, validChargingZoneId, type ChargingSchemeId } from './chargingRules.ts';
 import { reviewChargeEvidenceFreshness } from './chargeSourceFreshness.ts';
+import type { ChargeRouteSnapshotIdentity } from './chargeRouteSnapshot.ts';
 
 export interface GraphChargeGate {
   gateId: string;
@@ -28,10 +29,7 @@ export interface TraversedChargeEdge {
   predictedPassageAt: string;
   latestPassageAt: string;
 }
-export interface GraphChargeTraversal {
-  routeId: string;
-  revision: number;
-  graphBuildSha256: string;
+export interface GraphChargeTraversal extends ChargeRouteSnapshotIdentity {
   edges: readonly TraversedChargeEdge[];
 }
 export interface GraphChargeCandidate {
@@ -48,8 +46,10 @@ export interface GraphChargeCandidate {
 }
 export interface GraphChargeScreening {
   status: 'screened' | 'blocked';
-  reason?: 'invalid_route' | 'stale_route' | 'graph_mismatch' | 'invalid_catalogue' | 'invalid_traversal' | 'too_many_candidates';
+  reason?: 'invalid_route' | 'stale_route' | 'graph_mismatch' | 'vehicle_or_profile_mismatch' | 'invalid_catalogue' | 'invalid_traversal' | 'too_many_candidates';
   candidates: GraphChargeCandidate[];
+  /** Present only on screened results; identity is declared, not authenticated. */
+  routeIdentity?: ChargeRouteSnapshotIdentity;
   unknownEdgeCount: number;
   requiresRoadReview: true;
   routeCoverageComplete: false;
@@ -66,6 +66,7 @@ function https(v: unknown): boolean {
   if (typeof v !== 'string' || v.length>2048) return false;
   try { const u=new URL(v); return u.protocol==='https:' && !!u.hostname && !u.username && !u.password; } catch { return false; }
 }
+const chargeVehicles = new Set(['motorcycle','car','van','heavy','other']);
 const schemes = new Set<ChargingSchemeId>(['blackwall_silvertown','dart_charge']);
 const edgeKey = (id: string, dir: string): string => JSON.stringify([id,dir]);
 
@@ -73,7 +74,7 @@ const edgeKey = (id: string, dir: string): string => JSON.stringify([id,dir]);
  * graph/zone mapping. Unmatched, partial, or stale edges remain unknown.
  * No inferred no-charge conclusion, no pricing or verified crossing promotion. */
 export function screenGraphChargeGates(
-  expected: Omit<GraphChargeTraversal,'edges'>,
+  expected: ChargeRouteSnapshotIdentity,
   traversal: GraphChargeTraversal,
   catalogue: GraphChargeCatalogue,
 ): GraphChargeScreening {
@@ -81,12 +82,15 @@ export function screenGraphChargeGates(
     status:'blocked',reason,candidates:[],unknownEdgeCount:0,requiresRoadReview:true,
     routeCoverageComplete:false,productionApproved:false,
   });
-  const validIdentity = (v: Omit<GraphChargeTraversal,'edges'>): boolean =>
-    !!v && token(v.routeId) && Number.isSafeInteger(v.revision) && v.revision>=0 && hash(v.graphBuildSha256);
+  const validIdentity = (v: ChargeRouteSnapshotIdentity): boolean =>
+    !!v && v.schemaVersion===1 && token(v.routeId) && Number.isSafeInteger(v.revision)
+    && v.revision>=0 && hash(v.graphBuildSha256) && token(v.profileRevision) && chargeVehicles.has(v.vehicleClass);
   if (!validIdentity(expected) || !validIdentity(traversal)) return blocked('invalid_route');
   if (expected.routeId!==traversal.routeId || expected.revision!==traversal.revision) return blocked('stale_route');
   if (expected.graphBuildSha256!==traversal.graphBuildSha256
     || catalogue?.graphBuildSha256!==traversal.graphBuildSha256) return blocked('graph_mismatch');
+  if (expected.profileRevision!==traversal.profileRevision || expected.vehicleClass!==traversal.vehicleClass)
+    return blocked('vehicle_or_profile_mismatch');
   if (!Array.isArray(catalogue.gates) || catalogue.gates.length<1 || catalogue.gates.length>512)
     return blocked('invalid_catalogue');
   const ids = new Set<string>(), index = new Map<string,GraphChargeGate[]>();
@@ -134,6 +138,9 @@ export function screenGraphChargeGates(
     }
     if (uncertain) unknownEdgeCount+=1;
   }
-  return {status:'screened',candidates,unknownEdgeCount,requiresRoadReview:true,
+  const routeIdentity: ChargeRouteSnapshotIdentity = {schemaVersion:1,routeId:expected.routeId,
+    revision:expected.revision,graphBuildSha256:expected.graphBuildSha256,
+    profileRevision:expected.profileRevision,vehicleClass:expected.vehicleClass};
+  return {status:'screened',candidates,routeIdentity,unknownEdgeCount,requiresRoadReview:true,
     routeCoverageComplete:false,productionApproved:false};
 }

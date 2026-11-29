@@ -121,3 +121,7 @@ The new `reviewCombinedRouteSnapshot` first applies the existing crossing snapsh
 ### Graph-bound crossing candidates (offline)
 
 `graphChargeGates.ts` indexes synthetic per-crossing tunnel/bridge gates by exact graph-build SHA and directed edge, checks route/revision coherence, full traversal, bounded ordered ETA envelopes, authority evidence freshness and validity dates. Repeated traversals retain separate occurrence IDs; duplicates and ambiguous duplicate scheme-edge mappings fail closed. Partial, unmatched and stale observations remain unknown. Candidate roadEvidence is always `unknown`; never use candidate counts as charge totals. Real Valhalla traversals, independently reviewed graph-to-operator correspondence and daily-zone occupancy mappings are still missing. No live integration, pricing or released cross-PR contract.
+
+### Vehicle/profile-bound graph screening (offline)
+
+The graph crossing screen now requires the same schema-v1 identity fields as the crossing snapshot and Maps identity handoff: route ID/revision, exact graph build SHA, costing profile revision and charge vehicle class. An unsupported schema or vehicle, or mismatch in costing profile/vehicle, blocks screening; a screened result copies the declared identity to bind later review. No road evidence is promoted and no route coverage or entitlement is established. Maps must still supply real independently reviewed directed traversals, and scooter/moped class mapping remains unresolved.
