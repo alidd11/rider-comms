@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { sessionTokenHash } from './authStore.ts';
+import { RequestError } from './serverHttp.ts';
 
 /**
  * Two-step sign-in for staff with an authenticator app (RFC 6238 TOTP:
@@ -123,6 +124,23 @@ function upgradeVerifiedSecret(sealed: string): string {
   return sealed.startsWith('plain:') && encryptionKey() ? sealSecret(openSecret(sealed)) : sealed;
 }
 
+// Keep cryptographic helpers independent of HTTP; map unavailable or
+// unreadable MFA configuration to a stable, non-sensitive service error at
+// the store boundary. Never turn this failure into a successful login.
+function requireEncryptionKey(): void {
+  if (!encryptionKey()) throw new RequestError(503, 'mfa_encryption_unavailable');
+}
+
+function openForVerification(sealed: string): string {
+  try {
+    const seed = openSecret(sealed);
+    if (!/^[A-Z2-7]{32}$/.test(seed)) throw new Error('invalid_mfa_seed');
+    return seed;
+  } catch {
+    throw new RequestError(503, 'mfa_encryption_unavailable');
+  }
+}
+
 type MfaRow = { rider_id: string; secret: string; enabled_at: string | null; last_step: string | null; recovery_hashes: string[] };
 export type MfaEvent = 'mfa_enabled' | 'mfa_disabled' | 'mfa_verified' | 'mfa_failed' | 'mfa_reset';
 
@@ -155,6 +173,7 @@ export class StaffMfaStore {
 
   /** A new secret, not yet active. Re-running replaces an unconfirmed one. */
   async beginSetup(riderId: string, account: string): Promise<{ secret: string; uri: string } | { error: 'already_enabled' }> {
+    requireEncryptionKey();
     await ensureMigrated();
     const secret = base32Encode(randomBytes(20));
     const { rowCount } = await getPool().query(
@@ -176,12 +195,14 @@ export class StaffMfaStore {
       const row = rows[0];
       if (!row) return { error: 'not_started' as const };
       if (row.enabled_at) return { error: 'already_enabled' as const };
-      const step = matchTotp(openSecret(row.secret), code);
+      requireEncryptionKey();
+      const seed = openForVerification(row.secret);
+      const step = matchTotp(seed, code);
       if (step === null) return { error: 'invalid_code' as const };
       const recoveryCodes = newRecoveryCodes();
       await client.query(
         'UPDATE staff_mfa SET enabled_at = $2, last_step = $3, recovery_hashes = $4, secret = $5 WHERE rider_id = $1',
-        [riderId, Date.now(), step, recoveryCodes.map(hashRecovery), row.secret.startsWith('plain:') ? sealSecret(openSecret(row.secret)) : row.secret],
+        [riderId, Date.now(), step, recoveryCodes.map(hashRecovery), row.secret.startsWith('plain:') ? sealSecret(seed) : row.secret],
       );
       return { recoveryCodes };
     });
@@ -204,7 +225,7 @@ export class StaffMfaStore {
       const row = rows[0];
       if (!row) return false;
       const trimmed = code.trim();
-      const step = matchTotp(openSecret(row.secret), trimmed);
+      const step = matchTotp(openForVerification(row.secret), trimmed);
       if (step !== null) {
         if (row.last_step !== null && step <= Number(row.last_step)) return false;
         await client.query('UPDATE staff_mfa SET last_step = $2, secret = $3 WHERE rider_id = $1', [riderId, step, upgradeVerifiedSecret(row.secret)]);

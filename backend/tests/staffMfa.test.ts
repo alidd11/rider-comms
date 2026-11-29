@@ -190,6 +190,57 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
     assert.equal(await readSecret(), migrated);
   });
 
+  it('returns a safe service error for unavailable encryption without creating or confirming plaintext enrolments', async () => {
+    const admin = await makeStaff('admin');
+    const { token } = await (await login(admin.username)).json() as { token: string };
+    assert.equal((await call(token, '/auth/reauthenticate', { password })).status, 200);
+    const seed = base32Encode(Buffer.alloc(20, 5));
+    const previous = process.env.STAFF_MFA_ENCRYPTION_KEY;
+    try {
+      delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      const unavailable = await call(token, '/admin/mfa/setup', {});
+      assert.equal(unavailable.status, 503);
+      assert.deepEqual(await unavailable.json(), { error: 'mfa_encryption_unavailable' });
+      assert.equal((await getPool().query('SELECT 1 FROM staff_mfa WHERE rider_id = $1', [admin.riderId])).rowCount, 0);
+      // Simulate a legacy, incomplete enrolment from before the upgrade.
+      await getPool().query(
+        'INSERT INTO staff_mfa (rider_id, secret, enabled_at, last_step, recovery_hashes, created_at) VALUES ($1,$2,NULL,NULL,ARRAY[]::text[],$3)',
+        [admin.riderId, 'plain:' + seed, Date.now()],
+      );
+      const confirm = await call(token, '/admin/mfa/confirm', { code: totpAt(seed, nowStep()) });
+      assert.equal(confirm.status, 503);
+      assert.deepEqual(await confirm.json(), { error: 'mfa_encryption_unavailable' });
+      const pending = await getPool().query<{ secret: string; enabled_at: string | null; recovery_hashes: string[] }>(
+        'SELECT secret, enabled_at, recovery_hashes FROM staff_mfa WHERE rider_id = $1', [admin.riderId]);
+      assert.deepEqual(pending.rows[0], { secret: 'plain:' + seed, enabled_at: null, recovery_hashes: [] });
+    } finally {
+      if (previous === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_ENCRYPTION_KEY = previous;
+    }
+    assert.equal((await call(token, '/admin/mfa/confirm', { code: totpAt(seed, nowStep()) })).status, 200);
+  });
+
+  it('revokes a provisional staff login when encrypted MFA cannot be opened and preserves recovery codes', async () => {
+    const admin = await makeStaff('admin');
+    const { token, recoveryCodes } = await enrol(admin.username);
+    const activeSessions = async () => (await getPool().query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM account_sessions WHERE user_id = $1', [admin.riderId])).rows[0]!.count;
+    const beforeCount = await activeSessions();
+    const previous = process.env.STAFF_MFA_ENCRYPTION_KEY;
+    try {
+      process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 8).toString('base64');
+      const response = await login(admin.username, recoveryCodes[0]);
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: 'mfa_encryption_unavailable' });
+      assert.equal(await activeSessions(), beforeCount);
+      assert.deepEqual(await (await call(token, '/admin/mfa')).json(), { enabled: true, recoveryCodesLeft: 10 });
+    } finally {
+      if (previous === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_ENCRYPTION_KEY = previous;
+    }
+    assert.equal((await login(admin.username, recoveryCodes[0])).status, 200);
+  });
+
   it('lets an admin reset a colleague with a note, recorded in the audit log', async () => {
     const admin = await makeStaff('admin');
     const moderator = await makeStaff('moderator');
