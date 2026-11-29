@@ -1,4 +1,5 @@
-import { after, before, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
@@ -72,10 +73,18 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
   const created: string[] = [];
   const password = 'Correct-horse-battery-2026';
   const previousKey = process.env.STAFF_MFA_ENCRYPTION_KEY;
+  let testAddress: string;
+  beforeEach(() => {
+    // Model a separate synthetic client per scenario. The durable database
+    // rate limiter still applies to all requests from that client, but these
+    // tests must not exhaust the loopback IP budget of other HTTP suites.
+    // RFC 3849 documentation-only address; never used outside this fixture.
+    testAddress = '2001:db8::' + randomBytes(8).toString('hex').match(/.{4}/g)!.join(':');
+  });
   before(async () => {
     process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
     await ensureMigrated();
-    ctx = startTestServer();
+    ctx = startTestServer({ trustProxy: true });
     await ctx.ready;
   });
   after(async () => {
@@ -97,7 +106,7 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
     return { riderId: signed.riderId, username };
   };
   const login = (username: string, code?: string) => fetch(ctx.baseUrl() + '/auth/staff-login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Real-IP': testAddress },
     body: JSON.stringify({ username, password, deviceName: 'Staff test', ...(code === undefined ? {} : { code }) }),
   });
   const call = (token: string, path: string, body?: unknown) => fetch(ctx.baseUrl() + path, {
