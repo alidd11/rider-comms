@@ -1,3 +1,4 @@
+import { lockRiderPair } from './moderationStore.ts';
 import { randomUUID } from 'node:crypto';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { assertSocialObjectKey, enqueueSocialMediaDelete } from './socialMediaDeletionOutbox.ts';
@@ -11,7 +12,7 @@ import type { Queryable } from './socialMediaDeletionOutbox.ts';
  * same transaction (socialMediaDeletionOutbox).
  */
 export type SocialPostKind = 'photo' | 'reel';
-export type SocialFeedScope = 'for-you' | 'following' | 'reels' | 'following-reels' | 'author';
+export type SocialFeedScope = 'for-you' | 'following' | 'reels' | 'following-reels' | 'author' | 'saved';
 
 export const MAX_POST_PHOTOS = 6;
 export const MAX_POST_CAPTION = 2200;
@@ -48,6 +49,7 @@ export interface SocialPost {
   media: SocialPostMedia[];
   /** Only ever true on the author's own post. */
   hidden: boolean;
+  engagement?: { liked: boolean; saved: boolean; likes: number };
 }
 
 export interface SocialFeedPage {
@@ -120,6 +122,21 @@ function toPost(row: Row, viewerId: string): SocialPost {
   };
 }
 
+async function withEngagement(client: Queryable, posts: SocialPost[], viewerId: string): Promise<SocialPost[]> {
+  if (!posts.length) return posts;
+  const { rows } = await client.query(
+    `SELECT p.id,
+      (SELECT COUNT(*)::int FROM social_post_likes l WHERE l.post_id = p.id) AS likes,
+      EXISTS (SELECT 1 FROM social_post_likes l WHERE l.post_id = p.id AND l.rider_id = $1) AS liked,
+      EXISTS (SELECT 1 FROM social_post_saves s WHERE s.post_id = p.id AND s.rider_id = $1) AS saved
+     FROM social_posts p WHERE p.id = ANY($2::uuid[])`, [viewerId, posts.map(post => post.id)],
+  );
+  const values = new Map(rows.map(row => [String(row.id), {
+    likes: Number(row.likes), liked: Boolean(row.liked), saved: Boolean(row.saved),
+  }]));
+  return posts.map(post => ({ ...post, engagement: values.get(post.id) ?? { likes: 0, liked: false, saved: false } }));
+}
+
 // Posts a viewer may see: not hidden (unless their own), not from or to a
 // rider either side has blocked, not one they reported, not from a
 // suspended account. $1 is always the viewer.
@@ -131,13 +148,13 @@ const VISIBLE = `
   AND NOT EXISTS (SELECT 1 FROM social_post_reports r WHERE r.post_id = p.id AND r.reporter_id = $1)
   AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = p.author_id AND u.suspended_at IS NOT NULL)`;
 
-const SELECT_POST = `
-  SELECT p.id, p.author_id, p.kind, p.caption, p.created_at, p.hidden_at,
+const POST_FIELDS = `
+  p.id, p.author_id, p.kind, p.caption, p.created_at, p.hidden_at,
     (SELECT json_agg(json_build_object('id', m.id, 'kind', m.kind, 'width', m.width,
         'height', m.height, 'duration_ms', m.duration_ms) ORDER BY pm.position)
        FROM social_post_media pm JOIN social_media m ON m.id = pm.media_id
-      WHERE pm.post_id = p.id) AS media
-  FROM social_posts p`;
+      WHERE pm.post_id = p.id) AS media`;
+const SELECT_POST = `SELECT ${POST_FIELDS} FROM social_posts p`;
 
 async function enqueueMediaRows(client: Queryable, rows: Row[]): Promise<void> {
   for (const row of rows) {
@@ -214,14 +231,39 @@ export class SocialPostStore {
         await client.query('INSERT INTO social_post_media (post_id, position, media_id) VALUES ($1, $2, $3)', [postId, position, mediaId]);
       }
       const created = await client.query(`${SELECT_POST} WHERE p.id = $1`, [postId]);
-      return { ok: true, post: toPost(created.rows[0], authorId) } as const;
+      return { ok: true, post: (await withEngagement(client, [toPost(created.rows[0], authorId)], authorId))[0] } as const;
     });
   }
 
   async getPost(viewerId: string, postId: string): Promise<SocialPost | null> {
     await ensureMigrated();
     const result = await getPool().query(`${SELECT_POST} WHERE p.id = $2 AND ${VISIBLE}`, [viewerId, postId]);
-    return result.rows[0] ? toPost(result.rows[0], viewerId) : null;
+    return result.rows[0] ? (await withEngagement(getPool(), [toPost(result.rows[0], viewerId)], viewerId))[0] : null;
+  }
+
+  async setReaction(viewerId: string, postId: string, kind: 'like' | 'save', enabled: boolean): Promise<boolean> {
+    await ensureMigrated();
+    return withTransaction(async client => {
+      const author = await client.query('SELECT author_id FROM social_posts WHERE id = $1', [postId]);
+      if (!author.rows[0]) return false;
+      const authorId = String(author.rows[0].author_id);
+      await lockRiderPair(client, viewerId, authorId);
+      const accounts = await client.query(
+        'SELECT id FROM users WHERE id IN ($1, $2) AND suspended_at IS NULL ORDER BY id FOR KEY SHARE',
+        [viewerId, authorId],
+      );
+      if (accounts.rows.length !== (viewerId === authorId ? 1 : 2)) return false;
+      const visible = await client.query(`${SELECT_POST} WHERE p.id = $2 AND ${VISIBLE} FOR UPDATE OF p`, [viewerId, postId]);
+      if (!visible.rows[0]) return false;
+      const table = kind === 'like' ? 'social_post_likes' : 'social_post_saves';
+      if (!enabled) await client.query(`DELETE FROM ${table} WHERE post_id = $1 AND rider_id = $2`, [postId, viewerId]);
+      else if (kind === 'save') await client.query(
+        'INSERT INTO social_post_saves (post_id, rider_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+        [postId, viewerId, Date.now()],
+      );
+      else await client.query('INSERT INTO social_post_likes (post_id, rider_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [postId, viewerId]);
+      return true;
+    });
   }
 
   /**
@@ -248,22 +290,25 @@ export class SocialPostStore {
       values.push(options.authorId ?? '');
       where.push(`p.author_id = $${values.length}`);
     }
+    const saved = scope === 'saved';
+    const createdAt = saved ? 'saved.created_at' : 'p.created_at';
+    const join = saved ? ' JOIN social_post_saves saved ON saved.post_id = p.id AND saved.rider_id = $1' : '';
     if (options.cursor) {
       const cursor = decodeSocialCursor(options.cursor);
       values.push(cursor.createdAt, cursor.id);
-      where.push(`(p.created_at, p.id) < ($${values.length - 1}, $${values.length}::uuid)`);
+      where.push(`(${createdAt}, p.id) < ($${values.length - 1}, $${values.length}::uuid)`);
     }
     values.push(limit + 1);
     const result = await getPool().query(
-      `${SELECT_POST} WHERE ${where.join(' AND ')} ORDER BY p.created_at DESC, p.id DESC LIMIT $${values.length}`,
+      `SELECT ${POST_FIELDS}${saved ? ', saved.created_at AS saved_at' : ''} FROM social_posts p${join} WHERE ${where.join(' AND ')} ORDER BY ${createdAt} DESC, p.id DESC LIMIT $${values.length}`,
       values,
     );
     const rows = result.rows.slice(0, limit);
     const last = rows.at(-1);
     const page: SocialFeedPage = {
-      posts: rows.map((row) => toPost(row, viewerId)),
+      posts: await withEngagement(getPool(), rows.map((row) => toPost(row, viewerId)), viewerId),
       nextCursor: result.rows.length > limit && last
-        ? encodeSocialCursor({ createdAt: Number(last.created_at), id: String(last.id) })
+        ? encodeSocialCursor({ createdAt: Number(saved ? last.saved_at : last.created_at), id: String(last.id) })
         : null,
     };
     if (scope === 'author' && !options.cursor) {

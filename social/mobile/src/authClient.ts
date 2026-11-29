@@ -39,7 +39,7 @@ export function isSocialPilotBootstrap(value: unknown): value is SocialPilotBoot
 }
 export const SOCIAL_UPLOAD_TIMEOUT_MS = 5 * 60_000;
 export type SocialPostKind = 'photo' | 'reel';
-export type SocialFeedScope = 'for-you' | 'following' | 'reels' | 'following-reels';
+export type SocialFeedScope = 'for-you' | 'following' | 'reels' | 'following-reels' | 'saved';
 export const SOCIAL_REPORT_REASONS = ['harassment', 'unsafe', 'spam', 'sexual', 'other'] as const;
 export type SocialReportReason = typeof SOCIAL_REPORT_REASONS[number];
 export interface SocialUploadedMedia { id: string; kind: 'image' | 'video'; width: number; height: number; durationMs: number | null }
@@ -49,6 +49,7 @@ export interface SocialPost {
   media: SocialPostMedia[];
   /** Hidden after reports; only its author still sees it. */
   hidden: boolean;
+  engagement?: { liked: boolean; saved: boolean; likes: number };
 }
 export interface SocialFeedPage {
   posts: SocialPost[];
@@ -373,6 +374,9 @@ export class RiderAccountClient {
   async socialPost(postId: string): Promise<SocialPost> {
     const reply = await this.request<{ post: SocialPost }>('GET', '/social/posts/' + encodeURIComponent(postId), undefined, true);
     return reply.post;
+  }
+  async setPostReaction(postId: string, kind: 'like' | 'save', enabled: boolean): Promise<void> {
+    await this.request(enabled ? 'POST' : 'DELETE', '/social/posts/' + encodeURIComponent(postId) + '/' + kind, undefined, true);
   }
   async deleteSocialPost(postId: string): Promise<void> {
     await this.request('DELETE', '/social/posts/' + encodeURIComponent(postId), undefined, true);

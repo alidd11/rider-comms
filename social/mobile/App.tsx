@@ -12,7 +12,8 @@ import { socialFixturesEnabled } from './src/testFixtureMode';
 import { clearLocalDemo } from './src/demoStorage';
 import { clearAccountTextDraft } from './src/textDraftStorage';
 import { CreateComposer } from './src/CreateComposer';
-import { LiveFeed, OwnPosts, useLiveReels } from './src/LiveFeed';
+import { LiveFeed, OwnPosts, SavedPosts, useLiveReels } from './src/LiveFeed';
+import { SocialEngagementProvider } from './src/SocialEngagement';
 import { CreatorProfile } from './src/CreatorProfile';
 import { useOpenedReel } from './src/useOpenedReel';
 import type { PostAction } from './src/PostActions';
@@ -956,7 +957,9 @@ function AuthenticatedSocialApp(): React.JSX.Element {
             <Text style={s.ctaText}>Create Reel</Text>
           </Pressable>
         </View> : null}
-        {profileTab === 'Saved' ? <View testID="profile-saved-reels" style={{ gap: 13, paddingVertical: 12 }}>
+        {profileTab === 'Saved' && !socialFixturesEnabled ? <SavedPosts client={client} riderId={identity.riderId} onExplore={() => navigate('Reels')}
+          onOpenReel={openReel} onOpenCreator={openCreator} onNotice={banner} onRemoved={removeFromSocial} isVisible={isVisible}/> : null}
+        {profileTab === 'Saved' && socialFixturesEnabled ? <View testID="profile-saved-reels" style={{ gap: 13, paddingVertical: 12 }}>
           <Text style={[s.sectionTitle, { fontSize: 20 }]}>Saved Reels</Text>
           <Text style={[s.small, { lineHeight: 19 }]}>
             Only you can see these. They clear when you close Social.
@@ -1018,6 +1021,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
   const story = activeStories.find((item) => item.id === selectedStory);
 
   return (
+    <SocialEngagementProvider client={client}>
     <SafeAreaView nativeID="social-screen"
       edges={Platform.OS === 'web' ? [] : screen === 'Reels' && !story ? ['left', 'right'] : ['top', 'left', 'right']}
       style={s.safe}>
@@ -1144,6 +1148,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
           onClose={() => setConnectionSheet(null)}/> : null}
       </View>
     </SafeAreaView>
+    </SocialEngagementProvider>
   );
 }
 

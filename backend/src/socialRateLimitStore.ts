@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 
-export type SocialRateAction = 'friend_request' | 'direct_message' | 'safety_report' | 'social_upload' | 'social_post' | 'social_follow';
+export type SocialRateAction = 'friend_request' | 'direct_message' | 'safety_report' | 'social_upload' | 'social_post' | 'social_follow' | 'social_reaction';
 
 export interface SocialRatePolicy {
   maxEvents: number;
@@ -23,6 +23,7 @@ export const SOCIAL_RATE_POLICIES: Readonly<Record<SocialRateAction, SocialRateP
   social_upload: { maxEvents: 40, windowMs: 60 * 60_000 },
   social_post: { maxEvents: 15, windowMs: 60 * 60_000 },
   social_follow: { maxEvents: 60, windowMs: 60 * 60_000 },
+  social_reaction: { maxEvents: 120, windowMs: 60_000 },
 };
 
 export interface SocialRateLimitResult {
