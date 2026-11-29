@@ -363,6 +363,9 @@ export class RiderAccountClient {
   async setSocialFollow(riderId: string, following: boolean): Promise<void> {
     await this.request(following ? 'POST' : 'DELETE', '/social/follows/' + encodeURIComponent(riderId), undefined, true);
   }
+  async officialSocialPage(): Promise<{ bio: string; posts: { id: string; caption: string; asset: string | null; publishedAt: number }[] }> {
+    return this.request('GET', '/social/brand', undefined, true);
+  }
   async socialFeed(scope: SocialFeedScope, cursor?: string | null): Promise<SocialFeedPage> {
     return this.request('GET', '/social/feed?scope=' + scope + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, true);
   }

@@ -61,6 +61,7 @@ import { handleNavigationRoutes } from './routes/navigation.ts';
 import { handleHazardRoutes } from './routes/hazards.ts';
 import { handleModerationRoutes } from './routes/moderation.ts';
 import { handleAdminRoutes } from './routes/admin.ts';
+import { handleBrandReadRoute } from './routes/socialBrand.ts';
 import { handleScenicRouteRoutes } from './routes/scenicRoutes.ts';
 import { handleBillingNotificationRoutes, handleBillingRoutes } from './routes/billing.ts';
 import {
@@ -362,6 +363,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       if ((await handleRideRoutes(ctx)) !== NOT_HANDLED) return;
       if ((await handleRiderRoutes(ctx)) !== NOT_HANDLED) return;
       if ((await handleSocialRoutes(ctx)) !== NOT_HANDLED) return;
+      if ((await handleBrandReadRoute(ctx)) !== NOT_HANDLED) return;
       if ((await handleSocialPostRoutes(ctx)) !== NOT_HANDLED) return;
       if ((await handleNavigationRoutes(ctx)) !== NOT_HANDLED) return;
       if ((await handleHazardRoutes(ctx)) !== NOT_HANDLED) return;

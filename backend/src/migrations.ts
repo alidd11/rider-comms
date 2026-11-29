@@ -1438,4 +1438,33 @@ export const MIGRATIONS: Migration[] = [
         CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post', 'social_follow', 'social_reaction'));
     `,
   },
+
+  {
+    name: '0077_social_brand_editorial',
+    sql: `
+      ALTER TABLE staff_roles DROP CONSTRAINT IF EXISTS staff_roles_role_check;
+      ALTER TABLE staff_roles ADD CONSTRAINT staff_roles_role_check
+        CHECK (role IN ('moderator', 'support', 'analyst', 'partnerships', 'social_media'));
+      CREATE TABLE social_brand_profile (
+        singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+        bio TEXT NOT NULL CHECK (char_length(bio) BETWEEN 1 AND 300),
+        revision INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE TABLE social_brand_posts (
+        id UUID PRIMARY KEY,
+        caption TEXT NOT NULL CHECK (char_length(caption) BETWEEN 1 AND 1000),
+        asset TEXT CHECK (asset IN ('brand-coast', 'brand-cars', 'brand-cycle', 'brand-gear')),
+        published_at BIGINT,
+        updated_at BIGINT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE INDEX social_brand_published_idx ON social_brand_posts (published_at DESC, id DESC) WHERE published_at IS NOT NULL;
+      ALTER TABLE moderation_actions DROP CONSTRAINT IF EXISTS moderation_actions_action_check;
+      ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_action_check
+        CHECK (action IN ('dismiss', 'suspend', 'unsuspend', 'verify_email', 'social_post_restore', 'social_post_remove',
+          'staff_grant', 'staff_revoke', 'data_export', 'sign_out_everywhere', 'password_reset_sent', 'staff_mfa_reset',
+          'push_broadcast', 'hazard_remove', 'scenic_route_remove', 'app_switch_on', 'app_switch_off',
+          'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change'));
+    `,
+  },
 ];

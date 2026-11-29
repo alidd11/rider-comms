@@ -120,6 +120,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/reports', 'Safety', 'rider', 'Report a rider'),
 
   e('GET', '/social/bootstrap', 'Rider Social', 'rider', 'What Rider Social can do for this rider'),
+  e('GET', '/social/brand', 'Rider Social', 'rider', 'Official Rider Comms page and published editorial posts'),
   e('POST', '/social/media', 'Rider Social', 'rider', 'Upload a photo or video'),
   e('POST', '/social/posts', 'Rider Social', 'rider', 'Publish a post'),
   e('GET', '/social/feed', 'Rider Social', 'rider', 'Social posts and Reel feeds'),
@@ -168,6 +169,10 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/admin/content/routes/{id}/edit', 'Staff dashboard', 'staff', 'Rename or reword a rider-made scenic route, with a note for the audit log', { permission: 'moderate', reauth: true }),
   e('GET', '/admin/overview', 'Staff dashboard', 'staff', 'Business overview', { permission: 'view_overview' }),
   e('GET', '/admin/action-inbox', 'Staff dashboard', 'staff', 'Read the unified pending rider report and hidden Social post queue', { permission: 'moderate' }),
+  e('GET', '/admin/social/brand', 'Staff dashboard', 'staff', 'Manage official Social editorial content', { permission: 'manage_social_brand' }),
+  e('POST', '/admin/social/brand/profile', 'Staff dashboard', 'staff', 'Update official page bio', { permission: 'manage_social_brand', reauth: true }),
+  e('POST', '/admin/social/brand/posts', 'Staff dashboard', 'staff', 'Create official editorial post', { permission: 'manage_social_brand', reauth: true }),
+  e('POST', '/admin/social/brand/posts/{postId}', 'Staff dashboard', 'staff', 'Edit or unpublish official editorial post', { permission: 'manage_social_brand', reauth: true }),
   e('GET', '/admin/social/activity', 'Company operations', 'staff', 'Aggregated Rider Social posting and safety activity for 7 or 30 days, without private content or rider identifiers', { permission: 'moderate' }),
   e('GET', '/admin/cases', 'Company operations', 'staff', 'List case records by permitted workstream with bounded cursor pagination', { permission: 'view_cases' }),
   e('GET', '/admin/cases/summary', 'Company operations', 'staff', 'Role-scoped support, appeal, privacy and incident workload totals', { permission: 'view_cases' }),
