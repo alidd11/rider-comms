@@ -39,10 +39,10 @@ describe('staff MFA bulk migration', { skip: !process.env.DATABASE_URL && 'DATAB
       await fixture(client);
       const beforeRows = await snapshot(client);
       assert.deepEqual(await migrateStaffMfaInTransaction(client, 'check'),
-        { total: 3, legacy: 2, encrypted: 1, migrated: 0, remainingLegacy: 2 });
+        { total: 3, legacy: 2, encrypted: 1, migrated: 0, remainingLegacy: 2, previousKey: 0, remainingPreviousKey: 0 });
       assert.deepEqual(await snapshot(client), beforeRows);
       assert.deepEqual(await migrateStaffMfaInTransaction(client, 'apply'),
-        { total: 3, legacy: 2, encrypted: 1, migrated: 2, remainingLegacy: 0 });
+        { total: 3, legacy: 2, encrypted: 1, migrated: 2, remainingLegacy: 0, previousKey: 0, remainingPreviousKey: 0 });
       const afterRows = await snapshot(client);
       for (const [index, row] of afterRows.entries()) {
         assert.match(row.secret, /^v1:/);
@@ -51,7 +51,7 @@ describe('staff MFA bulk migration', { skip: !process.env.DATABASE_URL && 'DATAB
       }
       assert.equal(afterRows[2]!.secret, beforeRows[2]!.secret);
       assert.deepEqual(await migrateStaffMfaInTransaction(client, 'apply'),
-        { total: 3, legacy: 0, encrypted: 3, migrated: 0, remainingLegacy: 0 });
+        { total: 3, legacy: 0, encrypted: 3, migrated: 0, remainingLegacy: 0, previousKey: 0, remainingPreviousKey: 0 });
       assert.deepEqual(await snapshot(client), afterRows);
     });
   });
@@ -66,6 +66,37 @@ describe('staff MFA bulk migration', { skip: !process.env.DATABASE_URL && 'DATAB
         assert.deepEqual(await snapshot(client), beforeRows);
       } finally {
         process.env.STAFF_MFA_ENCRYPTION_KEY = key;
+      }
+    });
+  });
+
+  it('rotates previous-key records and plaintext in the same transaction, then verifies with only the new key', async () => {
+    await withTransaction(async (client) => {
+      await fixture(client);
+      const beforeRows = await snapshot(client);
+      const nextKey = Buffer.alloc(32, 9).toString('base64');
+      const oldPrevious = process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+      try {
+        process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = key;
+        process.env.STAFF_MFA_ENCRYPTION_KEY = nextKey;
+        assert.deepEqual(await migrateStaffMfaInTransaction(client, 'check'),
+          { total: 3, legacy: 2, encrypted: 1, migrated: 0, remainingLegacy: 2, previousKey: 1, remainingPreviousKey: 1 });
+        assert.deepEqual(await snapshot(client), beforeRows);
+        assert.deepEqual(await migrateStaffMfaInTransaction(client, 'apply'),
+          { total: 3, legacy: 2, encrypted: 1, migrated: 3, remainingLegacy: 0, previousKey: 1, remainingPreviousKey: 0 });
+        delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+        const afterRows = await snapshot(client);
+        for (const [index, row] of afterRows.entries()) {
+          assert.equal(openSecret(row.secret), seed);
+          assert.notEqual(row.secret, beforeRows[index]!.secret);
+          assert.deepEqual({ ...row, secret: beforeRows[index]!.secret }, beforeRows[index]);
+        }
+        assert.deepEqual(await migrateStaffMfaInTransaction(client, 'check'),
+          { total: 3, legacy: 0, encrypted: 3, migrated: 0, remainingLegacy: 0, previousKey: 0, remainingPreviousKey: 0 });
+      } finally {
+        process.env.STAFF_MFA_ENCRYPTION_KEY = key;
+        if (oldPrevious === undefined) delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+        else process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = oldPrevious;
       }
     });
   });

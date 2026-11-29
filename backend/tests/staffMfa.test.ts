@@ -5,7 +5,7 @@ import { startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
 import {
-  base32Decode, base32Encode, matchTotp, openSecret, otpauthUri, sealSecret, totpAt, TOTP_STEP_SECONDS,
+  base32Decode, base32Encode, inspectSecret, matchTotp, openSecret, otpauthUri, sealSecret, totpAt, TOTP_STEP_SECONDS,
 } from '../src/staffMfa.ts';
 import { ModerationStore } from '../src/moderationStore.ts';
 import { sessionTokenHash } from '../src/authStore.ts';
@@ -54,6 +54,10 @@ describe('TOTP and secret helpers', () => {
       const [version, iv, tag, body] = sealed.split(':');
       const tampered = [version, iv, (tag![0] === 'A' ? 'B' : 'A') + tag!.slice(1), body].join(':');
       assert.throws(() => openSecret(tampered));
+      const shortTag = Buffer.from(tag!, 'base64').subarray(0, 12).toString('base64');
+      assert.throws(() => openSecret([version, iv, shortTag, body].join(':')), /mfa_secret_unreadable/);
+      assert.throws(() => openSecret(sealed + ':extra'), /mfa_secret_unreadable/);
+      assert.throws(() => openSecret([version, iv + ' ', tag, body].join(':')), /mfa_secret_unreadable/);
       process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 8).toString('base64');
       assert.throws(() => openSecret(sealed));
       for (const invalid of ['too-short', Buffer.alloc(32, 7).toString('base64') + '\n']) {
@@ -64,6 +68,35 @@ describe('TOTP and secret helpers', () => {
     } finally {
       if (previous === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
       else process.env.STAFF_MFA_ENCRYPTION_KEY = previous;
+    }
+  });
+  it('uses only the current key for writes and accepts one explicit previous key during rotation', () => {
+    const original = process.env.STAFF_MFA_ENCRYPTION_KEY;
+    const originalPrevious = process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+    const oldKey = Buffer.alloc(32, 3).toString('base64');
+    const newKey = Buffer.alloc(32, 4).toString('base64');
+    try {
+      delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+      process.env.STAFF_MFA_ENCRYPTION_KEY = oldKey;
+      const oldCiphertext = sealSecret('ABCDEF');
+      process.env.STAFF_MFA_ENCRYPTION_KEY = newKey;
+      process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = oldKey;
+      assert.deepEqual(inspectSecret(oldCiphertext), { seed: 'ABCDEF', key: 'previous' });
+      const newCiphertext = sealSecret('ABCDEF');
+      assert.deepEqual(inspectSecret(newCiphertext), { seed: 'ABCDEF', key: 'current' });
+      for (const invalid of ['', 'invalid', newKey]) {
+        process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = invalid;
+        assert.throws(() => sealSecret('ABCDEF'), /mfa_encryption_unavailable/);
+        assert.throws(() => openSecret(newCiphertext), /mfa_secret_unreadable/);
+      }
+      delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+      assert.throws(() => openSecret(oldCiphertext), /mfa_secret_unreadable/);
+      assert.equal(openSecret(newCiphertext), 'ABCDEF');
+    } finally {
+      if (original === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_ENCRYPTION_KEY = original;
+      if (originalPrevious === undefined) delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = originalPrevious;
     }
   });
 });

@@ -89,6 +89,12 @@ function newRecoveryCodes(): string[] {
   });
 }
 
+function decodeCanonicalBase64(raw: string): Buffer {
+  const bytes = Buffer.from(raw, 'base64');
+  if (bytes.toString('base64') !== raw) throw new Error('mfa_secret_unreadable');
+  return bytes;
+}
+
 function encryptionKey(): Buffer | null {
   const raw = process.env.STAFF_MFA_ENCRYPTION_KEY;
   if (!raw) return null;
@@ -97,23 +103,59 @@ function encryptionKey(): Buffer | null {
   return key.length === 32 && key.toString('base64') === raw ? key : null;
 }
 
+/** A single explicitly configured previous key is read-only during rotation.
+ * Reject malformed or duplicate keys instead of silently ignoring them. */
+function encryptionKeys(): { current: Buffer; previous: Buffer | null } {
+  const current = encryptionKey();
+  if (!current) throw new Error('mfa_encryption_unavailable');
+  const raw = process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+  if (raw === undefined) return { current, previous: null };
+  const previous = Buffer.from(raw, 'base64');
+  if (previous.length !== 32 || previous.toString('base64') !== raw || timingSafeEqual(current, previous)) {
+    throw new Error('mfa_encryption_unavailable');
+  }
+  return { current, previous };
+}
+
 export function sealSecret(secret: string): string {
-  const key = encryptionKey();
-  if (!key) throw new Error('mfa_encryption_unavailable');
+  const { current: key } = encryptionKeys();
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
   const body = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
   return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join(':');
 }
 
+/** The v1 envelope has no key identifier. Authenticate with the current key
+ * first, then at most one explicitly configured previous key. New writes
+ * always use the current key. Never accept truncated authentication tags. */
+export function inspectSecret(sealed: string): { seed: string; key: 'legacy' | 'current' | 'previous' } {
+  if (sealed.startsWith('plain:')) return { seed: sealed.slice(6), key: 'legacy' };
+  const parts = sealed.split(':');
+  const [version, iv, tag, body] = parts;
+  if (parts.length !== 4 || version !== 'v1' || !iv || !tag || !body) throw new Error('mfa_secret_unreadable');
+  const nonce = decodeCanonicalBase64(iv);
+  const authenticationTag = decodeCanonicalBase64(tag);
+  const ciphertext = decodeCanonicalBase64(body);
+  if (nonce.length !== 12 || authenticationTag.length !== 16 || ciphertext.length === 0) throw new Error('mfa_secret_unreadable');
+  let keys: ReturnType<typeof encryptionKeys>;
+  try { keys = encryptionKeys(); } catch { throw new Error('mfa_secret_unreadable'); }
+  const decrypt = (key: Buffer) => {
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
+    decipher.setAuthTag(authenticationTag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  };
+  try {
+    return { seed: decrypt(keys.current), key: 'current' };
+  } catch {
+    if (keys.previous) {
+      try { return { seed: decrypt(keys.previous), key: 'previous' }; } catch { /* fail closed */ }
+    }
+    throw new Error('mfa_secret_unreadable');
+  }
+}
+
 export function openSecret(sealed: string): string {
-  if (sealed.startsWith('plain:')) return sealed.slice(6);
-  const [version, iv, tag, body] = sealed.split(':');
-  const key = encryptionKey();
-  if (version !== 'v1' || !iv || !tag || !body || !key) throw new Error('mfa_secret_unreadable');
-  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64'));
-  return Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8');
+  return inspectSecret(sealed).seed;
 }
 
 /** Upgrade a legacy record only after its owner proves possession of a
@@ -121,18 +163,21 @@ export function openSecret(sealed: string): string {
  * not configured yet, preserve existing sign-in rather than lock staff out.
  * This is not a substitute for the planned bulk migration. */
 function upgradeVerifiedSecret(sealed: string): string {
-  return sealed.startsWith('plain:') && encryptionKey() ? sealSecret(openSecret(sealed)) : sealed;
+  if (sealed.startsWith('plain:') && !encryptionKey()) return sealed;
+  const record = inspectSecret(sealed);
+  return record.key === 'current' ? sealed : sealSecret(record.seed);
 }
 
 // Keep cryptographic helpers independent of HTTP; map unavailable or
 // unreadable MFA configuration to a stable, non-sensitive service error at
 // the store boundary. Never turn this failure into a successful login.
 function requireEncryptionKey(): void {
-  if (!encryptionKey()) throw new RequestError(503, 'mfa_encryption_unavailable');
+  try { encryptionKeys(); } catch { throw new RequestError(503, 'mfa_encryption_unavailable'); }
 }
 
 function openForVerification(sealed: string): string {
   try {
+    if (encryptionKey() || process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY !== undefined) encryptionKeys();
     const seed = openSecret(sealed);
     if (!/^[A-Z2-7]{32}$/.test(seed)) throw new Error('invalid_mfa_seed');
     return seed;
@@ -202,7 +247,7 @@ export class StaffMfaStore {
       const recoveryCodes = newRecoveryCodes();
       await client.query(
         'UPDATE staff_mfa SET enabled_at = $2, last_step = $3, recovery_hashes = $4, secret = $5 WHERE rider_id = $1',
-        [riderId, Date.now(), step, recoveryCodes.map(hashRecovery), row.secret.startsWith('plain:') ? sealSecret(seed) : row.secret],
+        [riderId, Date.now(), step, recoveryCodes.map(hashRecovery), upgradeVerifiedSecret(row.secret)],
       );
       return { recoveryCodes };
     });
