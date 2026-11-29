@@ -92,3 +92,7 @@ Coordinate with the proximity-chat owner before modifying live.ts, presence filt
 ## Hosting persistence increment
 
 Staged SQL schema and transaction helpers in backend/src/rideHostingLedger.ts: account-level row locking, quota reads, reservations, first guest consumption and release without deleting used history. Account deletion cascades ledger data, ride deletion does not. Unexpired reservations carry across months. Calls are not yet connected to the migration runner or RideStore; callers must obey the lock ordering and insert the ride/code in the same transaction. Current overlapping PRs #652 (migrations) and #653 (live routes) require reconciliation. Six local mocked-query tests passed, new ledger module 100% line/branch/function coverage. SQL has not been executed against real PostgreSQL and end-to-end concurrency, schema and entitlement race tests remain outstanding. Do not enable enforcement or merge on this evidence alone. Stripe catalogue creation remains deferred because VAT treatment is unknown. No credentials or live resources changed.
+
+## Creator payouts — approved workstream
+
+Owner additionally approved the creator payout onboarding and dashboard workstream. See [Rider Social creator monetisation and payouts](CREATOR_PAYOUTS_IMPLEMENTATION.md) for the UI, security, acceptance and Connect gates. Sandbox only; no approval of commercial payout terms or irreversible account configuration. First status policy and five isolated tests implemented.
