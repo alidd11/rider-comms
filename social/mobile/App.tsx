@@ -1097,12 +1097,11 @@ function AuthenticatedSocialApp(): React.JSX.Element {
                       <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Back</Text>
                     </Pressable>
                   </View>
-                ) : liveReels.loading && !reelStartId ?
-                  <ActivityIndicator accessibilityLabel="Loading Reels" color={C.accent}
-                    style={{ flex: 1 }}/> : <ReelsScreen key={reelStartId ?? 'feed'} items={viewingReelPreviews}
+                ) : <ReelsScreen key={reelStartId ?? 'feed'} items={!socialFixturesEnabled && !selectedReel && liveReels.forYouFeed.status === 'loading' && !liveReels.forYou.length
+                    ? [] : viewingReelPreviews}
                   onBack={reelEntry ? closeOpenedReel : undefined} followingItems={[...liveReels.following, ...followingReelPreviews].filter(reel =>
                       isVisible(reel) && (socialFixturesEnabled || followingAuthors.has(reel.authorId) || socialFollows.following.status !== 'ready'))}
-                  followingFeed={liveReels.followingFeed}
+                  followingFeed={liveReels.followingFeed} forYouFeed={liveReels.forYouFeed}
                   riderId={identity.riderId} client={client} onRemoved={removeFromSocial} onNotice={banner}
                   initialReelId={reelStartId} followedAuthors={socialFixturesEnabled ? followed : followingAuthors}
                   savedReels={savedReels} onToggleSavedReel={toggleSavedReel}
