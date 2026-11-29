@@ -495,7 +495,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
       </> : null}
 
       {stage === 'share' ? <>
-        <ScrollView nativeID="composer-scroll" testID="composer-scroll" style={{
+        <ScrollView nativeID="composer-scroll" testID="composer-scroll" pointerEvents={publishing ? "none" : "auto"} style={{
           flex: 1, minHeight: 0, backgroundColor: heroBg,
         }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: 17, paddingTop: 10,
@@ -516,7 +516,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
             </View>
             <View style={{ flex: 1, minHeight: 140, gap: 9 }}>
               <Text style={{ color: white, fontSize: 12, fontWeight: '700' }}>Add a title</Text>
-              <TextInput accessibilityLabel="Post title" maxLength={MAX_TITLE}
+              <TextInput accessibilityLabel="Post title" editable={!publishing} maxLength={MAX_TITLE}
                 value={title} onChangeText={value => { userEditedDraft.current = true; setTitle(value); }}
                 placeholder="Give your post a title"
                 placeholderTextColor="#777B81"
@@ -538,7 +538,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
           </View>
 
           <View style={{ gap: 10 }}>
-            <TextInput accessibilityLabel="Create caption" multiline value={caption}
+            <TextInput accessibilityLabel="Create caption" editable={!publishing} multiline value={caption}
               maxLength={MAX_CAPTION} onChangeText={value => { userEditedDraft.current = true; setCaption(value); }}
               placeholder="Write a description…"
               placeholderTextColor="#80858B"
@@ -636,7 +636,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
           </Text>
           <View accessibilityRole="progressbar" accessibilityLabel="Media files ready" accessibilityValue={{ min: 0, max: publication.total, now: publication.completed }}
             style={{ height: 6, backgroundColor: '#43494C', borderRadius: 3, overflow: 'hidden' }}>
-            <View style={{ height: 6, width: (publication.completed / publication.total * 100) + '%', backgroundColor: C.accent }}/>
+            <View style={{ height: 6, width: `${publication.completed / publication.total * 100}%`, backgroundColor: C.accent }}/>
           </View>
           <Text style={{ color: secondary, fontSize: 12 }}>{publication.completed} of {publication.total} files ready</Text>
           {publication.phase !== 'publishing' ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel upload"
