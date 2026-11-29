@@ -1,3 +1,4 @@
+import './check-reroute-coordinator.mjs';
 import './check-london-dataset-integrity.mjs';
 import './check-route-progress.mjs';
 import assert from 'node:assert/strict';
