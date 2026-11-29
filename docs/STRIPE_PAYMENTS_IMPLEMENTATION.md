@@ -1,0 +1,60 @@
+# Rider Comms — Stripe payments and billing implementation
+
+Status: first-party subscription plan accepted by Stripe implementation planner; code and live activation not yet implemented. Sandbox authorization required. Connect and tax decisions outstanding.
+
+## Scope and invariants
+
+- One Rider Comms account, one effective entitlement. Preserve Apple and Google store purchase verification, restore, notifications and renewal paths. Web/PWA uses authenticated hosted Stripe Checkout; native digital goods follow store rules per storefront and distribution program. No unrestricted native payment links.
+- Existing tiers in shared/src/billing.ts: free, premium, premium_plus. Existing UK display fallback prices £4.99 and £9.99 monthly are not approved Stripe prices. Product per paid tier; distinct prices per cadence/currency; start GBP monthly only after confirmation. No trial, annual price or discounts until configured.
+- Stripe planner accepted hosted Checkout, flat-rate, freemium, Customer Portal, Smart Retries and automated recovery emails. Use flexible billing mode. Stripe is a new provider, not a second independent membership system.
+- No new paid infrastructure. Use current backend and PostgreSQL. Dedicated non-production Stripe sandbox and isolated database; never point sandbox events at production. No live charges, prices or account activation during development.
+
+## Increment 1 — sandbox and configuration
+
+Owner creates a Rider Comms development sandbox in Stripe Dashboard and authorizes its account access. Separate CI sandbox if needed. Verify Stripe account ID, mode and endpoint signing secret separately per environment. Use a restricted API key scoped to required operations; configure secrets only in the backend deployment secret store, never in public GitHub, client bundles, logs, or chat. Suggested environment variable names (not implemented): STRIPE_BILLING_ENABLED (default false), STRIPE_MODE, STRIPE_ACCOUNT_ID, STRIPE_API_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PREMIUM_MONTHLY_PRICE_ID, STRIPE_PREMIUM_PLUS_MONTHLY_PRICE_ID, STRIPE_WEB_RETURN_ORIGIN. Refuse incomplete or inconsistent configuration. Live rollout separately authorized. Hosted checkout does not require the publishable key on the client.
+
+## Increment 2 — backend
+
+Existing code: backend/src/billingStore.ts aggregates store_subscriptions and projects zone_tier/zone_tier_expires_at; backend/src/routes/billing.ts supports authenticated status and native verification; backend/src/migrations.ts migration 0048 restricts platform to apple/google. shared/src/billing.ts defines platform union and status DTO. Audit all exhaustive provider switches and account deletion before extending.
+
+- Install official Node Stripe SDK with matching lockfile; use pinned supported API version and typed server instance. Keep provider-specific purchase verification input Apple/Google only; Stripe must never be claimable through the native receipt endpoint.
+- Add provider-aware schema/migration for Stripe customer ownership and subscription projection, unique on account/mode/provider resource; preserve existing records. Project all provider entitlements transactionally; serialize by rider for concurrent updates, not only subscription ID. Expiry and effective tier calculation must be identical across clients; isolate test entitlements. Reconcile unknown/out-of-order states against current provider data; don't treat payment success redirect as proof.
+- Authenticated checkout session endpoint: actor from session, server maps requested tier to allowlisted price; never accept caller-supplied customer ID, amount, return URL or arbitrary Price ID. Create/reuse Stripe customer under concurrency control; persist ownership before checkout; prevent duplicate sessions/subscriptions across providers with transactional reservation/idempotency and expiry; explicitly handle native purchase races. Use Checkout Sessions subscription mode, flexible billing, dynamic methods, integration identifier. Existing active subscription routed to appropriate management UI.
+- Authenticated portal endpoint uses mapped customer and approved return origin. Set period-end cancellation; align upgrade/downgrade/proration with existing native behavior and confirm policy. Never send Stripe customers to Apple/Google management or vice versa.
+- Webhook endpoint: use exact bounded raw body before JSON parsing; verify Stripe-Signature, timestamp, account and mode. Unique event IDs plus transactionally durable processing; safe retries and out-of-order delivery. Retrieve current authoritative objects as needed; map Stripe customer/subscription IDs to local rider, not untrusted metadata. Reconcile checkout.session.completed, checkout.session.async_payment_succeeded and async_payment_failed; customer.subscription.created/updated/deleted, invoice.paid/payment_failed, charge.refunded, charge.dispute.created and radar.early_fraud_warning.created. Only grant access when verified eligible; define explicit refund/dispute/grace policies before activation. Handle delayed payments and expired sessions. Periodic reconciliation and alerting; log redacted identifiers and outcome, no payment data or secrets.
+- Account deletion: preserve legally required financial records, detach PII where appropriate, ensure active paid billing is addressed and never orphan an active Stripe renewal. Audit role permissions and server-side paid-feature enforcement.
+- Test one-time payments only after an actual first-party product and fulfilment rules exist; no generic arbitrary payment endpoint.
+
+## Increment 3 — clients and finance dashboard
+
+PWA account plan page: backend-provided price and provider availability, authenticated checkout, pending/success/cancel states, portal, receipt access, failure recovery. Native: same account entitlement and billing history with compliant store-specific purchase/manage UI. No device-local paid tier. Preserve SafeRide and accessibility; account switch/logout clears stale entitlement. Update parity contract to distinguish capability parity from store policy differences.
+
+Staff finance area: least-privilege Finance Viewer and Finance Administrator permissions; server authorization for every endpoint, read-only reporting first, explicit approval for financial mutations, immutable audit trail. Display currency-separated revenue, active subscriptions, refunds, disputes, failed payments, webhook/reconciliation health. Avoid PAN and unnecessary customer PII. No social/moderation role inherits financial access.
+
+## Connect and Tax gates
+
+Connect is required in the long-term architecture, but the actual payees, merchant of record, fee model, refund/dispute liability and payout timing are not confirmed. Do not create connected accounts or choose irreversible dashboard/responsibility configuration until confirmed. Use Accounts v2, Stripe-hosted onboarding, capability checks, signed webhooks and separate ledgers for approved money flows. No transfers/payouts in first-party subscription checkout.
+
+VAT registration status is unconfirmed. Check real obligations, tax registrations, product tax codes and inclusive/exclusive price treatment before enabling automatic tax; do not infer no obligation from absence of a Stripe registration. Start with appropriate monitoring where eligible. Tax and fees are not a reason to change the advertised prices without approval.
+
+## Acceptance gates
+
+- Unit and integration coverage: missing/mismatched config, authentication, price tampering, customer ownership, invalid/replayed signature, duplicated/out-of-order events, concurrent purchases, delayed payments, upgrade/downgrade/cancel/expiry, refunds/disputes, sandbox isolation, account deletion, finance permissions and provider-specific management.
+- Sandbox end-to-end: Stripe test cards, SCA, declined payments, renewal simulation, cancellation, retries, portal and webhook redelivery, sign-in across devices, existing store purchase/restore regression. Verify no production billing grants.
+- Follow CLAUDE.md: local lint, database-backed tests, coverage and affected client/native/Playwright checks; one push per round, coordinate overlaps, exact-head CI before release. Do not claim physical-device verification without evidence.
+- Deployment gate defaults off; approve live prices, key permissions, VAT treatment, finance roles, support/consumer cancellation/refund policy and storefront compliance. Verify live endpoint configuration and monitoring before activating. Keep rollback able to stop new checkouts without losing webhook reconciliation for existing customers.
+
+## Official references
+
+- https://docs.stripe.com/sandboxes
+- https://docs.stripe.com/billing/subscriptions/build-subscriptions
+- https://docs.stripe.com/billing/subscriptions/webhooks
+- https://docs.stripe.com/customer-management/integrate-customer-portal
+- https://docs.stripe.com/billing/revenue-recovery
+- https://docs.stripe.com/keys
+- https://docs.stripe.com/connect/accounts-v2
+- https://docs.stripe.com/tax
+- https://developer.apple.com/app-store/review/guidelines/
+- https://support.google.com/googleplay/android-developer/answer/9858738
+
+This document is a development handoff, not evidence that Stripe code, credentials, webhooks, prices, transactions, sandbox or CI have been implemented or verified.
