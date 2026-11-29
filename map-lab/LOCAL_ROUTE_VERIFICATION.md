@@ -109,3 +109,5 @@ The new offline route-progress helper projects fresh, accurate synthetic GPS fix
 ## Reroute coordination research
 
 The offline single-destination coordinator consumes the geometric progress tracker and proposes a bounded single in-flight request only on sustained off-route evidence. It binds request/response to the original route, revision, graph, vehicle and costing profile, rejects stale/late/endpoint-mismatched responses, invalidates pending requests when GPS becomes unreliable or the rider rejoins, and returns only a candidate requiring independent road/profile review. The 15s cooldown, 20s timeout and 75m endpoint tolerance are uncalibrated research settings. The caller must close the coordinator on route replacement and retain the original waypoint semantics; multi-stop routing, actual backend requests, maneuver/edge acceptance, safe route activation, UI and voice remain outstanding. No live GPS, network or release.
+
+A candidate is also rejected when the latest off-route fix is older than 10s or the rider has moved over 75m from the request origin. These are research-only tolerances.

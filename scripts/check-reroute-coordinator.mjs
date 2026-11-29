@@ -41,4 +41,9 @@ assert.equal(f.update(fix(6000,[0.001,51.002],100),6000).status,'unreliable_fix'
 assert.equal(f.complete(reply(w),7000).status,'stale_response');
 const g=make(),x=request(g);
 assert.equal(g.complete({...reply(x),response:{}},6000).status,'invalid_response');
+const h=make(),y=request(h);
+assert.equal(h.complete(reply(y),16000).status,'stale_origin');
+const i=make(),z=request(i);
+assert.equal(i.update(fix(6000,[0.005,51.002]),6000).status,'request_pending');
+assert.equal(i.complete(reply(z),7000).status,'stale_origin');
 console.log('Research rerouting: one in-flight request, stale response, cooldown, recovery, timeout and endpoint guards validated.');

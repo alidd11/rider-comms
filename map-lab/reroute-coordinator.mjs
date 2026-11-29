@@ -35,6 +35,7 @@ export function createResearchRerouteCoordinator(identity, route) {
   const shape = parseOpenRoute(route).geometry.coordinates;
   const destination = shape.at(-1).slice();
   const tracker = createResearchRouteProgress(route);
+  let lastOffRouteFix = null;
   let pending = null, lastRequest = -Infinity, lastClock = -Infinity, sequence = 0, closed = false;
   const result = (status,extras={}) => ({status,...extras,navigationReady:false,productionApproved:false});
   const clock = now => {
@@ -49,9 +50,10 @@ export function createResearchRerouteCoordinator(identity, route) {
       const progress = tracker.update(fix,now);
       if (progress.status !== 'reroute_candidate') {
         // Do not accept a response if GPS became unreliable or rider returned.
-        pending=null;
+        pending=null; lastOffRouteFix=null;
         return result(progress.status,{progress});
       }
+      lastOffRouteFix={timestampMs:fix.timestampMs,coordinates:fix.coordinates.slice()};
       if (pending) return result('request_pending');
       if (now-lastRequest<COOLDOWN) return result('cooldown');
       lastRequest=now;
@@ -68,6 +70,9 @@ export function createResearchRerouteCoordinator(identity, route) {
         || !sameIdentity(reply.activeRoute,pending.activeRoute)) return result('stale_response');
       const request=pending;
       pending=null;
+      // The response may be valid for the old location but unusable now.
+      if (!lastOffRouteFix || now-lastOffRouteFix.timestampMs>10000
+        || distance(request.origin,lastOffRouteFix.coordinates)>75) return result('stale_origin');
       try {
         const feature=fromValhallaTrip(reply.response);
         const points=feature.geometry.coordinates;
@@ -77,6 +82,6 @@ export function createResearchRerouteCoordinator(identity, route) {
           feature,requiresIndependentRoadAndProfileReview:true}});
       } catch { return result('invalid_response'); }
     },
-    close() { closed=true; pending=null; },
+    close() { closed=true; pending=null; lastOffRouteFix=null; },
   };
 }
