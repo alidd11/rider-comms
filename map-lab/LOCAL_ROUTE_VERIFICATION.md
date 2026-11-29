@@ -104,7 +104,7 @@ here. Keep `RIDER_MAPS_RELEASED` and `RIDER_LANE_GUIDANCE_RELEASED` false.
 
 ## Route progress research
 
-The new offline route-progress helper projects fresh, accurate synthetic GPS fixes onto validated route geometry, rejects ambiguous loop/parallel matches and implausible jumps, and emits a reroute candidate only after three off-corridor observations over at least four seconds. The thresholds (10s freshness, 35m accuracy, 45m corridor) are uncalibrated research defaults, not release-approved values. Geometric projection is not directed-edge map matching. No GPS collection, reroute request, arrival decision, voice guidance or client import. Recreate the tracker on every route revision. Synthetic regression runs in the Maps lint chain.
+The new offline route-progress helper projects fresh, accurate synthetic GPS fixes onto validated route geometry, rejects ambiguous loop/parallel matches and implausible jumps, and emits a reroute candidate only after three off-corridor observations over at least four seconds. A gap greater than five seconds between off-corridor observations resets the evidence window; negative timestamps are rejected. The thresholds (10s freshness, 35m accuracy, 45m corridor, 5s maximum observation gap) are uncalibrated research defaults, not release-approved values. Geometric projection is not directed-edge map matching. No GPS collection, reroute request, arrival decision, voice guidance or client import. Recreate the tracker on every route revision. Synthetic regression runs in the Maps lint chain.
 
 ## Reroute coordination research
 

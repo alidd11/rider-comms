@@ -32,14 +32,16 @@ export function createResearchRouteProgress(route) {
   let lastMatch = null;
   let offCount = 0;
   let offSince = null;
+  let lastOffTimestamp = null;
   const result = (status, extras = {}) => ({ status, ...extras,
     roadMatchVerified: false, navigationReady: false, productionApproved: false });
-  const clearOff = () => { offCount = 0; offSince = null; };
+  const clearOff = () => { offCount = 0; offSince = null; lastOffTimestamp = null; };
   return {
     update(fix, nowMs) {
       if (!fix || !validPoint(fix.coordinates) || !finite(fix.accuracyMeters)
         || fix.accuracyMeters < 0 || fix.accuracyMeters > 35
         || !Number.isSafeInteger(fix.timestampMs) || !Number.isSafeInteger(nowMs)
+        || fix.timestampMs < 0 || nowMs < 0
         || fix.timestampMs > nowMs || nowMs - fix.timestampMs > 10000
         || fix.timestampMs <= lastTimestamp) {
         clearOff();
@@ -64,9 +66,11 @@ export function createResearchRouteProgress(route) {
       if (!best) { clearOff(); return result('ambiguous'); }
       // Accuracy radius entirely beyond corridor; require sustained evidence.
       if (best.distance - fix.accuracyMeters > 45) {
-        if (offSince === null || fix.timestampMs - offSince > 15000) {
+        if (offSince === null || fix.timestampMs - offSince > 15000
+          || fix.timestampMs - lastOffTimestamp > 5000) {
           offCount = 0; offSince = fix.timestampMs;
         }
+        lastOffTimestamp = fix.timestampMs;
         offCount += 1;
         return result(offCount >= 3 && fix.timestampMs - offSince >= 4000 ? 'reroute_candidate' : 'off_route_pending');
       }
