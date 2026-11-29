@@ -1984,6 +1984,10 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('[data-rider-id="rider_maya"]:visible')).toHaveCount(0);
     expect(state.posts.at(-1)).toEqual({ path: '/admin/staff/rider_maya/remove', body: { note: 'Left the team' } });
 
+    // The longer Social Media Team label must not cause horizontal mobile overflow.
+    const staffCardsFit = await page.locator('.staff-row:visible').evaluateAll(items =>
+      items.every(row => row.scrollWidth <= row.clientWidth + 1));
+    expect(staffCardsFit).toBe(true);
     // The permissions table is optional context, not an obligatory full-page wall of text.
     await expect(page.locator('.staff-roles-details')).not.toHaveAttribute('open', '');
     await page.locator('.staff-roles-details > summary').click();
