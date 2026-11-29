@@ -330,3 +330,40 @@ test('inbox and friends can load pages after the initial fifty records', async (
   await page.getByRole('button', { name: 'Open conversation with Bob Rider' }).click();
   await expect(page.getByText('Bob private message')).toBeVisible();
 });
+
+test('revoked history access clears cached private messages and disables sending', async ({ page }) => {
+  await installFixture(page);
+  await page.route(backend + '/messages?*', async route => {
+    const url = new URL(route.request().url());
+    const older = url.searchParams.has('before');
+    await route.fulfill({ status: older ? 403 : 200, headers: cors, contentType: 'application/json',
+      body: JSON.stringify(older ? { error: 'not_friends' } : { messages: [aliceMessage], nextCursor: 'old-page' }) });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open messages' }).click();
+  await page.getByRole('button', { name: 'Open conversation with Alice Rider' }).click();
+  await expect(page.getByTestId('shared-message-bubbles')).toContainText('Alice private message');
+  await page.getByRole('textbox', { name: 'Write a message' }).fill('Unsent private draft');
+  await page.getByRole('button', { name: 'Load older messages' }).click();
+  await expect(page.getByTestId('shared-message-bubbles')).not.toContainText('Alice private message');
+  await expect(page.getByRole('textbox', { name: 'Write a message' })).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Retry loading messages' })).toBeVisible();
+});
+
+test('revoked send access clears the current thread immediately', async ({ page }) => {
+  await installFixture(page);
+  await page.route(backend + '/messages', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await route.fulfill({ status: 403, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: 'blocked' }) });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open messages' }).click();
+  await page.getByRole('button', { name: 'Open conversation with Alice Rider' }).click();
+  await expect(page.getByTestId('shared-message-bubbles')).toContainText('Alice private message');
+  await page.getByRole('textbox', { name: 'Write a message' }).fill('Private draft');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByTestId('shared-message-bubbles')).not.toContainText('Alice private message');
+  await expect(page.getByRole('textbox', { name: 'Write a message' })).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
+});

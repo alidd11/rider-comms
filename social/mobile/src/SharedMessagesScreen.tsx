@@ -23,6 +23,7 @@ type Props = {
   moreLoading?: boolean;
   partial?: boolean;
 };
+const isAccessDenied = (error: unknown) => error instanceof AccountApiError && [401, 403, 404].includes(error.status);
 const messageText = (error: unknown, verified: boolean): string => {
   if (error instanceof AccountApiError) {
     if ((error.code === 'not_verified' || (error.status === 403 && !verified)))
@@ -57,6 +58,8 @@ export function SharedMessagesScreen({
   const scrollY = useRef(0);
   const olderAnchor = useRef<{ height: number; offset: number } | null>(null);
   const requestId = useRef(0);
+  const accessDenied = useRef(false);
+  const draftPeer = useRef<string | null>(null);
   const threadRef = useRef(thread);
   useEffect(() => { threadRef.current = thread; }, [thread]);
   const messageScrollRef = useRef<ScrollViewInstance>(null);
@@ -92,11 +95,32 @@ export function SharedMessagesScreen({
     setDraft('');
   }, [active, loading, error, friends, conversations, partial]);
 
+  function revokeThread(cause: unknown) {
+    // Invalidate all pending loads/sends before clearing the cached conversation.
+    requestId.current += 1;
+    accessDenied.current = true;
+    threadRef.current = [];
+    setThread([]);
+    setThreadOwner(null);
+    setCursor(null);
+    setDraft('');
+    setThreadError(messageText(cause, emailVerified));
+    setThreadLoadFailed(true);
+    setThreadLoading(false);
+    setSending(false);
+    setOlderLoading(false);
+    latestPending.current = false;
+    olderPending.current = false;
+    olderAnchor.current = null;
+  }
+
   useEffect(() => {
     // Prevent a slow response from an older thread from appearing under a
     // newly selected rider. No credentials, message bodies or request URLs logged.
     const id = ++requestId.current;
+    accessDenied.current = false;
     if (!active) {
+      draftPeer.current = null;
       setThreadOwner(null);
       setThread([]);
       setThreadError(null);
@@ -113,7 +137,9 @@ export function SharedMessagesScreen({
     setSending(false);
     setThreadError(null);
     setThreadLoadFailed(false);
-    setDraft('');
+    if (draftPeer.current !== active) setDraft('');
+    draftPeer.current = active;
+    threadRef.current = [];
     scrollToLatestRef.current = true;
     nearBottom.current = true;
     olderAnchor.current = null;
@@ -127,7 +153,7 @@ export function SharedMessagesScreen({
       : AppState.currentState === 'active';
 
     async function loadLatest(initial = false) {
-      if (latestPending.current || olderPending.current || (!initial && !visible())) return;
+      if (requestId.current !== id || accessDenied.current || latestPending.current || olderPending.current || (!initial && !visible())) return;
       latestPending.current = true;
       try {
         const page = await client.messageThread(currentRider);
@@ -146,19 +172,17 @@ export function SharedMessagesScreen({
         setThread(previous => initial ? messages : [...new Map(
           [...previous, ...messages].map(message => [message.id, message]),
         ).values()].sort((a, b) => a.createdAt - b.createdAt));
-        if (initial) setCursor(page.nextCursor);
+        if (initial || !known.size) setCursor(page.nextCursor);
         setThreadOwner(currentRider);
         setThreadLoadFailed(false);
         setThreadError(null);
         if (visible()) void client.markMessagesRead(currentRider).catch(() => undefined);
       } catch (cause) {
         if (requestId.current !== id) return;
-        setThreadError(messageText(cause, emailVerified));
-        setThreadLoadFailed(true);
-        if (cause instanceof AccountApiError && [401, 403, 404].includes(cause.status)) {
-          setThread([]);
-          setThreadOwner(null);
-          setCursor(null);
+        if (isAccessDenied(cause)) revokeThread(cause);
+        else {
+          setThreadError(messageText(cause, emailVerified));
+          setThreadLoadFailed(true);
         }
       } finally {
         if (requestId.current === id) {
@@ -183,7 +207,7 @@ export function SharedMessagesScreen({
   }, [active, client, emailVerified, threadAttempt]);
 
   async function loadOlder() {
-    if (!active || !cursor || olderPending.current || latestPending.current) return;
+    if (!active || !cursor || accessDenied.current || olderPending.current || latestPending.current) return;
     const id = requestId.current;
     olderPending.current = true;
     setOlderLoading(true);
@@ -196,7 +220,10 @@ export function SharedMessagesScreen({
       setThread(previous => [...new Map([...page.messages, ...previous].map(message => [message.id, message])).values()]);
       setCursor(page.nextCursor);
     } catch (cause) {
-      if (id === requestId.current) setThreadError(messageText(cause, emailVerified));
+      if (id === requestId.current) {
+        if (isAccessDenied(cause)) revokeThread(cause);
+        else setThreadError(messageText(cause, emailVerified));
+      }
     } finally {
       if (id === requestId.current) {
         olderPending.current = false;
@@ -206,7 +233,7 @@ export function SharedMessagesScreen({
   }
 
   async function send(): Promise<void> {
-    if (!active || sending || !emailVerified) return;
+    if (!active || sending || !emailVerified || threadLoadFailed || threadLoading || accessDenied.current) return;
     const message = draft.trim();
     if (message.length < 1 || message.length > 1000) {
       setThreadError('Enter a message between 1 and 1,000 characters.');
@@ -226,8 +253,10 @@ export function SharedMessagesScreen({
       setDraft('');
       void onRefresh();
     } catch (cause) {
-      if (requestId.current === threadRequestId)
-        setThreadError(messageText(cause, emailVerified));
+      if (requestId.current === threadRequestId) {
+        if (isAccessDenied(cause)) revokeThread(cause);
+        else setThreadError(messageText(cause, emailVerified));
+      }
     } finally {
       if (requestId.current === threadRequestId) setSending(false);
     }

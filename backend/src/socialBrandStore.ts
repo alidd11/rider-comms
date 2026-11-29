@@ -61,11 +61,11 @@ export async function writeBrandPost(input: PostInput, id: string | null, revisi
     }
     const result = id
       ? await client.query<Row>(`UPDATE social_brand_posts SET caption = $2, asset = $3,
-          published_at = CASE WHEN $4 THEN COALESCE(published_at, $5) ELSE NULL END,
+          published_at = CASE WHEN $4::boolean THEN COALESCE(published_at, $5::bigint) ELSE NULL END,
           updated_at = $5, revision = revision + 1 WHERE id = $1 AND revision = $6
           RETURNING id, caption, asset, published_at, revision`, [postId, input.caption, input.asset, input.published, now, revision])
       : await client.query<Row>(`INSERT INTO social_brand_posts (id, caption, asset, published_at, updated_at)
-          VALUES ($1, $2, $3, CASE WHEN $4 THEN $5 ELSE NULL END, $5)
+          VALUES ($1, $2, $3, CASE WHEN $4::boolean THEN $5::bigint ELSE NULL END, $5::bigint)
           RETURNING id, caption, asset, published_at, revision`, [postId, input.caption, input.asset, input.published, now]);
     if (!result.rows[0]) return null;
     await audit(client, actor, note, 'official_social:' + postId, now);

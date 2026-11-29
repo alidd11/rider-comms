@@ -12,7 +12,8 @@ import { cropRect } from './imageEdit';
 import { accountTextDraftKey, LEGACY_UNSCOPED_TEXT_DRAFT } from './createDraftKey';
 import { clearAccountTextDraft, loadAccountTextDraft, saveAccountTextDraft } from './textDraftStorage';
 import { accountErrorMessage } from './authClient';
-import { PublishError, publishableKind } from './publishPost';
+import { createPublishAttempt, PublishError, publishableKind } from './publishPost';
+import type { PublishAttempt } from './publishPost';
 import type { AspectPreset } from './imageEdit';
 import { MAX_CAPTION, MAX_TITLE, moveMedia, parseTextDraft, validateDraft, validateMedia } from './upload';
 import type { Audience, ComposerDraft, ComposerMedia, ComposerMode } from './upload';
@@ -73,7 +74,7 @@ function Tool({ icon, label, onPress, disabled = false }: {
 }
 
 /** Sends the draft to Rider Social; reports progress in words. */
-export type PublishHandler = (draft: ComposerDraft, progress: (message: string) => void) => Promise<void>;
+export type PublishHandler = (draft: ComposerDraft, progress: (message: string) => void, attempt: PublishAttempt) => Promise<void>;
 
 export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPublish }: {
   initialMode?: ComposerMode; onClose: () => void; riderId: string;
@@ -194,6 +195,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
         fileName: asset.fileName || (asset.type === 'video' ? 'Video' : 'Photo'),
         ...(asset.mimeType ? { mimeType: asset.mimeType } : {}),
         ...(typeof asset.fileSize === 'number' ? { fileSize: asset.fileSize } : {}),
+        ...(typeof asset.duration === 'number' && asset.duration > 0 ? { durationMs: asset.duration } : {}),
         width: asset.width,
         height: asset.height,
       }));
@@ -290,22 +292,26 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   }
 
   const [publishing, setPublishing] = useState(false);
+  const publishPending = useRef(false);
+  const publishAttempt = useRef(createPublishAttempt());
   const publishTarget = onPublish ? publishableKind({ mode, media }) : null;
 
   async function publish() {
-    if (!onPublish || publishing) return;
+    if (!onPublish || publishPending.current) return;
     const result = validateDraft({ mode, title, caption, audience: 'public', category, media });
     if (!result.ok) { setStatus(result.error); return; }
     if (paidContent) { setStatus('Paid promotions can’t be posted during the test.'); return; }
+    publishPending.current = true;
     setPublishing(true);
     try {
-      await onPublish(result.value, setStatus);
+      await onPublish(result.value, message => { if (mounted.current) setStatus(message); }, publishAttempt.current);
       await clearAccountTextDraft(riderId).catch(() => undefined);
       if (mounted.current) onClose();
     } catch (error) {
       if (!mounted.current) return;
       setStatus(error instanceof PublishError ? error.message : accountErrorMessage(error));
     } finally {
+      publishPending.current = false;
       if (mounted.current) setPublishing(false);
     }
   }
@@ -327,7 +333,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   }
 
   function back() {
-    if (processing || selecting || pickerPending.current) return;
+    if (publishing || processing || selecting || pickerPending.current) return;
     setStatus(null);
     if (previewOpen) { setPreviewOpen(false); return; }
     if (stage === 'share') setStage('edit');
@@ -611,7 +617,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
           backgroundColor: heroBg, paddingHorizontal: 15, paddingTop: 13, paddingBottom: 3,
           borderTopWidth: 1, borderColor: border }}>
           <Pressable accessibilityRole="button" accessibilityLabel="Save text draft"
-            onPress={() => void saveTextDraft()}
+            disabled={publishing} onPress={() => void saveTextDraft()}
             style={{ flex: 1, borderRadius: 26, backgroundColor: '#26292C',
               alignItems: 'center', justifyContent: 'center',
               minHeight: 51, flexDirection: 'row', gap: 8 }}>
