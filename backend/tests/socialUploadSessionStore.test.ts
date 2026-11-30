@@ -159,6 +159,36 @@ describe('durable Social upload manifests', { skip: !hasDatabase && 'DATABASE_UR
     await getPool().query('UPDATE users SET email_verified_at = NULL WHERE id = $1', [owner]);
   });
 
+  it('requires both reserved video objects, fences expiry and refuses revoked accounts', async () => {
+    const error = (expected: string) => (err: unknown) => err instanceof UploadFinalizationError && err.code === expected;
+    await getPool().query('UPDATE users SET email_verified_at = now() WHERE id = $1', [owner]);
+    const item = await store.start(owner, 'video/mp4', 1, now);
+    await store.append(item.id, owner, 0, Buffer.from([7]), now);
+    await assert.rejects(store.claimFinalization(item.id, owner, NaN), RangeError);
+    const claim = await store.claimFinalization(item.id, owner, now);
+    if (claim.kind !== 'claimed') throw Error('expected lease');
+    await assert.rejects(store.releaseFinalization(item.id, owner, 'bad'), error('lease_lost'));
+    const objectKey = createProcessedObjectKey('mp4'), posterKey = createProcessedObjectKey('jpg');
+    const media = { kind: 'video' as const, objectKey, posterKey, width: 720, height: 1280, durationMs: 1000, bytes: 20 };
+    const postStore = new SocialPostStore();
+    await postStore.reserveMediaKeys([objectKey]);
+    await assert.rejects(store.commitFinalization(item.id, owner, claim.token, media, now), error('invalid_media'));
+    await postStore.reserveMediaKeys([posterKey]);
+    await assert.rejects(store.commitFinalization(item.id, owner, claim.token, { ...media, durationMs: 60_501 }, now), error('invalid_media'));
+    await assert.rejects(store.commitFinalization(item.id, owner, claim.token, { ...media, posterKey: null }, now), error('invalid_media'));
+    await assert.rejects(store.commitFinalization(item.id, owner, claim.token, media, now + FINALIZATION_LEASE_MS), error('lease_lost'));
+    const fresh = await store.claimFinalization(item.id, owner, now + FINALIZATION_LEASE_MS);
+    if (fresh.kind !== 'claimed') throw Error('expected fresh lease');
+    await getPool().query('UPDATE users SET suspended_at = 1 WHERE id = $1', [owner]);
+    await assert.rejects(store.commitFinalization(item.id, owner, fresh.token, media, now + FINALIZATION_LEASE_MS), error('not_eligible'));
+    await getPool().query('UPDATE users SET suspended_at = NULL WHERE id = $1', [owner]);
+    const result = await store.commitFinalization(item.id, owner, fresh.token, media, now + FINALIZATION_LEASE_MS);
+    assert.equal(result.durationMs, 1000);
+    assert.equal(result.kind, 'video');
+    await assert.rejects(store.claimFinalization(item.id, owner, now + SOCIAL_UPLOAD_TTL_MS), code('expired'));
+    await getPool().query('UPDATE users SET email_verified_at = NULL WHERE id = $1', [owner]);
+  });
+
   it('blocks cleanup during an active lease and permits release or expiry', async () => {
     const item = await store.start(owner, 'image/jpeg', 1, now);
     await store.append(item.id, owner, 0, Buffer.from([7]), now);
