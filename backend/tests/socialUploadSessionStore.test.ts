@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
 import { SocialUploadSessionStore, UploadCapacityError, UPLOAD_QUOTA, FINALIZATION_LEASE_MS, UploadFinalizationError } from '../src/socialUploadSessionStore.ts';
 import { SocialPostStore } from '../src/socialPostStore.ts';
+import { finalizeSocialUpload } from '../src/socialUploadFinalizer.ts';
+import { SocialMediaIntakeError } from '../src/socialMediaIntake.ts';
+import { MediaScanUnavailableError } from '../src/socialMediaScanner.ts';
+import type { SocialMediaService } from '../src/socialMediaService.ts';
 import { createProcessedObjectKey } from '../src/socialPrivateObjectTransport.ts';
 import type { UploadQuarantine } from '../src/socialUploadSessionStore.ts';
 import { SOCIAL_UPLOAD_CHUNK_BYTES as CHUNK, SOCIAL_UPLOAD_TTL_MS, UploadProtocolError } from '../src/socialUploadProtocol.ts';
@@ -201,6 +205,74 @@ describe('durable Social upload manifests', { skip: !hasDatabase && 'DATABASE_UR
     assert.deepEqual(await store.sweep(now), { purged: 0, deferred: 0 });
     assert.deepEqual(await store.sweep(now + FINALIZATION_LEASE_MS), { purged: 1, deferred: 0 });
     assert.equal(data.size, 0);
+  });
+
+  it('finalizes through the shared signature, re-encoding and scanning pipeline with safe retries', async () => {
+    await getPool().query('UPDATE users SET email_verified_at = now() WHERE id = $1', [owner]);
+    const source = Buffer.from([255, 216, 255, 1]);
+    const processed = Buffer.from('sanitized image');
+    const stored: Array<{ key: string; bytes: Buffer; mime: string }> = [];
+    let scans = 0, decodes = 0, checks = 0, reject = true, revoked = false, failStorage = false;
+    const service: SocialMediaService = {
+      urlSecret: Buffer.alloc(32),
+      storage: {
+        async putProcessed(key, bytes, mime) {
+          if (failStorage) throw Error('social_media_storage_unavailable');
+          stored.push({ key, bytes: Buffer.from(bytes), mime });
+        },
+        async getProcessed() { throw Error('not used'); },
+        async deleteProcessed() {},
+      },
+      async processImage(bytes) {
+        assert.deepEqual(bytes, source);
+        decodes++;
+        return { bytes: processed, width: 12, height: 24 };
+      },
+      async processVideo() { throw Error('not used'); },
+      async scan(images) {
+        scans++;
+        assert.deepEqual(images, [processed]);
+        return reject ? 'rejected' : 'allowed';
+      },
+    };
+    const posts = new SocialPostStore();
+    const authorize = async () => {
+      checks++;
+      if (revoked) throw Error('permission revoked');
+    };
+    const invalid = await store.start(owner, 'image/jpeg', 1);
+    await store.append(invalid.id, owner, 0, Buffer.from([7]));
+    await assert.rejects(finalizeSocialUpload(store, posts, service, owner, invalid.id, authorize),
+      (err: unknown) => err instanceof SocialMediaIntakeError && err.code === 'invalid_media_type');
+    assert.equal(decodes, 0);
+    const item = await store.start(owner, 'image/jpeg', source.length);
+    await store.append(item.id, owner, 0, source);
+    const run = () => finalizeSocialUpload(store, posts, service, owner, item.id, authorize);
+    await assert.rejects(finalizeSocialUpload(store, posts, { ...service, scan: undefined }, owner, item.id, authorize), MediaScanUnavailableError);
+    await assert.rejects(run(), (err: unknown) => err instanceof SocialMediaIntakeError && err.code === 'media_rejected');
+    assert.equal(stored.length, 0);
+    reject = false;
+    const originalScan = service.scan!;
+    service.scan = async images => { const result = await originalScan(images); revoked = true; return result; };
+    await assert.rejects(run(), /permission revoked/);
+    assert.equal(stored.length, 0);
+    revoked = false;
+    service.scan = originalScan;
+    failStorage = true;
+    await assert.rejects(run(), /social_media_storage_unavailable/);
+    failStorage = false;
+    const result = await run();
+    assert.equal(result.kind, 'image');
+    assert.equal(result.width, 12);
+    assert.equal(stored.length, 1);
+    assert.deepEqual(stored[0].bytes, processed);
+    assert.equal(stored[0].mime, 'image/jpeg');
+    assert.deepEqual(await run(), result);
+    assert.equal(decodes, 4);
+    assert.equal(scans, 4);
+    assert.ok(checks >= 10);
+    assert.equal((await getPool().query('SELECT id FROM social_media WHERE owner_id = $1', [owner])).rowCount, 1);
+    await getPool().query('UPDATE users SET email_verified_at = NULL WHERE id = $1', [owner]);
   });
 
   it('retains a cleanup tombstone after account deletion and purges the raw data', async () => {
