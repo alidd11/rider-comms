@@ -122,12 +122,12 @@ describe('staff MFA bulk migration', { skip: !process.env.DATABASE_URL && 'DATAB
   it('detects an apparently successful write that did not persist the expected ciphertext', async () => {
     await withTransaction(async (client) => {
       await fixture(client);
-      await client.query(`CREATE FUNCTION pg_temp.retain_mfa_secret() RETURNS trigger LANGUAGE plpgsql AS $
+      await client.query(`CREATE FUNCTION pg_temp.retain_mfa_secret() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           NEW.secret := OLD.secret;
           RETURN NEW;
         END;
-      $`);
+      $$`);
       await client.query(`CREATE TRIGGER retain_mfa_secret BEFORE UPDATE ON staff_mfa
         FOR EACH ROW EXECUTE FUNCTION pg_temp.retain_mfa_secret()`);
       const beforeRows = await snapshot(client);
