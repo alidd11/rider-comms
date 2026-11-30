@@ -43,7 +43,9 @@ const invalidClock = createResearchRouteProgress(line);
 assert.equal(invalidClock.update(fix([0.001,51.002],-1000),-1000).status,'unreliable_fix');
 const loop = createResearchRouteProgress(route([[0,51],[0.01,51],[0.01,51.00005],[0,51.00005]]));
 assert.equal(loop.update(fix([0.005,51.00002],1000),1000).status,'ambiguous');
-assert.throws(()=>createResearchRouteProgress(route([[0,51],[0,51]])),/no usable/);
+assert.throws(()=>createResearchRouteProgress(route([[0,51],[0,51]])),/non-identical points/);
+// Distinct sub-centimetre points still reach the progress tracker's own guard.
+assert.throws(()=>createResearchRouteProgress(route([[0,51],[0.000000001,51]])),/no usable/);
 assert.throws(()=>createResearchRouteProgress(route([[0,51],[1,51]])),/segment length/);
 assert.throws(()=>createResearchRouteProgress(route([[0,86],[0.01,86]])),/latitude/);
 console.log('Offline route progress: fresh fixes, ambiguity, bounded progression and sustained off-route evidence validated.');
