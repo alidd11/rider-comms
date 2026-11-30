@@ -4,7 +4,7 @@
 FROM postgres:16-alpine
 RUN apk add --no-cache bash age aws-cli
 WORKDIR /app
-COPY scripts/db-backup.sh scripts/db-restore-verify.sh ops/backup/run.sh /app/
+COPY scripts/db-backup.sh scripts/db-restore-verify.sh scripts/backup-transfer.sh ops/backup/run.sh /app/
 RUN chmod +x /app/*.sh
 ENTRYPOINT []
 CMD ["/app/run.sh"]

@@ -80,4 +80,47 @@ if RESTORE_DATABASE_URL="$server/$reject_db" BACKUP_AGE_IDENTITY="$work/wrong.ag
   exit 1
 fi
 [[ "$(psql "$server/$reject_db" --no-psqlrc --tuples-only --no-align --quiet --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'")" == "0" ]]
-echo "backup drill ok: encrypted backup restored with matching row counts and unsafe restores refused"
+# Exercise the actual upload/readback helper with a disposable mock S3 CLI.
+# No real provider, network, credentials or personal data is involved.
+mkdir "$work/mock-bin" "$work/mock-s3"
+cat > "$work/mock-bin/aws" <<'MOCK_AWS'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --endpoint-url && "$3" == s3 && "$4" == cp && "$5" == --only-show-errors ]]
+src="$6"; dst="$7"
+if [[ "$dst" == s3://* ]]; then
+  cp -- "$src" "$MOCK_S3_DIR/${dst##*/}"
+elif [[ "$src" == s3://* ]]; then
+  cp -- "$MOCK_S3_DIR/${src##*/}" "$dst"
+  if [[ "${MOCK_S3_CORRUPT:-0}" == 1 && "$src" == *.age ]]; then
+    printf 'corrupt' >> "$dst"
+  fi
+else
+  exit 1
+fi
+MOCK_AWS
+chmod +x "$work/mock-bin/aws"
+transfer() {
+  PATH="$work/mock-bin:$PATH" MOCK_S3_DIR="$work/mock-s3" \
+    TRANSFER_ENDPOINT="https://backup.example.invalid" TRANSFER_BUCKET="synthetic-backup" \
+    AWS_ACCESS_KEY_ID="synthetic" AWS_SECRET_ACCESS_KEY="synthetic" AWS_DEFAULT_REGION="auto" \
+    "$script_dir/backup-transfer.sh" "$1"
+}
+transfer "$backup"
+if MOCK_S3_CORRUPT=1 transfer "$backup" > "$work/transfer-reject.log" 2>&1; then
+  echo "backup transfer accepted corrupt destination readback" >&2; exit 1
+fi
+grep -Fq "backup destination readback mismatch" "$work/transfer-reject.log"
+printf '%064d  %s\n' 0 "$(basename "$bad")" > "$bad.sha256"
+if transfer "$bad" > "$work/transfer-reject.log" 2>&1; then
+  echo "backup transfer accepted mismatched checksum" >&2; exit 1
+fi
+grep -Fq "backup checksum mismatch" "$work/transfer-reject.log"
+stale="$work/reject/rider-comms-20000101T000000Z.dump.age"
+cp "$backup" "$stale"
+(cd "$(dirname "$stale")" && sha256sum "$(basename "$stale")" > "$(basename "$stale").sha256")
+if transfer "$stale" > "$work/transfer-reject.log" 2>&1; then
+  echo "backup transfer accepted stale backup" >&2; exit 1
+fi
+grep -Fq "backup timestamp is stale" "$work/transfer-reject.log"
+echo "backup drill ok: encrypted backup restored with matching row counts, unsafe restores refused, and transfer readback verified"

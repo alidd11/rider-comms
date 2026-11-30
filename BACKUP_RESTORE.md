@@ -174,3 +174,19 @@ Do not export a read/write Railway bucket credential into another provider merel
 - Confirm independent encrypted object transfer and freshness without exposing the database or copying a broadly privileged source credential.
 - Perform an owner-authorised independent decrypt/restore drill on isolated infrastructure; record measured RPO/RTO and privacy-safe counts only.
 - Confirm recovery key custody, retention/deletion obligations and incident response. No production restoration, changes, charges or key generation in this increment.
+
+## Phase 3B — second increment: verified object transfer
+
+Exact head 6dc7555 passed full Main CI, including the disposable backup-and-restore drill, native bundles, all visual shards, isolated passive staging and overlap checks. The cron now uses `scripts/backup-transfer.sh` for its normal Railway upload. It validates the expected timestamped age filename, native age header, exact SHA-256 sidecar and freshness (at most 26 hours old, up to five minutes future clock skew), requires an HTTPS endpoint, uploads the pair and downloads both objects for byte-for-byte verification before reporting success. The existing same-provider retention remains separate. Readback checks are not a decrypt/restore drill or cryptographic proof of the source identity.
+
+An optional independent outbound transfer uses the same helper after primary upload and retention. It is **disabled by default**; no provider or credentials are selected or created by this PR. Only enable after owner approval of a separate provider/account, permissions, residency, cost and retention. Configure the following variables on the backup cron only, never on the rider-facing backend:
+
+- `OFFSITE_BACKUP_ENABLED=1`
+- `OFFSITE_BACKUP_ENDPOINT` (HTTPS S3-compatible endpoint, no path or embedded credentials)
+- `OFFSITE_BACKUP_BUCKET`
+- `OFFSITE_BACKUP_ACCESS_KEY_ID`, `OFFSITE_BACKUP_SECRET_ACCESS_KEY` (dedicated scoped credentials for PutObject and GetObject of daily/*; no delete/list permissions required by this helper)
+- `OFFSITE_BACKUP_REGION`
+
+Use independently controlled storage with private access, lifecycle expiry consistent with the 30-day retention policy, and preferably restricted overwrite/delete permissions or versioning subject to retention/privacy review. The helper never deletes offsite objects. Explicit independent credentials replace the source credentials for the offsite command; the same endpoint or source access key is rejected. This does not establish provider independence by itself. A failed offsite transfer fails the cron after preserving the verified primary backup. An offsite success event is emitted only after both destination objects match the local pair. No offsite credentials, resources, or network calls were made during development; CI exercises a mock S3 CLI with synthetic data, including corrupt readback, invalid checksum and stale timestamp refusal.
+
+Keep the GitHub off-provider backup workflow failure visible until a replacement independent destination and independent freshness monitor are actually proven. A separate read-only monitoring identity or independently controlled provider audit mechanism must verify age of completed objects; a cron log alone cannot detect missed runs or provider-wide loss. Independently decrypt and restore an approved actual backup with the owner's offline key before closing the P1 finding. No live transfer or provider selection approved yet.
