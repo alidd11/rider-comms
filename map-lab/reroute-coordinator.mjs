@@ -78,6 +78,11 @@ export function createResearchRerouteCoordinator(identity, route) {
         const points=feature.geometry.coordinates;
         if (distance(points[0],request.origin)>75 || distance(points.at(-1),request.destination)>75)
           return result('endpoint_mismatch');
+        // A displayable line is not necessarily usable for progress tracking.
+        // Apply the same segment/projection limits as the active-route tracker.
+        createResearchRouteProgress({provenance:{engine:'valhalla',mapData:'openstreetmap'},
+          coordinates:points,distanceMeters:feature.properties.distanceMeters,
+          durationSeconds:feature.properties.durationSeconds});
         return result('candidate_ready',{candidate:{routeIdentity:{...active,revision:active.revision+1},
           feature,requiresIndependentRoadAndProfileReview:true}});
       } catch { return result('invalid_response'); }

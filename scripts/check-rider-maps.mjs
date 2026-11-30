@@ -75,6 +75,9 @@ for (const metrics of [{ distanceMeters: -1 }, { durationSeconds: Infinity }, { 
 for (const prohibited of ['traffic', 'trafficAware', 'speedLimits', 'tolls', 'lanes', 'googlePlaceId']) {
   assert.throws(() => parseOpenRoute({...openRoute, [prohibited]: null}));
 }
+assert.throws(() => parseOpenRoute({...openRoute,coordinates:[[0,0],[0,0]]}));
+assert.throws(() => parseOpenRoute({...openRoute,coordinates:Array(2)}));
+assert.throws(() => parseOpenRoute({...openRoute,coordinates:[[0,0], , [1,1]]}));
 assert.equal(illustrativeLine().properties.source, 'synthetic-demo');
 assert.equal(illustrativeLine().properties.navigationReady, false);
 
@@ -128,6 +131,10 @@ for (const trip of [
   { ...valhalla.trip, legs: Array.from({ length: 22 }, () => ({shape:'??AC'})) },
 ]) assert.throws(() => fromValhallaTrip({ trip }), 'Invalid Valhalla trip must fail');
 assert.throws(() => fromValhallaTrip(null));
+for (const length of ['0.25', true, [0.25]]) {
+  assert.throws(() => fromValhallaTrip({trip:{...valhalla.trip,summary:{length,time:43.5}}}));
+}
+assert.throws(() => fromValhallaTrip({trip:{...valhalla.trip,legs:[{shape:'????'}]}}));
 
 // Strict Valhalla research request builder: no network, no car fallback,
 // no implicit moped speed, no toll eligibility claims, no Google geometry.

@@ -78,6 +78,7 @@ export function fromValhallaTrip(response) {
       || trip.status !== 0
       || !['kilometers', 'miles'].includes(trip.units)
       || !object(trip.summary)
+      || !Number.isFinite(trip.summary.length) || !Number.isFinite(trip.summary.time)
       || !Array.isArray(trip.legs)
       || trip.legs.length < 1 || trip.legs.length > MAX_LEGS) {
     throw new Error('Invalid Valhalla trip response');

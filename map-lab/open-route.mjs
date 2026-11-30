@@ -25,7 +25,8 @@ export function parseOpenRoute(input) {
   for (const key of ['traffic', 'trafficAware', 'speedLimits', 'tolls', 'lanes', 'googlePlaceId']) {
     if (Object.hasOwn(input, key)) throw new Error('Unverified route metadata is not permitted: ' + key);
   }
-  const points = coordinates.map((point) => {
+  // Array.from visits sparse slots; map would silently preserve holes.
+  const points = Array.from(coordinates, (point) => {
     if (!Array.isArray(point) || point.length !== 2
         || !Number.isFinite(point[0]) || !Number.isFinite(point[1])
         || point[0] < -180 || point[0] > 180 || point[1] < -90 || point[1] > 90) {
@@ -33,6 +34,9 @@ export function parseOpenRoute(input) {
     }
     return [...point];
   });
+  if (points.every(point => point[0] === points[0][0] && point[1] === points[0][1])) {
+    throw new RangeError('Route needs non-identical points');
+  }
   return {
     type: 'Feature',
     properties: {

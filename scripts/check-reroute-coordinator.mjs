@@ -47,3 +47,12 @@ const i=make(),z=request(i);
 assert.equal(i.update(fix(6000,[0.005,51.002]),6000).status,'request_pending');
 assert.equal(i.complete(reply(z),7000).status,'stale_origin');
 console.log('Research rerouting: one in-flight request, stale response, cooldown, recovery, timeout and endpoint guards validated.');
+
+// Reject candidates that cannot be tracked, despite matching both endpoints.
+const j=make(),jReq=request(j);
+assert.equal(j.complete(reply(jReq,[jReq.origin,[0.2,51],jReq.destination]),6000).status,'invalid_response');
+const k=make(),kReq=request(k);
+assert.equal(k.complete(reply(kReq,[kReq.origin,[0,86],kReq.destination]),6000).status,'invalid_response');
+const l=make(),lReq=request(l),lReply=reply(lReq);
+lReply.response.trip.summary.length='1';
+assert.equal(l.complete(lReply,6000).status,'invalid_response');

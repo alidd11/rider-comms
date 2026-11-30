@@ -115,3 +115,7 @@ A candidate is also rejected when the latest off-route fix is older than 10s or 
 ## Maps–Tolls graph traversal transport (research only)
 
 The Maps handoff can now serialise declared directed-edge occurrences using its existing schema-v1 route/vehicle/profile/graph identity. Canonical UTC passage windows, distinct occurrence IDs, direction, partial/full/unknown traversal, monotonic predicted instants and bounded input size are validated. No edge extraction from Valhalla, real crossing evidence, charge or permission is asserted. Scooter and moped classification remains withheld. Tolls #566 independently checks matching route identity and graph-bound candidate gates; the cross-PR interface is still offline and unreleased.
+
+### Reroute geometry acceptance
+
+The display adapter now rejects sparse or entirely identical points and non-numeric Valhalla summary metrics. A candidate reroute must also pass the active progress tracker's existing segment length and projection latitude bounds before it is returned for independent road/profile review. The 5 km segment bound is inherited from the offline tracker, not a legal-access criterion or a production-tuned limit. Regression fixtures include matching endpoints with invalid intermediate geometry. No candidate is automatically activated.
