@@ -13,9 +13,14 @@ recover production from one.
   checksum. It refuses to write an unencrypted backup unless
   `BACKUP_ALLOW_UNENCRYPTED=1` is set, which is for local testing only.
 - `scripts/db-restore-verify.sh` checks the checksum, decrypts with the
-  private key, and restores into a scratch database with `pg_restore --clean`.
-  It then prints the latest applied migration and row counts for the core
-  tables. It refuses to run if the target equals `DATABASE_URL`.
+  private key, and restores into a newly created, empty scratch database
+  using a single transaction, without `pg_restore --clean`. Missing or
+  mismatched checksums fail closed; only the internal fresh plaintext
+  verification path may skip the sidecar. The encrypted file must decrypt
+  successfully before database writes. It refuses nonempty targets, including
+  databases reached through alternate URL spellings. Use a dedicated isolated
+  database, never a production connection. It then prints the latest applied
+  migration and aggregate row counts for the core tables.
 - **Railway `db-backup` cron service** (`ops/backup/`) runs daily at 02:41
   UTC inside the Railway project. It dumps the database over the private
   network, so nothing is exposed to the internet, and restores each dump into
@@ -149,3 +154,23 @@ DATABASE_URL=postgres://.../dev BACKUP_AGE_RECIPIENT=age1... scripts/db-backup.s
 RESTORE_DATABASE_URL=postgres://.../scratch BACKUP_AGE_IDENTITY=/tmp/test.agekey \
   scripts/db-restore-verify.sh /tmp/backups/rider-comms-*.dump.age
 ```
+
+## Security Phase 3B — independent backup recovery (draft)
+
+Audit baseline: ff724cbfd2c6a6dbb804424304840f765632c556. GitHub off-provider backup failed on five consecutive observed dates (25–29 November 2026); run 46259850984 failed at configuration validation, before dump creation or artifact upload. Railway cron logs showed scratch restore success on 27, 28 and 29 November; this does not independently prove that the encrypted object exists or that the owner can decrypt it. Railway snapshot listing was unavailable in the connected integration. No live data or credentials were retrieved.
+
+The restore guard now requires a fresh dedicated empty database and a matching single-file checksum, removes destructive clean mode, fully authenticates encrypted content before starting the restore, and runs the restore in a single transaction. The CI drill adds refusal checks for a nonempty target, absent or wrong checksum and wrong age key. Never run the drill on production. Temporary decrypted content is permission-restricted and removed on normal exit; a process kill or host failure can still leave temporary data, so use an isolated trusted ephemeral environment with encrypted storage and explicit cleanup.
+
+### Independent backup architecture — decision pending
+
+Prefer transfer of already encrypted, scratch-restore-verified dump and checksum objects from the private Railway backup path to an independent provider, without opening PostgreSQL to the internet or sharing the age private key. Verify integrity, expected filename, freshness, actual destination object existence, retention and independent recovery. A checksum detects corruption, not a malicious replacement of both object and checksum; authenticated encrypted restore with the owner's private key remains required.
+
+Do not export a read/write Railway bucket credential into another provider merely to make CI green. Confirm whether a suitably scoped read-only credential or a restricted write-only destination is supported. If not, consider an approved outbound transfer from the existing cron with narrowly scoped destination credentials and independent retention; choose the destination and confirm costs, permissions, credential rotation and incident recovery first. The current failing GitHub workflow is intentionally left visible, not disabled or made green artificially. No production configuration changes or new infrastructure are authorised by this draft.
+
+### Release gates
+
+- Full exact-head CI including the disposable backup drill; inspect refusal-path evidence.
+- Coordinate any CI workflow changes with the Maps PR #572, which modifies CI/check-workflows files. This increment does not touch those files.
+- Confirm independent encrypted object transfer and freshness without exposing the database or copying a broadly privileged source credential.
+- Perform an owner-authorised independent decrypt/restore drill on isolated infrastructure; record measured RPO/RTO and privacy-safe counts only.
+- Confirm recovery key custody, retention/deletion obligations and incident response. No production restoration, changes, charges or key generation in this increment.

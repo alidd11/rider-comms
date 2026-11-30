@@ -18,16 +18,18 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/rider-comms-drill.XXXXXX")"
 server="${DATABASE_URL%/*}"
 verify_db="rider_comms_drill_verify"
 restore_db="rider_comms_drill_restore"
+reject_db="rider_comms_drill_reject"
 
 psql_admin() { psql "$DATABASE_URL" --no-psqlrc --quiet --command "$1"; }
 cleanup() {
   psql_admin "DROP DATABASE IF EXISTS $verify_db" || true
   psql_admin "DROP DATABASE IF EXISTS $restore_db" || true
+  psql_admin "DROP DATABASE IF EXISTS $reject_db" || true
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-for db in "$verify_db" "$restore_db"; do
+for db in "$verify_db" "$restore_db" "$reject_db"; do
   psql_admin "DROP DATABASE IF EXISTS $db"
   psql_admin "CREATE DATABASE $db"
 done
@@ -49,4 +51,33 @@ for table in schema_migrations users rider_profiles friendships direct_messages 
     exit 1
   fi
 done
-echo "backup drill ok: encrypted backup restored with matching row counts"
+# Test refusal paths against a fresh disposable database, using a copy of the
+# encrypted synthetic fixture. Never alter the good backup or its sidecar.
+reject_restore() {
+  local target="$1" input="$2" identity="$3" expected="$4"
+  if RESTORE_DATABASE_URL="$target" BACKUP_AGE_IDENTITY="$identity" BACKUP_SKIP_CHECKSUM=0 \
+    "$script_dir/db-restore-verify.sh" "$input" > "$work/reject.log" 2>&1; then
+    echo "restore unexpectedly accepted: $expected" >&2
+    exit 1
+  fi
+  if ! grep -Fq -- "$expected" "$work/reject.log"; then
+    echo "restore did not report expected failure: $expected" >&2
+    exit 1
+  fi
+}
+reject_restore "$server/$restore_db" "$backup" "$work/drill.agekey" "restore target is not empty"
+mkdir "$work/reject"
+bad="$work/reject/$(basename "$backup")"
+cp "$backup" "$bad"
+reject_restore "$server/$reject_db" "$bad" "$work/drill.agekey" "missing backup checksum"
+printf '%064d  %s\n' 0 "$(basename "$bad")" > "$bad.sha256"
+reject_restore "$server/$reject_db" "$bad" "$work/drill.agekey" "backup checksum mismatch"
+cp "$backup.sha256" "$bad.sha256"
+age-keygen --output "$work/wrong.agekey" 2>/dev/null
+if RESTORE_DATABASE_URL="$server/$reject_db" BACKUP_AGE_IDENTITY="$work/wrong.agekey" \
+  "$script_dir/db-restore-verify.sh" "$bad" > "$work/reject.log" 2>&1; then
+  echo "restore unexpectedly accepted a wrong decryption key" >&2
+  exit 1
+fi
+[[ "$(psql "$server/$reject_db" --no-psqlrc --tuples-only --no-align --quiet --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'")" == "0" ]]
+echo "backup drill ok: encrypted backup restored with matching row counts and unsafe restores refused"
