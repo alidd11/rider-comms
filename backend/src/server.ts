@@ -54,6 +54,8 @@ import type { SocialMediaService } from './socialMediaService.ts';
 import { SocialPostStore } from './socialPostStore.ts';
 import { processSocialMediaDeletes } from './socialMediaDeletionOutbox.ts';
 import { handleSocialMediaRoute, handleSocialModerationRoutes, handleSocialPostRoutes } from './routes/socialPosts.ts';
+import { handleSocialUploadRoutes } from './routes/socialUploads.ts';
+import type { SocialUploadSessionStore } from './socialUploadSessionStore.ts';
 import { handlePushRoutes } from './routes/push.ts';
 import { PushNotifier } from './pushNotifier.ts';
 import { PushStore } from './pushStore.ts';
@@ -125,6 +127,8 @@ export interface ApiServerOptions {
   socialMedia?: SocialMediaService | null;
   /** Defaults to SOCIAL_POSTING_ENABLED=true; posting also needs media storage. */
   socialPostingEnabled?: boolean;
+  /** Explicit test/staging dependency only. Production never constructs this yet. */
+  socialUploadSessions?: SocialUploadSessionStore;
   readinessCheck?: () => Promise<void>;
   pushStore?: PushStore;
   /** Tests pass a recorder; by default notifications are really sent. */
@@ -343,6 +347,9 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       if (isReservedSocialAppPath(url.pathname)) {
         if (!socialOpenBetaEnabled && !socialPilotRiderIds.has(actorId))
           return sendJson(res, 403, { error: 'social_beta_not_enabled' });
+        if (ctx.s[0] === 'social' && ctx.s[1] === 'upload-sessions' && options.socialUploadSessions) {
+          return await handleSocialUploadRoutes(ctx, options.socialUploadSessions);
+        }
         if (req.method === 'GET' && url.pathname === '/social/bootstrap') {
           return sendJson(res, 200, {
             entitlement: socialOpenBetaEnabled ? 'beta' : 'pilot',

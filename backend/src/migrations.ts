@@ -1521,4 +1521,13 @@ export const MIGRATIONS: Migration[] = [
         );
     `,
   },
+  {
+    name: '0081_social_upload_api_limits',
+    sql: `
+      ALTER TABLE social_rate_events DROP CONSTRAINT IF EXISTS social_rate_events_action_check;
+      ALTER TABLE social_rate_events ADD CONSTRAINT social_rate_events_action_check
+        CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post',
+          'social_follow', 'social_reaction', 'social_search', 'social_upload_start', 'social_upload_chunk', 'social_upload_status'));
+    `,
+  },
 ];
