@@ -1530,4 +1530,21 @@ export const MIGRATIONS: Migration[] = [
           'social_follow', 'social_reaction', 'social_search', 'social_upload_start', 'social_upload_chunk', 'social_upload_status'));
     `,
   },
+  {
+    name: '0082_social_upload_processing_queue',
+    sql: `
+      CREATE TABLE social_upload_jobs (
+        upload_id UUID PRIMARY KEY REFERENCES social_upload_sessions(id) ON DELETE CASCADE,
+        requesting_session_id TEXT NOT NULL CHECK (requesting_session_id ~ '^([0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$'),
+        attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 3),
+        available_at BIGINT NOT NULL,
+        lease_token UUID,
+        lease_until BIGINT,
+        failure_code TEXT CHECK (failure_code IN ('media_rejected', 'invalid_media', 'not_eligible', 'processing_failed')),
+        CHECK ((lease_token IS NULL) = (lease_until IS NULL)),
+        CHECK (failure_code IS NULL OR lease_token IS NULL)
+      );
+      CREATE INDEX social_upload_jobs_available_idx ON social_upload_jobs(available_at, upload_id) WHERE failure_code IS NULL;
+    `,
+  },
 ];
