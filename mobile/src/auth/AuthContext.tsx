@@ -617,7 +617,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
 
   const value = React.useMemo<AuthValue | null>(() => {
     if (!session) return null;
-    const client = new RiderCommsClient(API_BASE_URL, fetch, session.token);
+    let expired = false;
+    // The server no longer accepts this session: it was revoked on another
+    // device, by a password reset or by deleting the account. Return to sign
+    // in instead of retrying requests that can't succeed.
+    const client = new RiderCommsClient(API_BASE_URL, fetch, session.token, () => {
+      if (expired) return;
+      expired = true;
+      void clearLocalSession();
+    });
     const clearLocalSession = async () => {
       // Export JSON is private to the rider. Clear locally retained copies
       // whenever this session exits, even when server logout is offline.

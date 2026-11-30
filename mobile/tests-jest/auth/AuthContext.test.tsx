@@ -4,6 +4,7 @@ import { Text } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, forgetRiderOnDevice, useAuth } from '../../src/auth/AuthContext';
+import { RiderCommsClient } from '../../src/api/client';
 
 const SAFE_AREA_METRICS = {
   insets: { top: 0, left: 0, right: 0, bottom: 0 },
@@ -181,6 +182,24 @@ test('logOut calls the server, then always clears the local session even if that
 
   expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
   expect(mockClearTemporaryExports).toHaveBeenCalledTimes(1);
+});
+
+test('signs out when the server rejects the session mid-use, once', async () => {
+  mockGetItemAsync.mockImplementation(async (key: string) => (key === KEY ? cachedSession() : null));
+  const { result } = await renderAuth();
+  await flushSplashDelay();
+  await waitFor(() => expect(result.current.riderId).toBe('me'));
+  mockDeleteItemAsync.mockClear();
+
+  const calls = (RiderCommsClient as unknown as jest.Mock).mock.calls;
+  const onUnauthorized = calls[calls.length - 1][3] as () => void;
+  await act(async () => {
+    onUnauthorized();
+    onUnauthorized();
+  });
+
+  expect(mockDeleteItemAsync).toHaveBeenCalledTimes(1);
+  expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
 });
 
 test('local sign-out continues when the private export cache cannot be cleared', async () => {
