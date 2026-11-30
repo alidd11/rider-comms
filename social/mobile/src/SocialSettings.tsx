@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C, s } from './styles';
 import { SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL } from './authClient';
@@ -93,12 +93,12 @@ function DiscoveryPrivacy({ client }: { client: RiderAccountClient }) {
   return <View style={sectionStyle}>
     <Text style={s.cardHeading}>Search visibility</Text>
     <Text style={s.small}>Hide your profile from rider search. This does not hide existing posts, remove followers or change friends, messages or profile links.</Text>
-    {privacy?.joined ? <Pressable accessibilityRole="switch" accessibilityLabel="Hide me from rider search"
-      accessibilityState={{ checked: !privacy.discoverable, disabled: busy }} disabled={busy}
-      onPress={() => void change()} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+    {privacy?.joined ? <View style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
       <Text style={[s.body, { flex: 1 }]}>Hide me from rider search</Text>
-      <Ionicons name={privacy.discoverable ? 'toggle-outline' : 'toggle'} size={32} color={privacy.discoverable ? C.muted : C.accent}/>
-    </Pressable> : null}
+      <Switch accessibilityLabel="Hide me from rider search" value={!privacy.discoverable}
+        disabled={busy} onValueChange={() => void change()}
+        trackColor={{ false: C.muted, true: C.accent }}/>
+    </View> : null}
     {busy ? <Text style={s.small}>Checking search visibility…</Text> : null}
     {privacy && !privacy.joined ? <Text style={s.small}>Your account is not listed in rider search. Verify your email and reopen Social to join.</Text> : null}
     {error ? <><Text accessibilityRole="alert" style={s.small}>{error}</Text>
