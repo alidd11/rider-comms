@@ -11,8 +11,9 @@ Scope: one draft PR for native and PWA public Nearby Voice, preserving private r
 - [x] Implement reciprocal capped peer selection with bilateral block filtering and a crowded-graph regression test (all four workflows passed at `95405ca`).
 - [ ] Verify dense rider topology under load and authoritative revocation, including rank changes and stale presence.
 - [x] Native: distinguish room transport from remote participant presence; reconcile muted peers, release unused audio sessions, require fresh tokens on unmute and guard late room callbacks (all four workflows passed at `9e20ef9`, including the overlap retry).
-- [x] PWA: guard public leave/rejoin and authorization expiry with generations, cancel stale meter acquisition, recheck pending peer mutes, serialize microphone mutations and disconnect failed rooms. Added rapid rejoin regression (new-head CI pending).
-- [ ] Verify actual subscribed audio and microphone readiness, remaining PWA status parity, reconnect behaviour and multi-peer physical audio.
+- [x] PWA: guard public leave/rejoin and authorization expiry with generations, cancel stale meter acquisition, recheck pending peer mutes, serialize microphone mutations and disconnect failed rooms. Added rapid rejoin regression (all four workflows passed at `fce4985`, including regenerated PWA bundle).
+- [x] PWA: distinguish remote presence, transport reconnect and browser-blocked playback; provide direct-tap audio recovery and clear session-scoped peer history. Extended browser regression (new-head CI pending).
+- [ ] Verify actual subscribed audio and microphone readiness, reconnect behaviour and multi-peer physical audio.
 - [x] Native: serialize/coalesce VOX track mutations, fail closed on rejected mic operations, re-arm on disconnect or replacement microphone, and add focused regressions (CI, native builds and security staging passed at `e53a131`; overlap workflow cancelled).
 - [ ] Evaluate shared microphone capture and synchronized VOX across pair rooms, Bluetooth routing/recovery, wind noise, headset and volume controls.
 - [ ] Verify Ride Safe transition, mute/leave and navigation independence.

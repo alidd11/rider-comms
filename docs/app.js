@@ -4586,6 +4586,30 @@
   let privateVoiceGeneration = 0;
   let voiceMeterGeneration = 0;
   const voiceTransmitControllers = new WeakMap();
+  const reconnectingVoiceRooms = new WeakSet();
+  const blockedVoicePlayback = new WeakSet();
+
+  function publicPeerPresent(peerId, room) {
+    return Boolean(room && !intentionalVoiceDisconnects.has(room)
+      && !reconnectingVoiceRooms.has(room)
+      && room.remoteParticipants?.has(peerId));
+  }
+
+  function voicePlaybackNeedsResume() {
+    return [voiceRoom, ...proximityVoiceRooms.values()].some((room) => room
+      && (blockedVoicePlayback.has(room) || room.canPlaybackAudio === false));
+  }
+
+  async function startManagedVoiceAudio(room) {
+    if (intentionalVoiceDisconnects.has(room)) return;
+    try {
+      await room.startAudio?.();
+      if (room.canPlaybackAudio === false) blockedVoicePlayback.add(room);
+      else blockedVoicePlayback.delete(room);
+    } catch {
+      blockedVoicePlayback.add(room);
+    }
+  }
 
   function currentVoiceTarget() {
     return state.activeRide ? `ride:${state.activeRide.rideId}` : state.publicLive ? 'channel' : undefined;
@@ -4772,8 +4796,11 @@
 
   async function rememberVoicePeers(peerIds) {
     const unknown = peerIds.filter((peerId) => !recentVoicePeers.has(peerId));
+    const generation = publicVoiceGeneration;
     if (unknown.length) {
-      for (const person of await resolveRiderProfiles(unknown)) recentVoicePeers.set(person.riderId, person);
+      const profiles = await resolveRiderProfiles(unknown);
+      if (generation !== publicVoiceGeneration || currentVoiceTarget() !== 'channel') return;
+      for (const person of profiles) recentVoicePeers.set(person.riderId, person);
     }
     for (const peerId of peerIds) {
       const person = recentVoicePeers.get(peerId);
@@ -4809,7 +4836,11 @@
   function openVoicePeopleSheet() {
     const rows = [...recentVoicePeers.values()].reverse().map((person) => {
       const muted = mutedVoicePeers.has(person.riderId);
-      const status = muted ? 'Muted' : proximityVoiceRooms.has(person.riderId) ? 'On voice' : 'Out of range';
+      const room = proximityVoiceRooms.get(person.riderId);
+      const status = muted ? 'Muted'
+        : room && reconnectingVoiceRooms.has(room) ? 'Reconnecting'
+          : publicPeerPresent(person.riderId, room) ? 'On voice'
+            : room ? 'Waiting for rider' : 'Out of range';
       const id = escapeHtml(person.riderId);
       return `<article class="voice-peer-row"><span class="identity"><strong>${escapeHtml(person.displayName)}</strong><small>${status}</small></span>
         <button type="button" data-voice-mute="${id}" aria-label="${muted ? 'Unmute' : 'Mute'} ${escapeHtml(person.displayName)}">${muted ? 'Unmute' : 'Mute'}</button>
@@ -4931,6 +4962,7 @@
     // actual <audio> element or a perfectly healthy room is still silent.
     if (events.TrackSubscribed) {
       room.on(events.TrackSubscribed, (track) => {
+        if (intentionalVoiceDisconnects.has(room)) return;
         if (Track?.Kind?.Audio && track.kind !== Track.Kind.Audio) return;
         const element = track.attach();
         element.autoplay = true;
@@ -4939,11 +4971,9 @@
         document.body.appendChild(element);
         audioElements.add(element);
         boostRemoteVoice(track, element);
-        // iOS/Safari may still require its audio context to be resumed. The
-        // direct Go Live flow has already performed getUserMedia from the
-        // rider's tap, so this succeeds in the normal test path; failures are
-        // harmless and a later room reconnect can retry.
-        void room.startAudio?.().catch(() => {});
+        // Safari can deny playback despite a successful room connection.
+        // Keep the recovery state visible instead of swallowing the failure.
+        void startManagedVoiceAudio(room).then(renderVoiceStatus);
       });
     }
 
@@ -4958,6 +4988,7 @@
 
     if (events.ActiveSpeakersChanged) {
       room.on(events.ActiveSpeakersChanged, (speakers) => {
+        if (intentionalVoiceDisconnects.has(room) || reconnectingVoiceRooms.has(room)) return;
         const remoteIds = speakers
           .map((participant) => participant.identity)
           .filter((identity) => identity && identity !== state.profile?.riderId);
@@ -4967,9 +4998,31 @@
       });
     }
 
+    if (events.ParticipantConnected) room.on(events.ParticipantConnected, () => {
+      if (!intentionalVoiceDisconnects.has(room)) renderVoiceStatus();
+    });
+    if (events.ParticipantDisconnected) room.on(events.ParticipantDisconnected, (participant) => {
+      if (intentionalVoiceDisconnects.has(room)) return;
+      voiceRemoteSpeakersByRoom.get(room)?.delete(participant.identity);
+      renderVoiceStatus();
+    });
+    if (events.AudioPlaybackStatusChanged) room.on(events.AudioPlaybackStatusChanged, () => {
+      if (intentionalVoiceDisconnects.has(room)) return;
+      if (room.canPlaybackAudio === false) blockedVoicePlayback.add(room);
+      else if (room.canPlaybackAudio === true) blockedVoicePlayback.delete(room);
+      renderVoiceStatus();
+    });
+    if (events.Reconnecting) room.on(events.Reconnecting, () => {
+      if (intentionalVoiceDisconnects.has(room)) return;
+      reconnectingVoiceRooms.add(room);
+      voiceRemoteSpeakersByRoom.delete(room);
+      renderVoiceStatus();
+    });
     room.on(events.Reconnected, () => {
+      if (intentionalVoiceDisconnects.has(room)) return;
+      reconnectingVoiceRooms.delete(room);
       voiceFailureNotified = false;
-      void room.startAudio?.().catch(() => {});
+      void startManagedVoiceAudio(room).then(renderVoiceStatus);
       renderVoiceStatus();
     });
     room.on(events.Disconnected, () => {
@@ -5003,9 +5056,15 @@
     const connected = Boolean(voiceRoom || proximityVoiceRooms.size);
     const wantsVoice = Boolean(state.activeRide || state.publicLive);
     const meterNeedsResume = connected && voiceMeterContextNeedsResume();
+    const playbackNeedsResume = connected && voicePlaybackNeedsResume();
+    const publicRooms = [...proximityVoiceRooms.entries()];
+    const waitingForRemote = !state.activeRide && publicRooms.length > 0
+      && !publicRooms.some(([peerId, room]) => publicPeerPresent(peerId, room));
+    const publicReconnecting = waitingForRemote
+      && publicRooms.some(([, room]) => reconnectingVoiceRooms.has(room));
     const needsResume = wantsVoice && (
       (!connected && (!microphonePermissionReady || voiceFailureNotified))
-      || meterNeedsResume
+      || meterNeedsResume || playbackNeedsResume
     );
     // Public Nearby intentionally releases microphone capture when there are
     // no authorised proximity peers. Keep the feature visibly "armed" instead
@@ -5043,9 +5102,13 @@
             ? 'Nearby Voice · waiting for riders'
             : voiceManuallyMuted
             ? 'Nearby Voice muted. Tap to unmute.'
-            : voiceIsSpeaking
-              ? 'Talking'
-              : 'Listening hands-free',
+            : publicReconnecting
+              ? 'Nearby Voice · reconnecting'
+              : waitingForRemote
+                ? 'Nearby Voice · Waiting for rider'
+                : voiceIsSpeaking
+                  ? 'Talking'
+                  : 'Listening hands-free',
     );
     // While navigating the map header is hidden: the navigation buttons
     // carry the same mute, and a hold offers Leave Nearby Voice (native:
@@ -5314,7 +5377,7 @@
               disconnectManagedVoiceRoom(pairRoom);
               return;
             }
-            await pairRoom.startAudio?.().catch(() => {});
+            await startManagedVoiceAudio(pairRoom);
             if (!isCurrent()) {
               disconnectManagedVoiceRoom(pairRoom);
               return;
@@ -5353,7 +5416,7 @@
           disconnectManagedVoiceRoom(room);
           return;
         }
-        await room.startAudio?.().catch(() => {});
+        await startManagedVoiceAudio(room);
         if (!isCurrent()) {
           disconnectManagedVoiceRoom(room);
           return;
@@ -5458,6 +5521,8 @@
 
   function disconnectPublicVoice() {
     publicVoiceGeneration += 1;
+    recentVoicePeers.clear();
+    mutedVoicePeers.clear();
     clearPublicVoiceRefresh();
     clearPublicVoiceAuthorizationLease();
     publicVoiceAuthorizationExpired = false;
@@ -5552,6 +5617,17 @@
   }
 
   async function toggleVoiceMute() {
+    if (voicePlaybackNeedsResume()) {
+      if (window.RiderMovementSafety.isLockedForSafety(movementState)) return;
+      // Invoke playback from the direct rider gesture; retry only blocked
+      // rooms without disturbing their microphone mute or healthy peers.
+      const rooms = [voiceRoom, ...proximityVoiceRooms.values()].filter((room) => room
+        && (blockedVoicePlayback.has(room) || room.canPlaybackAudio === false));
+      await Promise.all(rooms.map(startManagedVoiceAudio));
+      if (voicePlaybackNeedsResume()) showToast('Voice audio couldn’t resume. Check your browser or headset and try again.');
+      renderVoiceStatus();
+      return;
+    }
     // A suspended VOX analyser is a recovery action, not a mute toggle. This
     // handler runs from a direct rider tap, so it is the best chance Safari
     // has to satisfy any user-activation requirement for AudioContext.resume().
