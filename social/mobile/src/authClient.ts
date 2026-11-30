@@ -345,6 +345,21 @@ export class RiderAccountClient {
     if (!isSocialPilotBootstrap(result)) throw new AccountApiError(502, 'invalid_social_bootstrap');
     return result;
   }
+  async joinSocialDiscovery(): Promise<{ joined: boolean; discoverable: boolean }> {
+    return this.request('POST', '/social/discovery/join', { ageConfirmed: true, noticeVersion: 1 }, true);
+  }
+  async socialDiscoveryPrivacy(): Promise<{ joined: boolean; discoverable: boolean }> {
+    const value = await this.request<{ joined: boolean; discoverable: boolean }>('GET', '/social/discovery/privacy', undefined, true);
+    if (typeof value?.joined !== 'boolean' || typeof value?.discoverable !== 'boolean')
+      throw new AccountApiError(502, 'invalid_discovery_privacy');
+    return value;
+  }
+  async setSocialDiscoveryPrivacy(discoverable: boolean): Promise<{ joined: boolean; discoverable: boolean }> {
+    const value = await this.request<{ joined: boolean; discoverable: boolean }>('PUT', '/social/discovery/privacy', { discoverable }, true);
+    if (value?.joined !== true || value.discoverable !== discoverable)
+      throw new AccountApiError(502, 'invalid_discovery_privacy');
+    return value;
+  }
   /** A stored file's address. Links are signed for this rider and expire. */
   socialMediaUrl(path: string): string {
     return path.startsWith('/social/media/') ? this.origin + path : '';

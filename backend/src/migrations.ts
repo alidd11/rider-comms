@@ -1488,4 +1488,20 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX social_upload_sessions_expiry_idx ON social_upload_sessions(expires_at, id);
     `,
   },
+  {
+    name: '0079_social_discovery_privacy',
+    sql: `
+      CREATE TABLE social_discovery_members (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        discoverable BOOLEAN NOT NULL DEFAULT TRUE,
+        joined_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        notice_version INTEGER NOT NULL CHECK (notice_version = 1)
+      );
+      CREATE INDEX social_discovery_visible_idx ON social_discovery_members(rider_id) WHERE discoverable;
+      ALTER TABLE social_rate_events DROP CONSTRAINT IF EXISTS social_rate_events_action_check;
+      ALTER TABLE social_rate_events ADD CONSTRAINT social_rate_events_action_check
+        CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post', 'social_follow', 'social_reaction', 'social_search'));
+    `,
+  },
 ];

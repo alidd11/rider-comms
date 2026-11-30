@@ -85,7 +85,7 @@ export function RiderSearch({ client, onBack, onOpen, riderId, onOpenReel, onNot
     </Pressable>
     {loading ? <ActivityIndicator accessibilityLabel="Searching riders" color={C.accent}/> : null}
     {error ? <Text accessibilityRole="alert" style={s.body}>{error}</Text> : null}
-    {!resultQuery && !loading ? <Text style={s.muted}>Enter at least 3 characters to search.</Text> : null}
+    {!resultQuery && !loading ? <Text style={s.muted}>Enter at least 3 characters to search.{kind === 'riders' ? ' Only visible Social members are listed.' : ''}</Text> : null}
     {kind === 'riders' && resultQuery && !riders.length && !loading ? <Text style={s.muted}>No riders found.</Text> : null}
     {riders.map(person => <Pressable key={person.riderId} accessibilityRole="button"
       accessibilityLabel={'View profile for ' + handleWithAt(person.handle)} onPress={() => onOpen(person.riderId)}
@@ -97,8 +97,8 @@ export function RiderSearch({ client, onBack, onOpen, riderId, onOpenReel, onNot
     {posts.filter(isVisible).map(post => <LivePostCard key={post.id} post={post} profile={profiles[post.authorId]}
       mine={post.authorId === riderId} client={client} onOpenReel={onOpenReel} onOpenCreator={onOpen}
       onNotice={onNotice} onRemoved={(id, why) => onRemoved(id, post.authorId, why)}/>)}
-    {cursor ? <Pressable accessibilityRole="button" disabled={loading} style={s.ghost} onPress={() => void search(cursor)}>
-      <Text style={s.ghostText}>{kind === 'riders' ? 'More riders' : 'More posts'}</Text>
+    {kind === 'posts' && cursor ? <Pressable accessibilityRole="button" disabled={loading} style={s.ghost} onPress={() => void search(cursor)}>
+      <Text style={s.ghostText}>More posts</Text>
     </Pressable> : null}
   </View>;
 }

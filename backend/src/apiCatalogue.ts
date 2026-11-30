@@ -120,6 +120,10 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/reports', 'Safety', 'rider', 'Report a rider'),
 
   e('GET', '/social/bootstrap', 'Rider Social', 'rider', 'What Rider Social can do for this rider'),
+  e('POST', '/social/discovery/join', 'Rider Social', 'rider', 'Join the Social discovery directory after the age and visibility notice'),
+  e('GET', '/social/discovery/privacy', 'Rider Social', 'rider', 'Read your Social search visibility'),
+  e('PUT', '/social/discovery/privacy', 'Rider Social', 'rider', 'Change your Social search visibility'),
+  e('GET', '/social/search', 'Rider Social', 'rider', 'Search discoverable Social members (bounded results)'),
   e('GET', '/social/brand', 'Rider Social', 'rider', 'Official Rider Comms page and published editorial posts'),
   e('POST', '/social/media', 'Rider Social', 'rider', 'Upload a photo or video'),
   e('POST', '/social/posts', 'Rider Social', 'rider', 'Publish a post'),

@@ -1,4 +1,4 @@
-import { findSocialRiders } from '../socialDiscovery.ts';
+import { changeDiscoveryPrivacy, discoveryPrivacy, DISCOVERY_NOTICE_VERSION, findSocialRiders, joinDiscovery } from '../socialDiscovery.ts';
 import { changeFollow, listFollows, SOCIAL_FOLLOW_ID } from '../socialFollowStore.ts';
 import { appSwitches } from '../appSwitches.ts';
 import { noteContentCheck } from '../providerHealth.ts';
@@ -161,12 +161,32 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
     return NOT_HANDLED;
   }
 
+  if (route[0] === 'discovery' && route.length === 2) {
+    if (route[1] === 'join' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (body.ageConfirmed !== true || body.noticeVersion !== DISCOVERY_NOTICE_VERSION)
+        return sendJson(res, 400, { error: 'invalid_discovery_notice' });
+      const privacy = await joinDiscovery(actorId);
+      return sendJson(res, privacy.joined ? 200 : 403, privacy.joined ? privacy : { error: 'discovery_not_eligible' });
+    }
+    if (route[1] === 'privacy' && req.method === 'GET')
+      return sendJson(res, 200, await discoveryPrivacy(actorId));
+    if (route[1] === 'privacy' && req.method === 'PUT') {
+      const body = await readJsonBody(req);
+      if (typeof body.discoverable !== 'boolean') return sendJson(res, 400, { error: 'invalid_discovery_privacy' });
+      const privacy = await changeDiscoveryPrivacy(actorId, body.discoverable);
+      return sendJson(res, privacy ? 200 : 403, privacy ?? { error: 'discovery_not_eligible' });
+    }
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+
   if (req.method === 'GET' && route[0] === 'search' && route.length === 1) {
     const query = (url.searchParams.get('q') ?? '').trim();
-    const after = url.searchParams.get('cursor');
     if (query.length < 3 || query.length > 40) return sendJson(res, 400, { error: 'query must be 3 to 40 characters' });
-    if (after !== null && !SOCIAL_FOLLOW_ID.test(after)) return sendJson(res, 400, { error: 'invalid_cursor' });
-    return sendJson(res, 200, await findSocialRiders(actorId, query, after));
+    if (url.searchParams.has('cursor')) return sendJson(res, 400, { error: 'invalid_cursor' });
+    if (!(await discoveryPrivacy(actorId)).joined) return sendJson(res, 403, { error: 'discovery_not_eligible' });
+    if (!(await consumeSocialWrite(res, socialRateLimitStore, actorId, 'social_search'))) return;
+    return sendJson(res, 200, await findSocialRiders(actorId, query));
   }
 
   if (!socialMedia) {

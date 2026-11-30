@@ -9,7 +9,7 @@ const peer = { riderId: 'rider_search1234', displayName: 'Sam Rider', handle: '@
 const post = { id: 'shared-ride', authorId: peer.riderId, kind: 'photo', caption: 'A ride to Box Hill', createdAt: Date.now(), hidden: false,
   media: [{ id: 'shared-media', kind: 'image', width: 1600, height: 1200, durationMs: null, url: '/social/media/shared-media/file', posterUrl: null }] };
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
-  'access-control-allow-methods': 'GET,POST,OPTIONS' };
+  'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' };
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
 
 test('rider and caption search lead to shareable profiles and posts', async ({ page }) => {
@@ -19,6 +19,7 @@ test('rider and caption search lead to shareable profiles and posts', async ({ p
     Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async url => { window.sharedSocialLink = url; } }, configurable: true });
   }, me);
+  let discoverable = true;
   await page.route(backend + '/**', route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -28,6 +29,11 @@ test('rider and caption search lead to shareable profiles and posts', async ({ p
     if (path === '/auth/me') return json({ riderId: me, username: 'search-test', emailVerified: true, termsAccepted: true, termsVersion: 't' });
     if (path === '/social/bootstrap') return json({ entitlement: 'beta', policyVersion: 'social-open-beta-v1', capabilities: {
       mediaUpload: false, publicPosting: false, privatePosting: false, liveStreaming: false, marketplaceCheckout: false, creatorPayouts: false } });
+    if (path === '/social/discovery/join') return json({ joined: true, discoverable });
+    if (path === '/social/discovery/privacy') {
+      if (request.method() === 'PUT') discoverable = request.postDataJSON().discoverable;
+      return json({ joined: true, discoverable });
+    }
     if (path === '/social/search') return json({ riders: [peer], nextCursor: null });
     if (path === '/profiles/' + peer.riderId) return json(peer);
     if (path === '/profiles/batch') return json({ profiles: { [peer.riderId]: peer } });
@@ -52,6 +58,15 @@ test('rider and caption search lead to shareable profiles and posts', async ({ p
   expect(edit && settings && settings.x >= edit.x + edit.width && Math.abs(settings.y - edit.y) <= 2).toBeTruthy();
   await summary.getByRole('button', { name: 'Open settings and privacy' }).click();
   await expect(page.getByTestId('social-settings')).toBeVisible();
+  const hide = page.getByRole('switch', { name: 'Hide me from rider search' });
+  await expect(hide).toHaveAttribute('aria-checked', 'false');
+  await hide.click();
+  await expect(hide).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: 'Back to profile' }).click();
+  await summary.getByRole('button', { name: 'Open settings and privacy' }).click();
+  await expect(hide).toHaveAttribute('aria-checked', 'true');
+  await hide.click();
+  await expect(hide).toHaveAttribute('aria-checked', 'false');
   await page.getByRole('button', { name: 'Back to profile' }).click();
   await page.getByRole('tab', { name: 'Home', exact: true }).click();
   await page.getByRole('button', { name: 'Find riders' }).click();
