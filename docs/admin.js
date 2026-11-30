@@ -312,6 +312,8 @@
     const fail = (failure) => {
       error.textContent = failure instanceof ApiError && failure.status === 401 ? 'That code isn’t right.'
         : failure instanceof ApiError && failure.code === 'reauth_cancelled' ? 'Your password is needed to change this.'
+        : failure instanceof ApiError && failure.code === 'mfa_encryption_unavailable'
+          ? 'Two-step sign-in can’t be set up yet: the server isn’t ready for it. Ask an administrator.'
         : 'Something went wrong. Try again.';
     };
     let status;

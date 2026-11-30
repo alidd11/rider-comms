@@ -2672,6 +2672,22 @@ test('two-step sign-in: staff set it up from Account security and see recovery c
   await expect(dialog.getByRole('list', { name: 'Recovery codes' }).locator('li')).toHaveCount(10);
 });
 
+test('two-step sign-in: staff see a plain reason when the server can’t store new codes yet', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.route('**/admin/mfa/setup', (route) => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'mfa_encryption_unavailable' }),
+  }));
+  await page.goto('/admin.html#overview');
+  await expect(page.locator('.page-title')).toHaveText('Overview');
+  await openMenuIfPhone(page);
+  await page.getByRole('button', { name: 'Account security' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Account security' });
+  await dialog.getByRole('button', { name: 'Set up two-step sign-in' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Two-step sign-in can’t be set up yet: the server isn’t ready for it. Ask an administrator.');
+  await expect(dialog.getByRole('link', { name: 'Open in authenticator app' })).toHaveCount(0);
+});
+
 test('email alerts: staff turn on their own morning summary and urgent-case emails', async ({ page }) => {
   await signIn(page);
   const state = await mockModerationApi(page);
