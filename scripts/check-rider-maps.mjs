@@ -77,7 +77,10 @@ for (const prohibited of ['traffic', 'trafficAware', 'speedLimits', 'tolls', 'la
 }
 assert.throws(() => parseOpenRoute({...openRoute,coordinates:[[0,0],[0,0]]}));
 assert.throws(() => parseOpenRoute({...openRoute,coordinates:Array(2)}));
-assert.throws(() => parseOpenRoute({...openRoute,coordinates:[[0,0], , [1,1]]}));
+const sparseRouteCoordinates = new Array(3);
+sparseRouteCoordinates[0] = [0, 0];
+sparseRouteCoordinates[2] = [1, 1];
+assert.throws(() => parseOpenRoute({...openRoute,coordinates:sparseRouteCoordinates}));
 assert.equal(illustrativeLine().properties.source, 'synthetic-demo');
 assert.equal(illustrativeLine().properties.navigationReady, false);
 
