@@ -28,7 +28,7 @@ export function createStripeSandboxAdapter(
     if (!verifiedAccount) {
       // GET /v1/account (current authenticated account), not retrieval of an
       // arbitrary connected account. Never use a Stripe-Account override.
-      verifiedAccount = stripe.accounts.retrieve().then(result => {
+      verifiedAccount = stripe.accounts.retrieveCurrent().then(result => {
         if (result.id !== config!.accountId) throw new Error('stripe_sandbox_account_mismatch');
         return { id: result.id };
       }).catch(() => {
@@ -40,7 +40,14 @@ export function createStripeSandboxAdapter(
   }
   const provider: SandboxSessionProvider = {
     account,
-    async customer(id) { await account(); return stripe.customers.retrieve(id); },
+    async customer(id) {
+      await account();
+      const customer = await stripe.customers.retrieve(id);
+      // Normalize the SDK's Customer | DeletedCustomer union explicitly.
+      // Deleted objects have no reliable livemode; never allow them to proceed.
+      if (customer.deleted === true) return { id: customer.id, deleted: true };
+      return { id: customer.id, livemode: customer.livemode, deleted: false };
+    },
     async price(id) { await account(); return stripe.prices.retrieve(id); },
     async checkout(params, options) { await account(); return stripe.checkout.sessions.create(params, options); },
     async portal(params) { await account(); return stripe.billingPortal.sessions.create(params); },

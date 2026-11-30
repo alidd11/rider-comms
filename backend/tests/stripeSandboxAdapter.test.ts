@@ -20,7 +20,7 @@ function signature(body: Buffer, timestamp = Math.floor(Date.now() / 1000)) {
   const digest = createHmac('sha256', secret).update(String(timestamp) + '.').update(body).digest('hex');
   return `t=${timestamp},v1=${digest}`;
 }
-function fixture(accountId = 'acct_sandbox') {
+function fixture(accountId = 'acct_sandbox', customer: unknown = { object: 'customer', id: 'cus_rider', livemode: false }) {
   const calls: { path: string; method: string; body: string; idempotencyKey: string | null }[] = [];
   const now = Date.now();
   const client = Stripe.createFetchHttpClient(async (url, init) => {
@@ -30,7 +30,7 @@ function fixture(accountId = 'acct_sandbox') {
     calls.push({ path, method, body: String(init?.body ?? ''), idempotencyKey: headers.get('idempotency-key') });
     const objects: Record<string, unknown> = {
       '/v1/account': { object: 'account', id: accountId },
-      '/v1/customers/cus_rider': { object: 'customer', id: 'cus_rider', livemode: false },
+      '/v1/customers/cus_rider': customer,
       '/v1/prices/price_pm': { object: 'price', id: 'price_pm', livemode: false, active: true, currency: 'gbp', unit_amount: 499, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed' } },
       '/v1/checkout/sessions': { object: 'checkout.session', id: 'cs_test_offline', livemode: false, customer: 'cus_rider', mode: 'subscription', status: 'open', expires_at: Math.floor(now / 1000) + 1800, url: 'https://checkout.stripe.com/c/pay/offline' },
       '/v1/billing_portal/sessions': { object: 'billing_portal.session', id: 'bps_offline', livemode: false, customer: 'cus_rider', url: 'https://billing.stripe.com/p/session/offline' },
@@ -79,6 +79,17 @@ describe('official Stripe sandbox SDK adapter', () => {
     assert.equal(params.get('line_items[0][price]'), 'price_pm');
     assert.ok(!calls[3].body.includes('payment_method_types'));
     assert.equal(new URLSearchParams(calls[5].body).get('configuration'), 'bpc_offline');
+  });
+  it('normalizes deleted and live customers and refuses to create sessions for them', async () => {
+    for (const customer of [
+      { object: 'customer', id: 'cus_rider', deleted: true },
+      { object: 'customer', id: 'cus_rider', livemode: true },
+    ]) {
+      const { adapter, calls, now } = fixture('acct_sandbox', customer);
+      await assert.rejects(createSandboxCheckout(adapter.provider, adapter.config, 'premium:month', evidence, 'reservation_12345678', now));
+      await assert.rejects(createSandboxPortal(adapter.provider, adapter.config, evidence, 'bpc_offline'));
+      assert.deepEqual(calls.map(call => call.path), ['/v1/account', '/v1/customers/cus_rider', '/v1/customers/cus_rider']);
+    }
   });
   it('rejects the wrong authenticated platform before further API requests and clears the failed account check', async () => {
     const { adapter, calls } = fixture('acct_other');
