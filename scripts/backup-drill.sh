@@ -123,4 +123,5 @@ if transfer "$stale" > "$work/transfer-reject.log" 2>&1; then
   echo "backup transfer accepted stale backup" >&2; exit 1
 fi
 grep -Fq "backup timestamp is stale" "$work/transfer-reject.log"
+python3 "$script_dir/test-backup-monitor.py"
 echo "backup drill ok: encrypted backup restored with matching row counts, unsafe restores refused, and transfer readback verified"
