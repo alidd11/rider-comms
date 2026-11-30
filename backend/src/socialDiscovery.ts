@@ -50,7 +50,10 @@ export async function findSocialRiders(viewerId: string, query: string) {
        AND NOT EXISTS (SELECT 1 FROM rider_blocks b
          WHERE (b.rider_id = $1 AND b.blocked_rider_id = u.id) OR
            (b.rider_id = u.id AND b.blocked_rider_id = $1))
-     ORDER BY u.id LIMIT 20`, [viewerId, pattern, TERMS_VERSION],
+     ORDER BY CASE
+       WHEN lower(COALESCE(p.handle, '@' || u.username)) = lower($4) THEN 0
+       WHEN lower(u.username) = lower($5) THEN 1 ELSE 2 END, u.id LIMIT 20`,
+    [viewerId, pattern, TERMS_VERSION, '@' + query.replace(/^@/, ''), query.replace(/^@/, '')],
   );
   return {
     riders: rows.map(row => ({
