@@ -1,7 +1,9 @@
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
-import { SocialUploadSessionStore, UploadCapacityError, UPLOAD_QUOTA } from '../src/socialUploadSessionStore.ts';
+import { SocialUploadSessionStore, UploadCapacityError, UPLOAD_QUOTA, FINALIZATION_LEASE_MS, UploadFinalizationError } from '../src/socialUploadSessionStore.ts';
+import { SocialPostStore } from '../src/socialPostStore.ts';
+import { createProcessedObjectKey } from '../src/socialPrivateObjectTransport.ts';
 import type { UploadQuarantine } from '../src/socialUploadSessionStore.ts';
 import { SOCIAL_UPLOAD_CHUNK_BYTES as CHUNK, SOCIAL_UPLOAD_TTL_MS, UploadProtocolError } from '../src/socialUploadProtocol.ts';
 import { readFile } from 'node:fs/promises';
@@ -37,11 +39,13 @@ describe('durable Social upload manifests', { skip: !hasDatabase && 'DATABASE_UR
   before(async () => { await ensureMigrated(); });
   beforeEach(async () => {
     await getPool().query('DELETE FROM social_upload_sessions');
+    await getPool().query('DELETE FROM social_media WHERE owner_id = ANY($1::text[])', [[owner, other]]);
     await seed();
     data.clear(); failWrite = false; failPurge = false; writes = 0;
   });
   after(async () => {
     await getPool().query('DELETE FROM social_upload_sessions');
+    await getPool().query('DELETE FROM social_media WHERE owner_id = ANY($1::text[])', [[owner, other]]);
     await getPool().query("DELETE FROM users WHERE id = ANY($1::text[]) OR id LIKE 'upload_session_quota_%'", [[owner, other]]);
     await resetDbForTests();
   });
@@ -111,6 +115,62 @@ describe('durable Social upload manifests', { skip: !hasDatabase && 'DATABASE_UR
     await Promise.all(riders.map(id => store.start(id, 'image/jpeg', 1, now)));
     await assert.rejects(store.start(owner, 'image/jpeg', 1, now), UploadCapacityError);
     assert.deepEqual(await store.sweep(now + SOCIAL_UPLOAD_TTL_MS, 16), { purged: 16, deferred: 0 });
+  });
+
+  it('leases finalization, rejects stale workers and atomically records one media result', async () => {
+    const error = (expected: string) => (err: unknown) => err instanceof UploadFinalizationError && err.code === expected;
+    const item = await store.start(owner, 'image/jpeg', 3, now);
+    await assert.rejects(store.claimFinalization(item.id, owner, now), code('incomplete'));
+    await store.append(item.id, owner, 0, Buffer.from([255, 216, 255]), now);
+    await assert.rejects(store.claimFinalization(item.id, other, now), code('not_found'));
+    const claim = await store.claimFinalization(item.id, owner, now);
+    assert.equal(claim.kind, 'claimed');
+    if (claim.kind !== 'claimed') throw Error('expected lease');
+    await assert.rejects(store.claimFinalization(item.id, owner, now), error('busy'));
+    await assert.rejects(store.append(item.id, owner, 0, Buffer.from([255, 216, 255]), now), error('busy'));
+    const nextTime = now + FINALIZATION_LEASE_MS;
+    const replacement = await store.claimFinalization(item.id, owner, nextTime);
+    assert.equal(replacement.kind, 'claimed');
+    if (replacement.kind !== 'claimed') throw Error('expected replacement lease');
+    assert.equal(await store.releaseFinalization(item.id, owner, claim.token), false);
+    const key = createProcessedObjectKey('jpg');
+    const media = { kind: 'image' as const, objectKey: key, posterKey: null, width: 20, height: 20, durationMs: null, bytes: 12 };
+    await assert.rejects(store.commitFinalization(item.id, owner, replacement.token, media, nextTime), error('not_eligible'));
+    await getPool().query('UPDATE users SET email_verified_at = now() WHERE id = $1', [owner]);
+    await assert.rejects(store.commitFinalization(item.id, owner, claim.token, media, nextTime), error('lease_lost'));
+    await assert.rejects(store.commitFinalization(item.id, owner, replacement.token, media, nextTime), error('invalid_media'));
+    const postStore = new SocialPostStore();
+    await postStore.reserveMediaKeys([key]);
+    await assert.rejects(store.commitFinalization(item.id, owner, replacement.token, { ...media, width: 0 }, nextTime), error('invalid_media'));
+    const committed = await store.commitFinalization(item.id, owner, replacement.token, media, nextTime);
+    assert.deepEqual(await store.claimFinalization(item.id, owner, nextTime), { kind: 'completed', media: committed });
+    await assert.rejects(store.commitFinalization(item.id, owner, replacement.token, media, nextTime), error('lease_lost'));
+    assert.equal((await getPool().query('SELECT id FROM social_media WHERE owner_id = $1', [owner])).rowCount, 1);
+    assert.equal((await getPool().query('SELECT id FROM social_media_delete_outbox WHERE object_key = $1', [key])).rowCount, 0);
+    await assert.rejects(store.cancel(item.id, owner), error('already_finalized'));
+    await assert.rejects(store.append(item.id, owner, 0, Buffer.from([255, 216, 255]), nextTime), error('already_finalized'));
+    assert.deepEqual(await store.sweep(nextTime), { purged: 1, deferred: 0 });
+    assert.equal(data.size, 0);
+    assert.deepEqual(await store.claimFinalization(item.id, owner, nextTime), { kind: 'completed', media: committed });
+    await getPool().query('DELETE FROM social_media WHERE id = $1', [committed.id]);
+    await assert.rejects(store.claimFinalization(item.id, owner, nextTime), error('result_gone'));
+    assert.deepEqual(await store.sweep(now + SOCIAL_UPLOAD_TTL_MS), { purged: 1, deferred: 0 });
+    assert.equal((await getPool().query('SELECT id FROM social_upload_sessions')).rowCount, 0);
+    await getPool().query('UPDATE users SET email_verified_at = NULL WHERE id = $1', [owner]);
+  });
+
+  it('blocks cleanup during an active lease and permits release or expiry', async () => {
+    const item = await store.start(owner, 'image/jpeg', 1, now);
+    await store.append(item.id, owner, 0, Buffer.from([7]), now);
+    const claim = await store.claimFinalization(item.id, owner, now);
+    if (claim.kind !== 'claimed') throw Error('expected lease');
+    assert.equal(await store.releaseFinalization(item.id, owner, claim.token), true);
+    const next = await store.claimFinalization(item.id, owner, now);
+    if (next.kind !== 'claimed') throw Error('expected lease');
+    await store.cancel(item.id, owner);
+    assert.deepEqual(await store.sweep(now), { purged: 0, deferred: 0 });
+    assert.deepEqual(await store.sweep(now + FINALIZATION_LEASE_MS), { purged: 1, deferred: 0 });
+    assert.equal(data.size, 0);
   });
 
   it('retains a cleanup tombstone after account deletion and purges the raw data', async () => {

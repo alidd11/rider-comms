@@ -1504,4 +1504,21 @@ export const MIGRATIONS: Migration[] = [
         CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post', 'social_follow', 'social_reaction', 'social_search'));
     `,
   },
+  {
+    name: '0080_social_upload_finalization',
+    sql: `
+      ALTER TABLE social_upload_sessions
+        ADD COLUMN finalization_token UUID,
+        ADD COLUMN finalization_until BIGINT,
+        ADD COLUMN finalized_at BIGINT,
+        ADD COLUMN finalized_media_id UUID REFERENCES social_media(id) ON DELETE SET NULL,
+        ADD COLUMN raw_purged BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD CONSTRAINT social_upload_lease_pair CHECK ((finalization_token IS NULL) = (finalization_until IS NULL)),
+        ADD CONSTRAINT social_upload_finalized_state CHECK (
+          (finalized_media_id IS NULL OR finalized_at IS NOT NULL) AND
+          (finalized_at IS NULL OR (received_bytes = total_bytes AND finalization_token IS NULL)) AND
+          (NOT raw_purged OR finalized_at IS NOT NULL)
+        );
+    `,
+  },
 ];
