@@ -119,3 +119,7 @@ The Maps handoff can now serialise declared directed-edge occurrences using its 
 ### Reroute geometry acceptance
 
 The display adapter now rejects sparse or entirely identical points and non-numeric Valhalla summary metrics. A candidate reroute must also pass the active progress tracker's existing segment length and projection latitude bounds before it is returned for independent road/profile review. The 5 km segment bound is inherited from the offline tracker, not a legal-access criterion or a production-tuned limit. Regression fixtures include matching endpoints with invalid intermediate geometry. No candidate is automatically activated.
+
+### Ordered break-stop acceptance
+
+The local suite explicitly requests Valhalla break locations (see https://valhalla.github.io/valhalla/api/route/api-reference/). Every requested stop must correspond to a leg boundary, with the same existing 1.5 km research snap tolerance applied to both adjoining leg endpoints. A missing leg, wrong stop order or malformed stop fails acceptance. Reports expose only counts and a tolerance-based result, not coordinates. The tolerance is not precise arrival verification, legal-access evidence or a production default. Synthetic tests include a valid three-stop case and malformed or skipped intermediate stops. Real multi-stop graph validation remains outstanding.

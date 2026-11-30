@@ -13,6 +13,7 @@ import { resolve, join, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { draftMultiVehicleRoute, validateResearchGraphSnapshot } from '../map-lab/multi-vehicle-routing.mjs';
 import { reviewValhallaManeuvers } from '../map-lab/route-maneuvers.mjs';
+import { decodeValhallaPolyline6 } from '../map-lab/route-adapters.mjs';
 import { assertDirectoryOnlyGraphConfig, assertNoUnhashedCompressedTile } from './local-map-graph-isolation.mjs';
 
 export const LOCAL_ROUTE_ACCEPTANCE_RELEASED = false;
@@ -181,12 +182,39 @@ export async function validateLocalRouteSuite(input) {
   return { evidence, cases };
 }
 
+/** Validate each requested break stop against both adjoining leg endpoints.
+ * A shape within the research snap tolerance is not proof of road access,
+ * precise stop arrival, or a genuine graph edge match. */
+export function verifyResearchStopAlignment(response, points) {
+  if (!Array.isArray(points) || points.length < 2 || points.length > 8
+    || Array.from(points).some(p => !Array.isArray(p) || p.length !== 2
+      || !Number.isFinite(p[0]) || !Number.isFinite(p[1])
+      || Math.abs(p[0]) > 180 || Math.abs(p[1]) > 90)) {
+    throw new Error('Invalid requested route stops');
+  }
+  const legs = response?.trip?.legs;
+  if (!Array.isArray(legs) || legs.length !== points.length - 1) {
+    throw new Error('Route leg count does not match requested break stops');
+  }
+  for (let index = 0; index < legs.length; index += 1) {
+    const shape = decodeValhallaPolyline6(legs[index]?.shape);
+    if (haversineMeters(points[index], shape[0]) > MAX_SNAP_METERS
+      || haversineMeters(points[index + 1], shape.at(-1)) > MAX_SNAP_METERS) {
+      throw new Error('Route leg does not match requested break stop order');
+    }
+  }
+  return { requestedStopCount: points.length, legCount: legs.length,
+    stopAlignmentWithinResearchTolerance: true, navigationReady: false };
+}
+
 /** Run pinned Valhalla locally and verify route geometry, metrics and maneuver shape coverage. */
 export async function runLocalRouteSuite(input) {
   const { evidence, cases } = await validateLocalRouteSuite(input);
   const results = [];
   for (const scenario of cases) {
-    const run = spawnSync(evidence.servicePath, [evidence.configPath, 'route', JSON.stringify({ ...scenario.request, directions_type: 'instructions' })], {
+    const run = spawnSync(evidence.servicePath, [evidence.configPath, 'route', JSON.stringify({ ...scenario.request,
+      locations: scenario.request.locations.map(location => ({ ...location, type: 'break' })),
+      directions_type: 'instructions' })], {
       shell: false, encoding: 'utf8', timeout: 60000, maxBuffer: MAX_RESPONSE_BYTES,
     });
     if (run.error || run.status !== 0 || !run.stdout || run.stdout.length > MAX_RESPONSE_BYTES) {
@@ -196,14 +224,11 @@ export async function runLocalRouteSuite(input) {
     try { response = JSON.parse(run.stdout); } catch { throw new Error('Invalid Valhalla JSON route for ' + scenario.id); }
     const { feature, maneuvers } = reviewValhallaManeuvers(response);
     const shape = feature.geometry.coordinates;
-    const endpoints = [scenario.points[0], scenario.points.at(-1)];
-    if (haversineMeters(endpoints[0], shape[0]) > MAX_SNAP_METERS
-        || haversineMeters(endpoints[1], shape.at(-1)) > MAX_SNAP_METERS) {
-      throw new Error('Route does not match the expected origin/destination for ' + scenario.id);
-    }
+    const stops = verifyResearchStopAlignment(response, scenario.points);
     results.push({ caseId: scenario.id, vehicleCategory: scenario.vehicleCategory,
       costing: scenario.request.costing,
-      pointCount: shape.length,
+      pointCount: shape.length, requestedStopCount: stops.requestedStopCount,
+      legCount: stops.legCount, stopAlignmentWithinResearchTolerance: stops.stopAlignmentWithinResearchTolerance,
       maneuverCount: maneuvers.length, maneuverShapeCoverageVerified: true,
       distanceMeters: feature.properties.distanceMeters,
       durationSeconds: feature.properties.durationSeconds,
