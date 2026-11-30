@@ -58,9 +58,6 @@ function owned(row: Row | undefined, actor: string): UploadSession {
     receivedBytes: row.received_bytes, receipts: row.receipts, expiresAt: Number(row.expires_at) };
 }
 
-async function locked(client: PoolClient, id: string, actor: string): Promise<UploadSession> {
-  return owned(await lockedRow(client, id, actor), actor);
-}
 function ensureClock(now: number): void {
   if (!Number.isSafeInteger(now) || now < 0 || now > Number.MAX_SAFE_INTEGER - FINALIZATION_LEASE_MS)
     throw new RangeError('invalid_finalization_clock');
@@ -135,14 +132,17 @@ export class SocialUploadSessionStore {
    * purge while assembling. Future finalization must acquire its own lease
    * and atomically commit a single processed media result; do not publish here.
    */
-  async stage(id: string, actor: string, now?: number) {
+  async stage(id: string, actor: string, now?: number, token?: string) {
     await ensureMigrated();
     let staged: Awaited<ReturnType<typeof stageUpload>> | undefined;
     try {
       return await withTransaction(async client => {
-        const session = await locked(client, id, actor);
+        const row = await lockedRow(client, id, actor);
+        const clock = now ?? Date.now();
+        if (token !== undefined) checkLease(row, token, clock);
+        const session = owned(row, actor);
         staged = await stageUpload(verifiedUploadBytes(session, actor,
-          receipt => this.quarantine.read(id, receipt), now ?? Date.now()), session.totalBytes);
+          receipt => this.quarantine.read(id, receipt), clock), session.totalBytes);
         return { staged, mime: session.mime };
       });
     } catch (error) {
@@ -171,6 +171,16 @@ export class SocialUploadSessionStore {
       await client.query('UPDATE social_upload_sessions SET finalization_token = $2, finalization_until = $3 WHERE id = $1',
         [id, token, leaseUntil]);
       return { kind: 'claimed', token, leaseUntil };
+    });
+  }
+
+  async assertFinalizationLease(id: string, actor: string, token: string, now?: number): Promise<void> {
+    await ensureMigrated();
+    await withTransaction(async client => {
+      const row = await lockedRow(client, id, actor);
+      const clock = now ?? Date.now();
+      requireUploadOwner(owned(row, actor), actor, clock);
+      checkLease(row, token, clock);
     });
   }
 
