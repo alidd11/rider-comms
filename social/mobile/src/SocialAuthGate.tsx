@@ -356,6 +356,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
           </Text>
           <Text style={{ color: muted, lineHeight: 21, fontSize: 13 }}>
             Confirm your age before continuing. Some features will stay unavailable until your account is eligible.
+            When you join Social, other members can find your profile by name or handle. You can hide it in Settings &amp; privacy.
           </Text>
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: ageChecked }}
             accessibilityLabel="I confirm I am at least 16"
