@@ -227,10 +227,10 @@ test('explains an expired reset code', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('That reset code has expired. Request a new one.');
 });
 
-test('offers a retry when a saved session couldn’t be restored', async () => {
+test('offers a retry when the server gives a definite answer about a saved session', async () => {
   mockGetItemAsync.mockResolvedValue(JSON.stringify({ riderId: 'rider_me', token: 'tok', emailVerified: true }));
   mockClientImpl.getMe
-    .mockRejectedValueOnce(new ApiError(503, { error: 'unavailable' }))
+    .mockRejectedValueOnce(new ApiError(403, { error: 'forbidden' }))
     .mockResolvedValueOnce({ riderId: 'rider_me', username: 'me', emailVerified: true });
   await render(
     <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
@@ -247,6 +247,89 @@ test('offers a retry when a saved session couldn’t be restored', async () => {
     jest.advanceTimersByTime(1_000);
   });
   await screen.findByText('Signed in content');
+});
+
+async function renderSaved(): Promise<void> {
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <AuthProvider><Text>Signed in content</Text></AuthProvider>
+    </SafeAreaProvider>,
+  );
+  await act(async () => {
+    jest.advanceTimersByTime(1_000);
+  });
+}
+
+async function waitForRecheck(): Promise<void> {
+  await act(async () => {
+    jest.advanceTimersByTime(31_000);
+  });
+}
+
+test('opens with the saved session when there is no signal at launch, then checks it again', async () => {
+  mockGetItemAsync.mockResolvedValue(JSON.stringify({ riderId: 'rider_me', token: 'tok', emailVerified: false, termsAccepted: true }));
+  mockClientImpl.getMe
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockRejectedValueOnce(new ApiError(503, { error: 'unavailable' }))
+    .mockResolvedValueOnce({ riderId: 'rider_me', username: 'me', emailVerified: true, termsAccepted: true });
+  await renderSaved();
+  expect(await screen.findByText('Signed in content')).toBeTruthy();
+  expect(screen.queryByText('We couldn’t check your saved session. Retry or sign in again.')).toBeNull();
+
+  await waitForRecheck();
+  expect(mockClientImpl.getMe).toHaveBeenCalledTimes(2);
+  await waitForRecheck();
+  expect(mockClientImpl.getMe).toHaveBeenCalledTimes(3);
+  // The server's newer answer is saved for the next launch.
+  expect(mockSetItemAsync).toHaveBeenLastCalledWith(KEY, expect.stringContaining('"emailVerified":true'));
+
+  await waitForRecheck();
+  expect(mockClientImpl.getMe).toHaveBeenCalledTimes(3);
+  expect(screen.getByText('Signed in content')).toBeTruthy();
+});
+
+test('stops checking quietly when the server answers and nothing changed', async () => {
+  mockGetItemAsync.mockResolvedValue(JSON.stringify({ riderId: 'rider_me', token: 'tok', emailVerified: true, termsAccepted: true }));
+  mockClientImpl.getMe
+    .mockRejectedValueOnce(new ApiError(502, { error: 'bad_gateway' }))
+    .mockResolvedValueOnce({ riderId: 'rider_me', username: 'me', emailVerified: true, termsAccepted: true });
+  await renderSaved();
+  await waitForRecheck();
+  expect(mockClientImpl.getMe).toHaveBeenCalledTimes(2);
+  expect(mockSetItemAsync).not.toHaveBeenCalled();
+  await waitForRecheck();
+  expect(mockClientImpl.getMe).toHaveBeenCalledTimes(2);
+});
+
+test('signs out when the background check finds a different account', async () => {
+  mockGetItemAsync.mockResolvedValue(JSON.stringify({ riderId: 'rider_me', token: 'tok', emailVerified: true, termsAccepted: true }));
+  mockClientImpl.getMe
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValueOnce({ riderId: 'rider_other', username: 'other', emailVerified: true });
+  await renderSaved();
+  expect(await screen.findByText('Signed in content')).toBeTruthy();
+  await waitForRecheck();
+  expect(await screen.findByText('We couldn’t check your saved session. Retry or sign in again.')).toBeTruthy();
+  expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
+});
+
+test('stops the background check on a definite answer other than success', async () => {
+  mockGetItemAsync.mockResolvedValue(JSON.stringify({ riderId: 'rider_me', token: 'tok', emailVerified: true, termsAccepted: true }));
+  mockClientImpl.getMe
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockRejectedValueOnce(new ApiError(403, { error: 'forbidden' }));
+  await renderSaved();
+  await waitForRecheck();
+  await waitForRecheck();
+  expect(mockClientImpl.getMe).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Signed in content')).toBeTruthy();
+});
+
+test('a mismatched account at launch still asks to sign in again', async () => {
+  mockGetItemAsync.mockResolvedValue(JSON.stringify({ riderId: 'rider_me', token: 'tok', emailVerified: true }));
+  mockClientImpl.getMe.mockResolvedValueOnce({ riderId: 'rider_other', username: 'other', emailVerified: true });
+  await renderSaved();
+  expect(await screen.findByText('We couldn’t check your saved session. Retry or sign in again.')).toBeTruthy();
 });
 
 test('submits from the keyboard and toggles password visibility on the login form', async () => {

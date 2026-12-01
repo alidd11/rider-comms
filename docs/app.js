@@ -10514,6 +10514,34 @@
     }
   }
 
+  /** True when /auth/me failed only for want of signal or a working
+   * server, so the saved session still stands. Native: sessionCheckUnreachable. */
+  function sessionCheckUnreachable(error) {
+    return error.status === 0 || error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+
+  /** After an offline launch, asks about the saved session again, backing
+   * off like the friends feed, until the server answers. */
+  function recheckSavedSession(failures = 0) {
+    setTimeout(async () => {
+      if (!session) return;
+      try {
+        const identity = await apiFetch('GET', '/auth/me');
+        if (!session) return;
+        if (identity.riderId !== session.riderId) {
+          clearSession();
+          location.reload();
+          return;
+        }
+        const rememberedSession = localStorage.getItem(SESSION_KEY) !== null;
+        saveSession({ ...session, emailVerified: Boolean(identity.emailVerified) }, rememberedSession);
+        if (identity.termsAccepted === false) await requireTermsAgreement(identity.termsVersion);
+      } catch (error) {
+        if (error instanceof ApiError && sessionCheckUnreachable(error)) recheckSavedSession(failures + 1);
+      }
+    }, socialRetryDelayMs(failures));
+  }
+
   async function init() {
     // Last resort if start-up stalls before it reaches a screen.
     launchSplashTimer = setTimeout(hideLaunchSplash, 12000);
@@ -10548,15 +10576,22 @@
       // opens (App Store guideline 1.2 parity with the iPhone app).
       if (identity.termsAccepted === false) await requireTermsAgreement(identity.termsVersion);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 0) {
+      // A 401 has already signed out and reloaded (apiFetch).
+      if (!(error instanceof ApiError) || error.status === 401) return;
+      if (!sessionCheckUnreachable(error)) {
         wireAuthForms();
         showAuthScreen();
         const notice = $('#authNotice');
-        notice.textContent = 'Your saved session couldn’t be checked. Check your connection and try again.';
+        notice.textContent = 'Your saved session couldn’t be checked. Sign in again.';
         notice.classList.add('error');
         notice.hidden = false;
+        return;
       }
-      return;
+      // No signal at launch (a lay-by, a car park), or the server is down:
+      // a signed-in rider still gets the map and navigation. The server
+      // checks the token on every request, and a revoked one signs out
+      // through apiFetch's 401 handling. Native: AuthProvider does the same.
+      recheckSavedSession();
     }
     applyAuthenticatedIdentity(session.riderId, state.profile.displayName || session.riderId);
     // Public Nearby is opt-in per running app session. Persisted UI state is
