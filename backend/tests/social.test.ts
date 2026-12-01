@@ -46,6 +46,27 @@ describe('profiles, social links, friends, and messages', { skip: !hasDatabase &
       riderIds: Array.from({ length: 51 }, (_, i) => `rider-${i}`),
     })).status, 400);
   });
+  it('answers a message sent again with the same client id with the saved copy', async () => {
+    ctx.authStore.createTestSession('idem-bob');
+    const made = await postJson(ctx, 'idem-alice', '/friends/requests', { toRiderId: 'idem-bob' });
+    const request = await made.json() as { id: string };
+    await postJson(ctx, 'idem-bob', `/friends/requests/${request.id}/accept`, {});
+    const first = await postJson(ctx, 'idem-alice', '/messages', { toRiderId: 'idem-bob', text: 'running late', clientMessageId: 'c-idem-0001' });
+    assert.equal(first.status, 201);
+    const saved = await first.json() as { id: string };
+    const again = await postJson(ctx, 'idem-alice', '/messages', { toRiderId: 'idem-bob', text: ' running late ', clientMessageId: 'c-idem-0001' });
+    assert.equal(again.status, 200);
+    assert.equal((await again.json() as { id: string }).id, saved.id);
+    const reused = await postJson(ctx, 'idem-alice', '/messages', { toRiderId: 'idem-bob', text: 'something else', clientMessageId: 'c-idem-0001' });
+    assert.equal(reused.status, 409);
+    assert.deepEqual(await reused.json(), { error: 'client_message_id_reused' });
+    for (const bad of ['short', 'has spaces in it', 42, 'x'.repeat(65)]) {
+      assert.equal((await postJson(ctx, 'idem-alice', '/messages', { toRiderId: 'idem-bob', text: 'hi', clientMessageId: bad })).status, 400);
+    }
+    const thread = await authenticatedFetch(ctx, 'idem-alice', '/messages?withRiderId=idem-bob');
+    assert.equal((await thread.json() as { messages: unknown[] }).messages.length, 1);
+  });
+
   it('derives request and message senders from authentication', async () => { ctx.authStore.createTestSession('bob'); const made = await postJson(ctx, 'alice', '/friends/requests', { toRiderId: 'bob', fromRiderId: 'mallory' }); const request = await made.json() as { id: string; fromRiderId: string }; assert.equal(request.fromRiderId, 'alice'); assert.equal((await postJson(ctx, 'bob', `/friends/requests/${request.id}/accept`, {})).status, 200); const sent = await postJson(ctx, 'alice', '/messages', { toRiderId: 'bob', text: ' hello ' }); const message = await sent.json() as { fromRiderId: string; text: string }; assert.deepEqual(message, { ...message, fromRiderId: 'alice', text: 'hello' }); });
   it('paginates message history with an opaque cursor and rejects malformed cursors', async () => {
     ctx.authStore.createTestSession('page-bob');
