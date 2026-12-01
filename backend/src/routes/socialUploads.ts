@@ -7,14 +7,12 @@ import { validateSocialMediaIntent } from '../socialMediaPolicy.ts';
 import { SOCIAL_UPLOAD_CHUNK_BYTES, UploadProtocolError } from '../socialUploadProtocol.ts';
 import { UploadCapacityError, UploadFinalizationError } from '../socialUploadSessionStore.ts';
 import type { SocialUploadSessionStore } from '../socialUploadSessionStore.ts';
-import { finalizeSocialUpload } from '../socialUploadFinalizer.ts';
-import { SocialMediaIntakeError } from '../socialMediaIntake.ts';
-import { SocialMediaProcessingError } from '../socialMediaProcessor.ts';
-import { MediaScanUnavailableError } from '../socialMediaScanner.ts';
+import { SocialUploadJobQueue } from '../socialUploadJobQueue.ts';
 import type { RouteContext } from './context.ts';
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const MAX_CHUNK_READERS = 4;
+const queue = new SocialUploadJobQueue();
 let activeReaders = 0;
 function decimal(value: unknown): number {
   return typeof value === 'string' && /^(0|[1-9][0-9]{0,9})$/.test(value) ? Number(value) : NaN;
@@ -47,14 +45,15 @@ async function readChunk(req: IncomingMessage, length: number): Promise<Buffer> 
  * No production storage initialization or background processing here.
  */
 export async function handleSocialUploadRoutes(ctx: RouteContext, sessions: SocialUploadSessionStore): Promise<void> {
-  const { req, res, url, s, actorId, authStore, socialMedia, socialPostingEnabled, socialRateLimitStore, socialPostStore } = ctx;
+  const { req, res, url, s, actorId, authStore, socialMedia, socialPostingEnabled, socialRateLimitStore } = ctx;
   const id = s[2];
   const start = req.method === 'POST' && s.length === 2;
   const status = req.method === 'GET' && s.length === 3;
   const cancel = req.method === 'DELETE' && s.length === 3;
   const chunk = req.method === 'PUT' && s.length === 4 && s[3] === 'chunk';
   const complete = req.method === 'POST' && s.length === 4 && s[3] === 'complete';
-  if (!(start || status || cancel || chunk || complete) || (!start && !UUID.test(id ?? ''))) {
+  const processingStatus = req.method === 'GET' && s.length === 4 && s[3] === 'complete';
+  if (!(start || status || cancel || chunk || complete || processingStatus) || (!start && !UUID.test(id ?? ''))) {
     sendJson(res, 404, { error: 'not_found' }); return;
   }
   // Cancellation is still possible during a posting pause. All content
@@ -82,6 +81,7 @@ export async function handleSocialUploadRoutes(ctx: RouteContext, sessions: Soci
       sendJson(res, 201, await sessions.start(actorId, intent.mime, intent.bytes)); return;
     }
     if (status) { sendJson(res, 200, await sessions.status(id, actorId)); return; }
+    if (processingStatus) { sendJson(res, 200, await queue.status(id, actorId)); return; }
     if (cancel) { await sessions.cancel(id, actorId); sendEmpty(res, 204); return; }
     if (chunk) {
       const offset = decimal(url.searchParams.get('offset'));
@@ -100,10 +100,13 @@ export async function handleSocialUploadRoutes(ctx: RouteContext, sessions: Soci
       await authorize();
       sendJson(res, 200, await sessions.append(id, actorId, offset, bytes)); return;
     }
-    // Synchronous completion is for isolated integration tests only; public
-    // deployment needs a durable job/status contract and bounded workers.
-    const media = await finalizeSocialUpload(sessions, socialPostStore, socialMedia!, actorId, id, authorize);
-    sendJson(res, 200, { media });
+    // Persist the request before acknowledging it. Never run a decoder
+    // on the HTTP connection or persist the request's bearer token.
+    const sessionId = await authStore.sessionIdForToken(bearerToken(req));
+    if (!sessionId) throw new RequestError(401, 'unauthorized');
+    await authorize();
+    const result = await queue.enqueue(id, actorId, sessionId);
+    sendJson(res, result.state === 'queued' || result.state === 'processing' ? 202 : 200, result);
   } catch (error) {
     if (error instanceof RequestError) { sendJson(res, error.status, { error: error.message }); return; }
     if (error instanceof UploadCapacityError) { sendJson(res, 429, { error: 'upload_capacity' }); return; }
@@ -115,14 +118,6 @@ export async function handleSocialUploadRoutes(ctx: RouteContext, sessions: Soci
     }
     if (error instanceof UploadFinalizationError) {
       sendJson(res, error.code === 'not_eligible' ? 403 : error.code === 'result_gone' ? 410 : 409, { error: error.message }); return;
-    }
-    if (error instanceof SocialMediaIntakeError) { sendJson(res, error.code === 'media_rejected' ? 422 : 415, { error: error.code }); return; }
-    if (error instanceof SocialMediaProcessingError) {
-      sendJson(res, error.code === 'media_busy' ? 503 : error.code === 'media_processing_failed' ? 500 : 422, { error: error.code }); return;
-    }
-    if (error instanceof MediaScanUnavailableError) { sendJson(res, 503, { error: 'media_scan_unavailable' }); return; }
-    if (error instanceof Error && error.message === 'social_media_storage_unavailable') {
-      sendJson(res, 502, { error: 'media_storage_unavailable' }); return;
     }
     throw error;
   }
