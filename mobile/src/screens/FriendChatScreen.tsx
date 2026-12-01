@@ -297,7 +297,9 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
     setDraft('');
     setSending(true);
     try {
-      const sent = await client.sendMessage(riderId, text);
+      // The temp id doubles as the client id, so a retry after a lost reply
+      // can't post the message twice.
+      const sent = await client.sendMessage(riderId, text, tempId);
       setMessages((current) => acknowledgeOptimisticMessage(current, tempId, sent));
       setError(null);
       haptics.tap();
@@ -315,7 +317,7 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       if (!target) return;
       setMessages((current) => current.map((m) => (m.id === localId ? { ...m, status: 'pending' } : m)));
       try {
-        const sent = await client.sendMessage(riderId, target.text);
+        const sent = await client.sendMessage(riderId, target.text, localId);
         setMessages((current) => acknowledgeOptimisticMessage(current, localId, sent));
       } catch {
         setMessages((current) => current.map((m) => (m.id === localId ? { ...m, status: 'failed' } : m)));
