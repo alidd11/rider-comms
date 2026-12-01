@@ -106,10 +106,39 @@ test('PWA direct messages load, mark read and send within a friend-only thread',
   await expect.poll(() => readMarks).toContainEqual({ withRiderId: 'rider_friend01' });
   await page.locator('#chatInput').fill('On my way');
   await page.locator('#chatSend').click();
-  await expect.poll(() => sent).toEqual([{ toRiderId: 'rider_friend01', text: 'On my way' }]);
+  await expect.poll(() => sent).toEqual([{ toRiderId: 'rider_friend01', text: 'On my way', clientMessageId: expect.stringMatching(/^local-[A-Za-z0-9_-]+$/) }]);
   await expect(page.locator('#chatMessages')).toContainText('On my way');
   await expect(page.locator('#chatSafety')).toHaveAccessibleName('Report or block rider');
   await assertNoViewportOverflow(page);
+});
+
+test('PWA chat Retry sends the same client id, so a lost reply never posts twice', async ({ page }) => {
+  const sent = [];
+  await mockAuthenticatedApi(page, 'stationary', async ({ request, url }) => {
+    if (url.pathname === '/messages' && request.method() === 'GET') return { body: { messages: [], nextCursor: null, peerReadThroughMessageId: null } };
+    if (url.pathname === '/messages/read') return { body: { readThroughSeq: 0 } };
+    if (url.pathname === '/messages' && request.method() === 'POST') {
+      const body = JSON.parse(request.postData() || '{}');
+      sent.push(body);
+      // The first send reaches the server but its reply is lost.
+      if (sent.length === 1) return { status: 503, body: { error: 'unavailable' } };
+      return { status: 200, body: { id: 'message-saved', fromRiderId: RIDER_ID, toRiderId: body.toRiderId, text: body.text, createdAt: 1_700_000_001_000 } };
+    }
+    if (url.pathname === '/profiles/rider_friend01') return { body: { riderId: 'rider_friend01', displayName: 'Maya', handle: '@maya_moto', avatarId: 'ridge' } };
+    return null;
+  });
+  await page.goto('/#friends');
+  await page.locator('[data-friend="rider_friend01"]').click();
+  await page.locator('#messageFriend').click();
+  await page.locator('#chatInput').fill('Fuel stop in 5');
+  await page.locator('#chatSend').click();
+  const retry = page.locator('[data-retry-message]');
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator('#chatMessages')).toContainText('Fuel stop in 5');
+  expect(sent).toHaveLength(2);
+  expect(sent[1].clientMessageId).toBe(sent[0].clientMessageId);
 });
 
 test('PWA Hideouts can be loaded, created and deleted from a friend chat', async ({ page }) => {

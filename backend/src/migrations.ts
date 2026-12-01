@@ -1546,5 +1546,15 @@ export const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX social_upload_jobs_available_idx ON social_upload_jobs(available_at, upload_id) WHERE failure_code IS NULL;
     `,
+  },  {
+    // A message sent again after a lost reply (weak signal) carries the same
+    // client id, and the server returns the copy it already has.
+    name: '0083_direct_message_client_ids',
+    sql: `
+      ALTER TABLE direct_messages ADD COLUMN client_message_id TEXT
+        CHECK (client_message_id IS NULL OR client_message_id ~ '^[A-Za-z0-9_-]{8,64}$');
+      CREATE UNIQUE INDEX direct_messages_client_id_idx ON direct_messages(from_rider_id, client_message_id)
+        WHERE client_message_id IS NOT NULL;
+    `,
   },
 ];
