@@ -294,3 +294,26 @@ test('a signed-out client never sends a profile edit', async () => {
     (error: unknown) => error instanceof AccountApiError && error.status === 401);
   assert.equal(env.calls.length, 0);
 });
+
+test('cancels an authenticated media upload without clearing the session or changing redirect policy', async () => {
+  const token = randomUUID();
+  let stored: string | null = token;
+  const storage: TokenStorage = { read: async () => stored, write: async value => { stored = value; }, clear: async () => { stored = null; } };
+  const user = identity();
+  const controller = new AbortController();
+  let started = false;
+  const client = new RiderAccountClient(storage, async (url, init) => {
+    if (new URL(url).pathname === '/auth/me') return response(200, user);
+    assert.equal(init.redirect, 'error');
+    assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer ' + token);
+    started = true;
+    return new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
+      controller.abort();
+    });
+  });
+  await client.restore();
+  await assert.rejects(client.uploadSocialMedia(new Blob(['file']), 'image/jpeg', controller.signal), AccountConnectionError);
+  assert.equal(started, true);
+  assert.equal(stored, token);
+});

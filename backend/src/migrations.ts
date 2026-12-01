@@ -1438,4 +1438,113 @@ export const MIGRATIONS: Migration[] = [
         CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post', 'social_follow', 'social_reaction'));
     `,
   },
+
+  {
+    name: '0077_social_brand_editorial',
+    sql: `
+      ALTER TABLE staff_roles DROP CONSTRAINT IF EXISTS staff_roles_role_check;
+      ALTER TABLE staff_roles ADD CONSTRAINT staff_roles_role_check
+        CHECK (role IN ('moderator', 'support', 'analyst', 'partnerships', 'social_media'));
+      CREATE TABLE social_brand_profile (
+        singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+        bio TEXT NOT NULL CHECK (char_length(bio) BETWEEN 1 AND 300),
+        revision INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE TABLE social_brand_posts (
+        id UUID PRIMARY KEY,
+        caption TEXT NOT NULL CHECK (char_length(caption) BETWEEN 1 AND 1000),
+        asset TEXT CHECK (asset IN ('brand-coast', 'brand-cars', 'brand-cycle', 'brand-gear')),
+        published_at BIGINT,
+        updated_at BIGINT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE INDEX social_brand_published_idx ON social_brand_posts (published_at DESC, id DESC) WHERE published_at IS NOT NULL;
+      ALTER TABLE moderation_actions DROP CONSTRAINT IF EXISTS moderation_actions_action_check;
+      ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_action_check
+        CHECK (action IN ('dismiss', 'suspend', 'unsuspend', 'verify_email', 'social_post_restore', 'social_post_remove',
+          'staff_grant', 'staff_revoke', 'data_export', 'sign_out_everywhere', 'password_reset_sent', 'staff_mfa_reset',
+          'push_broadcast', 'hazard_remove', 'scenic_route_remove', 'app_switch_on', 'app_switch_off',
+          'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change'));
+    `,
+  },
+  {
+    // Internal-only resumable intake manifests. Raw media is not stored in
+    // Postgres. Keep a tombstone after account deletion until quarantine
+    // cleanup succeeds, so reserved capacity cannot be released early.
+    name: '0078_social_upload_sessions',
+    sql: `
+      CREATE TABLE social_upload_sessions (
+        id UUID PRIMARY KEY,
+        owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        mime TEXT NOT NULL CHECK (mime IN ('image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime', 'video/webm')),
+        total_bytes INTEGER NOT NULL CHECK (total_bytes BETWEEN 1 AND 209715200),
+        received_bytes INTEGER NOT NULL DEFAULT 0 CHECK (received_bytes >= 0 AND received_bytes <= total_bytes),
+        receipts JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(receipts) = 'array' AND jsonb_array_length(receipts) <= 50),
+        expires_at BIGINT NOT NULL CHECK (expires_at > 0),
+        cancelled BOOLEAN NOT NULL DEFAULT FALSE,
+        CHECK (mime LIKE 'video/%' OR total_bytes <= 20971520)
+      );
+      CREATE INDEX social_upload_sessions_owner_idx ON social_upload_sessions(owner_id);
+      CREATE INDEX social_upload_sessions_expiry_idx ON social_upload_sessions(expires_at, id);
+    `,
+  },
+  {
+    name: '0079_social_discovery_privacy',
+    sql: `
+      CREATE TABLE social_discovery_members (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        discoverable BOOLEAN NOT NULL DEFAULT TRUE,
+        joined_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        notice_version INTEGER NOT NULL CHECK (notice_version = 1)
+      );
+      CREATE INDEX social_discovery_visible_idx ON social_discovery_members(rider_id) WHERE discoverable;
+      ALTER TABLE social_rate_events DROP CONSTRAINT IF EXISTS social_rate_events_action_check;
+      ALTER TABLE social_rate_events ADD CONSTRAINT social_rate_events_action_check
+        CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post', 'social_follow', 'social_reaction', 'social_search'));
+    `,
+  },
+  {
+    name: '0080_social_upload_finalization',
+    sql: `
+      ALTER TABLE social_upload_sessions
+        ADD COLUMN finalization_token UUID,
+        ADD COLUMN finalization_until BIGINT,
+        ADD COLUMN finalized_at BIGINT,
+        ADD COLUMN finalized_media_id UUID REFERENCES social_media(id) ON DELETE SET NULL,
+        ADD COLUMN raw_purged BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD CONSTRAINT social_upload_lease_pair CHECK ((finalization_token IS NULL) = (finalization_until IS NULL)),
+        ADD CONSTRAINT social_upload_finalized_state CHECK (
+          (finalized_media_id IS NULL OR finalized_at IS NOT NULL) AND
+          (finalized_at IS NULL OR (received_bytes = total_bytes AND finalization_token IS NULL)) AND
+          (NOT raw_purged OR finalized_at IS NOT NULL)
+        );
+    `,
+  },
+  {
+    name: '0081_social_upload_api_limits',
+    sql: `
+      ALTER TABLE social_rate_events DROP CONSTRAINT IF EXISTS social_rate_events_action_check;
+      ALTER TABLE social_rate_events ADD CONSTRAINT social_rate_events_action_check
+        CHECK (action IN ('friend_request', 'direct_message', 'safety_report', 'social_upload', 'social_post',
+          'social_follow', 'social_reaction', 'social_search', 'social_upload_start', 'social_upload_chunk', 'social_upload_status'));
+    `,
+  },
+  {
+    name: '0082_social_upload_processing_queue',
+    sql: `
+      CREATE TABLE social_upload_jobs (
+        upload_id UUID PRIMARY KEY REFERENCES social_upload_sessions(id) ON DELETE CASCADE,
+        requesting_session_id TEXT NOT NULL CHECK (requesting_session_id ~ '^([0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$'),
+        attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 3),
+        available_at BIGINT NOT NULL,
+        lease_token UUID,
+        lease_until BIGINT,
+        failure_code TEXT CHECK (failure_code IN ('media_rejected', 'invalid_media', 'not_eligible', 'processing_failed')),
+        CHECK ((lease_token IS NULL) = (lease_until IS NULL)),
+        CHECK (failure_code IS NULL OR lease_token IS NULL)
+      );
+      CREATE INDEX social_upload_jobs_available_idx ON social_upload_jobs(available_at, upload_id) WHERE failure_code IS NULL;
+    `,
+  },
 ];

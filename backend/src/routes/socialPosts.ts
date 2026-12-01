@@ -1,20 +1,17 @@
+import { changeDiscoveryPrivacy, discoveryPrivacy, DISCOVERY_NOTICE_VERSION, findSocialRiders, joinDiscovery } from '../socialDiscovery.ts';
 import { changeFollow, listFollows, SOCIAL_FOLLOW_ID } from '../socialFollowStore.ts';
 import { appSwitches } from '../appSwitches.ts';
-import { noteContentCheck } from '../providerHealth.ts';
 import { Readable } from 'node:stream';
 import { roleCan } from '../staffRoles.ts';
 import { containsSevereText } from '../contentFilter.ts';
 import { MAX_MODERATION_NOTE_LENGTH, REPORT_REASONS } from '../moderationStore.ts';
 import { bearerToken, consumeSocialWrite, readJsonBody, sendEmpty, sendJson } from '../serverHttp.ts';
-import { matchesSocialMediaSignature, validateSocialMediaIntent } from '../socialMediaPolicy.ts';
-import type { SocialMediaMime } from '../socialMediaPolicy.ts';
+import { validateSocialMediaIntent } from '../socialMediaPolicy.ts';
+import { processAndStoreSocialMedia, SocialMediaIntakeError } from '../socialMediaIntake.ts';
 import { SocialMediaProcessingError, stageUpload, UploadTooLargeError } from '../socialMediaProcessor.ts';
-import type { VideoContainer } from '../socialMediaProcessor.ts';
 import { parseByteRange, signedMediaPath, verifyMediaSignature } from '../socialMediaService.ts';
 import type { MediaLinkViewer, MediaVariant, SocialMediaService } from '../socialMediaService.ts';
-import { createProcessedObjectKey } from '../socialPrivateObjectTransport.ts';
 import { MediaScanUnavailableError } from '../socialMediaScanner.ts';
-import { log } from '../log.ts';
 import { InvalidSocialCursorError, isSocialId, MAX_POST_CAPTION } from '../socialPostStore.ts';
 import type { SocialFeedPage, SocialPost, SocialPostStore } from '../socialPostStore.ts';
 import { NOT_HANDLED, refuseWithoutRecentReauth, refuseWithoutStaffCode } from './context.ts';
@@ -40,9 +37,7 @@ function pageWithLinks(service: SocialMediaService, viewer: MediaLinkViewer, pag
   };
 }
 
-const VIDEO_CONTAINERS: Partial<Record<SocialMediaMime, VideoContainer>> = {
-  'video/mp4': 'mov', 'video/quicktime': 'mov', 'video/webm': 'matroska',
-};
+
 
 /**
  * GET /social/media/:mediaId/(file|poster) — before sign-in, because an
@@ -111,25 +106,6 @@ export async function handleSocialMediaRoute(
   body.pipe(res);
 }
 
-/**
- * The unsafe-content check, before anything is stored. Fails closed: with no
- * scanner the upload is refused (posting is also off then).
- */
-async function scanRejects(socialMedia: SocialMediaService, images: Buffer[], riderId: string): Promise<boolean> {
-  if (!socialMedia.scan) throw new MediaScanUnavailableError();
-  let verdict;
-  try {
-    verdict = await socialMedia.scan(images);
-  } catch (error) {
-    if (error instanceof MediaScanUnavailableError) noteContentCheck('unavailable');
-    throw error;
-  }
-  noteContentCheck(verdict);
-  if (verdict === 'allowed') return false;
-  log('info', 'social_media_rejected', { riderId });
-  return true;
-}
-
 type SocialPostContext = RouteContext & { socialPostStore: SocialPostStore; socialMedia: SocialMediaService | null };
 
 /** Rider Social posting, feeds and reports. Only reached by an entitled rider. */
@@ -160,6 +136,34 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
     return NOT_HANDLED;
   }
 
+  if (route[0] === 'discovery' && route.length === 2) {
+    if (route[1] === 'join' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (body.ageConfirmed !== true || body.noticeVersion !== DISCOVERY_NOTICE_VERSION)
+        return sendJson(res, 400, { error: 'invalid_discovery_notice' });
+      const privacy = await joinDiscovery(actorId);
+      return sendJson(res, privacy.joined ? 200 : 403, privacy.joined ? privacy : { error: 'discovery_not_eligible' });
+    }
+    if (route[1] === 'privacy' && req.method === 'GET')
+      return sendJson(res, 200, await discoveryPrivacy(actorId));
+    if (route[1] === 'privacy' && req.method === 'PUT') {
+      const body = await readJsonBody(req);
+      if (typeof body.discoverable !== 'boolean') return sendJson(res, 400, { error: 'invalid_discovery_privacy' });
+      const privacy = await changeDiscoveryPrivacy(actorId, body.discoverable);
+      return sendJson(res, privacy ? 200 : 403, privacy ?? { error: 'discovery_not_eligible' });
+    }
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+
+  if (req.method === 'GET' && route[0] === 'search' && route.length === 1) {
+    const query = (url.searchParams.get('q') ?? '').trim();
+    if (query.length < 3 || query.length > 40) return sendJson(res, 400, { error: 'query must be 3 to 40 characters' });
+    if (url.searchParams.has('cursor')) return sendJson(res, 400, { error: 'invalid_cursor' });
+    if (!(await discoveryPrivacy(actorId)).joined) return sendJson(res, 403, { error: 'discovery_not_eligible' });
+    if (!(await consumeSocialWrite(res, socialRateLimitStore, actorId, 'social_search'))) return;
+    return sendJson(res, 200, await findSocialRiders(actorId, query));
+  }
+
   if (!socialMedia) {
     const known = ['media', 'posts', 'feed', 'riders'].includes(route[0] ?? '');
     return known ? sendJson(res, 503, { error: 'social_media_not_configured' }) : NOT_HANDLED;
@@ -185,32 +189,13 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
       throw error;
     }
     try {
-      if (staged.bytes !== length || !matchesSocialMediaSignature(intent.mime, staged.header)) {
-        return sendJson(res, 415, { error: 'invalid_media_type' });
-      }
-      const fileKey = createProcessedObjectKey(intent.kind === 'video' ? 'mp4' : 'jpg');
-      if (intent.kind === 'image') {
-        const { readFile } = await import('node:fs/promises');
-        const image = await socialMedia.processImage(await readFile(staged.path));
-        if (await scanRejects(socialMedia, [image.bytes], actorId)) return sendJson(res, 422, { error: 'media_rejected' });
-        await socialPostStore.reserveMediaKeys([fileKey]);
-        await socialMedia.storage.putProcessed(fileKey, image.bytes, 'image/jpeg');
-        const id = await socialPostStore.addMedia(actorId, {
-          kind: 'image', objectKey: fileKey, posterKey: null, width: image.width, height: image.height, durationMs: null, bytes: image.bytes.length,
-        });
-        return sendJson(res, 201, { media: { id, kind: 'image', width: image.width, height: image.height, durationMs: null } });
-      }
-      const video = await socialMedia.processVideo(staged.path, VIDEO_CONTAINERS[intent.mime] ?? 'mov');
-      if (await scanRejects(socialMedia, [video.poster, ...video.frames], actorId)) return sendJson(res, 422, { error: 'media_rejected' });
-      const posterKey = createProcessedObjectKey('jpg');
-      await socialPostStore.reserveMediaKeys([fileKey, posterKey]);
-      await socialMedia.storage.putProcessed(fileKey, video.bytes, 'video/mp4');
-      await socialMedia.storage.putProcessed(posterKey, video.poster, 'image/jpeg');
-      const id = await socialPostStore.addMedia(actorId, {
-        kind: 'video', objectKey: fileKey, posterKey, width: video.width, height: video.height, durationMs: video.durationMs, bytes: video.bytes.length,
-      });
-      return sendJson(res, 201, { media: { id, kind: 'video', width: video.width, height: video.height, durationMs: video.durationMs } });
+      const processed = await processAndStoreSocialMedia(socialMedia, actorId, staged, intent.mime, length,
+        keys => socialPostStore.reserveMediaKeys(keys));
+      const id = await socialPostStore.addMedia(actorId, processed);
+      return sendJson(res, 201, { media: { id, kind: processed.kind, width: processed.width,
+        height: processed.height, durationMs: processed.durationMs } });
     } catch (error) {
+      if (error instanceof SocialMediaIntakeError) return sendJson(res, error.code === 'media_rejected' ? 422 : 415, { error: error.code });
       if (error instanceof SocialMediaProcessingError) {
         const status = error.code === 'media_busy' ? 503 : error.code === 'media_processing_failed' ? 500 : 422;
         return sendJson(res, status, { error: error.code });
@@ -251,13 +236,17 @@ export async function handleSocialPostRoutes(ctx: SocialPostContext): Promise<un
     if (!['for-you', 'following', 'reels', 'following-reels', 'saved', 'author'].includes(scope) || (route[0] === 'feed' && scope === 'author')) {
       return sendJson(res, 400, { error: 'invalid_scope' });
     }
+    const query = url.searchParams.get('q')?.trim();
+    if (query !== undefined && (query.length < 3 || query.length > 100)) {
+      return sendJson(res, 400, { error: 'query must be 3 to 100 characters' });
+    }
     const limit = Number(url.searchParams.get('limit') ?? 20);
     if (!Number.isInteger(limit) || limit < 1 || limit > 30) return sendJson(res, 400, { error: 'limit must be an integer from 1 to 30' });
     try {
       const page = await socialPostStore.feed(actorId, scope as 'for-you', {
         authorId: route[0] === 'riders' ? decodeURIComponent(route[1]) : undefined,
         cursor: url.searchParams.get('cursor') ?? undefined,
-        limit,
+        limit, query,
       });
       return sendJson(res, 200, pageWithLinks(socialMedia, await viewer(), page));
     } catch (error) {
