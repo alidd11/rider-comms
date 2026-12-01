@@ -35,6 +35,7 @@ describe('Rider Social media service', () => {
     assert.equal(socialMediaServiceFromEnv({ ...ENV, SOCIAL_MEDIA_URL_SECRET: given })!.urlSecret.toString(), given);
     assert.equal(typeof service.processImage, 'function');
     await assert.rejects(service.processVideo('/nonexistent', 'mov'), /invalid_media/);
+    await assert.rejects(socialMediaServiceFromEnv({ ...ENV, SOCIAL_VIDEO_QUALITY: 'hd' })!.processVideo('/nonexistent', 'mov'), /invalid_media/);
   });
 
   it('signs a link for one rider session and one file, lasting 20 to 30 minutes', () => {

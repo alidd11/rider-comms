@@ -253,8 +253,9 @@ test('shows and manages published profile content while uploading is disabled', 
   expect(state.uploads).toEqual([]);
   await page.getByRole('tab', { name: 'Home' }).click();
   await page.getByRole('tablist', { name: 'Main navigation' }).getByRole('tab', { name: 'Profile' }).click();
-  await expect(page.getByTestId('own-posts').getByText('A published ride', { exact: false })).toBeVisible();
+  await expect(page.getByTestId('own-posts').getByTestId('profile-tile-published-reel')).toBeVisible();
   await page.getByRole('tab', { name: 'Reels profile tab' }).click();
+  await page.getByTestId('profile-tile-published-reel').click();
   const ownReel = page.getByTestId('own-reels').getByTestId('live-post-published-reel');
   await expect(ownReel).toBeVisible();
   await ownReel.getByRole('button', { name: 'Post options for @live_smoke' }).click();
@@ -292,6 +293,7 @@ test('opens an older profile Reel by ID and handles it being removed', async ({ 
   await page.goto('/');
   await page.getByRole('tablist', { name: 'Main navigation' }).getByRole('tab', { name: 'Profile' }).click();
   await page.getByRole('tab', { name: 'Reels profile tab' }).click();
+  await page.getByTestId('profile-tile-older-reel').click();
   await page.getByTestId('live-post-older-reel').getByRole('button', { name: 'Watch Reel' }).click();
   await expect(page.getByTestId('reel-caption-older-reel')).toBeInViewport();
   await expect(page.locator('video')).toHaveAttribute('src', /older-reel-m/);
@@ -300,7 +302,7 @@ test('opens an older profile Reel by ID and handles it being removed', async ({ 
   await page.getByRole('button', { name: 'Save Reel older-reel' }).click();
   await expect(page.getByRole('button', { name: 'Save Reel older-reel' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Back from Reel' }).click();
-  await expect(page.getByTestId('live-post-older-reel')).toBeVisible();
+  await expect(page.getByTestId('profile-tile-older-reel')).toBeVisible();
   await page.getByRole('tab', { name: 'Saved profile tab' }).click();
   const saved = page.getByRole('button', { name: 'Watch saved Reel older-reel' });
   await saved.click();
@@ -325,12 +327,13 @@ test('opens a rider profile from their post and Reel and changes the real follow
   const profile = page.getByTestId('creator-profile');
   await expect(profile.getByRole('heading', { name: 'Sam Rider' })).toBeVisible();
   await expect(profile.getByText(creator.bio)).toBeVisible();
-  await expect(profile.getByTestId('live-post-creator-photo')).toBeVisible();
+  await expect(profile.getByTestId('profile-tile-creator-photo')).toBeVisible();
   await profile.getByRole('button', { name: 'Follow @sam_rides' }).click();
   await expect(profile.getByRole('button', { name: 'Unfollow @sam_rides' })).toBeVisible();
   expect(state.calls).toContain('POST /social/follows/' + other);
   await profile.getByRole('tab', { name: 'Reels by this rider' }).click();
-  await expect(profile.getByTestId('live-post-creator-photo')).toHaveCount(0);
+  await expect(profile.getByTestId('profile-tile-creator-photo')).toHaveCount(0);
+  await profile.getByRole('button', { name: /^Open Reel / }).click();
   await profile.getByRole('button', { name: 'Watch Reel by @sam_rides' }).click();
   await expect(page.getByTestId('reel-caption-creator-reel')).toBeInViewport();
 

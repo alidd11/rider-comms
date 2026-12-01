@@ -21,6 +21,7 @@ import { appSettings, isAppSettingKey, parseAppSetting } from '../appSettings.ts
 import type { ContentKind } from '../staffContentStore.ts';
 import { handleCompanyCaseRoutes } from './adminCases.ts';
 import { handlePartnerRoutes } from './adminPartners.ts';
+import { handleBrandAdminRoutes } from './socialBrand.ts';
 import { parseOperationsWindow, socialSafetyActivityReport } from '../operationsReports.ts';
 import type { RouteContext } from './context.ts';
 
@@ -71,6 +72,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
 
   if (s[1] === 'cases') return handleCompanyCaseRoutes(ctx, role);
   if (s[1] === 'partners') return handlePartnerRoutes(ctx, role);
+  if (s[1] === 'social' && s[2] === 'brand') return handleBrandAdminRoutes(ctx, role);
 
   if (req.method === 'GET' && url.pathname === '/admin/me') {
     return sendJson(res, 200, { riderId: actorId, role, permissions: permissionsFor(role) });
