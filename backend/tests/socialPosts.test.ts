@@ -102,6 +102,30 @@ describe('Rider Social posts', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     Object.assign(media.state, { failPut: false, failPutMime: null, failGet: false, imageError: null, videoError: null, videoContainers: [], scanVerdict: 'allowed', scanned: [] });
   });
 
+  it('replays an exact author-owned publication after a lost response, including concurrent submissions', async () => {
+    const first = await (await upload(ctx, 'social_a', JPEG, 'image/jpeg')).json() as { media: { id: string } };
+    const second = await (await upload(ctx, 'social_a', JPEG, 'image/jpeg')).json() as { media: { id: string } };
+    const payload = { kind: 'photo', caption: 'Retry safely', mediaIds: [first.media.id, second.media.id] };
+    const replies = await Promise.all([postJson(ctx, 'social_a', '/social/posts', payload), postJson(ctx, 'social_a', '/social/posts', payload)]);
+    assert.deepEqual(replies.map(reply => reply.status), [201, 201]);
+    const posts = await Promise.all(replies.map(reply => reply.json() as Promise<{ post: { id: string } }>));
+    assert.equal(posts[0].post.id, posts[1].post.id);
+    assert.equal((await feed(ctx, 'social_a')).posts.length, 1);
+    assert.equal((await postJson(ctx, 'social_a', '/social/posts', { ...payload, caption: 'Changed' })).status, 400);
+    assert.equal((await postJson(ctx, 'social_b', '/social/posts', payload)).status, 404);
+  });
+
+  it('searches visible captions with literal wildcard characters', async () => {
+    const exact = await photoPost(ctx, 'social_a', 'A ride to Box_Hill');
+    await photoPost(ctx, 'social_a', 'A ride to Box Hill');
+    const page = await feed(ctx, 'social_b', 'scope=for-you&q=Box_Hill');
+    assert.deepEqual(page.posts.map(post => post.id), [exact.id]);
+    assert.equal((await authenticatedFetch(ctx, 'social_b', '/social/feed?q=ab')).status, 400);
+    assert.equal((await authenticatedFetch(ctx, 'social_b', '/social/feed?q=' + 'x'.repeat(101))).status, 400);
+    await postJson(ctx, 'social_b', '/blocks', { riderId: 'social_a' });
+    assert.equal((await feed(ctx, 'social_b', 'scope=for-you&q=Box_Hill')).posts.length, 0);
+  });
+
   it('persists idempotent likes and private saved posts with visibility and deletion checks', async () => {
     await getPool().query(`INSERT INTO users (id, username, password_hash, email_verified_at, terms_version)
       VALUES ('social_a', 'engagea', '', now(), $1), ('social_b', 'engageb', '', now(), $1)
@@ -229,9 +253,9 @@ describe('Rider Social posts', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     assert.equal(created.post.authorId, 'social_a');
     assert.match(created.post.media[0]!.url, /^\/social\/media\/[0-9a-f-]{36}\/file\?v=social_a&s=[0-9a-f-]{36}&exp=\d+&sig=/);
     assert.equal(created.post.media[0]!.posterUrl, null);
-    // An upload can only be used once.
+    // Attached media cannot create a different post; an exact replay returns the original.
     const again = await postJson(ctx, 'social_a', '/social/posts', { kind: 'photo', caption: '', mediaIds: [uploaded.id] });
-    assert.equal(again.status, 404);
+    assert.equal(again.status, 400);
   });
 
   it('processes a Reel with its poster, choosing the demuxer from the declared type', async () => {

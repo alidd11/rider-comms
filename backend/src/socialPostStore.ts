@@ -211,11 +211,26 @@ export class SocialPostStore {
     if (ids.length !== input.mediaIds.length || ids.length === 0) return { ok: false, error: 'invalid_media_for_post' };
     return withTransaction(async (client) => {
       const media = await client.query(
-        `SELECT id, kind FROM social_media
-          WHERE id = ANY($1::uuid[]) AND owner_id = $2 AND post_id IS NULL FOR UPDATE`,
+        `SELECT id, kind, post_id FROM social_media
+          WHERE id = ANY($1::uuid[]) AND owner_id = $2 ORDER BY id FOR UPDATE`,
         [ids, authorId],
       );
       if (media.rows.length !== ids.length) return { ok: false, error: 'media_not_found' } as const;
+      // The exact ordered set of author-owned media identifies a publication.
+      // A retry after a lost HTTP response returns the same post, not a duplicate.
+      const attached = media.rows.filter(row => row.post_id !== null);
+      if (attached.length) {
+        const priorId = attached[0].post_id;
+        if (attached.length !== ids.length || attached.some(row => row.post_id !== priorId))
+          return { ok: false, error: 'invalid_media_for_post' } as const;
+        const prior = await client.query(`${SELECT_POST} WHERE p.id = $1 AND p.author_id = $2`, [priorId, authorId]);
+        if (!prior.rows[0]) return { ok: false, error: 'media_not_found' } as const;
+        const original = toPost(prior.rows[0], authorId);
+        if (original.kind !== input.kind || original.caption !== input.caption ||
+            original.media.length !== ids.length || original.media.some((item, index) => item.id !== ids[index]))
+          return { ok: false, error: 'invalid_media_for_post' } as const;
+        return { ok: true, post: (await withEngagement(client, [original], authorId))[0] } as const;
+      }
       const kinds = new Map(media.rows.map((row) => [String(row.id), String(row.kind)]));
       const fits = input.kind === 'reel'
         ? ids.length === 1 && kinds.get(ids[0]) === 'video'
@@ -273,7 +288,7 @@ export class SocialPostStore {
   async feed(
     viewerId: string,
     scope: SocialFeedScope,
-    options: { authorId?: string; cursor?: string; limit?: number } = {},
+    options: { authorId?: string; cursor?: string; limit?: number; query?: string } = {},
   ): Promise<SocialFeedPage> {
     await ensureMigrated();
     const limit = Math.min(Math.max(options.limit ?? 20, 1), FEED_PAGE_MAX);
@@ -289,6 +304,10 @@ export class SocialPostStore {
     } else if (scope === 'author') {
       values.push(options.authorId ?? '');
       where.push(`p.author_id = $${values.length}`);
+    }
+    if (options.query) {
+      values.push('%' + options.query.replace(/[\\%_]/g, character => '\\' + character) + '%');
+      where.push(`p.caption ILIKE $${values.length}`);
     }
     const saved = scope === 'saved';
     const createdAt = saved ? 'saved.created_at' : 'p.created_at';

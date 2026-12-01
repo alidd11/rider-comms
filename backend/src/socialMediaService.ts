@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { processSocialImage, processSocialVideo } from './socialMediaProcessor.ts';
+import { processSocialImage, processSocialVideo, videoQualityFromEnv } from './socialMediaProcessor.ts';
 import type { ProcessedImage, ProcessedVideo, VideoContainer } from './socialMediaProcessor.ts';
 import { readSocialS3Config, SocialPrivateObjectTransport } from './socialPrivateObjectTransport.ts';
 import { mediaScannerFromEnv, type MediaScanner } from './socialMediaScanner.ts';
@@ -49,6 +49,7 @@ export function socialMediaServiceFromEnv(env: Record<string, string | undefined
   const config = readSocialS3Config(env);
   if (!config) return null;
   const override = env.SOCIAL_MEDIA_URL_SECRET?.trim();
+  const quality = videoQualityFromEnv(env.SOCIAL_VIDEO_QUALITY);
   return {
     storage: new SocialPrivateObjectTransport(config),
     // A separate key from the storage secret, derived from it unless given.
@@ -56,7 +57,7 @@ export function socialMediaServiceFromEnv(env: Record<string, string | undefined
       ? Buffer.from(override)
       : createHmac('sha256', config.secretAccessKey).update('rider-social-media-url-v1').digest(),
     processImage: processSocialImage,
-    processVideo: (path, container) => processSocialVideo(path, container),
+    processVideo: (path, container) => processSocialVideo(path, container, { quality }),
     scan: mediaScannerFromEnv(env) ?? undefined,
   };
 }

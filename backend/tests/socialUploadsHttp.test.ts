@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { ensureMigrated, getPool } from '../src/db.ts';
+import { TERMS_VERSION } from '../src/authStore.ts';
+import { SocialUploadSessionStore } from '../src/socialUploadSessionStore.ts';
+import type { UploadQuarantine } from '../src/socialUploadSessionStore.ts';
+import type { SocialMediaService } from '../src/socialMediaService.ts';
+import { authenticatedFetch, postJson, startTestServer, clearSharedTestState } from './httpTestUtils.ts';
+
+describe('isolated resumable Social HTTP API', { skip: !process.env.DATABASE_URL }, () => {
+  const owner = 'rider_resume_owner', other = 'rider_resume_other', unverified = 'rider_resume_unverified';
+  const base = '/social/upload-sessions';
+  const data = new Map<string, Buffer>();
+  const quarantine: UploadQuarantine = {
+    async write(id, receipt, bytes) { data.set(id + ':' + receipt.offset, Buffer.from(bytes)); },
+    async read(id, receipt) { return data.get(id + ':' + receipt.offset)!; },
+    async purge(id) { for (const key of data.keys()) if (key.startsWith(id + ':')) data.delete(key); },
+  };
+  const sessions = new SocialUploadSessionStore(quarantine);
+  const puts: string[] = [];
+  const media: SocialMediaService = {
+    urlSecret: Buffer.alloc(32),
+    storage: {
+      async putProcessed(key) { puts.push(key); },
+      async getProcessed() { throw Error('unused'); },
+      async deleteProcessed() {},
+    },
+    async processImage() { return { bytes: Buffer.from('processed'), width: 10, height: 20 }; },
+    async processVideo() { throw Error('unused'); },
+    async scan() { return 'allowed'; },
+  };
+  const ctx = startTestServer({ socialOpenBetaEnabled: true, socialPostingEnabled: true, socialMedia: media, socialUploadSessions: sessions });
+  const disabled = startTestServer({ socialOpenBetaEnabled: true, socialPostingEnabled: true, socialMedia: media });
+  const paused = startTestServer({ socialOpenBetaEnabled: true, socialPostingEnabled: false, socialMedia: media, socialUploadSessions: sessions });
+  const denied = startTestServer({ socialOpenBetaEnabled: false, socialPilotRiderIds: [], socialMedia: media, socialUploadSessions: sessions });
+  const start = async (bytes: number) => {
+    const response = await postJson(ctx, owner, base, { mime: 'image/jpeg', totalBytes: bytes });
+    assert.equal(response.status, 201);
+    return response.json() as Promise<{ id: string; receivedBytes: number }>;
+  };
+  const put = (id: string, bytes: Buffer, offset = '0', actor = owner, contentType = 'application/octet-stream') =>
+    authenticatedFetch(ctx, actor, base + '/' + id + '/chunk?offset=' + offset, {
+      method: 'PUT', body: bytes as unknown as BodyInit, headers: { 'Content-Type': contentType },
+    });
+  before(async () => {
+    await Promise.all([ctx.ready, disabled.ready, paused.ready, denied.ready]);
+    await ensureMigrated();
+    await clearSharedTestState();
+    await getPool().query('DELETE FROM social_upload_sessions');
+    for (const id of [owner, other, unverified]) {
+      await getPool().query(
+        `INSERT INTO users (id, username, password_hash, email_verified_at, terms_version)
+         VALUES ($1,$1,'test',CASE WHEN $1 = $2 THEN NULL ELSE now() END,$3)
+         ON CONFLICT (id) DO UPDATE SET email_verified_at = EXCLUDED.email_verified_at,
+           terms_version = EXCLUDED.terms_version, suspended_at = NULL`, [id, unverified, TERMS_VERSION]);
+    }
+  });
+  after(async () => {
+    await getPool().query('DELETE FROM social_upload_sessions');
+    await getPool().query('DELETE FROM social_media WHERE owner_id = ANY($1::text[])', [[owner, other, unverified]]);
+    await getPool().query('DELETE FROM users WHERE id = ANY($1::text[])', [[owner, other, unverified]]);
+    await Promise.all([ctx.close(), disabled.close(), paused.close(), denied.close()]);
+  });
+
+  it('fails closed without injection, entitlement or eligible authentication', async () => {
+    const body = { mime: 'image/jpeg', totalBytes: 4 };
+    assert.equal((await postJson(disabled, owner, base, body)).status, 404);
+    assert.equal((await postJson(denied, owner, base, body)).status, 403);
+    assert.equal((await postJson(paused, owner, base, body)).status, 503);
+    assert.equal((await postJson(ctx, unverified, base, body)).status, 403);
+    assert.equal((await fetch(ctx.baseUrl() + base, { method: 'POST' })).status, 401);
+    assert.equal((await postJson(ctx, owner, base, { mime: 'text/html', totalBytes: 4 })).status, 415);
+    assert.equal((await postJson(ctx, owner, base, { mime: 'image/jpeg', totalBytes: 0 })).status, 413);
+  });
+
+  it('validates chunks, enforces ownership, recovers exact replay and returns the same media on retry', async () => {
+    const { id, receivedBytes } = await start(4);
+    assert.equal(receivedBytes, 0);
+    const path = base + '/' + id;
+    const bytes = Buffer.from([255,216,255,1]);
+    assert.equal((await authenticatedFetch(ctx, other, path)).status, 404);
+    assert.equal((await authenticatedFetch(ctx, owner, base + '/invalid')).status, 404);
+    assert.equal((await postJson(ctx, owner, path + '/complete', {})).status, 409);
+    assert.equal((await put(id, bytes, '1')).status, 400);
+    assert.equal((await put(id, bytes, '0', owner, 'application/json')).status, 400);
+    assert.equal((await put(id, Buffer.from([1]))).status, 409);
+    assert.equal((await put(id, bytes, '0', other)).status, 404);
+    const first = await put(id, bytes);
+    assert.equal(first.status, 200);
+    assert.equal((await first.json() as { receivedBytes: number }).receivedBytes, 4);
+    assert.equal((await put(id, bytes)).status, 200);
+    assert.equal((await put(id, Buffer.from([255,216,255,2]))).status, 409);
+    assert.equal((await authenticatedFetch(ctx, owner, path)).status, 200);
+    const completed = await postJson(ctx, owner, path + '/complete', {});
+    assert.equal(completed.status, 200);
+    assert.deepEqual(await (await postJson(ctx, owner, path + '/complete', {})).json(), await completed.json());
+    assert.equal(puts.length, 1);
+    assert.equal((await authenticatedFetch(ctx, owner, path, { method: 'DELETE' })).status, 409);
+    assert.equal((await postJson(ctx, other, path + '/complete', {})).status, 404);
+  });
+
+  it('allows cancellation during a posting pause but denies further chunks and hides cancelled sessions', async () => {
+    const { id } = await start(4);
+    const path = base + '/' + id;
+    assert.equal((await authenticatedFetch(paused, owner, path)).status, 200);
+    assert.equal((await authenticatedFetch(ctx, other, path, { method: 'DELETE' })).status, 404);
+    assert.equal((await authenticatedFetch(paused, owner, path, { method: 'DELETE' })).status, 204);
+    assert.equal((await authenticatedFetch(ctx, owner, path)).status, 404);
+    assert.equal((await put(id, Buffer.from([255,216,255,1]))).status, 404);
+  });
+});

@@ -58,11 +58,12 @@ async function signIn(page) {
 }
 
 const ROLE_PERMISSIONS = {
-  admin: ['view_overview', 'view_system', 'view_riders', 'view_cases', 'moderate', 'verify_email', 'account_help', 'view_audit', 'manage_staff', 'review_partners', 'send_notifications', 'manage_switches'],
+  admin: ['view_overview', 'view_system', 'view_riders', 'view_cases', 'moderate', 'verify_email', 'account_help', 'view_audit', 'manage_staff', 'review_partners', 'send_notifications', 'manage_switches', 'manage_social_brand'],
   moderator: ['view_overview', 'view_system', 'view_riders', 'view_cases', 'moderate', 'view_audit'],
   support: ['view_overview', 'view_system', 'view_riders', 'view_cases', 'verify_email', 'account_help', 'view_audit'],
   analyst: ['view_overview', 'view_system'],
   partnerships: ['view_overview', 'view_system', 'review_partners'],
+  social_media: ['manage_social_brand'],
 };
 
 /** Opens a dashboard section, through the side menu on phones. */
@@ -1983,11 +1984,19 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('[data-rider-id="rider_maya"]:visible')).toHaveCount(0);
     expect(state.posts.at(-1)).toEqual({ path: '/admin/staff/rider_maya/remove', body: { note: 'Left the team' } });
 
+    // The longer Social Media Team label must not cause horizontal mobile overflow.
+    const staffCardsFit = await page.locator('.staff-row:visible').evaluateAll(items =>
+      items.every(row => row.scrollWidth <= row.clientWidth + 1));
+    expect(staffCardsFit).toBe(true);
     // The permissions table is optional context, not an obligatory full-page wall of text.
     await expect(page.locator('.staff-roles-details')).not.toHaveAttribute('open', '');
     await page.locator('.staff-roles-details > summary').click();
     // The Case Desk permission adds an actual row to the staff rights matrix.
-    await expect(page.locator('.matrix tbody tr')).toHaveCount(12);
+    await expect(page.locator('.matrix tbody tr')).toHaveCount(13);
+    const editorial = page.locator('.matrix tbody tr').filter({ hasText: 'Official Social page' });
+    await expect(editorial).toHaveCount(1);
+    await expect(editorial.locator('td[aria-label="Social Media Team: yes"]')).toHaveCount(1);
+    await expect(page.locator('.matrix td[aria-label="Social Media Team: no"]')).toHaveCount(12);
     await expect(page.locator('.matrix tbody tr').filter({ hasText: 'Company case desk' })).toHaveCount(1);
     await expect(page.locator('.matrix tbody tr').filter({ hasText: 'Seller and advertiser applications' })).toHaveCount(1);
     await expect(page.locator('.matrix td[aria-label="Analyst: no"]').first()).toBeVisible();

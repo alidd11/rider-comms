@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { postCaption, publishableKind, publishDraft, PublishError, videoTypeFor } from '../src/publishPost.ts';
+import { createPublishAttempt, postCaption, publishableKind, publishDraft, PublishError, videoTypeFor } from '../src/publishPost.ts';
 import type { ComposerDraft, ComposerMedia } from '../src/upload.ts';
 
 const photo = (id: string): ComposerMedia => ({ id, uri: 'file:///' + id + '.jpg', kind: 'image', fileName: id + '.jpg', width: 4000, height: 3000 });
@@ -60,5 +60,80 @@ test('refuses a draft that can’t be posted before uploading anything', async (
   let uploads = 0;
   const client = { uploadSocialMedia: async () => { uploads += 1; return {} as never; }, createSocialPost: async () => ({}) as never };
   await assert.rejects(publishDraft(client, draft('Story', [photo('a')]), async () => ({ body: new Blob([]), type: 'image/jpeg' })), PublishError);
+  assert.equal(uploads, 0);
+});
+
+test('reuses completed uploads and retries an ambiguous publication with the exact same media', async () => {
+  const attempt = createPublishAttempt();
+  const input = draft('Post', [photo('a'), photo('b')]);
+  const uploaded: string[] = [];
+  const posted: string[][] = [];
+  let failSecond = true;
+  const client = {
+    uploadSocialMedia: async (body: Blob) => {
+      const id = await body.text();
+      uploaded.push(id);
+      if (id === 'b' && failSecond) { failSecond = false; throw new Error('offline'); }
+      return { id, kind: 'image' as const, width: 1, height: 1, durationMs: null };
+    },
+    createSocialPost: async (_kind: 'photo' | 'reel', _caption: string, ids: string[]) => {
+      posted.push(ids);
+      if (posted.length === 1) throw new Error('response lost');
+      return { id: 'same-post' } as never;
+    },
+  };
+  const prepare = async (item: ComposerMedia) => ({ body: new Blob([item.id]), type: 'image/jpeg' });
+  await assert.rejects(publishDraft(client, input, prepare, undefined, attempt), /offline/);
+  await assert.rejects(publishDraft(client, input, prepare, undefined, attempt), /response lost/);
+  await assert.rejects(publishDraft(client, { ...input, caption: 'changed' }, prepare, undefined, attempt), /previous publication/);
+  await publishDraft(client, input, prepare, undefined, attempt);
+  assert.deepEqual(uploaded, ['a', 'b', 'b']);
+  assert.deepEqual(posted, [['a', 'b'], ['a', 'b']]);
+  assert.equal(attempt.uploaded.size, 0);
+});
+
+test('rejects a combined over-limit caption and empty prepared file before transfer', async () => {
+  let uploads = 0;
+  const client = { uploadSocialMedia: async () => { uploads++; return {} as never; }, createSocialPost: async () => ({}) as never };
+  const prepare = async () => ({ body: new Blob([]), type: 'image/jpeg' });
+  await assert.rejects(publishDraft(client, draft('Post', [photo('a')], 'x'.repeat(2200), 'title'), prepare), /2,200/);
+  await assert.rejects(publishDraft(client, draft('Post', [photo('a')]), prepare), /empty or too large/);
+  assert.equal(uploads, 0);
+});
+
+test('cancel during an upload prevents publication and retains only confirmed media for retry', async () => {
+  const attempt = createPublishAttempt();
+  const controller = new AbortController();
+  const uploaded: string[] = [];
+  let posts = 0;
+  const client = {
+    uploadSocialMedia: async (body: Blob, _type: string, signal?: AbortSignal) => {
+      const id = await body.text();
+      uploaded.push(id);
+      if (id === 'b' && signal) { controller.abort(); throw new Error('aborted'); }
+      return { id, kind: 'image' as const, width: 1, height: 1, durationMs: null };
+    },
+    createSocialPost: async () => { posts++; return { id: 'post' } as never; },
+  };
+  const input = draft('Post', [photo('a'), photo('b')]);
+  const prepare = async (item: ComposerMedia) => ({ body: new Blob([item.id]), type: 'image/jpeg' });
+  await assert.rejects(publishDraft(client, input, prepare, undefined, attempt, { signal: controller.signal }), /cancelled/);
+  assert.equal(posts, 0);
+  assert.equal(attempt.uploaded.size, 1);
+  const stages: string[] = [];
+  await publishDraft(client, input, prepare, undefined, attempt, { onStage: state => stages.push(state.phase + ':' + state.completed) });
+  assert.deepEqual(uploaded, ['a', 'b', 'b']);
+  assert.deepEqual(stages, ['preparing:1', 'preparing:1', 'uploading:1', 'uploading:2', 'publishing:2']);
+  assert.equal(posts, 1);
+});
+
+test('cancellation during preparation never sends media', async () => {
+  const controller = new AbortController();
+  let uploads = 0;
+  const client = { uploadSocialMedia: async () => { uploads++; return {} as never; }, createSocialPost: async () => { throw Error('unexpected publish'); } };
+  await assert.rejects(publishDraft(client, draft('Post', [photo('a')]), async () => {
+    controller.abort();
+    return { body: new Blob(['a']), type: 'image/jpeg' };
+  }, undefined, createPublishAttempt(), { signal: controller.signal }), /cancelled/);
   assert.equal(uploads, 0);
 });

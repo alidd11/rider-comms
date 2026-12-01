@@ -1,3 +1,4 @@
+import { SocialShareButton } from './SocialShareButton';
 import { SocialReactionButton } from './SocialEngagement';
 import type { Engagement } from './SocialEngagement';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -440,8 +441,8 @@ export function ReelsScreen({ items, followingItems, initialReelId, savedReels, 
                     active={likes.has(reel.id)} onPress={() => toggle(setLikes, reel.id)} />}
                   <ReelActionButton label={'Comment on Reel ' + reel.id} icon="chatbubble-outline"
                     onPress={() => onOpenComments(reel.id, reel.title)} />
-                  <ReelActionButton label={'Share Reel ' + reel.id} icon="paper-plane-outline"
-                    onPress={() => explain('share')} />
+                  {reel.published ? <SocialShareButton destination={{ kind: 'reel', id: reel.id }} label={'Share Reel ' + reel.id} reel/>
+                    : <ReelActionButton label={'Share Reel ' + reel.id} icon="paper-plane-outline" onPress={() => explain('share')}/>}
                   {reel.published ? <SocialReactionButton id={reel.id} kind="save" initial={reel.engagement} reel onNotice={onNotice}/>
                     : <ReelActionButton label={'Save Reel ' + reel.id} icon={savedReels.has(reel.id) ? 'bookmark' : 'bookmark-outline'}
                     active={savedReels.has(reel.id)} onPress={() => onToggleSavedReel(reel)} />}
