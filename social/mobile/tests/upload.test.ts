@@ -21,6 +21,9 @@ test('rejects unsupported formats, duplicate media and oversized files',()=>{
   assert.equal(validateMedia('Post',[{...pic,fileSize:MAX_IMAGE_BYTES+1}]).ok,false);
   assert.equal(validateMedia('Post',[{...clip,fileSize:201*1024*1024}]).ok,false);
   assert.equal(validateMedia('Post',[{...pic,fileSize:-1}]).ok,false);
+  assert.equal(validateMedia('Post',[{...pic,fileSize:0}]).ok,false);
+  assert.equal(validateMedia('Reel',[{...clip,durationMs:61_000}]).ok,false);
+  assert.equal(validateMedia('Reel',[{...clip,durationMs:60_000}]).ok,true);
   assert.equal(validateMedia('Post',[]).ok,false);
 });
 

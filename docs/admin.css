@@ -2735,3 +2735,10 @@ select.input, .case-field .input { padding-left: 12px; }
 @media (max-width: 640px) { .setting-grid, .setting-grid-2 { grid-template-columns: 1fr 1fr; } .setting-grid-2 { grid-template-columns: 1fr; } }
 .setting-card .actions { justify-content: flex-end; }
 .setting-meta { margin: 0; }
+
+/* Keep the staff role picker and security actions inside narrow mobile cards. */
+@media (max-width: 899px) {
+  .list-row.staff-row > .trail { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+  .staff-row .row-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; max-width: 100%; }
+  .staff-row .row-actions .select { flex: 1 1 150px; min-width: 0; max-width: 100%; }
+}

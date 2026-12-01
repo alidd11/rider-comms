@@ -4,8 +4,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { AccountApiError } from './authClient';
 import type { RiderAccountClient, RiderProfile, SocialPost } from './authClient';
 import { handleWithAt } from './identityDisplay';
+import { SocialShareButton } from './SocialShareButton';
 import { IdentityAvatar } from './IdentityAvatar';
 import { LivePostCard, useLiveFeed } from './LiveFeed';
+import { ProfileMediaGrid } from './ProfileMediaGrid';
 import type { PostAction } from './PostActions';
 import { C, s } from './styles';
 
@@ -79,6 +81,7 @@ export function CreatorProfile({ riderId, client, blocked, followed, followEnabl
           <Text style={followed ? s.ghostText : s.ctaText}>{followed ? 'Following' : 'Follow'}</Text>
         </Pressable> : null}
       </View>
+      <SocialShareButton destination={{ kind: 'profile', id: profile.riderId }} label="Share rider profile"/>
       <CreatorPosts client={client} profile={profile} {...posts}/>
     </> : null}
   </View>;
@@ -87,14 +90,16 @@ export function CreatorProfile({ riderId, client, blocked, followed, followEnabl
 function CreatorPosts({ client, profile, isVisible, onOpenReel, onRemoved, onNotice }:
   Pick<Props, 'client' | 'isVisible' | 'onOpenReel' | 'onRemoved' | 'onNotice'> & { profile: RiderProfile }) {
   const [tab, setTab] = useState<'Posts' | 'Reels'>('Posts');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const feed = useLiveFeed(client, { riderId: profile.riderId });
   const visible = feed.posts.filter(post => isVisible(post) && (tab === 'Posts' || post.kind === 'reel'));
   const target = tab === 'Posts' ? 'posts' : 'Reels';
+  const selected = visible.find(post => post.id === selectedId);
 
   return <>
     <View accessibilityRole="tablist" accessibilityLabel="Rider profile content" style={s.row}>
       {(['Posts', 'Reels'] as const).map(item => <Pressable key={item} accessibilityRole="tab"
-        accessibilityLabel={item + ' by this rider'} aria-selected={tab === item} onPress={() => setTab(item)}
+        accessibilityLabel={item + ' by this rider'} aria-selected={tab === item} onPress={() => { setTab(item); setSelectedId(null); }}
         style={[tab === item ? s.cta : s.ghost, { flex: 1, minHeight: 44 }]}>
         <Text style={tab === item ? s.ctaText : s.ghostText}>{item}</Text>
       </Pressable>)}
@@ -110,11 +115,17 @@ function CreatorPosts({ client, profile, isVisible, onOpenReel, onRemoved, onNot
       {feed.hasMore ? 'No ' + target + ' on this page.' : 'No ' + target + ' to show.'}
     </Text> : null}
     {visible.length ? <View style={{ marginHorizontal: -16 }}>
-      {visible.map(post => <LivePostCard key={post.id} post={post} profile={profile}
-        mine={false} client={client} onOpenReel={onOpenReel} onStaleMedia={feed.refreshPost} onNotice={onNotice}
-        onRemoved={(id, why) => onRemoved(id, post.authorId, why)}/>)}
+      {selected ? <>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to rider content grid" onPress={() => setSelectedId(null)}
+          style={[s.row, { minHeight: 44, paddingHorizontal: 16 }]}>
+          <Ionicons name="chevron-back" size={22} color={C.ink}/><Text style={s.body}>All content</Text>
+        </Pressable>
+        <LivePostCard key={selected.id} post={selected} profile={profile}
+          mine={false} client={client} onOpenReel={onOpenReel} onStaleMedia={feed.refreshPost} onNotice={onNotice}
+          onRemoved={(id, why) => { setSelectedId(null); onRemoved(id, selected.authorId, why); }}/>
+      </> : <ProfileMediaGrid posts={visible} client={client} onOpen={setSelectedId} onStaleMedia={feed.refreshPost}/>}
     </View> : null}
-    {feed.state === 'ready' && feed.hasMore ? <Pressable accessibilityRole="button" style={s.ghost} onPress={feed.loadMore}>
+    {!selected && feed.state === 'ready' && feed.hasMore ? <Pressable accessibilityRole="button" style={s.ghost} onPress={feed.loadMore}>
       <Text style={s.ghostText}>Load more posts</Text>
     </Pressable> : null}
   </>;
