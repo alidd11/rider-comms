@@ -54,6 +54,11 @@ export const styles = StyleSheet.create({
   notice: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: 'rgba(255,98,104,0.28)', borderRadius: 7, padding: 9, backgroundColor: 'rgba(70,16,20,0.35)', marginBottom: 10 },
   noticeText: { color: '#FFC0C3', fontSize: 12, lineHeight: 15, flex: 1 },
   noticeAction: { color: AUTH_ACCENT, fontSize: 12, fontWeight: '700' },
+  // Information (a reset link sent, signed out elsewhere) reads calm, not as
+  // an error: the red notice above stays for things that went wrong.
+  infoNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderWidth: 1, borderColor: 'rgba(92,198,236,0.32)', borderRadius: 7, padding: 10, backgroundColor: 'rgba(14,52,66,0.55)', marginBottom: 10 },
+  infoNoticeIcon: { marginTop: 1 },
+  infoNoticeText: { color: AUTH_TEXT, fontSize: 12, lineHeight: 16, flex: 1 },
   createAccountButton: { minHeight: 34, alignSelf: 'center', justifyContent: 'center', paddingHorizontal: 8, marginTop: 1 },
   createAccountText: { color: AUTH_ACCENT, fontSize: 12, fontWeight: '600' },
   splash: { flex: 1, backgroundColor: '#03090B' },
