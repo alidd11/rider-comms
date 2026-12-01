@@ -11,8 +11,8 @@ import {
   socialEventNeedsMessageRefresh,
   socialEventNeedsNetworkRefresh,
 } from './socialEventState';
+import { socialRetryDelayMs } from './socialRetry';
 
-const SOCIAL_EVENT_RETRY_MS = 2_000;
 const SOCIAL_ACTIVITY_POLL_MS = 30_000;
 
 interface FriendsContextValue {
@@ -173,6 +173,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
   React.useEffect(() => {
     let stopped = false;
     let cursor: string | undefined;
+    let failures = 0;
 
     // Keep Friends usable even if the realtime transport is temporarily
     // unavailable. The post-baseline refresh below closes the race between
@@ -241,6 +242,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
           // A completed long-poll proves the realtime transport recovered,
           // even when there were no state-changing events in this page.
           setError(null);
+          failures = 0;
         } catch (err) {
           if (stopped) return;
           // Re-establish the durable tail and reload authoritative state after
@@ -248,7 +250,8 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
           // valid cursor with a stale local snapshot after recovery.
           cursor = undefined;
           setError(messageFor(err, 'Live social updates paused. Reconnecting…', 'Live social updates paused. Reconnecting…'));
-          await new Promise<void>((resolve) => setTimeout(resolve, SOCIAL_EVENT_RETRY_MS));
+          await new Promise<void>((resolve) => setTimeout(resolve, socialRetryDelayMs(failures)));
+          failures += 1;
         }
       }
     };

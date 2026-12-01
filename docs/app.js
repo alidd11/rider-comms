@@ -2321,13 +2321,21 @@
     return blockRider(friend);
   }
 
-  const SOCIAL_EVENT_RETRY_MS = 2000;
+  // Live social updates retry 1–2 s after a first failure, then wait longer
+  // each time, up to 30 s, so a long dead zone doesn't drain the battery and
+  // riders coming back into signal don't all retry at the same moment. The
+  // native app uses the same rule (mobile/src/friends/socialRetry.ts).
+  function socialRetryDelayMs(failures, random = Math.random) {
+    const ceiling = Math.min(2000 * 2 ** Math.min(Math.max(0, failures), 4), 30_000);
+    return Math.round(ceiling / 2 + random() * (ceiling / 2));
+  }
 
   function waitForSocialRetry(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   async function runSocialEventLoop(generation) {
+    let failures = 0;
     while (session && generation === socialEventGeneration) {
       try {
         if (!socialEventCursor) {
@@ -2400,10 +2408,12 @@
         } else if (openProfileRiderId && friendProfileDirtyRiderIds.has(openProfileRiderId)) {
           await openFriendProfile(openProfileRiderId);
         }
+        failures = 0;
       } catch {
         if (generation !== socialEventGeneration || !session) return;
         socialEventCursor = undefined;
-        await waitForSocialRetry(SOCIAL_EVENT_RETRY_MS);
+        await waitForSocialRetry(socialRetryDelayMs(failures));
+        failures += 1;
       }
     }
   }
