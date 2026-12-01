@@ -1,3 +1,4 @@
+import { voiceRetryDelayMs } from './voiceRetry.ts';
 export const DEFAULT_PROXIMITY_VOICE_REFRESH_MS = 20_000;
 export const DEFAULT_PROXIMITY_VOICE_AUTHORIZATION_LEASE_MS = 60_000;
 
@@ -101,4 +102,21 @@ export function proximityVoiceStatus({
   if (pendingCount > 0) return 'Connecting Nearby Voice';
   if (mutedCount > 0) return 'Nearby Voice · Riders muted';
   return 'Nearby Voice · waiting for riders';
+}
+
+/** How long a run of dropped Nearby calls counts as one outage. */
+export const PEER_RETRY_WINDOW_MS = 60_000;
+
+export interface PeerRetryState { count: number; lastAt: number }
+
+/**
+ * When to fetch fresh credentials after a Nearby call drops. A one-off drop
+ * reconnects at once; repeated drops within a minute wait 2 s, 4 s, 8 s and
+ * so on up to a minute, so a LiveKit outage doesn't become a tight
+ * fail-and-reconnect loop (the web app backs off the same way).
+ */
+export function nextPeerRetry(state: PeerRetryState, now: number): { delayMs: number; state: PeerRetryState } {
+  const count = now - state.lastAt > PEER_RETRY_WINDOW_MS ? 0 : state.count;
+  const delayMs = count === 0 ? 0 : voiceRetryDelayMs(count - 1);
+  return { delayMs, state: { count: count + 1, lastAt: now } };
 }

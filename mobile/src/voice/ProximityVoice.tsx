@@ -16,6 +16,8 @@ import {
   DEFAULT_PROXIMITY_VOICE_REFRESH_MS,
   formatActiveSpeakerSummary,
   eligibleVoicePeerIds,
+  nextPeerRetry,
+  type PeerRetryState,
   proximityVoiceStatus,
   prunePeerSet,
   resolveProximityVoiceRetryDelay,
@@ -96,6 +98,24 @@ export function ProximityVoice({
   const [audioSessionError, setAudioSessionError] = React.useState<string | null>(null);
   const [authorizationExpired, setAuthorizationExpired] = React.useState(false);
   const [refreshVersion, setRefreshVersion] = React.useState(0);
+  // Back-off for dropped calls: see nextPeerRetry.
+  const peerRetry = React.useRef<PeerRetryState>({ count: 0, lastAt: -Infinity });
+  const peerRetryTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const schedulePeerRetry = React.useCallback(() => {
+    const next = nextPeerRetry(peerRetry.current, Date.now());
+    peerRetry.current = next.state;
+    if (peerRetryTimer.current) clearTimeout(peerRetryTimer.current);
+    if (next.delayMs === 0) {
+      peerRetryTimer.current = undefined;
+      setRefreshVersion((version) => version + 1);
+      return;
+    }
+    peerRetryTimer.current = setTimeout(() => {
+      peerRetryTimer.current = undefined;
+      setRefreshVersion((version) => version + 1);
+    }, next.delayMs);
+  }, []);
+  React.useEffect(() => () => { if (peerRetryTimer.current) clearTimeout(peerRetryTimer.current); }, []);
   const [audioSessionRetryVersion, setAudioSessionRetryVersion] = React.useState(0);
   const [audioSessionReady, setAudioSessionReady] = React.useState(false);
   const { muted: manuallyMuted, setMuted: setManuallyMuted, reportConnected } = useVoiceMute();
@@ -175,6 +195,10 @@ export function ProximityVoice({
 
   React.useEffect(() => {
     if (!active) {
+      // Turning Nearby off cancels any delayed reconnect.
+      if (peerRetryTimer.current) clearTimeout(peerRetryTimer.current);
+      peerRetryTimer.current = undefined;
+      peerRetry.current = { count: 0, lastAt: -Infinity };
       clearAuthorizationLease();
       hasAuthorizedOnce.current = false;
       setConnections([]);
@@ -515,7 +539,7 @@ export function ProximityVoice({
           // Remove the failed credential so the refresh cannot preserve it;
           // the next authorised roster response will supply a fresh token.
           setConnections((current) => current.filter((item) => item.peerId !== connection.peerId || item.token !== connection.token));
-          setRefreshVersion((version) => version + 1);
+          schedulePeerRetry();
         };
         return (
         <LiveKitRoom
