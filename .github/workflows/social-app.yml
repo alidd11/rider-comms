@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: '22'
       # Dedicated lockfile; never mutate the root workspace or its lockfile.
-      - run: npm ci --no-audit --no-fund
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh" --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
       # Only the CI screenshot export contains fictional media; Railway builds don't.
