@@ -210,6 +210,34 @@ test('recovers from a long-poll failure by rebaselining after a short delay', as
   }
 });
 
+test('waits longer after each failed retry, and starts fast again once one succeeds', async () => {
+  jest.useFakeTimers();
+  const random = jest.spyOn(Math, 'random').mockReturnValue(1);
+  try {
+    const { getSocialEvents, resolveNext, rejectNext } = deferredSocialEvents();
+    const client = baseClient({ getSocialEvents });
+    const { result } = await renderFriends(client);
+    await resolveNext(page([], 'c1'));
+    await waitFor(() => expect(result.current.error).toBeNull());
+
+    await rejectNext(new ApiError(500, { error: 'server_error' }));
+    await act(async () => { jest.advanceTimersByTime(2_000); });
+    // The retry rebaselines and fails again: the next wait doubles.
+    await rejectNext(new ApiError(500, { error: 'server_error' }));
+    const callsAfterSecondFailure = getSocialEvents.mock.calls.length;
+    await act(async () => { jest.advanceTimersByTime(3_999); });
+    expect(getSocialEvents.mock.calls.length).toBe(callsAfterSecondFailure);
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(getSocialEvents.mock.calls.length).toBe(callsAfterSecondFailure + 1);
+
+    await resolveNext(page([], 'c2'));
+    await waitFor(() => expect(result.current.error).toBeNull());
+  } finally {
+    random.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
 test('sendRequest appends the new outgoing request and refreshes the network', async () => {
   const { getSocialEvents } = deferredSocialEvents();
   const request = friendRequest('r1', ME, 'friend-1');
