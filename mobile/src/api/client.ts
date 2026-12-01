@@ -202,7 +202,11 @@ export class RiderCommsClient {
   }
   removeFriend(id: string, friendId: string): Promise<Record<string, never>> { return this.request('DELETE', `/riders/${encodeURIComponent(id)}/friends/${encodeURIComponent(friendId)}`); }
   getFriendActivity(): Promise<{ activity: FriendActivity[] }> { return this.request('GET', '/friends/activity'); }
-  sendMessage(toRiderId: string, text: string): Promise<DirectMessage> { return this.request('POST', '/messages', { toRiderId, text }); }
+  /** clientMessageId is this app's own id for the message: sending it again
+   * after a lost reply returns the copy the server already saved. */
+  sendMessage(toRiderId: string, text: string, clientMessageId?: string): Promise<DirectMessage> {
+    return this.request('POST', '/messages', clientMessageId === undefined ? { toRiderId, text } : { toRiderId, text, clientMessageId });
+  }
   getMessages(withRiderId: string, options: { before?: string; limit?: number } = {}): Promise<{ messages: DirectMessage[]; nextCursor: string | null; peerReadThroughMessageId: string | null }> {
     const query = new URLSearchParams({ withRiderId });
     if (options.before) query.set('before', options.before);

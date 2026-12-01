@@ -53,6 +53,37 @@ describe('MessageStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipping
     assert.deepEqual(fanout.rows.map(({ rider_id }) => rider_id), ['a', 'b']);
   });
 
+  it('returns the saved message when the same client id is sent again', async () => {
+    const store = new MessageStore();
+    const first = await store.create('a', 'b', 'on my way', 'client-0001');
+    assert.equal((first as { duplicate?: true }).duplicate, undefined);
+    const again = await store.create('a', 'b', 'on my way', 'client-0001');
+    assert.equal(again.duplicate, true);
+    assert.equal(again.id, first.id);
+    const count = await getPool().query<{ n: string }>('SELECT count(*) AS n FROM direct_messages');
+    assert.equal(Number(count.rows[0]!.n), 1);
+    // One live update, for the first copy only.
+    const events = await getPool().query<{ n: string }>("SELECT count(*) AS n FROM social_events WHERE event_type = 'message'");
+    assert.equal(Number(events.rows[0]!.n), 2);
+    // Ids are per sender, and messages without one are never merged.
+    assert.notEqual((await store.create('b', 'a', 'on my way', 'client-0001')).id, first.id);
+    const plainA = await store.create('a', 'b', 'hi');
+    const plainB = await store.create('a', 'b', 'hi');
+    assert.notEqual(plainA.id, plainB.id);
+    assert.equal((await store.findByClientId('a', 'client-0001'))?.id, first.id);
+    assert.equal(await store.findByClientId('a', 'client-missing'), null);
+  });
+
+  it('saves one copy when the same client id arrives twice at once', async () => {
+    const store = new MessageStore();
+    const [one, two] = await Promise.all([
+      store.create('a', 'b', 'twice', 'client-race-1'),
+      store.create('a', 'b', 'twice', 'client-race-1'),
+    ]);
+    assert.equal(one.id, two.id);
+    assert.equal([one.duplicate, two.duplicate].filter(Boolean).length, 1);
+  });
+
   it('stores HTML and SQL-shaped message content without interpreting it as executable code', async () => {
     const store = new MessageStore();
     // Malicious-looking text is valid message content, not SQL or markup to execute.

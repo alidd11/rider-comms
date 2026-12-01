@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
 import type { DirectMessage } from '@rider-comms/shared';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { appendSocialEventForRiders } from './socialEventStore.ts';
@@ -98,7 +99,13 @@ function rowToConversation(row: ConversationRow): ConversationSummary {
 export const TYPING_EVENT_MIN_INTERVAL_MS = 3_000;
 
 export class MessageStore {
-  async create(fromRiderId: string, toRiderId: string, text: string): Promise<DirectMessage> {
+  /**
+   * Saves a message. With a clientMessageId (the app's own id for it), a
+   * repeat of a message already saved returns that message, marked
+   * `duplicate`, instead of saving it twice: the app sends again when a
+   * reply was lost on a weak signal, without knowing the first one landed.
+   */
+  async create(fromRiderId: string, toRiderId: string, text: string, clientMessageId?: string): Promise<DirectMessage & { duplicate?: true }> {
     await ensureMigrated();
     const message: DirectMessage = {
       id: randomUUID(),
@@ -108,13 +115,30 @@ export class MessageStore {
       createdAt: Date.now(),
     };
     return withTransaction(async (client) => {
-      await client.query(
-        'INSERT INTO direct_messages (id, from_rider_id, to_rider_id, text, created_at, conversation_key) VALUES ($1, $2, $3, $4, $5, $6)',
-        [message.id, message.fromRiderId, message.toRiderId, message.text, message.createdAt, conversationKey(message.fromRiderId, message.toRiderId)]
+      const { rowCount } = await client.query(
+        `INSERT INTO direct_messages (id, from_rider_id, to_rider_id, text, created_at, conversation_key, client_message_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (from_rider_id, client_message_id) WHERE client_message_id IS NOT NULL DO NOTHING`,
+        [message.id, message.fromRiderId, message.toRiderId, message.text, message.createdAt, conversationKey(message.fromRiderId, message.toRiderId), clientMessageId ?? null]
       );
+      if (rowCount === 0) {
+        const existing = await this.findByClientId(fromRiderId, clientMessageId!, client);
+        if (!existing) throw new Error('client message id conflict without a stored message');
+        return { ...existing, duplicate: true as const };
+      }
       await appendSocialEventForRiders(client, [fromRiderId, toRiderId], 'message', fromRiderId, message.id, message.createdAt);
       return message;
     });
+  }
+
+  /** The message this rider already sent with this client id, if any. */
+  async findByClientId(fromRiderId: string, clientMessageId: string, client?: Pool | PoolClient): Promise<DirectMessage | null> {
+    await ensureMigrated();
+    const { rows } = await (client ?? getPool()).query<DirectMessageRow>(
+      'SELECT id, from_rider_id, to_rider_id, text, created_at, seq FROM direct_messages WHERE from_rider_id = $1 AND client_message_id = $2',
+      [fromRiderId, clientMessageId],
+    );
+    return rows[0] ? rowToMessage(rows[0]) : null;
   }
 
   /**
