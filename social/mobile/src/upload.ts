@@ -13,6 +13,8 @@ export type ComposerMedia = {
   fileName: string;
   mimeType?: string;
   fileSize?: number;
+  /** Picker-reported duration in milliseconds, when available. */
+  durationMs?: number;
   width?: number;
   height?: number;
 };
@@ -30,6 +32,7 @@ export const MAX_PHOTOS = 6;
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 export const MAX_CAPTION = 2200;
+export const MAX_VIDEO_DURATION_MS = 60_000;
 export const MAX_TITLE = 100;
 
 export type Validated<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -53,8 +56,11 @@ export function validateMedia(mode: ComposerMode, items: readonly ComposerMedia[
     ids.add(item.id);
     if (item.kind !== 'image' && item.kind !== 'video') return { ok: false, error: 'Unsupported media format.' };
     if (mode === 'Reel' && item.kind !== 'video') return { ok: false, error: 'Reels require a video.' };
+    if (item.kind === 'video' && item.durationMs !== undefined &&
+        (!Number.isFinite(item.durationMs) || item.durationMs < 0 || item.durationMs > MAX_VIDEO_DURATION_MS + 500))
+      return { ok: false, error: 'Reels can be up to 60 seconds long.' };
     if (typeof item.fileSize === 'number') {
-      if (!Number.isFinite(item.fileSize) || item.fileSize < 0) return { ok: false, error: 'Invalid file size.' };
+      if (!Number.isFinite(item.fileSize) || item.fileSize <= 0) return { ok: false, error: 'Invalid file size.' };
       if (item.fileSize > (item.kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES))
         return { ok: false, error: 'A selected file is too large for this preview.' };
     }
@@ -64,12 +70,17 @@ export function validateMedia(mode: ComposerMode, items: readonly ComposerMedia[
   return { ok: true, value: [...items] };
 }
 
+export function combinedCaption(draft: Pick<ComposerDraft, 'title' | 'caption'>): string {
+  return [draft.title?.trim(), draft.caption.trim()].filter(Boolean).join('\n\n');
+}
+
 export function validateDraft(draft: ComposerDraft): Validated<ComposerDraft> {
   const validated = validateMedia(draft.mode, draft.media);
   if (!validated.ok) return validated;
   if (draft.caption.length > MAX_CAPTION) return { ok: false, error: 'Caption is too long.' };
   if (typeof draft.title === 'string' && draft.title.length > MAX_TITLE)
     return { ok: false, error: 'Title is too long.' };
+  if (combinedCaption(draft).length > MAX_CAPTION) return { ok: false, error: 'Title and caption together must be at most 2,200 characters.' };
   if (!['private', 'followers', 'public'].includes(draft.audience))
     return { ok: false, error: 'Choose who can see this post.' };
   if (!['cars', 'motorcycles', 'cycling'].includes(draft.category))

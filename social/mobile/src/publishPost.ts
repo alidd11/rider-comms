@@ -1,5 +1,6 @@
 import type { RiderAccountClient, SocialPost } from './authClient';
 import type { ComposerDraft, ComposerMedia } from './upload';
+import { combinedCaption, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, validateDraft } from './upload.ts';
 
 /** A file ready to send: its bytes and the type the server checks them against. */
 export interface Uploadable { body: Blob; type: string }
@@ -35,7 +36,27 @@ export function publishableKind(draft: Pick<ComposerDraft, 'mode' | 'media'>): {
 }
 
 export function postCaption(draft: Pick<ComposerDraft, 'title' | 'caption'>): string {
-  return [draft.title?.trim(), draft.caption.trim()].filter(Boolean).join('\n\n');
+  return combinedCaption(draft);
+}
+
+/** Account-composer scoped retry state. No file bytes or tokens are persisted here. */
+export type PublishAttempt = {
+  uploaded: Map<string, string>;
+  finalSignature: string | null;
+  busy: boolean;
+};
+export type PublicationProgress = { phase: 'preparing' | 'uploading' | 'publishing'; completed: number; total: number };
+export type PublicationControl = { signal?: AbortSignal; onStage?: (progress: PublicationProgress) => void };
+
+export function createPublishAttempt(): PublishAttempt {
+  return { uploaded: new Map(), finalSignature: null, busy: false };
+}
+const mediaKey = (item: ComposerMedia) => JSON.stringify([item.id, item.uri, item.kind, item.fileName, item.mimeType, item.fileSize, item.width, item.height, item.durationMs]);
+function validatePrepared(file: Uploadable, item: ComposerMedia) {
+  const allowed = item.kind === 'image' ? ['image/jpeg', 'image/png', 'image/webp'] : Object.values(VIDEO_TYPES);
+  if (!allowed.includes(file.type)) throw new PublishError('That file type can’t be posted.');
+  if (!Number.isSafeInteger(file.body.size) || file.body.size <= 0 || file.body.size > (item.kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES))
+    throw new PublishError('The prepared file is empty or too large to post.');
 }
 
 /**
@@ -48,18 +69,75 @@ export async function publishDraft(
   draft: ComposerDraft,
   prepare: PrepareMedia,
   onProgress: (message: string) => void = () => {},
+  attempt: PublishAttempt = createPublishAttempt(),
+  control: PublicationControl = {},
 ): Promise<SocialPost> {
+  if (attempt.busy) throw new PublishError('A publication is already in progress.');
   const target = publishableKind(draft);
   if ('error' in target) throw new PublishError(target.error);
-  const ids: string[] = [];
-  for (const [index, item] of draft.media.entries()) {
-    onProgress(item.kind === 'video'
-      ? 'Uploading your video. Longer videos take a minute to process…'
-      : draft.media.length > 1 ? `Uploading photo ${index + 1} of ${draft.media.length}…` : 'Uploading your photo…');
-    const file = await prepare(item);
-    const uploaded = await client.uploadSocialMedia(file.body, file.type);
-    ids.push(uploaded.id);
-  }
-  onProgress('Posting…');
-  return client.createSocialPost(target.kind, postCaption(draft), ids);
+  const validated = validateDraft(draft);
+  if (!validated.ok) throw new PublishError(validated.error);
+  const caption = postCaption(draft);
+  const keys = draft.media.map(mediaKey);
+  const signature = JSON.stringify([target.kind, caption, keys]);
+  if (attempt.finalSignature !== null && attempt.finalSignature !== signature)
+    throw new PublishError('Your previous publication may have succeeded. Restore the original caption and media to check it before making changes.');
+  const checkCancelled = () => {
+    if (control.signal?.aborted) throw new PublishError('Upload cancelled. Your selected media is still here.');
+  };
+  const stage = (phase: PublicationProgress['phase'], completed: number) =>
+    control.onStage?.({ phase, completed, total: draft.media.length });
+  checkCancelled();
+  attempt.busy = true;
+  try {
+    const ids: string[] = [];
+    // Remove obsolete selections; changed files are not accidentally reused.
+    for (const key of attempt.uploaded.keys()) if (!keys.includes(key)) attempt.uploaded.delete(key);
+    for (const [index, item] of draft.media.entries()) {
+      checkCancelled();
+      const key = keys[index];
+      const existing = attempt.uploaded.get(key);
+      if (existing) { ids.push(existing); stage('preparing', ids.length); continue; }
+      stage('preparing', ids.length);
+      onProgress(item.kind === 'video'
+        ? 'Uploading your video. Longer videos take a minute to process…'
+        : draft.media.length > 1 ? `Uploading photo ${index + 1} of ${draft.media.length}…` : 'Uploading your photo…');
+      const file = await prepare(item);
+      checkCancelled();
+      validatePrepared(file, item);
+      stage('uploading', ids.length);
+      const uploaded = await client.uploadSocialMedia(file.body, file.type, control.signal);
+      attempt.uploaded.set(key, uploaded.id);
+      ids.push(uploaded.id);
+      stage('uploading', ids.length);
+      checkCancelled();
+    }
+    checkCancelled();
+    // Publication may already have committed once this request is sent. Never
+    // offer cancellation or abort the final request; rely on exact replay.
+    stage('publishing', ids.length);
+    onProgress('Posting…');
+    attempt.finalSignature = signature;
+    try {
+      const result = await client.createSocialPost(target.kind, caption, ids);
+      attempt.uploaded.clear();
+      attempt.finalSignature = null;
+      return result;
+    } catch (error) {
+      // A confirmed missing/expired upload requires deliberate retry; never
+      // automatically re-upload after an ambiguous network/server failure.
+      const detail = error as { status?: number; code?: string } | null;
+      if (detail?.status === 404 && detail.code === 'media_not_found') {
+        attempt.uploaded.clear();
+        attempt.finalSignature = null;
+        throw new PublishError('The saved uploads are no longer available. Check your profile, then retry to upload again.');
+      }
+      if (typeof detail?.status === 'number' && detail.status >= 400 && detail.status < 500)
+        attempt.finalSignature = null;
+      throw error;
+    }
+  } catch (error) {
+    if (control.signal?.aborted && attempt.finalSignature === null) checkCancelled();
+    throw error;
+  } finally { attempt.busy = false; }
 }

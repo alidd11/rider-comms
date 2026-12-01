@@ -203,7 +203,7 @@ export class RiderAccountClient {
     try { await this.storage.clear(); } finally { this.onExpired?.(); }
   }
   private async request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, required = false,
-    raw?: { body: Blob; contentType: string; timeoutMs: number }): Promise<T> {
+    raw?: { body: Blob; contentType: string; timeoutMs: number; signal?: AbortSignal }): Promise<T> {
     if (required && !this.token) throw new AccountApiError(401, 'not_signed_in');
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (raw) headers['Content-Type'] = raw.contentType;
@@ -213,6 +213,9 @@ export class RiderAccountClient {
     // must resolve to a recoverable connection notice, never a frozen spinner.
     // Redirects remain disabled so Authorization cannot leak to a new origin.
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (raw?.signal?.aborted) throw new AccountConnectionError();
+    raw?.signal?.addEventListener('abort', cancel, { once: true });
     const deadline = setTimeout(() => controller.abort(), raw?.timeoutMs ?? this.requestTimeoutMs);
     try {
       let response: Response;
@@ -245,6 +248,7 @@ export class RiderAccountClient {
       }
     } finally {
       clearTimeout(deadline);
+      raw?.signal?.removeEventListener('abort', cancel);
     }
   }
   private async readIdentity(): Promise<AccountIdentity> {
@@ -341,14 +345,29 @@ export class RiderAccountClient {
     if (!isSocialPilotBootstrap(result)) throw new AccountApiError(502, 'invalid_social_bootstrap');
     return result;
   }
+  async joinSocialDiscovery(): Promise<{ joined: boolean; discoverable: boolean }> {
+    return this.request('POST', '/social/discovery/join', { ageConfirmed: true, noticeVersion: 1 }, true);
+  }
+  async socialDiscoveryPrivacy(): Promise<{ joined: boolean; discoverable: boolean }> {
+    const value = await this.request<{ joined: boolean; discoverable: boolean }>('GET', '/social/discovery/privacy', undefined, true);
+    if (typeof value?.joined !== 'boolean' || typeof value?.discoverable !== 'boolean')
+      throw new AccountApiError(502, 'invalid_discovery_privacy');
+    return value;
+  }
+  async setSocialDiscoveryPrivacy(discoverable: boolean): Promise<{ joined: boolean; discoverable: boolean }> {
+    const value = await this.request<{ joined: boolean; discoverable: boolean }>('PUT', '/social/discovery/privacy', { discoverable }, true);
+    if (value?.joined !== true || value.discoverable !== discoverable)
+      throw new AccountApiError(502, 'invalid_discovery_privacy');
+    return value;
+  }
   /** A stored file's address. Links are signed for this rider and expire. */
   socialMediaUrl(path: string): string {
     return path.startsWith('/social/media/') ? this.origin + path : '';
   }
   /** Sends one photo or video; the server re-encodes it and strips metadata. */
-  async uploadSocialMedia(file: Blob, contentType: string): Promise<SocialUploadedMedia> {
+  async uploadSocialMedia(file: Blob, contentType: string, signal?: AbortSignal): Promise<SocialUploadedMedia> {
     const reply = await this.request<{ media: SocialUploadedMedia }>('POST', '/social/media', undefined, true,
-      { body: file, contentType, timeoutMs: SOCIAL_UPLOAD_TIMEOUT_MS });
+      { body: file, contentType, timeoutMs: SOCIAL_UPLOAD_TIMEOUT_MS, signal });
     return reply.media;
   }
   async createSocialPost(kind: SocialPostKind, caption: string, mediaIds: string[]): Promise<SocialPost> {
@@ -362,6 +381,9 @@ export class RiderAccountClient {
   }
   async setSocialFollow(riderId: string, following: boolean): Promise<void> {
     await this.request(following ? 'POST' : 'DELETE', '/social/follows/' + encodeURIComponent(riderId), undefined, true);
+  }
+  async officialSocialPage(): Promise<{ bio: string; posts: { id: string; caption: string; asset: string | null; publishedAt: number }[] }> {
+    return this.request('GET', '/social/brand', undefined, true);
   }
   async socialFeed(scope: SocialFeedScope, cursor?: string | null): Promise<SocialFeedPage> {
     return this.request('GET', '/social/feed?scope=' + scope + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, true);
@@ -388,13 +410,13 @@ export class RiderAccountClient {
   async blockRider(riderId: string): Promise<void> {
     await this.request('POST', '/blocks', { riderId }, true);
   }
-  async friends(): Promise<{ friends: SharedFriend[]; nextCursor?: string | null }> {
+  async friends(before?: string | null): Promise<{ friends: SharedFriend[]; nextCursor?: string | null }> {
     const riderId = this.user?.riderId;
     if (!riderId) throw new AccountApiError(401, 'not_signed_in');
-    return this.request('GET', '/riders/' + encodeURIComponent(riderId) + '/friends?limit=50', undefined, true);
+    return this.request('GET', '/riders/' + encodeURIComponent(riderId) + '/friends?limit=50' + (before ? '&before=' + encodeURIComponent(before) : ''), undefined, true);
   }
-  async conversations(): Promise<{ conversations: SharedConversation[]; nextCursor?: string | null }> {
-    return this.request('GET', '/conversations?limit=50', undefined, true);
+  async conversations(before?: string | null): Promise<{ conversations: SharedConversation[]; nextCursor?: string | null }> {
+    return this.request('GET', '/conversations?limit=50' + (before ? '&before=' + encodeURIComponent(before) : ''), undefined, true);
   }
   /** Profile identity always comes from Rider Comms, never a local Social alias. */
   async ownProfile(): Promise<RiderProfile> {
@@ -408,6 +430,14 @@ export class RiderAccountClient {
     if (!riderId) throw new AccountApiError(401, 'not_signed_in');
     return this.request('PUT', '/riders/' + encodeURIComponent(riderId) + '/profile', changes, true);
   }
+  async findSocialPosts(query: string, cursor?: string | null): Promise<SocialFeedPage> {
+    return this.request('GET', '/social/feed?scope=for-you&q=' + encodeURIComponent(query.trim()) +
+      (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, true);
+  }
+  async findSocialRiders(query: string, cursor?: string | null): Promise<{ riders: SharedFriend[]; nextCursor: string | null }> {
+    return this.request('GET', '/social/search?q=' + encodeURIComponent(query.trim()) +
+      (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, true);
+  }
   async riderProfile(riderId: string): Promise<RiderProfile> {
     if (!riderId.trim()) throw new AccountApiError(400, 'invalid_rider_id');
     return this.request('GET', '/profiles/' + encodeURIComponent(riderId), undefined, true);
@@ -420,10 +450,13 @@ export class RiderAccountClient {
       '/profiles/batch', { riderIds: ids }, true);
     return page.profiles;
   }
-  async messageThread(withRiderId: string): Promise<MessageThreadPage> {
+  async messageThread(withRiderId: string, before?: string | null): Promise<MessageThreadPage> {
     if (!withRiderId.trim()) throw new AccountApiError(400, 'invalid_rider_id');
     return this.request('GET', '/messages?withRiderId=' +
-      encodeURIComponent(withRiderId) + '&limit=50', undefined, true);
+      encodeURIComponent(withRiderId) + '&limit=50' + (before ? '&before=' + encodeURIComponent(before) : ''), undefined, true);
+  }
+  async markMessagesRead(withRiderId: string): Promise<void> {
+    await this.request('POST', '/messages/read', { withRiderId }, true);
   }
   async sendMessage(toRiderId: string, text: string): Promise<DirectMessage> {
     const message = text.trim();

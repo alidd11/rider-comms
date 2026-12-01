@@ -14,23 +14,23 @@
   const PERIOD_KEY = 'rider-comms-admin-period';
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const VIEWS = ['overview', 'insights', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'audit', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
-  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', audit: 'Audit log', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
-  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', audit: 'view_audit', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
+  const VIEWS = ['overview', 'insights', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
+  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
+  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
   /** Ready-made reasons staff can start a note from; they can edit before saving. */
   const NOTE_TEMPLATES = {
     dismiss: ['Checked the conversation: no rule broken.', 'Duplicate of an earlier report.', 'Not enough to act on; watching the account.'],
     suspend: ['Harassment of other riders.', 'Spam or scam messages.', 'Sexual content sent without consent.', 'Dangerous riding encouraged or shown.'],
   };
   const SUSPENSION_LENGTHS = [['1', '1 day'], ['7', '7 days'], ['30', '30 days'], ['', 'No end date']];
-  const ROLE_LABELS = { admin: 'Admin', moderator: 'Moderator', support: 'Support', analyst: 'Analyst', partnerships: 'Partnerships' };
+  const ROLE_LABELS = { admin: 'Admin', moderator: 'Moderator', support: 'Support', analyst: 'Analyst', partnerships: 'Partnerships', social_media: 'Social Media Team' };
   const CASE_KIND_LABELS = { support: 'Customer support', appeal: 'Appeals', privacy: 'Privacy requests', incident: 'Incidents' };
   const CASE_STATUS_LABELS = { open: 'Open', in_progress: 'In progress', waiting: 'Waiting', resolved: 'Resolved', closed: 'Closed' };
   const CASE_PRIORITY_LABELS = { low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' };
   const CASE_STATUSES = ['open', 'in_progress', 'waiting', 'resolved', 'closed'];
   const CASE_PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 
-  const ROLE_TONES = { admin: 'accent', moderator: 'warning', support: 'success', analyst: null, partnerships: null };
+  const ROLE_TONES = { admin: 'accent', moderator: 'warning', support: 'success', analyst: null, partnerships: null, social_media: null };
   // What each role can do, in words; mirrors backend/src/staffRoles.ts.
   const ROLE_SUMMARIES = [
     ['admin', 'Everything, including adding and removing staff. Set with ADMIN_RIDER_IDS on the backend.'],
@@ -38,17 +38,19 @@
     ['support', 'Account help: looks riders up, verifies email, sends password resets and signs out lost devices. Cannot suspend or see reports.'],
     ['analyst', 'Overview and system status only. No rider details, reports or notes.'],
     ['partnerships', 'Seller and advertiser applications only: review, verification checklist and decisions. No rider details or reports.'],
+    ['social_media', 'Official Social page editorial content only. No rider details, moderation or staff administration.'],
   ];
   const PERMISSION_LABELS = [
     ['view_overview', 'Overview'], ['view_riders', 'Rider lookup'], ['moderate', 'Moderation'],
-    ['verify_email', 'Verify email'], ['account_help', 'Password resets and devices'], ['view_cases', 'Company case desk'], ['view_audit', 'Audit log'], ['manage_staff', 'Staff'], ['review_partners', 'Seller and advertiser applications'], ['send_notifications', 'Push notifications and announcements'], ['manage_switches', 'App switches and settings'], ['view_system', 'System'],
+    ['verify_email', 'Verify email'], ['account_help', 'Password resets and devices'], ['view_cases', 'Company case desk'], ['view_audit', 'Audit log'], ['manage_staff', 'Staff'], ['review_partners', 'Seller and advertiser applications'], ['send_notifications', 'Push notifications and announcements'], ['manage_switches', 'App switches and settings'], ['manage_social_brand', 'Official Social page'], ['view_system', 'System'],
   ];
   const ROLE_MATRIX = {
-    admin: ['view_overview', 'view_riders', 'view_cases', 'moderate', 'verify_email', 'account_help', 'view_audit', 'manage_staff', 'review_partners', 'send_notifications', 'manage_switches', 'view_system'],
+    admin: ['view_overview', 'view_riders', 'view_cases', 'moderate', 'verify_email', 'account_help', 'view_audit', 'manage_staff', 'review_partners', 'send_notifications', 'manage_switches', 'manage_social_brand', 'view_system'],
     moderator: ['view_overview', 'view_riders', 'view_cases', 'moderate', 'view_audit', 'view_system'],
     support: ['view_overview', 'view_riders', 'view_cases', 'verify_email', 'account_help', 'view_audit', 'view_system'],
     analyst: ['view_overview', 'view_system'],
     partnerships: ['view_overview', 'review_partners', 'view_system'],
+    social_media: ['manage_social_brand'],
   };
   const REASON_LABELS = {
     harassment: 'Harassment',
@@ -57,11 +59,11 @@
     sexual: 'Sexual content',
     other: 'Other',
   };
-  const ACTION_LABELS = { dismiss: 'Dismissed a report', suspend: 'Suspended rider', unsuspend: 'Unsuspended rider', verify_email: 'Verified email', social_post_restore: 'Restored a Social post', social_post_remove: 'Removed a Social post', staff_grant: 'Gave a staff role', staff_revoke: 'Removed a staff role', data_export: 'Exported data', sign_out_everywhere: 'Signed out everywhere', password_reset_sent: 'Sent a password reset', staff_mfa_reset: 'Reset two-step sign-in', push_broadcast: 'Sent a push notification', hazard_remove: 'Removed a hazard', scenic_route_remove: 'Removed a scenic route', app_switch_on: 'Turned on', app_switch_off: 'Turned off', announcement_publish: 'Published an announcement', announcement_end: 'Ended an announcement', scenic_route_edit: 'Edited a scenic route', hazard_expire: 'Took a hazard off the map', app_setting_change: 'Changed an app setting' };
+  const ACTION_LABELS = { dismiss: 'Dismissed a report', suspend: 'Suspended rider', unsuspend: 'Unsuspended rider', verify_email: 'Verified email', social_post_restore: 'Restored a Social post', social_post_remove: 'Removed a Social post', staff_grant: 'Gave a staff role', staff_revoke: 'Removed a staff role', data_export: 'Exported data', sign_out_everywhere: 'Signed out everywhere', password_reset_sent: 'Sent a password reset', staff_mfa_reset: 'Reset two-step sign-in', push_broadcast: 'Sent a push notification', hazard_remove: 'Removed a hazard', scenic_route_remove: 'Removed a scenic route', app_switch_on: 'Turned on', app_switch_off: 'Turned off', announcement_publish: 'Published an announcement', announcement_end: 'Ended an announcement', scenic_route_edit: 'Edited a scenic route', hazard_expire: 'Took a hazard off the map', app_setting_change: 'Changed an app setting', social_brand_change: 'Changed official Social content' };
   const ACTION_GROUPS = [
     ['all', 'All actions', null],
     ['reports', 'Reports', ['dismiss', 'suspend', 'unsuspend']],
-    ['social', 'Social posts', ['social_post_restore', 'social_post_remove']],
+    ['social', 'Social posts', ['social_post_restore', 'social_post_remove', 'social_brand_change']],
     ['accounts', 'Accounts', ['verify_email', 'data_export', 'sign_out_everywhere', 'password_reset_sent']],
     ['staff', 'Staff', ['staff_grant', 'staff_revoke', 'staff_mfa_reset']],
     ['app', 'App', ['push_broadcast', 'hazard_remove', 'hazard_expire', 'scenic_route_remove', 'scenic_route_edit', 'app_switch_on', 'app_switch_off', 'announcement_publish', 'announcement_end', 'app_setting_change']],
@@ -3406,7 +3408,7 @@
 
   function roleSelect(value, label) {
     const select = el('select', { class: 'input select', 'aria-label': label });
-    for (const role of ['moderator', 'support', 'analyst', 'partnerships']) select.append(el('option', { value: role, text: ROLE_LABELS[role], selected: role === value }));
+    for (const role of ['moderator', 'support', 'analyst', 'partnerships', 'social_media']) select.append(el('option', { value: role, text: ROLE_LABELS[role], selected: role === value }));
     return select;
   }
 
@@ -3575,7 +3577,7 @@
     await loadNames(staff.map((member) => member.grantedBy).filter(Boolean));
     if (!isCurrentRender(generation)) return;
     pageEl.replaceChildren(
-      pageHeader('Staff and roles', `${staff.length} ${staff.length === 1 ? 'person has' : 'people have'} dashboard access · ${['admin', 'moderator', 'support', 'analyst', 'partnerships'].filter((role) => counts[role]).map((role) => `${counts[role]} ${ROLE_LABELS[role].toLowerCase()}`).join(', ')}`),
+      pageHeader('Staff and roles', `${staff.length} ${staff.length === 1 ? 'person has' : 'people have'} dashboard access · ${['admin', 'moderator', 'support', 'analyst', 'partnerships', 'social_media'].filter((role) => counts[role]).map((role) => `${counts[role]} ${ROLE_LABELS[role].toLowerCase()}`).join(', ')}`),
       el('details', { class: 'workspace-disclosure staff-add-details' }, [
         el('summary', { text: 'Add a staff member' }),
         addStaffForm(),
@@ -3754,6 +3756,58 @@
     );
   }
 
+
+  async function renderSocialBrand(generation) {
+    const data = await api('GET', '/admin/social/brand');
+    if (!isCurrentRender(generation)) return;
+    const assets = [['', 'Text only'], ['brand-coast', 'Coastal motorcycle'], ['brand-cars', 'City sports car'], ['brand-cycle', 'Cycling sunrise'], ['brand-gear', 'Motorcycle helmet']];
+    const makeNote = () => el('input', { class: 'input', placeholder: 'Reason for change', 'aria-label': 'Reason for change', required: true, maxlength: MAX_NOTE_LENGTH });
+    function editor({ title, text, max, path, revision, post, create = false }) {
+      const field = el('textarea', { class: 'input', rows: 4, maxlength: max, required: true, 'aria-label': post ? 'Post caption' : 'Official page bio' });
+      field.value = text;
+      const asset = el('select', { class: 'input select', 'aria-label': 'Licensed showcase image' }, assets.map(([value, label]) => el('option', { value, text: label })));
+      asset.value = post?.asset || '';
+      const state = el('select', { class: 'input select', 'aria-label': 'Publication status' }, [
+        el('option', { value: 'draft', text: 'Draft / unpublished' }), el('option', { value: 'published', text: 'Published' }),
+      ]);
+      state.value = post?.publishedAt ? 'published' : 'draft';
+      const note = makeNote();
+      const result = el('p', { class: 'error-text', role: 'status' });
+      const submit = el('button', { type: 'submit', class: 'button button-primary', text: create ? 'Create post' : 'Save changes' });
+      const form = el('form', { class: 'card staff-form' }, [
+        el('h2', { class: 'card-title', text: title }),
+        field, ...(post ? [asset, state] : []), note, submit, result,
+      ]);
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        submit.disabled = true;
+        result.textContent = '';
+        try {
+          const payload = post ? { caption: field.value, asset: asset.value || null, published: state.value === 'published', revision, note: note.value }
+            : { bio: field.value, revision, note: note.value };
+          await api('POST', path, payload);
+          if (!isCurrentRender(generation)) return;
+          await render();
+        } catch (error) {
+          result.textContent = error instanceof ApiError && error.status === 409 ? 'This content was changed by another staff member. Refresh and review before saving again.' : actionErrorMessage(error);
+        } finally { submit.disabled = false; }
+      });
+      return form;
+    }
+    pageEl.replaceChildren(
+      pageHeader('Official Social page', 'Manage the Rider Comms identity and editorial posts. Published changes are visible in the Social app.'),
+      editor({ title: 'Page biography', text: data.bio, max: 300, path: '/admin/social/brand/profile', revision: data.revision }),
+      editor({ title: 'Create editorial post', text: '', max: 1000, path: '/admin/social/brand/posts', post: {}, create: true }),
+      el('h2', { class: 'section-title', text: 'Published content and drafts' }),
+      ...data.posts.map(post => editor({
+        title: post.publishedAt ? 'Published post' : 'Draft post', text: post.caption, max: 1000,
+        path: '/admin/social/brand/posts/' + encodeURIComponent(post.id), revision: post.revision, post,
+      })),
+      el('p', { class: 'page-subtitle', text: 'Images are the licensed, bundled editorial catalogue. Uploading new photos and Reels is not enabled in this editor.' }),
+    );
+  }
+
   // ------------------------------------------------------------ Shell
 
   function notice(iconName, title, text) {
@@ -3820,6 +3874,8 @@
         await renderCaseDetail(generation);
       } else if (view === 'content') {
         await renderContent(generation);
+      } else if (view === 'social-brand') {
+        await renderSocialBrand(generation);
       } else if (view === 'notifications') {
         await renderNotifications(generation);
       } else if (view === 'announcements') {
