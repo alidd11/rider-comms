@@ -40,6 +40,8 @@ async function fakeBackend(page, options = {}) {
   liveStreaming: false, marketplaceCheckout: false, creatorPayouts: false } }
         : pilotResult === 'malformed' ? { entitlement: 'pilot' }
           : { error: status === 403 ? 'social_beta_not_enabled' : 'service_unavailable' };
+    } else if (pathname === '/auth/password-reset/request') {
+      status = 200; body = { accepted: true };
     } else if (pathname === '/auth/logout') {
       return route.fulfill({ status: 204, headers: cors });
     } else if (pathname === '/auth/accept-terms') {
@@ -437,4 +439,62 @@ test('policy links show a selectable URL when the external browser rejects them'
   await page.getByRole('button', { name: 'Dismiss policy link error' }).click();
   await expect(page.getByTestId('policy-link-fallback')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Terms of service' })).toBeVisible();
+});
+
+test('auth layout is responsive and retains keyboard-sized fields and accessible recovery', async ({ page }, testInfo) => {
+  await fakeBackend(page);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/');
+  await expect(page.getByTestId('social-auth-hero')).toBeVisible();
+  await expect(page.getByText('Made for the ride.')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Username' })).toBeVisible();
+  expect(await page.locator('#social-auth-scroll').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await page.getByRole('textbox', { name: 'Username' }).fill('sample_rider');
+  await page.getByRole('textbox', { name: 'Username' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Password' })).toBeFocused();
+  await page.getByRole('textbox', { name: 'Password' }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Forgot password' }).click();
+  await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Email' }).fill('rider@example.invalid');
+  await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByTestId('auth-notice')).toContainText("If that email has an account");
+  await page.getByRole('button', { name: 'Back to sign in' }).click();
+  await expect(page.getByRole('textbox', { name: 'Password' })).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: 'Username' })).toHaveValue('sample_rider');
+  await expect(page.getByRole('link', { name: 'Privacy policy' })).toBeVisible();
+  await mkdir('test-results/screenshots', { recursive: true });
+  await page.screenshot({ path: 'test-results/screenshots/' + testInfo.project.name + '-login-compact.png' });
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const hero = await page.getByTestId('social-auth-hero').boundingBox();
+  const controls = await page.getByTestId('social-auth-controls').boundingBox();
+  // Device emulation can use a smaller layout viewport; only assert the split
+  // when the actual CSS viewport meets the component's wide breakpoint.
+  if (await page.evaluate(() => window.innerWidth >= 900)) expect(controls.x).toBeGreaterThan(hero.x + hero.width - 1);
+  await page.screenshot({ path: 'test-results/screenshots/' + testInfo.project.name + '-login-wide.png' });
+});
+
+test('pending login cannot switch modes or submit again', async ({ page }) => {
+  await fakeBackend(page, { accountResult: 'invalid' });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let requests = 0;
+  await page.route(origin + '/auth/login', async route => {
+    requests++;
+    await held;
+    await route.fulfill({ status: 401, contentType: 'application/json', headers: cors,
+      body: JSON.stringify({ error: 'invalid_credentials' }) });
+  });
+  try {
+    await page.goto('/');
+    await page.getByRole('textbox', { name: 'Username' }).fill('sample_rider');
+    await page.getByRole('textbox', { name: 'Password' }).fill('synthetic-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Create account' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Forgot password' })).toBeDisabled();
+    await expect(page.getByText('Signing in…')).toBeVisible();
+    expect(requests).toBe(1);
+  } finally { release(); }
+  await expect(page.getByText('Username or password is incorrect.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
 });
