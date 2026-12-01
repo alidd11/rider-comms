@@ -97,7 +97,7 @@ export function proximityVoiceStatus({
   if (manuallyMuted && (connectedCount > 0 || transportCount > 0)) return 'Nearby Voice · Mic muted';
   if (connectedCount === 1) return 'Nearby Voice · Listening';
   if (connectedCount > 1) return `Nearby Voice · Listening · ${connectedCount} riders`;
-  if (transportCount > 0) return 'Nearby Voice · Waiting for rider';
+  if (transportCount > 0) return 'Nearby Voice · waiting for rider';
   if (pendingCount > 0) return 'Connecting Nearby Voice';
   if (mutedCount > 0) return 'Nearby Voice · Riders muted';
   return 'Nearby Voice · waiting for riders';

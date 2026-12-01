@@ -5105,7 +5105,7 @@
             : publicReconnecting
               ? 'Nearby Voice · reconnecting'
               : waitingForRemote
-                ? 'Nearby Voice · Waiting for rider'
+                ? 'Nearby Voice · waiting for rider'
                 : voiceIsSpeaking
                   ? 'Talking'
                   : 'Listening hands-free',

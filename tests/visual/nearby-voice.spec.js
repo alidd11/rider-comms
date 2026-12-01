@@ -277,7 +277,7 @@ test('PWA Nearby Voice waits without holding the mic, then connects when a rider
 
   peerInRange = true;
   await expect.poll(() => page.evaluate(() => window.__nearbyVoiceRoomsCreated)).toBe(1);
-  await expect(voice).toHaveAttribute('aria-label', 'Nearby Voice · Waiting for rider');
+  await expect(voice).toHaveAttribute('aria-label', 'Nearby Voice · waiting for rider');
   await page.evaluate(() => {
     const room = window.__nearbyVoiceRoom;
     const peer = { identity: 'rider_peer01' };
@@ -299,7 +299,7 @@ test('PWA Nearby Voice waits without holding the mic, then connects when a rider
     room.remoteParticipants.delete('rider_peer01');
     room.emit('participantDisconnected', peer);
   });
-  await expect(voice).toHaveAttribute('aria-label', 'Nearby Voice · Waiting for rider');
+  await expect(voice).toHaveAttribute('aria-label', 'Nearby Voice · waiting for rider');
 });
 
 test('PWA public voice fails closed when proximity authorization can’t be renewed', async ({ page }) => {

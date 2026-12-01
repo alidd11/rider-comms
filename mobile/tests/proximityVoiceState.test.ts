@@ -62,7 +62,7 @@ describe('proximity voice state', () => {
       pendingCount: 1,
     };
     assert.equal(proximityVoiceStatus(base), 'Connecting Nearby Voice');
-    assert.equal(proximityVoiceStatus({ ...base, transportCount: 1 }), 'Nearby Voice · Waiting for rider');
+    assert.equal(proximityVoiceStatus({ ...base, transportCount: 1 }), 'Nearby Voice · waiting for rider');
     assert.equal(proximityVoiceStatus({ ...base, transportCount: 1, manuallyMuted: true }), 'Nearby Voice · Mic muted');
     assert.equal(proximityVoiceStatus({ ...base, pendingCount: 0, mutedCount: 2 }), 'Nearby Voice · Riders muted');
     assert.equal(proximityVoiceStatus({ ...base, connectedCount: 1, transportCount: 1 }), 'Nearby Voice · Listening');
