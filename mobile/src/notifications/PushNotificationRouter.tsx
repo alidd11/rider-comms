@@ -52,7 +52,10 @@ export function PushNotificationRouter({ navigationRef }: {
       const { client: api, refresh: refreshNetwork, refreshMessages: refreshChats } = actionsRef.current;
       try {
         if (action.kind === 'reply') {
-          await api.sendMessage(action.riderId, action.text);
+          // Keyed to the notification, so the same reply handled twice (a
+          // retried response, a weak signal) posts once.
+          const replyId = `reply-${response.notification.request.identifier.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 58)}`;
+          await api.sendMessage(action.riderId, action.text, replyId.length >= 8 ? replyId : undefined);
           await refreshChats();
         } else {
           await (action.kind === 'accept' ? api.acceptFriendRequest(action.requestId) : api.declineFriendRequest(action.requestId));

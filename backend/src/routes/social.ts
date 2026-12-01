@@ -5,9 +5,19 @@ import { countFilterRejection, NOT_HANDLED } from './context.ts';
 import { previewText } from '../pushNotifier.ts';
 import { containsSevereText } from '../contentFilter.ts';
 import type { RouteContext } from './context.ts';
+import type { ServerResponse } from 'node:http';
+import type { DirectMessage } from '@rider-comms/shared';
 
 /** Hideout invite list size: a private ride group's maximum. */
 export const MAX_HIDEOUT_PARTICIPANTS = 20;
+
+/** Answers a message sent again with the same client id: the saved copy,
+ * with no second notification. A different recipient or text under that id
+ * is a client bug, so it is refused rather than silently answered. */
+function sendRepeatedMessage(res: ServerResponse, existing: DirectMessage, toRiderId: string, text: string): unknown {
+  if (existing.toRiderId !== toRiderId || existing.text !== text) return sendJson(res, 409, { error: 'client_message_id_reused' });
+  return sendJson(res, 200, existing);
+}
 
 export async function handleSocialRoutes(ctx: RouteContext): Promise<unknown> {
   const { req, res, url, actorId, s, profileStore, friendStore, messageStore, hideoutStore, authStore, moderationStore, socialRateLimitStore, socialActivityStore, socialEventStore, rateLimitStore, adminStatsStore, pushNotifier } = ctx;
@@ -128,8 +138,19 @@ export async function handleSocialRoutes(ctx: RouteContext): Promise<unknown> {
     }
     if (await moderationStore.isBlockedBetween(actorId, body.toRiderId)) return sendJson(res, 403, { error: 'blocked' });
     if (!(await friendStore.isFriendOf(actorId, body.toRiderId))) return sendJson(res, 403, { error: 'not_friends' });
+    // The app's own id for the message, so sending it again after a lost
+    // reply returns the saved copy instead of a second message.
+    const clientMessageId = body.clientMessageId;
+    if (clientMessageId !== undefined && (typeof clientMessageId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(clientMessageId))) {
+      return sendJson(res, 400, { error: 'clientMessageId must be 8 to 64 letters, digits, hyphens or underscores' });
+    }
+    if (clientMessageId !== undefined) {
+      const existing = await messageStore.findByClientId(actorId, clientMessageId);
+      if (existing) return sendRepeatedMessage(res, existing, body.toRiderId, text);
+    }
     if (!(await consumeSocialWrite(res, socialRateLimitStore, actorId, 'direct_message'))) return;
-    const message = await messageStore.create(actorId, body.toRiderId, text);
+    const { duplicate, ...message } = await messageStore.create(actorId, body.toRiderId, text, clientMessageId);
+    if (duplicate) return sendRepeatedMessage(res, message, body.toRiderId, text);
     const from = await profileStore.getOrCreate(actorId);
     // One notification per chat: a newer message replaces the last one.
     void pushNotifier.notify(body.toRiderId, 'message', {
