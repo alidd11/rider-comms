@@ -22,7 +22,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
 import { LEGAL_LINKS } from '../legalLinks';
-import { AUTH_MUTED, AUTH_TEXT, styles } from './AuthContext.styles';
+import { AUTH_ACCENT, AUTH_MUTED, AUTH_TEXT, styles } from './AuthContext.styles';
 import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
@@ -119,10 +119,14 @@ function authErrorMessage(error: unknown): string {
     : 'That didn’t work. Try again.';
 }
 
-function AuthScreen({ onAuthenticated, restoreError, onRetryRestore }: {
+export const SESSION_ENDED_NOTICE = 'You’ve been signed out, perhaps from another device or after a password change. Sign in to carry on.';
+
+function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNotice = null }: {
   onAuthenticated: (session: StoredSession, remember?: boolean) => Promise<void>;
   restoreError: string | null;
   onRetryRestore: () => void;
+  /** Why the rider is back here, when the server ended their session. */
+  signedOutNotice?: string | null;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [mode, setMode] = React.useState<'login' | 'signup' | 'recover' | 'reset'>('login');
@@ -130,7 +134,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore }: {
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [resetToken, setResetToken] = React.useState('');
-  const [notice, setNotice] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(signedOutNotice);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [passwordVisible, setPasswordVisible] = React.useState(false);
@@ -246,7 +250,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore }: {
             </View>
           ) : null}
 
-          {notice ? <View style={styles.notice}><Text style={styles.noticeText}>{notice}</Text></View> : null}
+          {notice ? (
+            <View style={styles.infoNotice} accessibilityLiveRegion="polite" testID="auth-notice">
+              <MaterialCommunityIcons name="information-outline" size={16} color={AUTH_ACCENT} style={styles.infoNoticeIcon} />
+              <Text style={styles.infoNoticeText}>{notice}</Text>
+            </View>
+          ) : null}
 
           {!isRecovery ? (
             <View style={styles.form}>
@@ -548,6 +557,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
   const [session, setSession] = React.useState<StoredSession | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [restoreError, setRestoreError] = React.useState<string | null>(null);
+  const [signedOutNotice, setSignedOutNotice] = React.useState<string | null>(null);
   const [restoreAttempt, setRestoreAttempt] = React.useState(0);
   const [termsVersion, setTermsVersion] = React.useState<string | null>(null);
 
@@ -613,6 +623,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     await savedSession(() => (remember ? SecureStore.setItemAsync(KEY, JSON.stringify(nextSession)) : SecureStore.deleteItemAsync(KEY)));
     setSession(nextSession);
     setRestoreError(null);
+    setSignedOutNotice(null);
   }, []);
 
   const value = React.useMemo<AuthValue | null>(() => {
@@ -624,6 +635,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     const client = new RiderCommsClient(API_BASE_URL, fetch, session.token, () => {
       if (expired) return;
       expired = true;
+      setSignedOutNotice(SESSION_ENDED_NOTICE);
       void clearLocalSession();
     });
     const clearLocalSession = async () => {
@@ -660,7 +672,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       />
     );
   }
-  if (!value) return <AuthScreen onAuthenticated={onAuthenticated} restoreError={restoreError} onRetryRestore={() => setRestoreAttempt((attempt) => attempt + 1)} />;
+  if (!value) return <AuthScreen onAuthenticated={onAuthenticated} restoreError={restoreError} signedOutNotice={signedOutNotice} onRetryRestore={() => setRestoreAttempt((attempt) => attempt + 1)} />;
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

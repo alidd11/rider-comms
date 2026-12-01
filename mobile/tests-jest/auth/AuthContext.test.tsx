@@ -3,7 +3,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AuthProvider, forgetRiderOnDevice, useAuth } from '../../src/auth/AuthContext';
+import { AuthProvider, forgetRiderOnDevice, SESSION_ENDED_NOTICE, useAuth } from '../../src/auth/AuthContext';
 import { RiderCommsClient } from '../../src/api/client';
 
 const SAFE_AREA_METRICS = {
@@ -199,7 +199,8 @@ test('signs out when the server rejects the session mid-use, once', async () => 
   });
 
   expect(mockDeleteItemAsync).toHaveBeenCalledTimes(1);
-  expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
+  expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);  // The sign-in screen says why, so it doesn't look like a crash or a bug.
+  expect(await screen.findByText(SESSION_ENDED_NOTICE)).toBeTruthy();
 });
 
 test('local sign-out continues when the private export cache cannot be cleared', async () => {
