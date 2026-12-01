@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { AppState } from 'react-native';
 import type { FriendRequest, FriendSummary, SocialEvent, SocialEventPage } from '@rider-comms/shared';
 import { ApiError } from '../../src/api/client';
 import type { RiderCommsClient } from '../../src/api/client';
@@ -449,4 +450,24 @@ test('remove drops the friend locally once the server confirms it', async () => 
   expect(removeFriend).toHaveBeenCalledWith(ME, 'friend-1');
   expect(result.current.friends).toEqual([]);
   expect(result.current.error).toBeNull();
+});
+
+test('stops live updates while the app is in the background, and catches up when it returns', async () => {
+  const { getSocialEvents, resolveNext } = deferredSocialEvents();
+  const client = baseClient({ getSocialEvents });
+  AppState.currentState = 'background';
+  try {
+    await renderFriends(client);
+    await act(async () => {});
+    expect(getSocialEvents).not.toHaveBeenCalled();
+
+    const listeners = (AppState.addEventListener as jest.Mock).mock.calls.filter(([type]) => type === 'change');
+    await act(async () => { for (const [, listener] of listeners) (listener as (state: string) => void)('active'); });
+    // Back in the foreground: a fresh baseline, then the full refresh.
+    await resolveNext(page([], 'c1'));
+    expect(getSocialEvents).toHaveBeenCalledWith({ waitMs: 0, limit: 100 });
+    await waitFor(() => expect(client.getFriends).toHaveBeenCalled());
+  } finally {
+    AppState.currentState = 'active';
+  }
 });

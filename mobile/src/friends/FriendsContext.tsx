@@ -11,6 +11,7 @@ import {
   socialEventNeedsMessageRefresh,
   socialEventNeedsNetworkRefresh,
 } from './socialEventState';
+import { useAppInForeground } from '../useAppInForeground';
 
 const SOCIAL_EVENT_RETRY_MS = 2_000;
 const SOCIAL_ACTIVITY_POLL_MS = 30_000;
@@ -165,12 +166,19 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
     }
   }, [refreshAuthoritative]);
 
-  React.useEffect(() => {
-    const interval = setInterval(() => { void refreshActivity(); }, SOCIAL_ACTIVITY_POLL_MS);
-    return () => clearInterval(interval);
-  }, [refreshActivity]);
+  // Friends' activity and the live feed only feed what is on screen: they
+  // pause while the app is in the background (Android keeps it running
+  // during Nearby Voice) and catch up when it returns.
+  const foreground = useAppInForeground();
 
   React.useEffect(() => {
+    if (!foreground) return undefined;
+    const interval = setInterval(() => { void refreshActivity(); }, SOCIAL_ACTIVITY_POLL_MS);
+    return () => clearInterval(interval);
+  }, [foreground, refreshActivity]);
+
+  React.useEffect(() => {
+    if (!foreground) return undefined;
     let stopped = false;
     let cursor: string | undefined;
 
@@ -255,7 +263,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
 
     void run();
     return () => { stopped = true; };
-  }, [ME, client, refresh, refreshAuthoritative, refreshMessages, refreshNetwork, refreshProfile]);
+  }, [ME, client, foreground, refresh, refreshAuthoritative, refreshMessages, refreshNetwork, refreshProfile]);
 
   const sendRequest = React.useCallback(
     async (toRiderId: string) => {
