@@ -310,6 +310,14 @@ describe('RiderCommsClient social profiles and messages', () => {
     assert.equal((await client.sendMessage('friend-1', 'Meet at seven?')).id, 'm1');
   });
 
+  it('sends the app’s own id with a message when it has one', async () => {
+    const client = new RiderCommsClient('http://example.test', fakeFetch((_url, init) => {
+      assert.deepEqual(JSON.parse(init.body as string), { toRiderId: 'friend-1', text: 'Here', clientMessageId: 'local-1-abc123' });
+      return { status: 200, body: { id: 'm1', fromRiderId: 'me', toRiderId: 'friend-1', text: 'Here', createdAt: 1 } };
+    }));
+    assert.equal((await client.sendMessage('friend-1', 'Here', 'local-1-abc123')).id, 'm1');
+  });
+
   it('requests older message pages with an opaque cursor and bounded limit', async () => {
     const client = new RiderCommsClient('http://example.test', fakeFetch((url) => {
       assert.equal(url, 'http://example.test/messages?withRiderId=bob&before=cursor_123&limit=25');
