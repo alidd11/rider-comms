@@ -1,4 +1,4 @@
-/* global window */
+/* global window, document, Event */
 import { test, expect } from '@playwright/test';
 import { URL } from 'node:url';
 
@@ -263,4 +263,107 @@ test('a failed individual message thread offers an actionable retry', async ({ p
   await expect(page.getByTestId('social-app-recovery')).toHaveCount(0);
   expect(requests).toBe(2);
   expect(uncaught).toEqual([]);
+});
+
+test('older history and incoming replies update the current conversation and acknowledge reads', async ({ page }) => {
+  await installFixture(page);
+  const older = directMessage('older-alice', aliceId, ownId, 'An older ride plan');
+  const incoming = directMessage('new-alice', aliceId, ownId, 'A new reply while open');
+  let updated = false;
+  let reads = 0;
+  await page.route(backend + '/messages/read', route => {
+    reads += 1;
+    return route.fulfill({ status: 200, headers: cors, json: { readThroughSeq: reads } });
+  });
+  await page.route(backend + '/messages?**', route => {
+    const before = new URL(route.request().url()).searchParams.get('before');
+    return route.fulfill({ status: 200, headers: cors, json: {
+      messages: before ? [older] : updated ? [aliceMessage, incoming] : [aliceMessage],
+      nextCursor: before ? null : 'older-page',
+    } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open messages' }).click();
+  await page.getByRole('button', { name: 'Open conversation with Alice Rider' }).click();
+  await expect(page.getByText('Alice private message')).toBeVisible();
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Load older messages' }).click();
+  await expect(page.getByText('An older ride plan')).toBeVisible();
+  updated = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByText('A new reply while open')).toBeVisible();
+  await expect(page.getByText('An older ride plan')).toHaveCount(1);
+  await expect(page.getByText('Alice private message')).toHaveCount(1);
+  await expect.poll(() => reads).toBeGreaterThan(1);
+});
+
+test('inbox and friends can load pages after the initial fifty records', async ({ page }) => {
+  await installFixture(page);
+  await page.route(backend + '/conversations?**', route => {
+    const before = new URL(route.request().url()).searchParams.get('before');
+    return route.fulfill({ status: 200, headers: cors, json: {
+      conversations: before ? [{ friend: bob, lastMessage: bobMessage, unreadCount: 1 }] :
+        [{ friend: alice, lastMessage: aliceMessage, unreadCount: 0 }],
+      nextCursor: before ? null : 'older-inbox',
+    } });
+  });
+  await page.route(backend + '/riders/' + ownId + '/friends?**', route => {
+    const before = new URL(route.request().url()).searchParams.get('before');
+    return route.fulfill({ status: 200, headers: cors, json: {
+      friends: before ? [bob] : [alice], nextCursor: before ? null : 'older-friends',
+    } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open messages' }).click();
+  await page.getByRole('button', { name: 'More conversations' }).click();
+  await expect(page.getByRole('button', { name: 'Open conversation with Bob Rider' })).toBeVisible();
+  await page.getByRole('button', { name: 'More friends' }).click();
+  await expect(page.getByRole('button', { name: 'More friends' })).toHaveCount(0);
+  const refreshedOlderPage = page.waitForResponse(response =>
+    response.url().includes('/conversations?') &&
+    new URL(response.url()).searchParams.get('before') === 'older-inbox');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await refreshedOlderPage;
+  await expect(page.getByRole('button', { name: 'More conversations' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'More friends' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open conversation with Bob Rider' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open conversation with Bob Rider' }).click();
+  await expect(page.getByText('Bob private message')).toBeVisible();
+});
+
+test('revoked history access clears cached private messages and disables sending', async ({ page }) => {
+  await installFixture(page);
+  await page.route(backend + '/messages?*', async route => {
+    const url = new URL(route.request().url());
+    const older = url.searchParams.has('before');
+    await route.fulfill({ status: older ? 403 : 200, headers: cors, contentType: 'application/json',
+      body: JSON.stringify(older ? { error: 'not_friends' } : { messages: [aliceMessage], nextCursor: 'old-page' }) });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open messages' }).click();
+  await page.getByRole('button', { name: 'Open conversation with Alice Rider' }).click();
+  await expect(page.getByTestId('shared-message-bubbles')).toContainText('Alice private message');
+  await page.getByRole('textbox', { name: 'Write a message' }).fill('Unsent private draft');
+  await page.getByRole('button', { name: 'Load older messages' }).click();
+  await expect(page.getByTestId('shared-message-bubbles')).not.toContainText('Alice private message');
+  await expect(page.getByRole('textbox', { name: 'Write a message' })).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Retry loading messages' })).toBeVisible();
+});
+
+test('revoked send access clears the current thread immediately', async ({ page }) => {
+  await installFixture(page);
+  await page.route(backend + '/messages', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await route.fulfill({ status: 403, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: 'blocked' }) });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open messages' }).click();
+  await page.getByRole('button', { name: 'Open conversation with Alice Rider' }).click();
+  await expect(page.getByTestId('shared-message-bubbles')).toContainText('Alice private message');
+  await page.getByRole('textbox', { name: 'Write a message' }).fill('Private draft');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByTestId('shared-message-bubbles')).not.toContainText('Alice private message');
+  await expect(page.getByRole('textbox', { name: 'Write a message' })).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
 });

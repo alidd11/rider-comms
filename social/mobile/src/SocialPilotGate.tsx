@@ -26,7 +26,10 @@ export function SocialPilotGate({ identity, client, onSignOut, onDeleteAccount, 
   useEffect(() => {
     let live = true;
     setAccess({ riderId, phase: 'checking' });
-    void client.socialBootstrap().then((bootstrap) => {
+    void client.socialBootstrap().then(async (bootstrap) => {
+      // Join only from Social after its age/visibility notice, never the shared app.
+      // Failure leaves the account undiscoverable; core Social access still works.
+      if (live && identity.emailVerified) await client.joinSocialDiscovery().catch(() => undefined);
       if (live) setAccess({ riderId, phase: 'allowed', capabilities: bootstrap.capabilities });
     }).catch(error => {
       if (!live) return;
@@ -35,7 +38,7 @@ export function SocialPilotGate({ identity, client, onSignOut, onDeleteAccount, 
       setAccess({ riderId, phase: denied ? 'denied' : 'unavailable' });
     });
     return () => { live = false; };
-  }, [client, riderId, retry]);
+  }, [client, riderId, retry, identity.emailVerified]);
   // An account switch cannot reuse even one frame of the previous rider's access.
   const phase: Phase = access?.riderId === riderId ? access.phase : 'checking';
   if (phase === 'allowed' && access?.capabilities) {

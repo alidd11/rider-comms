@@ -5,7 +5,9 @@ import { AccountApiError, accountErrorMessage } from './authClient';
 import type { RiderAccountClient, RiderProfile, SocialFeedScope, SocialPost } from './authClient';
 import { C, s } from './styles';
 import { handleWithAt } from './identityDisplay';
+import { SocialShareButton } from './SocialShareButton';
 import { IdentityAvatar } from './IdentityAvatar';
+import { ProfileMediaGrid } from './ProfileMediaGrid';
 import { PostReactionRow, usePostEngagement } from './SocialEngagement';
 import { PostActions } from './PostActions';
 import type { PostAction } from './PostActions';
@@ -109,6 +111,7 @@ export function LivePostCard({ post, profile, mine, client, onOpenReel, onRemove
       </View> : null}
     </View>}
 
+    <SocialShareButton destination={{ kind: 'post', id: post.id }} label={'Share post ' + post.id}/>
     <PostReactionRow post={post} onNotice={onNotice}/>
     {post.caption ? <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Show less caption' : 'Read full caption'}
       onPress={() => setExpanded(value => !value)} style={{ paddingHorizontal: 14, paddingTop: 10 }}>
@@ -308,6 +311,7 @@ export function OwnPosts({ client, riderId, refreshKey, only, canPublish, onCoun
   onNotice: (message: string) => void; onOpenReel: (postId: string) => void; onCreate: () => void;
 }) {
   const feed = useLiveFeed(client, { riderId }, refreshKey);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   useEffect(() => { if (feed.total !== null) onCount?.(feed.total); }, [feed.total, onCount]);
   const shown = only ? feed.posts.filter(post => post.kind === only) : feed.posts;
   if (feed.state === 'loading') return <ActivityIndicator accessibilityLabel="Loading your posts" color={C.accent} style={{ margin: 30 }}/>;
@@ -326,13 +330,21 @@ export function OwnPosts({ client, riderId, refreshKey, only, canPublish, onCoun
       <Text style={s.ctaText}>{only ? 'Create Reel' : 'Create post'}</Text>
     </Pressable>}
   </View>;
+  const selected = shown.find(post => post.id === selectedId);
   return <View testID={only ? 'own-reels' : 'own-posts'} style={{ marginHorizontal: -16 }}>
-    {shown.map(post => <LivePostCard key={post.id} post={post} profile={feed.profiles[post.authorId]} mine
-      client={client} onOpenReel={onOpenReel} onNotice={onNotice} onStaleMedia={feed.refreshPost} onRemoved={(postId, why) => {
-        feed.remove(postId);
-        onDeleted(postId, post.authorId, why);
-      }}/>)}
-    {feed.hasMore ? <Pressable accessibilityRole="button" accessibilityLabel="Load more of your posts"
+    {selected ? <>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back to profile grid" onPress={() => setSelectedId(null)}
+        style={[s.row, { minHeight: 44, paddingHorizontal: 16 }]}>
+        <Ionicons name="chevron-back" size={22} color={C.ink}/><Text style={s.body}>All content</Text>
+      </Pressable>
+      <LivePostCard key={selected.id} post={selected} profile={feed.profiles[selected.authorId]} mine
+        client={client} onOpenReel={onOpenReel} onNotice={onNotice} onStaleMedia={feed.refreshPost} onRemoved={(postId, why) => {
+          setSelectedId(null);
+          feed.remove(postId);
+          onDeleted(postId, selected.authorId, why);
+        }}/>
+    </> : <ProfileMediaGrid posts={shown} client={client} onOpen={setSelectedId} onStaleMedia={feed.refreshPost}/>}
+    {!selected && feed.hasMore ? <Pressable accessibilityRole="button" accessibilityLabel="Load more of your posts"
       style={[s.ghost, { marginHorizontal: 16 }]} onPress={feed.loadMore}>
       <Text style={s.ghostText}>More posts</Text>
     </Pressable> : null}
