@@ -12,9 +12,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR cancels the older run. Runs on main are never
+# cancelled: each merge keeps its own result, as in ci.yml.
 concurrency:
-  group: security-isolated-${{ github.ref }}
-  cancel-in-progress: true
+  group: security-isolated-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   local-security-baseline:
