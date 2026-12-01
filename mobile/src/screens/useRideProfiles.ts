@@ -1,5 +1,6 @@
 import * as React from 'react';
 import type { PublicRiderProfile, RiderCommsClient } from '../api/client';
+import { useAppInForeground } from '../useAppInForeground';
 
 // Ride locations themselves refresh every 10 seconds. Profile identity
 // changes are lower urgency, but still reconcile during a live ride so a
@@ -18,6 +19,9 @@ export function useRideProfiles(
 ): Record<string, PublicRiderProfile> {
   const [rideProfiles, setRideProfiles] = React.useState<Record<string, PublicRiderProfile>>({});
   const rideRosterKey = React.useMemo(() => roster.slice().sort().join('|'), [roster]);
+  // Avatars only show on the map: no refreshing while the app is in the
+  // background, and one straight away when it comes back.
+  const foreground = useAppInForeground();
 
   React.useEffect(() => {
     let cancelled = false;
@@ -27,6 +31,8 @@ export function useRideProfiles(
       setRideProfiles({});
       return () => { cancelled = true; };
     }
+
+    if (!foreground) return () => { cancelled = true; };
 
     const refresh = async () => {
       try {
@@ -44,7 +50,7 @@ export function useRideProfiles(
       clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, riderId, rideRosterKey]);
+  }, [client, foreground, riderId, rideRosterKey]);
 
   return rideProfiles;
 }
