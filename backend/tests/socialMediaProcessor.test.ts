@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import ffmpegStatic from 'ffmpeg-static';
 import {
   IMAGE_MAX_EDGE, parseFfmpegDuration, processSocialImage, processSocialVideo, SocialMediaProcessingError,
-  stageUpload, UploadTooLargeError, VIDEO_MAX_EDGE, VIDEO_QUEUE_LIMIT,
+  stageUpload, UploadTooLargeError, VIDEO_MAX_EDGE, VIDEO_HD_MAX_EDGE, VIDEO_MAX_OUTPUT_BYTES, VIDEO_QUEUE_LIMIT, videoQualityFromEnv,
 } from '../src/socialMediaProcessor.ts';
 
 const ffmpeg = ffmpegStatic as unknown as string;
@@ -17,10 +17,10 @@ let dir: string;
 before(async () => { dir = await mkdtemp(join(tmpdir(), 'social-media-test-')); });
 after(async () => { await rm(dir, { recursive: true, force: true }); });
 
-function makeVideo(name: string, seconds: number, size = '1920x1080', format = 'mov'): string {
+function makeVideo(name: string, seconds: number, size = '1920x1080', format = 'mov', rate = 15): string {
   const path = join(dir, name);
   execFileSync(ffmpeg, [
-    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc=size=${size}:rate=15:duration=${seconds}`,
+    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc=size=${size}:rate=${rate}:duration=${seconds}`,
     '-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`,
     '-metadata', 'location=+51.5074-000.1278/', '-metadata', 'title=secret ride',
     '-c:v', format === 'matroska' ? 'libvpx' : 'libx264', '-c:a', format === 'matroska' ? 'libopus' : 'aac',
@@ -92,6 +92,34 @@ describe('Rider Social video processing', () => {
     assert.match(probe, /Video: h264/);
     assert.match(probe, /Audio: aac/);
     assert.doesNotMatch(probe, /location|secret ride/);
+  });
+
+  it('requires an exact HD opt-in, retaining the standard profile otherwise', () => {
+    for (const setting of [undefined, '', 'true', 'HD', '1080p', 'unexpected']) assert.equal(videoQualityFromEnv(setting), 'standard');
+    assert.equal(videoQualityFromEnv('hd'), 'hd');
+  });
+
+  it('preserves 1080p portrait detail and does not upscale small clips in HD mode', async () => {
+    const high = await processSocialVideo(makeVideo('hd-portrait.mov', 1, '1080x1920', 'mov', 30), 'mov', { quality: 'hd' });
+    assert.deepEqual([high.width, high.height], [1080, VIDEO_HD_MAX_EDGE]);
+    assert.ok(high.bytes.length <= VIDEO_MAX_OUTPUT_BYTES);
+    assert.equal(high.frames.length, 3);
+    assert.equal(high.bytes.includes(Buffer.from('secret ride')), false);
+    const low = await processSocialVideo(makeVideo('hd-small.mov', 1, '320x240', 'mov', 60), 'mov', { quality: 'hd' });
+    assert.deepEqual([low.width, low.height], [320, 240]);
+    const out = join(dir, 'hd-check.mp4');
+    await writeFile(out, low.bytes);
+    let probe = '';
+    try { execFileSync(ffmpeg, ['-hide_banner', '-i', out], { stdio: 'pipe' }); } catch (error) { probe = String((error as { stderr: Buffer }).stderr); }
+    assert.match(probe, /Video: h264/);
+    assert.match(probe, /60 fps/);
+  });
+
+  it('refuses an oversized encoder output before reading it into memory', async () => {
+    const probeOk = 'echo "  Duration: 00:00:02.00, start: 0" >&2; echo "  Stream #0:0: Video: h264" >&2';
+    const huge = await fakeFfmpeg('huge-output', `${probeOk}\ncase "$*" in *libx264*) for last; do :; done; truncate -s ${VIDEO_MAX_OUTPUT_BYTES + 1} "$last"; exit 0;; esac\nexit 1`);
+    await assert.rejects(processSocialVideo(join(dir, 'landscape.mov'), 'mov', { ffmpegPath: huge }),
+      (error: unknown) => error instanceof SocialMediaProcessingError && error.code === 'media_processing_failed');
   });
 
   it('keeps a portrait video upright and reads WebM', async () => {

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -36,6 +36,9 @@ export const VIDEO_SCAN_POINTS = [0.25, 0.5, 0.75] as const;
 /** Longest side of a stored photo, and of a Reel's frame. */
 export const IMAGE_MAX_EDGE = 2048;
 export const VIDEO_MAX_EDGE = 1280;
+export const VIDEO_HD_MAX_EDGE = 1920;
+// Bound the encoded output before reading it into the server's memory.
+export const VIDEO_MAX_OUTPUT_BYTES = 80 * 1024 * 1024;
 export const VIDEO_MAX_SECONDS = 60;
 // A 50-megapixel ceiling stops a small file that decodes to a huge image.
 const IMAGE_MAX_INPUT_PIXELS = 50_000_000;
@@ -58,7 +61,13 @@ export async function processSocialImage(input: Buffer): Promise<ProcessedImage>
 
 export type VideoContainer = 'mov' | 'matroska';
 
+export type VideoQuality = 'standard' | 'hd';
+export function videoQualityFromEnv(value: string | undefined): VideoQuality {
+  return value === 'hd' ? 'hd' : 'standard';
+}
+
 export interface VideoProcessorOptions {
+  quality?: VideoQuality;
   ffmpegPath?: string;
   maxSeconds?: number;
   timeoutMs?: number;
@@ -108,7 +117,8 @@ async function withVideoSlot<T>(work: () => Promise<T>): Promise<T> {
 
 /**
  * Re-encodes a rider's video as H.264/AAC MP4 (plays everywhere), at most
- * 1280 px on its long side and 60 s long, with all metadata removed, plus a
+ * 1280 px by default (1920 px with the explicit HD rollout option) on its
+ * long side and 60 s long, with all metadata removed, plus a
  * poster frame. The input must already have passed the signature check, and
  * `container` names the only demuxer ffmpeg may use: with file-only protocols
  * this stops a crafted playlist from making the server fetch other URLs.
@@ -141,17 +151,21 @@ export async function processSocialVideo(
     try {
       const output = join(work, 'out.mp4');
       const poster = join(work, 'poster.jpg');
-      const edge = VIDEO_MAX_EDGE;
+      const hd = options.quality === 'hd';
+      const edge = hd ? VIDEO_HD_MAX_EDGE : VIDEO_MAX_EDGE;
+      const qualityArgs = hd ? ['-crf', '22', '-maxrate', '8M', '-bufsize', '16M', '-fpsmax', '60'] : ['-crf', '26'];
       const scale = `scale=w='if(gte(iw,ih),min(${edge},iw),-2)':h='if(gte(iw,ih),-2,min(${edge},ih))',scale=trunc(iw/2)*2:trunc(ih/2)*2`;
       const encode = await run([
         ...safeInput,
         '-map', '0:v:0', '-map', '0:a:0?', '-t', String(maxSeconds),
-        '-vf', scale, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p',
+        '-vf', scale, '-c:v', 'libx264', '-preset', 'veryfast', ...qualityArgs, '-pix_fmt', 'yuv420p',
         '-c:a', 'aac', '-b:a', '128k', '-ac', '2',
         '-map_metadata', '-1', '-map_chapters', '-1', '-metadata:s', 'handler_name=',
         '-movflags', '+faststart', '-threads', '2', '-y', output,
       ], timeoutMs);
       if (encode.code !== 0) throw new SocialMediaProcessingError('invalid_media');
+      const outputInfo = await stat(output).catch(() => null);
+      if (!outputInfo?.isFile() || outputInfo.size > VIDEO_MAX_OUTPUT_BYTES) throw new SocialMediaProcessingError('media_processing_failed');
       const frame = await run([
         '-hide_banner', '-nostdin', '-protocol_whitelist', 'file', '-f', 'mp4', '-i', output,
         '-frames:v', '1', '-q:v', '3', '-y', poster,
