@@ -2136,7 +2136,9 @@
     if (!activeChat) return;
     const riderId = activeChat.riderId;
     try {
-      const sent = await apiFetch('POST', '/messages', { toRiderId: riderId, text });
+      // localId doubles as the client id, so Retry after a lost reply
+      // returns the saved copy instead of posting the message twice.
+      const sent = await apiFetch('POST', '/messages', { toRiderId: riderId, text, clientMessageId: localId });
       if (activeChat?.riderId !== riderId) return;
       chatMessages = window.RiderMessageState.acknowledge(chatMessages, localId, sent);
       renderChat();
