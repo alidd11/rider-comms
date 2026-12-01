@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { PublicRiderProfile, RiderCommsClient } from '../../src/api/client';
+import { AppState } from 'react-native';
 import { useRideProfiles } from '../../src/screens/useRideProfiles';
 
 function fakeProfile(riderId: string): PublicRiderProfile {
@@ -116,4 +117,23 @@ test('stops refreshing after unmount', async () => {
     jest.advanceTimersByTime(60_000);
   });
   expect(getPublicProfiles).toHaveBeenCalledTimes(1);
+});
+
+test('pauses avatar refreshes while the app is in the background, and catches up on return', async () => {
+  const getPublicProfiles = jest.fn(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, fakeProfile(id)])));
+  const client = fakeClient(getPublicProfiles);
+  const roster = ['me', 'a'];
+  AppState.currentState = 'background';
+  try {
+    const { result } = await renderHook(() => useRideProfiles(client, 'me', roster));
+    await act(async () => { jest.advanceTimersByTime(120_000); });
+    expect(getPublicProfiles).not.toHaveBeenCalled();
+
+    const listeners = (AppState.addEventListener as jest.Mock).mock.calls.filter(([type]) => type === 'change');
+    await act(async () => { for (const [, listener] of listeners) (listener as (state: string) => void)('active'); });
+    await waitFor(() => expect(result.current).toEqual({ a: fakeProfile('a') }));
+    expect(getPublicProfiles).toHaveBeenCalledTimes(1);
+  } finally {
+    AppState.currentState = 'active';
+  }
 });
