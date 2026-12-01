@@ -4,6 +4,7 @@
   }
 
   async function runSocialEventLoop(generation) {
+    let failures = 0;
     while (session && generation === socialEventGeneration) {
       try {
         if (!socialEventCursor) {
@@ -76,10 +77,12 @@
         } else if (openProfileRiderId && friendProfileDirtyRiderIds.has(openProfileRiderId)) {
           await openFriendProfile(openProfileRiderId);
         }
+        failures = 0;
       } catch {
         if (generation !== socialEventGeneration || !session) return;
         socialEventCursor = undefined;
-        await waitForSocialRetry(SOCIAL_EVENT_RETRY_MS);
+        await waitForSocialRetry(socialRetryDelayMs(failures));
+        failures += 1;
       }
     }
   }
