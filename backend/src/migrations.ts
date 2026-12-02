@@ -1557,4 +1557,29 @@ export const MIGRATIONS: Migration[] = [
         WHERE client_message_id IS NOT NULL;
     `,
   },
+  {
+    // App crash reports for the Staff Hub, grouped (clientErrorStore.ts).
+    name: '0084_client_error_reports',
+    sql: `
+      CREATE TABLE client_error_groups (
+        fingerprint TEXT PRIMARY KEY CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
+        platform TEXT NOT NULL CHECK (platform IN ('ios', 'android', 'web')),
+        app_version TEXT NOT NULL CHECK (length(app_version) <= 64),
+        context TEXT NOT NULL CHECK (length(context) <= 64),
+        message TEXT NOT NULL CHECK (length(message) BETWEEN 1 AND 500),
+        sample_stack TEXT NOT NULL CHECK (length(sample_stack) <= 4000),
+        first_seen BIGINT NOT NULL,
+        last_seen BIGINT NOT NULL
+      );
+      CREATE INDEX client_error_groups_last_seen_idx ON client_error_groups(last_seen);
+      CREATE TABLE client_error_daily (
+        fingerprint TEXT NOT NULL REFERENCES client_error_groups(fingerprint) ON DELETE CASCADE,
+        day INTEGER NOT NULL,
+        reports INTEGER NOT NULL CHECK (reports > 0),
+        fatal INTEGER NOT NULL CHECK (fatal BETWEEN 0 AND reports),
+        PRIMARY KEY (fingerprint, day)
+      );
+      CREATE INDEX client_error_daily_day_idx ON client_error_daily(day);
+    `,
+  },
 ];

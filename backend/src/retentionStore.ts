@@ -1,6 +1,7 @@
 import { RIDE_CODE_IDLE_TTL_MS } from '@rider-comms/shared';
 import { ensureMigrated, withTransaction } from './db.ts';
 import { MOVEMENT_ANCHOR_WINDOW_MS } from './presenceStore.ts';
+import { CLIENT_ERROR_RETENTION_DAYS, epochDay } from './clientErrorStore.ts';
 
 // Scheduled retention sweep for data that request paths only prune lazily.
 // Presence, ride locations and expired hazard reports are otherwise removed
@@ -34,6 +35,8 @@ export interface RetentionSweepCounts {
   /** Rides ended because nobody used them for RIDE_CODE_IDLE_TTL_MS. */
   idleRides: number;
   hazardReports: number;
+  /** App crash report groups not seen for CLIENT_ERROR_RETENTION_DAYS. */
+  clientErrorGroups: number;
 }
 
 export class RetentionStore {
@@ -64,6 +67,13 @@ export class RetentionStore {
       );
       // Votes cascade with their report (hazard_report_votes_report_fk).
       const hazardReports = await client.query('DELETE FROM hazard_reports WHERE expires_at <= $1', [now]);
+      // Daily counts older than the window go first; a group whose last
+      // report is that old goes with whatever counts it had left.
+      await client.query('DELETE FROM client_error_daily WHERE day < $1', [epochDay(now) - CLIENT_ERROR_RETENTION_DAYS]);
+      const clientErrorGroups = await client.query(
+        'DELETE FROM client_error_groups WHERE last_seen < $1',
+        [now - CLIENT_ERROR_RETENTION_DAYS * 24 * 60 * 60 * 1000],
+      );
       return {
         presence: presence.rowCount ?? 0,
         movementAnchors: movementAnchors.rowCount ?? 0,
@@ -72,6 +82,7 @@ export class RetentionStore {
         rides: rides.rowCount ?? 0,
         idleRides: idleRides.rowCount ?? 0,
         hazardReports: hazardReports.rowCount ?? 0,
+        clientErrorGroups: clientErrorGroups.rowCount ?? 0,
       };
     });
   }

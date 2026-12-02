@@ -23,6 +23,7 @@ import { handleCompanyCaseRoutes } from './adminCases.ts';
 import { handlePartnerRoutes } from './adminPartners.ts';
 import { handleBrandAdminRoutes } from './socialBrand.ts';
 import { parseOperationsWindow, socialSafetyActivityReport } from '../operationsReports.ts';
+import { CLIENT_ERROR_WINDOWS, clientErrorStore, parseClientErrorWindow } from '../clientErrorStore.ts';
 import type { RouteContext } from './context.ts';
 
 /** Staff dashboard. The caller's role is re-read from Postgres on every request. */
@@ -269,6 +270,13 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
       email: emailDeliveryStatus(),
       ...providerHealthSnapshot(),
     });
+  }
+  // App crash reports, grouped, for the System page.
+  if (req.method === 'GET' && url.pathname === '/admin/client-errors') {
+    if (lacks('view_system')) return refuse('view_system');
+    const days = parseClientErrorWindow(url.searchParams.get('days'));
+    if (days === null) return sendJson(res, 400, { error: 'invalid_report_window', values: CLIENT_ERROR_WINDOWS });
+    return sendJson(res, 200, await clientErrorStore.summary(days));
   }
   // Request rates, errors and response times on the replica that answers.
   if (req.method === 'GET' && url.pathname === '/admin/metrics') {
