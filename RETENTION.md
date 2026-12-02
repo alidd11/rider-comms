@@ -48,7 +48,8 @@ Deletion happens in three ways:
 | Directions route cache | 5 minutes, in process memory only | Cache TTL / process restart | `directionsCache.ts` |
 | Place search results | Not stored server-side (Google Places terms) | n/a | `placesProvider.ts` |
 | HTTP request logs | Per the hosting provider's log retention | Hosting provider | Structured logs from `server.ts` |
-| Crash reports from the apps (error message, stack trace, platform, app version, where it happened) | Per the hosting provider's log retention; never written to the database | Hosting provider | `backend/src/clientErrors.ts` |
+| Crash reports from the apps (error message, stack trace, platform, app version, where it happened) | Per the hosting provider's log retention | Hosting provider | `backend/src/clientErrors.ts` |
+| Crash report counts for the Staff Hub (the same fields, grouped by kind, with daily counts and the latest stack trace; no rider id or IP address) | 30 days after a kind was last reported; at most 2,000 kinds | 15-minute retention sweep | `CLIENT_ERROR_RETENTION_DAYS`, `clientErrorStore.ts` |
 | Daily dashboard metrics (date, metric name, count; no rider identifiers) | Kept indefinitely | n/a | `daily_metrics`, `adminStatsStore.ts` |
 | Error alert emails to staff (error type, short message, time; no stack traces or IP addresses) | In the recipients' mailboxes; batched in server memory for at most 15 minutes first | Recipients | `backend/src/errorAlerts.ts` |
 
