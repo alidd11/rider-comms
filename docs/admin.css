@@ -2753,3 +2753,165 @@ select.input, .case-field .input { padding-left: 12px; }
   .staff-row .row-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; max-width: 100%; }
   .staff-row .row-actions .select { flex: 1 1 150px; min-width: 0; max-width: 100%; }
 }
+
+/* ==========================================================================
+   Staff Hub design system, final layer (Dec 2026).
+   Earlier passes left several competing type, control and radius values.
+   This layer settles one of each, using the shared brand tokens above:
+   - radius: 6px badges, 8px controls, 10px cards and panels;
+   - spacing: 4px steps (8, 12, 16, 24);
+   - type: 26px page title, 15px section title, 14px card title, 13px body
+     in dense rows, 12px labels and metadata; weights 500 to 650, with
+     light negative tracking on large figures instead of compressed text;
+   - controls: one 36px height for buttons, inputs, selects and the period
+     picker on wide screens; phones keep their 40-44px touch targets.
+   ========================================================================== */
+:root {
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-badge: 6px;
+  --admin-console-radius: 10px;
+  --control-h: 36px;
+}
+@media not (prefers-color-scheme: dark) {
+  :root {
+    --shadow-sm: 0 1px 2px rgba(16, 32, 44, .05);
+    --shadow-card: 0 1px 2px rgba(16, 32, 44, .04), 0 1px 1px rgba(16, 32, 44, .02);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  :root { --shadow-card: none; }
+}
+
+/* Type ramp: titles stay strong without the compressed tracking that made
+   them read like a poster rather than a product. */
+.page-title,
+.page-header .page-title {
+  font-weight: 650;
+  letter-spacing: -.022em;
+  line-height: 1.2;
+}
+.page-header .page-title { font-size: 26px; }
+.section-title {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 650;
+  letter-spacing: -.01em;
+}
+.card-title, .company-unit-title, .inbox-item-title, .case-item-title { font-weight: 600; letter-spacing: -.005em; }
+.workspace-crumb-current { font-weight: 600; }
+.kpi-value, .page .kpi-value {
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+.chart-total { font-weight: 650; letter-spacing: -.02em; }
+.operation-value, .page .operations-summary .operation-value,
+.case-workload-value, .page .case-workload-value,
+.overview-highlight-value, .company-hero-metric-value {
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+.page .operations-summary .operation-card[data-zero="true"] .operation-value { font-weight: 500; }
+.kpi-label, .operation-label, .page .operations-summary .operation-label,
+.case-workload-label, .overview-highlight-label {
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.staff-login-title { font-weight: 700; letter-spacing: -.03em; }
+.staff-login-card .card-title { letter-spacing: -.015em; font-weight: 650; }
+.sidebar .brand-name { font-weight: 650; letter-spacing: -.01em; }
+.drawer-title { letter-spacing: -.015em; }
+
+/* Surfaces: one card treatment everywhere (hairline, 10px radius and, in
+   light mode, a barely-there lift so white cards separate from the canvas). */
+.card, .operation-card, .page .operations-summary .operation-card,
+.company-grid, .overview-highlight-grid, .case-list, .case-workload,
+.case-filter-toolbar, .workspace-disclosure, .inbox-items, .report, .bulk-bar {
+  border-radius: var(--radius-card);
+}
+.card, .page .operations-summary .operation-card, .company-grid, .overview-highlight-grid,
+.case-list, .case-workload, .case-filter-toolbar, .inbox-items, .report {
+  box-shadow: var(--shadow-card);
+}
+
+/* Controls: one height, regular-weight values, the same hairline. */
+@media (min-width: 900px) {
+  .button { min-height: var(--control-h); padding-inline: 14px; font-size: 13px; }
+  .button-small, .row-actions .button-small { min-height: 30px; height: 30px; padding-inline: 10px; font-size: 12.5px; }
+  input.input, select.input, .select, .case-filter-select, .case-field input.input, .case-field select.input,
+  .page .toolbar input.input, .page .toolbar .select, .page .toolbar .button,
+  .toolbar .select, .page .report .actions .select {
+    height: var(--control-h);
+    min-height: var(--control-h);
+  }
+  .reporting-range, .page-header-actions .reporting-range { min-height: var(--control-h); height: var(--control-h); }
+  .reporting-range-select, .page-header-actions .reporting-range-select { min-height: 34px; }
+  .row-actions .select { height: 30px; min-height: 30px; }
+}
+.input, .select, .case-filter-select { font-weight: 400; }
+.select, .case-filter-select { font-size: 13.5px; }
+.case-filter-select { padding-block: 0; }
+.case-filter-caption, .reporting-range-caption { font-weight: 500; }
+.reporting-range-select, .page-header-actions .reporting-range-select { font-size: 13px; font-weight: 600; }
+.button { font-weight: 550; }
+.input::placeholder, .note::placeholder { color: var(--muted-fg); opacity: 1; }
+.input:hover, .select:hover, .case-filter-select:hover { border-color: color-mix(in srgb, var(--fg) 28%, var(--border-strong)); }
+.button-primary, .button-danger { box-shadow: none; }
+
+/* Desktop rail: compact rows so every section fits on a laptop screen and
+   the current page is never hidden under the account row. */
+@media (min-width: 900px) {
+  .sidebar .nav { padding: 4px 12px 12px; gap: 0; }
+  .sidebar .nav-group { gap: 1px; }
+  .sidebar .nav-group + .nav-group { margin-top: 12px; }
+  .sidebar .nav-group-label { padding: 8px 10px 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; }
+  .sidebar .nav-item { height: 34px; min-height: 34px; padding-inline: 10px; gap: 10px; font-size: 13.5px; font-weight: 500; }
+  .sidebar .nav-item[aria-current="page"] { font-weight: 600; }
+  .sidebar .sidebar-footer { flex: none; }
+}
+
+/* Overview queue: six tiles sit in two even rows of three instead of five
+   plus an orphan; attention is a small amber marker by the label. */
+@media (min-width: 1100px) {
+  .page .operations-summary .operations-grid[data-count="6"],
+  .page .operations-summary .operations-grid[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .page .operations-summary .operations-grid[data-count="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .page .operations-summary .operations-grid[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.page .operations-summary .operation-card { padding: 14px 16px; }
+.page .operations-summary .operation-card[data-attention="true"]::before {
+  left: auto; right: 14px; top: 17px; bottom: auto; width: 8px; height: 8px; border-radius: 50%;
+}
+.page .operations-summary .operation-card[data-attention="true"] .operation-label { padding-right: 16px; }
+
+/* Tables: quieter header, aligned row rhythm. */
+.table th {
+  height: 38px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--muted-fg);
+  background: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
+}
+.table td { height: 52px; }
+
+/* Empty and error states: the icon sits in a soft tile. */
+.empty svg {
+  box-sizing: content-box;
+  width: 22px; height: 22px; padding: 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--fg-2);
+  margin-bottom: 12px;
+}
+.empty-title { font-weight: 600; }
+
+/* Tabs and pills share the control radius. */
+.segmented { border-radius: var(--radius-control); }
+.segmented button { border-radius: 6px; font-weight: 500; }
+.segmented button[aria-pressed="true"] { font-weight: 600; }
+.rider-section-nav button { border-radius: var(--radius-control); }
+
+/* Footnotes that introduce a list keep a little air before it. */
+.page .period-context + .audit-filters { margin-top: 12px; }
+.page .period-context:has(+ .card) { margin-bottom: 8px; }
