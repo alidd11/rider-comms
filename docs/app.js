@@ -8061,6 +8061,20 @@
     return (leg?.duration_in_traffic?.value ?? leg?.duration?.value) || 0;
   }
 
+  // Every route-changing request owns its response until End, another trip
+  // or a newer request supersedes it. Stale callbacks change nothing.
+  let navRouteUpdate = 0;
+  function beginNavRouteUpdate(blocksProgress = false) {
+    if (blocksProgress) navRerouting = true;
+    return ++navRouteUpdate;
+  }
+
+  function completeNavRouteUpdate(update, blocksProgress = false) {
+    if (update !== navRouteUpdate || !navDestination) return false;
+    if (blocksProgress) navRerouting = false;
+    return true;
+  }
+
   // --- Route preview: the ways there before Start (Google Maps, Waze) ---
   // Map first: every route drawn with its time on the line (the chosen one
   // blue, the rest grey; tap a line or a time to choose it), a bar at the
@@ -9133,6 +9147,10 @@
   function applyRoute(result, destination, label, { preserveMute = false, routeNotice = null, routeIndex = 0 } = {}) {
     const leg = routeTrip(result.routes[routeIndex]);
     if (!leg) { showToast('Couldn’t calculate a route. Try again.'); return; }
+    if (!preserveMute) {
+      ++navRouteUpdate;
+      navRerouting = false;
+    }
     stopNavigationCameraAnimation();
     getDirectionsRenderer().setDirections(result);
     getDirectionsRenderer().setRouteIndex?.(routeIndex);
@@ -9493,7 +9511,9 @@
    * entirely. */
   async function rerouteFromCurrentPosition(here, notice = 'Rerouting…') {
     if (!navDestination || navRerouting) return;
-    navRerouting = true;
+    const update = beginNavRouteUpdate(true);
+    const { lat, lng, label } = navDestination;
+    const destination = { lat, lng };
     if (notice === 'Rerouting…') {
       // Preserve ordinary missed-turn guidance and its existing safety audit.
       setNavStatusNotice('Rerouting…');
@@ -9503,17 +9523,17 @@
       if (!navMuted) speak(notice);
     }
     getDirectionsService().route(
-      navigationRouteRequest(here, { lat: navDestination.lat, lng: navDestination.lng }),
+      navigationRouteRequest(here, destination),
       (result, status) => {
-        navRerouting = false;
+        if (!completeNavRouteUpdate(update, true)) return;
         if (status !== 'OK' || !result) {
           setNavStatusNotice('Couldn’t reroute. Continue with caution.');
           return;
         }
         applyRoute(
           result,
-          { lat: navDestination.lat, lng: navDestination.lng },
-          navDestination.label,
+          destination,
+          label,
           { preserveMute: true, routeNotice: 'Route updated.' },
         );
       }
@@ -9529,8 +9549,9 @@
     const destination = { lat: navDestination.lat, lng: navDestination.lng };
     const remaining = navRemainingSeconds;
     const label = navDestination.label;
+    const update = beginNavRouteUpdate();
     getDirectionsService().route(navigationRouteRequest(navCurrentPosition, destination), (result, status) => {
-      if (status !== 'OK' || !result || navRerouting || !navDestination) return;
+      if (!completeNavRouteUpdate(update) || status !== 'OK' || !result) return;
       const saving = navigationGuidance.fasterRouteSavingSeconds(remaining, routeLegSeconds(routeTrip(result.routes[0])));
       if (saving <= 0) return;
       const announcement = navigationGuidance.fasterRouteAnnouncement(saving);
@@ -9603,9 +9624,9 @@
     navStop = null;
     const destination = { lat: navDestination.lat, lng: navDestination.lng };
     const label = navDestination.label;
-    navRerouting = true;
+    const update = beginNavRouteUpdate(true);
     getDirectionsService().route(navigationRouteRequest(here, destination), (result, status) => {
-      navRerouting = false;
+      if (!completeNavRouteUpdate(update, true)) return;
       if (status !== 'OK' || !result) {
         navStop = stop;
         setNavStatusNotice('Couldn’t skip that stop. Try again.');
@@ -9632,9 +9653,9 @@
     navStop = { lat: place.lat, lng: place.lon, label: place.name };
     const destination = { lat: navDestination.lat, lng: navDestination.lng };
     const label = navDestination.label;
-    navRerouting = true;
+    const update = beginNavRouteUpdate(true);
     getDirectionsService().route(navigationRouteRequest(here, destination), (result, status) => {
-      navRerouting = false;
+      if (!completeNavRouteUpdate(update, true)) return;
       if (status !== 'OK' || !result) {
         navStop = previous;
         setNavStatusNotice('Couldn’t add that stop. Try again.');
@@ -9696,6 +9717,7 @@
     removeAnimatedMarker('self-nav');
     navStepIndex = 0;
     navDestination = null;
+    ++navRouteUpdate;
     navLastAnnouncedStep = -1;
     navPromptTargetIndex = -1;
     navPromptStage = 0;
