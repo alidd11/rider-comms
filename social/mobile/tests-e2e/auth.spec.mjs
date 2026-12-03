@@ -446,7 +446,7 @@ test('auth layout is responsive and retains keyboard-sized fields and accessible
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto('/');
   await expect(page.getByTestId('social-auth-hero')).toBeVisible();
-  await expect(page.getByText('Made for the ride.')).toBeVisible();
+  await expect(page.getByText('Share your ride photos and videos.', { exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Username' })).toBeVisible();
   expect(await page.locator('#social-auth-scroll').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await page.getByRole('textbox', { name: 'Username' }).fill('sample_rider');

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { URL } from 'node:url';
 
 test('Social. sign-in keeps one descriptive line and readable account actions at 320px', async ({ page, baseURL }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 720 });
@@ -26,7 +27,7 @@ test('Social. sign-in keeps one descriptive line and readable account actions at
   expect(descriptionBox.x + descriptionBox.width).toBeLessThanOrEqual(heroBox.x + heroBox.width);
 
   const lineCount = await description.evaluate((node) =>
-    node.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(node).lineHeight));
+    node.getBoundingClientRect().height / Number.parseFloat(node.ownerDocument.defaultView.getComputedStyle(node).lineHeight));
   expect(lineCount).toBeLessThanOrEqual(1.05);
 
   const path = testInfo.outputPath('social-sign-in-320.png');
