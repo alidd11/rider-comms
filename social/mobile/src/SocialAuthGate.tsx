@@ -87,7 +87,7 @@ function Field({ label, value, onChangeText, secureTextEntry = false, keyboardTy
   secureTextEntry?: boolean; keyboardType?: 'email-address' | 'default';
   autoComplete?: 'email' | 'username' | 'password' | 'new-password';
   error?: string; onSubmitEditing?: () => void;
-  inputRef?: React.Ref<TextInput>; disabled?: boolean; hint?: string; finalField?: boolean;
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>; disabled?: boolean; hint?: string; finalField?: boolean;
 }) {
   const [reveal, setReveal] = React.useState(false);
   const [focused, setFocused] = React.useState(false);
@@ -131,9 +131,9 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
-  const usernameRef = React.useRef<TextInput>(null);
-  const emailRef = React.useRef<TextInput>(null);
-  const passwordRef = React.useRef<TextInput>(null);
+  const usernameRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  const emailRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
   const pending = React.useRef(false);
   const client = React.useMemo(() => new RiderAccountClient(accountTokenStorage), []);
   const [identity, setIdentity] = React.useState<AccountIdentity | null>(null);
