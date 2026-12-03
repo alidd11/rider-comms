@@ -335,9 +335,8 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
             <BrandMark size={36}/>
             <Text testID="social-auth-wordmark" style={{ color: '#FFFFFF', fontSize: 19, fontWeight: '900' }}>Social<Text style={{ color: accent }}>.</Text></Text>
           </View>
-          <View style={{ position: 'absolute', left: 18, right: 18, bottom: 16, gap: 5 }}>
-            <Text style={{ color: '#FFFFFF', fontSize: wide ? 36 : 22, lineHeight: wide ? 42 : 28, fontWeight: '900' }}>Made for the ride.</Text>
-            {wide ? <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 23 }}>Share the moments that make riding more than a journey.</Text> : null}
+          <View style={{ position: 'absolute', left: 18, right: 18, bottom: 16 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: wide ? 16 : 14, lineHeight: wide ? 23 : 20 }}>Share your ride photos and videos.</Text>
           </View>
         </View>
         <View testID="social-auth-controls" style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: 17, paddingTop: wide ? 26 : 0 }}>
@@ -460,7 +459,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
               <Text style={{ color: accent, fontWeight: '700' }}>{BRAND_COPY.forgotPassword}</Text>
             </Pressable>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={{ height: 1, backgroundColor: border, flex: 1 }}/><Text style={{ color: muted, fontSize: 12 }}>New to Rider Social?</Text>
+              <View style={{ height: 1, backgroundColor: border, flex: 1 }}/><Text style={{ color: muted, fontSize: 12 }}>New here?</Text>
               <View style={{ height: 1, backgroundColor: border, flex: 1 }}/>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Create account" disabled={busy}

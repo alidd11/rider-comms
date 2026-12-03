@@ -368,7 +368,7 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
         </Text>
         <TextInput accessibilityLabel="Type DELETE to confirm account deletion"
           value={deletePhrase} onChangeText={setDeletePhrase}
-          editable={!Boolean(deleteWork)} autoCapitalize="characters" autoCorrect={false}
+          editable={!deleteWork} autoCapitalize="characters" autoCorrect={false}
           placeholder="Type DELETE" placeholderTextColor={C.muted}
           style={s.input}/>
         <View style={{flexDirection:'row',gap:10}}>
@@ -382,7 +382,7 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
             style={[s.ghost,{flex:1,minHeight:48,borderColor:C.danger,
               opacity:Boolean(deleteWork) || deletePhrase !== 'DELETE'?0.45:1}]}>
             <Text style={{color:C.danger,fontSize:13,fontWeight:'800'}}>
-              {Boolean(deleteWork)?'Deleting…':'Delete forever'}
+              {deleteWork?'Deleting…':'Delete forever'}
             </Text>
           </Pressable>
         </View>
