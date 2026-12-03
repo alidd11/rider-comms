@@ -130,6 +130,35 @@ describe('RiderCommsClient authentication', () => {
   });
 });
 
+describe('RiderCommsClient session expiry', () => {
+  it('reports a rejected session so the app can sign out, as the web app does', async () => {
+    let expired = 0;
+    const client = new RiderCommsClient('http://example.test',
+      fakeFetch(() => ({ status: 401, body: { error: 'unauthorized' } })), 'token', () => { expired += 1; });
+    await assert.rejects(client.getMe(), (error) => error instanceof ApiError && error.status === 401);
+    assert.equal(expired, 1);
+  });
+
+  it('keeps the session when only the password typed to reconfirm was wrong', async () => {
+    let expired = 0;
+    const client = new RiderCommsClient('http://example.test',
+      fakeFetch(() => ({ status: 401, body: { error: 'invalid_credentials' } })), 'token', () => { expired += 1; });
+    await assert.rejects(client.reauthenticate('wrong'), ApiError);
+    assert.equal(expired, 0);
+  });
+
+  it('does not treat a failed sign-in or a server error as an expired session', async () => {
+    let expired = 0;
+    const signedOut = new RiderCommsClient('http://example.test',
+      fakeFetch(() => ({ status: 401, body: { error: 'invalid_credentials' } })), undefined, () => { expired += 1; });
+    await assert.rejects(signedOut.logIn('rider', 'nope'), ApiError);
+    const signedIn = new RiderCommsClient('http://example.test',
+      fakeFetch(() => ({ status: 503, body: { error: 'unavailable' } })), 'token', () => { expired += 1; });
+    await assert.rejects(signedIn.getMe(), ApiError);
+    assert.equal(expired, 0);
+  });
+});
+
 describe('RiderCommsClient.joinRide', () => {
   it('throws an ApiError with the status and body on a non-2xx response', async () => {
     const client = new RiderCommsClient(
@@ -279,6 +308,14 @@ describe('RiderCommsClient social profiles and messages', () => {
     );
 
     assert.equal((await client.sendMessage('friend-1', 'Meet at seven?')).id, 'm1');
+  });
+
+  it('sends the app’s own id with a message when it has one', async () => {
+    const client = new RiderCommsClient('http://example.test', fakeFetch((_url, init) => {
+      assert.deepEqual(JSON.parse(init.body as string), { toRiderId: 'friend-1', text: 'Here', clientMessageId: 'local-1-abc123' });
+      return { status: 200, body: { id: 'm1', fromRiderId: 'me', toRiderId: 'friend-1', text: 'Here', createdAt: 1 } };
+    }));
+    assert.equal((await client.sendMessage('friend-1', 'Here', 'local-1-abc123')).id, 'm1');
   });
 
   it('requests older message pages with an opaque cursor and bounded limit', async () => {

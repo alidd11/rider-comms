@@ -6,6 +6,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ConnectionBanner } from '../components/ConnectionBanner';
+import { withScreenBoundary } from '../errors/ScreenErrorBoundary';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MapScreen } from '../screens/MapScreen';
 import { SettingsPageScreen, SettingsScreen, type SettingsPageKey } from '../screens/SettingsScreen';
@@ -122,12 +123,18 @@ function ownSafeArea<P extends object>(Screen: React.ComponentType<P>): (props: 
   }
   return OwnSafeAreaScreen;
 }
-const RoutesStackScreen = ownSafeArea(rideSafe(ScenicRoutesScreen));
-const SettingsStackScreen = ownSafeArea(rideSafe(SettingsScreen));
-const SettingsPageStackScreen = ownSafeArea(rideSafe(SettingsPageScreen));
-const MenuStackScreen = ownSafeArea(rideSafe(MenuScreen));
-const BillingStackScreen = ownSafeArea(BillingScreen);
-const LegalStackScreen = ownSafeArea(LegalScreen);
+// Each screen off the map has its own error boundary, so a fault in one
+// shows a "didn't load" page there instead of restarting the whole app
+// (and with it the ride, voice and navigation the map is running).
+const RoutesStackScreen = ownSafeArea(withScreenBoundary('routes', rideSafe(ScenicRoutesScreen)));
+const SettingsStackScreen = ownSafeArea(withScreenBoundary('settings', rideSafe(SettingsScreen)));
+const SettingsPageStackScreen = ownSafeArea(withScreenBoundary('settings-page', rideSafe(SettingsPageScreen)));
+const MenuStackScreen = ownSafeArea(withScreenBoundary('menu', rideSafe(MenuScreen)));
+const BillingStackScreen = ownSafeArea(withScreenBoundary('billing', BillingScreen));
+const LegalStackScreen = ownSafeArea(withScreenBoundary('legal', LegalScreen));
+const FriendsTabScreen = withScreenBoundary('friends', FriendsScreen);
+const FriendChatStackScreen = withScreenBoundary('friend-chat', FriendChatScreen);
+const CreateRideStackScreen = withScreenBoundary('create-ride', CreateRideScreen);
 
 /**
  * Map, Ride (the map's host segment) and Friends stay routes of their own,
@@ -149,7 +156,7 @@ function Tabs(): React.JSX.Element {
           focus: () => navigation.navigate('Map', { segment: 'host', at: Date.now() }),
         })}
       />
-      <Tab.Screen name="Friends" component={lockedForSafety ? LockedTabScreen : FriendsScreen} options={{ title: 'Friends' }} />
+      <Tab.Screen name="Friends" component={lockedForSafety ? LockedTabScreen : FriendsTabScreen} options={{ title: 'Friends' }} />
     </Tab.Navigator>
   );
 }
@@ -225,7 +232,7 @@ export function AppNavigator(): React.JSX.Element {
                   <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
                   <Stack.Screen
                     name="CreateRide"
-                    component={CreateRideScreen}
+                    component={CreateRideStackScreen}
                     options={{ title: 'Start a ride', presentation: 'modal' }}
                   />
                   {/* A normal push, not a modal — this is primary navigation from
@@ -234,7 +241,7 @@ export function AppNavigator(): React.JSX.Element {
                       in-content back chevron instead of relying on one here. */}
                   <Stack.Screen
                     name="FriendChat"
-                    component={FriendChatScreen}
+                    component={FriendChatStackScreen}
                     options={{ presentation: 'card', headerShown: false }}
                   />
                   {/* Same in-content-back-chevron convention as FriendChat —

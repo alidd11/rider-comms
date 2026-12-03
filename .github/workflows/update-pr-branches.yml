@@ -1,98 +1,84 @@
-name: Keep PR branches current
+name: Check PR branches against main
 
-# After every merge to main, merge main into each open PR branch that has
-# fallen behind, so long-running feature branches never drift far enough to
-# fail on code main has already fixed. It uses GitHub's "Update branch"
-# (a merge commit, never a rebase or force-push), so the PR author's history
-# and local checkout stay valid: they only need to pull before their next push.
+# After every merge to main, check each open PR still merges cleanly into the
+# new main, and say so on the PR when it doesn't.
 #
-# Commits made with GITHUB_TOKEN don't start other workflows, so after each
-# update this starts CI on the new head itself; the results show on the PR as
-# usual. The 35-minute native build is started too, but only for PRs that are
-# ready for review and touch native paths: a parked draft isn't rebuilt each
-# time something unrelated lands on main. Its author's own pushes still run
-# the native build, and so does marking the draft ready (the job below).
+# It never pushes to a PR branch. It used to merge main into every branch
+# that had fallen behind, and that caused more trouble than it saved:
+# - GitHub doesn't run PR workflows on commits made with the workflow token
+#   without approval, so every such merge left "Approval required" runs on
+#   the PR, and this workflow had to start CI again by hand, running it twice.
+# - It moved branches under agents that were still working on them, so
+#   their next push was refused until they merged.
+# - Draft PRs lost their native build result on each merge.
 #
-# Skipped: drafts are included, forks are not (no write access), and any PR
-# labelled `no-auto-update`. When main can't be merged cleanly, the PR gets
-# one comment saying so and is left for its author to resolve.
+# Nothing is lost by not pushing: PR workflows check out GitHub's merge of the
+# branch with the current main (refs/pull/N/merge), so every push to a PR is
+# tested against the latest main. Before merging a PR, the agent merging it
+# merges main in itself (never a rebase or force-push) if main has moved since
+# its last green run; see CLAUDE.md.
+#
+# Only reads the repository and writes PR comments. Forks are skipped.
 
 on:
   push:
     branches:
       - main
   workflow_dispatch:
-  pull_request:
-    types: [ready_for_review]
 
 permissions:
-  contents: write
+  contents: read
   pull-requests: write
-  actions: write
+  issues: write
+
+concurrency:
+  group: check-pr-branches
+  cancel-in-progress: true
 
 jobs:
-  update:
-    if: github.event_name != 'pull_request'
-    concurrency:
-      group: update-pr-branches
-      cancel-in-progress: true
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Merge main into PR branches that are behind
+      - name: Tell PRs that no longer merge cleanly into main
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          native_paths='^(mobile/|shared/|package-lock\.json$|\.github/workflows/native-builds\.yml$|scripts/(android-launch-check|check-android-release|check-ios-purpose-strings)\.sh$)'
-          conflict_marker='<!-- auto-update-branch: conflict -->'
-          gh pr list --repo "$REPO" --base main --state open --limit 100 \
-            --json number,headRefName,headRefOid,isCrossRepository,isDraft,labels \
-            --jq '.[] | select(.isCrossRepository | not) | select([.labels[].name] | index("no-auto-update") | not) | "\(.number) \(.headRefName) \(.headRefOid) \(.isDraft)"' > prs.txt
-          # Read the list on its own descriptor so no gh call below can consume it.
-          while read -r number branch sha draft <&3; do
-            behind=$(gh api "repos/$REPO/compare/main...$sha" --jq .behind_by)
-            if [ "$behind" = "0" ]; then
-              echo "#$number is up to date"
-              continue
-            fi
-            if gh api -X PUT "repos/$REPO/pulls/$number/update-branch" -f expected_head_sha="$sha" >/dev/null 2>err.txt; then
-              echo "#$number: merged main ($behind commits behind)" | tee -a "$GITHUB_STEP_SUMMARY"
-              # Let GitHub finish writing the merge commit before starting checks on it.
+          marker='<!-- auto-update-branch: conflict -->'
+          gh api "repos/$REPO/pulls?state=open&per_page=100" \
+            --jq ".[] | select(.head.repo.full_name == \"$REPO\") | .number" > prs.txt
+          while read -r number <&3; do
+            # GitHub works out mergeability in the background after main moves;
+            # ask until it has an answer.
+            mergeable=null
+            for attempt in 1 2 3 4 5 6; do
+              mergeable=$(gh api "repos/$REPO/pulls/$number" --jq '.mergeable')
+              [ "$mergeable" != null ] && break
               sleep 5
-              gh workflow run ci.yml --repo "$REPO" --ref "$branch"
-              gh workflow run security-isolated.yml --repo "$REPO" --ref "$branch"
-              if [ "$draft" = "false" ] && gh pr diff "$number" --repo "$REPO" --name-only | grep -Eq "$native_paths"; then
-                gh workflow run native-builds.yml --repo "$REPO" --ref "$branch"
+            done
+            comment=$(gh api "repos/$REPO/issues/$number/comments?per_page=100" \
+              --jq "[.[] | select(.body | startswith(\"$marker\"))][0] // empty | \"\\(.id) \\(.body | contains(\"No conflict\"))\"")
+            existing=${comment%% *}
+            resolved=${comment##* }
+            if [ "$mergeable" = false ]; then
+              echo "#$number: conflicts with main" | tee -a "$GITHUB_STEP_SUMMARY"
+              body="$marker
+          This branch no longer merges cleanly into \`main\`: both changed the same lines. Merge \`main\` into this branch and resolve the conflicts (a merge commit, never a rebase or force-push)."
+              if [ -z "$existing" ]; then
+                gh api -X POST "repos/$REPO/issues/$number/comments" -f body="$body" > /dev/null
+              elif [ "$resolved" = true ]; then
+                gh api -X PATCH "repos/$REPO/issues/comments/$existing" -f body="$body" > /dev/null
+              fi
+            elif [ "$mergeable" = true ]; then
+              echo "#$number: merges cleanly"
+              if [ -n "$existing" ] && [ "$resolved" = false ]; then
+                gh api -X PATCH "repos/$REPO/issues/comments/$existing" \
+                  -f body="$marker
+          No conflict with \`main\` now." > /dev/null
               fi
             else
-              echo "#$number: could not merge main: $(cat err.txt)" | tee -a "$GITHUB_STEP_SUMMARY"
-              if ! gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].body' | grep -qF "$conflict_marker"; then
-                gh pr comment "$number" --repo "$REPO" --body "$conflict_marker
-          This branch is $behind commits behind \`main\` and \`main\` can't be merged into it automatically, most likely because both changed the same lines. Merge \`main\` into this branch and resolve the conflicts by hand; after that it will be kept up to date automatically again. Add the \`no-auto-update\` label to opt this PR out."
-              fi
+              echo "#$number: GitHub hasn't worked out mergeability yet; the next run checks again"
             fi
           done 3< prs.txt
-
-  # A draft skipped the native build on its automatic updates, so run it once
-  # when the PR is marked ready, if it touches native paths.
-  native-on-ready:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Start the native build for a PR that is now ready
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-        run: |
-          set -euo pipefail
-          native_paths='^(mobile/|shared/|package-lock\.json$|\.github/workflows/native-builds\.yml$|scripts/(android-launch-check|check-android-release|check-ios-purpose-strings)\.sh$)'
-          if gh pr diff "$NUMBER" --repo "$REPO" --name-only | grep -Eq "$native_paths"; then
-            gh workflow run native-builds.yml --repo "$REPO" --ref "$BRANCH"
-          else
-            echo "#$NUMBER doesn't touch native paths"
-          fi

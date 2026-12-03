@@ -75,7 +75,16 @@ export class RiderCommsClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly token?: string;
-  constructor(baseUrl: string, fetchImpl: typeof fetch = fetch, token?: string) { this.baseUrl = baseUrl.replace(/\/$/, ''); this.fetchImpl = fetchImpl; this.token = token; }
+  private readonly onUnauthorized?: () => void;
+  /**
+   * onUnauthorized runs when the server rejects this client's session (401),
+   * so a session revoked on another device, by a password reset or by account
+   * deletion signs the app out, as the web app does. A wrong password at
+   * reauthenticate is also a 401, but the session is still valid.
+   */
+  constructor(baseUrl: string, fetchImpl: typeof fetch = fetch, token?: string, onUnauthorized?: () => void) {
+    this.baseUrl = baseUrl.replace(/\/$/, ''); this.fetchImpl = fetchImpl; this.token = token; this.onUnauthorized = onUnauthorized;
+  }
   private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 10_000): Promise<T> {
     const headers: Record<string, string> = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -86,7 +95,11 @@ export class RiderCommsClient {
       if (res.status === 204 && res.ok) return undefined as T;
       const contentType = res.headers?.get?.('content-type') ?? '';
       const json = contentType.includes('application/json') || !res.headers ? await res.json() : { error: await res.text() };
-      if (!res.ok) throw new ApiError(res.status, json);
+      if (!res.ok) {
+        const wrongPassword = (json as { error?: unknown } | null)?.error === 'invalid_credentials';
+        if (res.status === 401 && this.token && !wrongPassword) this.onUnauthorized?.();
+        throw new ApiError(res.status, json);
+      }
       return json as T;
     } finally { clearTimeout(timeout); }
   }
@@ -190,7 +203,11 @@ export class RiderCommsClient {
   }
   removeFriend(id: string, friendId: string): Promise<Record<string, never>> { return this.request('DELETE', `/riders/${encodeURIComponent(id)}/friends/${encodeURIComponent(friendId)}`); }
   getFriendActivity(): Promise<{ activity: FriendActivity[] }> { return this.request('GET', '/friends/activity'); }
-  sendMessage(toRiderId: string, text: string): Promise<DirectMessage> { return this.request('POST', '/messages', { toRiderId, text }); }
+  /** clientMessageId is this app's own id for the message: sending it again
+   * after a lost reply returns the copy the server already saved. */
+  sendMessage(toRiderId: string, text: string, clientMessageId?: string): Promise<DirectMessage> {
+    return this.request('POST', '/messages', clientMessageId === undefined ? { toRiderId, text } : { toRiderId, text, clientMessageId });
+  }
   getMessages(withRiderId: string, options: { before?: string; limit?: number } = {}): Promise<{ messages: DirectMessage[]; nextCursor: string | null; peerReadThroughMessageId: string | null }> {
     const query = new URLSearchParams({ withRiderId });
     if (options.before) query.set('before', options.before);

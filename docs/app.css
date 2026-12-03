@@ -2850,6 +2850,19 @@ html.map-day .nav-summary-stat{border-left-color:rgb(11 18 22/.1)}
 .map-drawer-shortcuts .shortcut-text{min-width:0;display:grid;text-align:left;line-height:1.15}
 .map-drawer-shortcuts .shortcut-text span{font-weight:800}
 .map-drawer-shortcuts .shortcut-text small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);font-size:.8125rem;font-weight:650}
+/* Phones up to 400 px wide (most Android phones, iPhone SE): at the sizes
+   above "Group Ride" wrapped and "Join or host" / "Set home" were cut off.
+   12 px words (as the native app uses below 440 pt) and tighter gaps keep
+   every label on one line from 360 px;
+   narrower than that the label may wrap rather than lose letters. */
+@media(max-width:400px){
+.map-drawer-shortcuts{gap:6px}
+.map-drawer-shortcuts button{padding:6px 1px}
+.map-drawer-shortcuts button .shortcut-text{font-size:.75rem;letter-spacing:-.01em}
+.map-drawer-shortcuts .shortcut-text span{white-space:nowrap}
+.map-drawer-shortcuts .shortcut-text small{font-size:.75rem}
+}
+@media(max-width:350px){.map-drawer-shortcuts .shortcut-text span{white-space:normal}}
 .search-result-row>.place-badge{margin-right:2px}
 .poi-chip svg{color:var(--place,var(--accent))}
 .poi-chip[aria-pressed="true"] svg{color:inherit}

@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - run: npm ci
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh"
       # Expo's expo-modules-jsi (SDK 57 on) puts SWIFT_RETURNS_RETAINED on C++
       # constructors, which every Xcode up to 26.3 rejects (macos-15 tops out
       # there), so this uses the newest Xcode on the macos-26 image.
@@ -252,7 +252,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
@@ -268,7 +268,7 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: gradle-${{ runner.os }}-
-      - run: npm ci
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh"
       - name: Generate the native project
         working-directory: mobile
         env:

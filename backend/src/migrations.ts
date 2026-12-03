@@ -1546,5 +1546,40 @@ export const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX social_upload_jobs_available_idx ON social_upload_jobs(available_at, upload_id) WHERE failure_code IS NULL;
     `,
+  },  {
+    // A message sent again after a lost reply (weak signal) carries the same
+    // client id, and the server returns the copy it already has.
+    name: '0083_direct_message_client_ids',
+    sql: `
+      ALTER TABLE direct_messages ADD COLUMN client_message_id TEXT
+        CHECK (client_message_id IS NULL OR client_message_id ~ '^[A-Za-z0-9_-]{8,64}$');
+      CREATE UNIQUE INDEX direct_messages_client_id_idx ON direct_messages(from_rider_id, client_message_id)
+        WHERE client_message_id IS NOT NULL;
+    `,
+  },
+  {
+    // App crash reports for the Staff Hub, grouped (clientErrorStore.ts).
+    name: '0084_client_error_reports',
+    sql: `
+      CREATE TABLE client_error_groups (
+        fingerprint TEXT PRIMARY KEY CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
+        platform TEXT NOT NULL CHECK (platform IN ('ios', 'android', 'web')),
+        app_version TEXT NOT NULL CHECK (length(app_version) <= 64),
+        context TEXT NOT NULL CHECK (length(context) <= 64),
+        message TEXT NOT NULL CHECK (length(message) BETWEEN 1 AND 500),
+        sample_stack TEXT NOT NULL CHECK (length(sample_stack) <= 4000),
+        first_seen BIGINT NOT NULL,
+        last_seen BIGINT NOT NULL
+      );
+      CREATE INDEX client_error_groups_last_seen_idx ON client_error_groups(last_seen);
+      CREATE TABLE client_error_daily (
+        fingerprint TEXT NOT NULL REFERENCES client_error_groups(fingerprint) ON DELETE CASCADE,
+        day INTEGER NOT NULL,
+        reports INTEGER NOT NULL CHECK (reports > 0),
+        fatal INTEGER NOT NULL CHECK (fatal BETWEEN 0 AND reports),
+        PRIMARY KEY (fingerprint, day)
+      );
+      CREATE INDEX client_error_daily_day_idx ON client_error_daily(day);
+    `,
   },
 ];

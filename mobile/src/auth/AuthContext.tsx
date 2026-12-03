@@ -22,12 +22,13 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
 import { LEGAL_LINKS } from '../legalLinks';
-import { AUTH_MUTED, AUTH_TEXT, styles } from './AuthContext.styles';
+import { AUTH_ACCENT, AUTH_MUTED, AUTH_TEXT, styles } from './AuthContext.styles';
 import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
 import type { LoginSession } from '../api/client';
 import { pressedFeedback } from '../theme';
+import { socialRetryDelayMs } from '../friends/socialRetry';
 
 
 const KEY = '@rider-comms/auth-v2';
@@ -119,10 +120,14 @@ function authErrorMessage(error: unknown): string {
     : 'That didn’t work. Try again.';
 }
 
-function AuthScreen({ onAuthenticated, restoreError, onRetryRestore }: {
+export const SESSION_ENDED_NOTICE = 'You’ve been signed out, perhaps from another device or after a password change. Sign in to carry on.';
+
+function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNotice = null }: {
   onAuthenticated: (session: StoredSession, remember?: boolean) => Promise<void>;
   restoreError: string | null;
   onRetryRestore: () => void;
+  /** Why the rider is back here, when the server ended their session. */
+  signedOutNotice?: string | null;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [mode, setMode] = React.useState<'login' | 'signup' | 'recover' | 'reset'>('login');
@@ -130,7 +135,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore }: {
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [resetToken, setResetToken] = React.useState('');
-  const [notice, setNotice] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(signedOutNotice);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [passwordVisible, setPasswordVisible] = React.useState(false);
@@ -246,7 +251,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore }: {
             </View>
           ) : null}
 
-          {notice ? <View style={styles.notice}><Text style={styles.noticeText}>{notice}</Text></View> : null}
+          {notice ? (
+            <View style={styles.infoNotice} accessibilityLiveRegion="polite" testID="auth-notice">
+              <MaterialCommunityIcons name="information-outline" size={16} color={AUTH_ACCENT} style={styles.infoNoticeIcon} />
+              <Text style={styles.infoNoticeText}>{notice}</Text>
+            </View>
+          ) : null}
 
           {!isRecovery ? (
             <View style={styles.form}>
@@ -544,12 +554,24 @@ export async function forgetRiderOnDevice(riderId: string): Promise<void> {
   }
 }
 
+/** True when a saved session couldn't be checked only because the phone
+ * has no signal or the server is down, so it still stands. A definite
+ * answer from the server (401, another 4xx) is not this. */
+export function sessionCheckUnreachable(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status >= 500 || error.status === 408 || error.status === 429;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const [session, setSession] = React.useState<StoredSession | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [restoreError, setRestoreError] = React.useState<string | null>(null);
+  const [signedOutNotice, setSignedOutNotice] = React.useState<string | null>(null);
   const [restoreAttempt, setRestoreAttempt] = React.useState(0);
   const [termsVersion, setTermsVersion] = React.useState<string | null>(null);
+  // Opened from the saved session without reaching the server (no signal at
+  // launch). Checked again in the background until the server answers.
+  const [unverified, setUnverified] = React.useState(false);
 
   React.useEffect(() => {
     // A file preview resolves on handoff, before the OS viewer closes. Old
@@ -560,6 +582,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       const splashStartedAt = Date.now();
       setLoading(true);
       setRestoreError(null);
+      setUnverified(false);
+      let cached: StoredSession | null = null;
+      let identityMismatch = false;
       try {
         // v1 stored auto-created guest identities. Account auth deliberately
         // does not migrate those disposable sessions into a real account.
@@ -577,7 +602,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
           await savedSession(() => SecureStore.deleteItemAsync(KEY));
           return;
         }
-        const cached = parse(stored);
+        cached = parse(stored);
         if (!cached) {
           // A missing or malformed signed-in session is also an account exit.
           // Only managed private export files qualify for removal.
@@ -586,7 +611,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
         }
         const client = new RiderCommsClient(API_BASE_URL, fetch, cached.token);
         const me = await client.getMe();
-        if (me.riderId !== cached.riderId) throw new Error('Stored account identity didn’t match the server.');
+        if (me.riderId !== cached.riderId) {
+          identityMismatch = true;
+          throw new Error('Stored account identity didn’t match the server.');
+        }
         const refreshed = { ...cached, emailVerified: me.emailVerified, termsAccepted: me.termsAccepted ?? true };
         if (me.termsVersion) setTermsVersion(me.termsVersion);
         await savedSession(() => SecureStore.setItemAsync(KEY, JSON.stringify(refreshed)));
@@ -597,6 +625,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
           // even if the rider never tapped Log out on the previous launch.
           try { clearTemporaryAccountExports(); } catch { /* Non-blocking. */ }
           await savedSession(() => SecureStore.deleteItemAsync(KEY));
+        } else if (cached && !identityMismatch && sessionCheckUnreachable(error)) {
+          // No signal at launch (a lay-by, a car park) mustn't lock a signed-in
+          // rider out of the map and navigation. Open with the saved session;
+          // the server still checks its token on every request, and a revoked
+          // one signs out through the client's 401 handler.
+          if (!cancelled) {
+            setSession(cached);
+            setUnverified(true);
+          }
         } else if (!cancelled) {
           setRestoreError('We couldn’t check your saved session. Retry or sign in again.');
         }
@@ -613,19 +650,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     await savedSession(() => (remember ? SecureStore.setItemAsync(KEY, JSON.stringify(nextSession)) : SecureStore.deleteItemAsync(KEY)));
     setSession(nextSession);
     setRestoreError(null);
+    setSignedOutNotice(null);
+  }, []);
+
+  const clearLocalSession = React.useCallback(async () => {
+    // Export JSON is private to the rider. Clear locally retained copies
+    // whenever this session exits, even when server logout is offline.
+    // A locked OS viewer must never prevent local sign-out.
+    try { clearTemporaryAccountExports(); } catch { /* Best-effort cleanup. */ }
+    await savedSession(() => SecureStore.deleteItemAsync(KEY));
+    setSession(null);
+    setUnverified(false);
   }, []);
 
   const value = React.useMemo<AuthValue | null>(() => {
     if (!session) return null;
-    const client = new RiderCommsClient(API_BASE_URL, fetch, session.token);
-    const clearLocalSession = async () => {
-      // Export JSON is private to the rider. Clear locally retained copies
-      // whenever this session exits, even when server logout is offline.
-      // A locked OS viewer must never prevent local sign-out.
-      try { clearTemporaryAccountExports(); } catch { /* Best-effort cleanup. */ }
-      await savedSession(() => SecureStore.deleteItemAsync(KEY));
-      setSession(null);
-    };
+    let expired = false;
+    // The server no longer accepts this session: it was revoked on another
+    // device, by a password reset or by deleting the account. Return to sign
+    // in instead of retrying requests that can't succeed.
+    const client = new RiderCommsClient(API_BASE_URL, fetch, session.token, () => {
+      if (expired) return;
+      expired = true;
+      setSignedOutNotice(SESSION_ENDED_NOTICE);
+      void clearLocalSession();
+    });
     return {
       riderId: session.riderId,
       emailVerified: session.emailVerified,
@@ -639,7 +688,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
         await clearLocalSession();
       },
     };
-  }, [session]);
+  }, [session, clearLocalSession]);
+
+  // After an offline launch, keep asking the server about the saved session,
+  // backing off like the friends feed, until it answers. A 401 signs out via
+  // the client's handler; anything else definite stops asking.
+  React.useEffect(() => {
+    if (!value || !session || !unverified) return;
+    let stopped = false;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const me = await value.client.getMe();
+        if (stopped) return;
+        stopped = true;
+        if (me.riderId !== session.riderId) {
+          setRestoreError('We couldn’t check your saved session. Retry or sign in again.');
+          await clearLocalSession();
+          return;
+        }
+        setUnverified(false);
+        if (me.termsVersion) setTermsVersion(me.termsVersion);
+        const termsAccepted = me.termsAccepted ?? true;
+        if (me.emailVerified !== session.emailVerified || termsAccepted !== session.termsAccepted) {
+          const refreshed = { ...session, emailVerified: me.emailVerified, termsAccepted };
+          setSession(refreshed);
+          await savedSession(() => SecureStore.setItemAsync(KEY, JSON.stringify(refreshed)));
+        }
+      } catch (error) {
+        if (stopped) return;
+        if (!sessionCheckUnreachable(error)) { setUnverified(false); return; }
+        timer = setTimeout(() => void check(), socialRetryDelayMs(failures));
+        failures += 1;
+      }
+    };
+    timer = setTimeout(() => void check(), socialRetryDelayMs(0));
+    return () => { stopped = true; if (timer) clearTimeout(timer); };
+  }, [value, session, unverified, clearLocalSession]);
 
   if (loading) return <AuthSplash />;
   if (value && session?.termsAccepted === false) {
@@ -652,7 +738,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       />
     );
   }
-  if (!value) return <AuthScreen onAuthenticated={onAuthenticated} restoreError={restoreError} onRetryRestore={() => setRestoreAttempt((attempt) => attempt + 1)} />;
+  if (!value) return <AuthScreen onAuthenticated={onAuthenticated} restoreError={restoreError} signedOutNotice={signedOutNotice} onRetryRestore={() => setRestoreAttempt((attempt) => attempt + 1)} />;
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

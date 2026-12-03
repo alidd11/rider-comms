@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - run: npm ci
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh"
       # Capture the exact advisory graph before enforcing a policy. This stays
       # non-blocking until the current findings are triaged so CI does not
       # encourage blind --force upgrades that could break Expo/native support.
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - run: npm ci
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh"
       - name: Verify native Expo config
         working-directory: mobile
         run: npx expo prebuild --clean --no-install
@@ -154,7 +154,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - run: npm ci
+      - run: bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh"
       - name: Read Playwright version
         id: playwright
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"

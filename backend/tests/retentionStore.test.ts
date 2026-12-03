@@ -8,6 +8,7 @@ import {
   RIDE_RETENTION_MS,
 } from '../src/retentionStore.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
+import { CLIENT_ERROR_RETENTION_DAYS, ClientErrorStore } from '../src/clientErrorStore.ts';
 
 const hasDatabase = Boolean(process.env.DATABASE_URL);
 const NOW = 5_000_000_000_000;
@@ -48,7 +49,7 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
 
   beforeEach(async () => {
     await getPool().query(
-      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes',
+      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily',
     );
   });
 
@@ -148,10 +149,23 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
     assert.deepEqual(await ids('SELECT rider_id AS id FROM presence_movement_anchors'), ['recent']);
   });
 
+  it('removes crash report groups and daily counts older than the crash-report window', async () => {
+    const store = new ClientErrorStore();
+    const day = 24 * 60 * 60 * 1000;
+    await store.record({ platform: 'ios', message: 'old crash', stack: '', fatal: true, appVersion: '1.0.0', context: 'render' }, NOW - (CLIENT_ERROR_RETENTION_DAYS + 2) * day);
+    await store.record({ platform: 'ios', message: 'recurring', stack: '', fatal: false, appVersion: '1.0.0', context: 'global' }, NOW - (CLIENT_ERROR_RETENTION_DAYS + 2) * day);
+    await store.record({ platform: 'ios', message: 'recurring', stack: '', fatal: false, appVersion: '1.0.0', context: 'global' }, NOW - day);
+    const counts = await new RetentionStore().sweep(NOW);
+    assert.equal(counts.clientErrorGroups, 1);
+    assert.deepEqual(await ids('SELECT message AS id FROM client_error_groups'), ['recurring']);
+    // The recurring group keeps only its recent day.
+    assert.equal(await count('client_error_daily'), 1);
+  });
+
   it('is a no-op on an already clean database', async () => {
     await insertPresence('rider-fresh', NOW);
     const counts = await new RetentionStore().sweep(NOW);
-    assert.deepEqual(counts, { presence: 0, movementAnchors: 0, rideLocations: 0, rideCodes: 0, rides: 0, idleRides: 0, hazardReports: 0 });
+    assert.deepEqual(counts, { presence: 0, movementAnchors: 0, rideLocations: 0, rideCodes: 0, rides: 0, idleRides: 0, hazardReports: 0, clientErrorGroups: 0 });
     assert.equal(await count('rider_presence'), 1);
   });
 });

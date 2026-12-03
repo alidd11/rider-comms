@@ -123,7 +123,7 @@ test('Reply, Accept and Decline on a notification act without opening the app', 
   await render(<PushNotificationRouter navigationRef={navigation as never} />);
 
   await act(async () => { onTap?.(actionResponse('reply', { route: '#chat:sam' }, ' On my way ')); });
-  expect(mockClient.sendMessage).toHaveBeenCalledWith('sam', 'On my way');
+  expect(mockClient.sendMessage).toHaveBeenCalledWith('sam', 'On my way', 'reply-n1');
   expect(mockRefreshMessages).toHaveBeenCalled();
   expect(mocked.dismissNotificationAsync).toHaveBeenCalledWith('n1');
 
