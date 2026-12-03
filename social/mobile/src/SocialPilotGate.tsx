@@ -50,7 +50,7 @@ export function SocialPilotGate({ identity, client, onSignOut, onDeleteAccount, 
         paddingTop: Platform.OS === 'web' ? 30 : Math.max(28, insets.top + 18),
         paddingBottom: Platform.OS === 'web' ? 35 : Math.max(35, insets.bottom + 25) }}>
       <View style={{ width: '100%', maxWidth: 430, alignSelf: 'center', gap: 18 }}>
-        {settingsOpen ? <SocialSettings username={identity.username} emailVerified={identity.emailVerified}
+        {settingsOpen ? <SocialSettings username={identity.username} emailVerified={identity.emailVerified} accountClient={client}
           onClose={() => setSettingsOpen(false)}
           onClearDrafts={async () => { await Promise.all([
             clearLocalDemo(riderId), clearAccountTextDraft(riderId),

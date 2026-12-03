@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C, s } from './styles';
-import { SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL } from './authClient';
+import { AccountApiError, SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL } from './authClient';
 import type { RiderAccountClient } from './authClient';
 
 const PRIVACY_URL = 'https://alidd11.github.io/rider-comms/privacy.html';
@@ -108,10 +108,11 @@ function DiscoveryPrivacy({ client }: { client: RiderAccountClient }) {
   </View>;
 }
 
-export function SocialSettings({ username, emailVerified, feedSummary, onOpenFeed, onClose, onClearDrafts, onSignOut, onDeleteAccount, discoveryClient }: {
+export function SocialSettings({ username, emailVerified, feedSummary, onOpenFeed, onClose, onClearDrafts, onSignOut, onDeleteAccount, accountClient, discoveryClient }: {
   username: string;
   emailVerified: boolean;
   feedSummary?: string;
+  accountClient: RiderAccountClient;
   discoveryClient?: RiderAccountClient;
   onOpenFeed?: () => void;
   onClose: () => void;
@@ -123,18 +124,86 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
   const [clearing, setClearing] = useState(false);
   const [notice, setNotice] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleteWork, setDeleteWork] = useState<'delete' | 'proof' | null>(null);
+  const [askingPassword, setAskingPassword] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const flight = useRef<typeof deleteWork>(null);
+  const intent = useRef<(() => boolean) | null>(null);
   const [deletePhrase, setDeletePhrase] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [failedPolicy, setFailedPolicy] = useState<{ label: string; url: string } | null>(null);
-  async function deleteAccount() {
-    if (deleting || deletePhrase !== 'DELETE') return;
-    setDeleting(true);
+  const unconfirmed = 'Account deletion was not confirmed. Check your connection and try again.';
+  useEffect(() => () => { intent.current = null; }, []);
+
+  function resetDeletion(open = false) {
+    intent.current = null;
+    setConfirmDelete(open);
+    setAskingPassword(false);
+    setDeletePhrase('');
+    setDeletePassword('');
     setDeleteError('');
-    try { await onDeleteAccount(); }
-    catch {
-      setDeleteError('Account deletion was not confirmed. Your account has not been reported as deleted. Check your connection and try again.');
-    } finally { setDeleting(false); }
+  }
+  function stopDeletion() {
+    if (flight.current === 'delete') return false;
+    resetDeletion();
+    return true;
+  }
+
+  async function deleteAccount() {
+    if (flight.current || deletePhrase !== 'DELETE' || askingPassword) return;
+    const sameSession = accountClient.bindAccountSession();
+    if (!sameSession()) return;
+    intent.current = sameSession;
+    flight.current = 'delete';
+    setDeleteWork('delete');
+    setDeleteError('');
+    try {
+      await onDeleteAccount();
+    } catch (error) {
+      if (intent.current !== sameSession || !sameSession()) return;
+      if (error instanceof AccountApiError && error.status === 403 && error.code === 'reauth_required') {
+        setAskingPassword(true);
+      } else {
+        setDeleteError(unconfirmed);
+      }
+    } finally {
+      flight.current = null;
+      setDeleteWork(null);
+    }
+  }
+
+  async function confirmPassword() {
+    const sameSession = intent.current;
+    if (flight.current || !askingPassword || !sameSession?.() ||
+      !deletePassword || deletePassword.length > 128) return;
+    const password = deletePassword;
+    setDeletePassword('');
+    flight.current = 'proof';
+    setDeleteWork('proof');
+    setDeleteError('');
+    try {
+      await accountClient.reauthenticate(password);
+      // Cancel, navigating away, or a session change invalidates this intent.
+      if (intent.current !== sameSession || !sameSession()) return;
+      flight.current = 'delete';
+      setDeleteWork('delete');
+      try {
+        await onDeleteAccount();
+      } catch {
+        if (intent.current !== sameSession || !sameSession()) return;
+        // A second challenge or ambiguous response needs a new explicit confirmation.
+        resetDeletion(true);
+        setDeleteError(unconfirmed);
+      }
+    } catch (error) {
+      if (intent.current !== sameSession || !sameSession()) return;
+      setDeleteError(error instanceof AccountApiError && error.status === 401 && error.code === 'invalid_credentials'
+        ? 'That password is incorrect. Try again.'
+        : 'We couldn’t verify your password. Try again.');
+    } finally {
+      flight.current = null;
+      setDeleteWork(null);
+    }
   }
   async function clear() {
     if (clearing) return;
@@ -152,7 +221,7 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
   }
 
   return <View testID="social-settings" style={{ gap: 22, paddingBottom: 30 }}>
-    <SettingsHeader title="Settings & privacy" backLabel="Back to profile" onBack={onClose}/>
+    <SettingsHeader title="Settings & privacy" backLabel="Back to profile" onBack={() => { if (stopDeletion()) onClose(); }}/>
 
     <View style={sectionStyle}>
       <Text style={s.cardHeading}>Rider Comms account</Text>
@@ -261,7 +330,8 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
         Cancel it in your store subscription settings to avoid future charges.
       </Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Delete Rider Comms account"
-        onPress={()=>{setConfirmDelete(true);setDeletePhrase('');setDeleteError('');}}
+        disabled={Boolean(deleteWork)} accessibilityState={{ disabled: Boolean(deleteWork) }}
+        onPress={() => { if (!flight.current) resetDeletion(true); }}
         style={{minHeight:48,borderWidth:1,borderColor:C.danger,borderRadius:12,
           alignItems:'center',justifyContent:'center'}}>
         <Text style={{fontSize:14,fontWeight:'800',color:C.danger}}>Delete Rider Comms account</Text>
@@ -271,29 +341,52 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
         <Text style={[s.body,{fontWeight:'800',color:C.danger}]}>
           Permanently delete your shared account?
         </Text>
+        {askingPassword ? <>
+          <Text style={s.small}>Re-enter your Rider Comms password to finish deleting your shared account.</Text>
+          <TextInput accessibilityLabel="Current password for account deletion"
+            value={deletePassword} onChangeText={setDeletePassword} secureTextEntry maxLength={128}
+            autoCapitalize="none" autoCorrect={false} autoComplete="current-password"
+            editable={!deleteWork} placeholder="Current password" placeholderTextColor={C.muted} style={s.input}/>
+          <View style={{flexDirection:'row',gap:10}}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Cancel account deletion"
+              accessibilityState={{ disabled: deleteWork === 'delete' }} disabled={deleteWork === 'delete'}
+              onPress={() => { stopDeletion(); }} style={[s.ghost,{flex:1,minHeight:48}]}>
+              <Text style={s.ghostText}>Cancel</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Confirm password and delete account"
+              accessibilityState={{ disabled: Boolean(deleteWork) || !deletePassword }}
+              disabled={Boolean(deleteWork) || !deletePassword} onPress={() => void confirmPassword()}
+              style={[s.ghost,{flex:1,minHeight:48,borderColor:C.danger,opacity:deleteWork || !deletePassword ? 0.45 : 1}]}>
+              <Text style={{color:C.danger,fontSize:13,fontWeight:'800'}}>
+                {deleteWork === 'proof' ? 'Checking password…' : deleteWork === 'delete' ? 'Deleting…' : 'Delete forever'}
+              </Text>
+            </Pressable>
+          </View>
+        </> : <>
         <Text style={s.small}>
           You will lose access to Rider Comms and Social. Enter DELETE to confirm.
         </Text>
         <TextInput accessibilityLabel="Type DELETE to confirm account deletion"
           value={deletePhrase} onChangeText={setDeletePhrase}
-          editable={!deleting} autoCapitalize="characters" autoCorrect={false}
+          editable={!deleteWork} autoCapitalize="characters" autoCorrect={false}
           placeholder="Type DELETE" placeholderTextColor={C.muted}
           style={s.input}/>
         <View style={{flexDirection:'row',gap:10}}>
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel account deletion"
-            accessibilityState={{ disabled: deleting }} disabled={deleting} onPress={()=>{setConfirmDelete(false);setDeletePhrase('');setDeleteError('');}}
+            accessibilityState={{ disabled: Boolean(deleteWork) }} disabled={Boolean(deleteWork)} onPress={() => { stopDeletion(); }}
             style={[s.ghost,{flex:1,minHeight:48}]}>
             <Text style={s.ghostText}>Cancel</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Confirm permanent account deletion"
-            accessibilityState={{ disabled: deleting || deletePhrase !== 'DELETE' }} disabled={deleting || deletePhrase !== 'DELETE'} onPress={()=>void deleteAccount()}
+            accessibilityState={{ disabled: Boolean(deleteWork) || deletePhrase !== 'DELETE' }} disabled={Boolean(deleteWork) || deletePhrase !== 'DELETE'} onPress={()=>void deleteAccount()}
             style={[s.ghost,{flex:1,minHeight:48,borderColor:C.danger,
-              opacity:deleting || deletePhrase !== 'DELETE'?0.45:1}]}>
+              opacity:Boolean(deleteWork) || deletePhrase !== 'DELETE'?0.45:1}]}>
             <Text style={{color:C.danger,fontSize:13,fontWeight:'800'}}>
-              {deleting?'Deleting…':'Delete forever'}
+              {deleteWork?'Deleting…':'Delete forever'}
             </Text>
           </Pressable>
         </View>
+        </>}
         {deleteError?<Text accessibilityRole="alert" style={{color:C.danger,
           fontSize:13,lineHeight:19}}>{deleteError}</Text>:null}
       </View>:null}
@@ -301,7 +394,7 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
 
     <Pressable accessibilityRole="button" accessibilityLabel="Sign out of Social"
       style={{ borderTopWidth: 1, borderColor: C.border, paddingVertical: 14, minHeight: 48 }}
-      onPress={() => void onSignOut()}>
+      onPress={() => { if (stopDeletion()) void onSignOut(); }}>
       <Text style={{ color: C.danger, fontWeight: '800', fontSize: 14 }}>Sign out</Text>
     </Pressable>
   </View>;

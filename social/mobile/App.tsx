@@ -1006,6 +1006,7 @@ function AuthenticatedSocialApp(): React.JSX.Element {
     </View>;
     if (settingsPage === 'overview') return <SocialSettings username={identity.username}
       emailVerified={identity.emailVerified}
+      accountClient={client}
       discoveryClient={socialFixturesEnabled ? undefined : client}
       // The live feed's For you and Following switch is on Home itself.
       feedSummary={socialFixturesEnabled ? 'Recommendations and topics' : undefined}
