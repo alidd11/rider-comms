@@ -333,7 +333,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
           <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#00000066' }}/>
           <View style={{ position: 'absolute', left: 18, right: 18, top: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <BrandMark size={36}/>
-            <Text style={{ color: '#FFFFFF', fontSize: 19, fontWeight: '900' }}>{BRAND.socialName}</Text>
+            <Text testID="social-auth-wordmark" style={{ color: '#FFFFFF', fontSize: 19, fontWeight: '900' }}>Social<Text style={{ color: accent }}>.</Text></Text>
           </View>
           <View style={{ position: 'absolute', left: 18, right: 18, bottom: 16, gap: 5 }}>
             <Text style={{ color: '#FFFFFF', fontSize: wide ? 36 : 22, lineHeight: wide ? 42 : 28, fontWeight: '900' }}>Made for the ride.</Text>

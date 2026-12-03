@@ -94,6 +94,7 @@ test('production: every major route and empty state is visible, navigable and er
   // Featured media ships with the app: no third-party image or video host.
   expect(response?.headers()['content-security-policy']).not.toMatch(/pexels\.com|unsplash\.com/);
   expect(response?.headers()['content-security-policy']).not.toContain('img-src *');
+  await expect(page.getByRole('button', { name: 'Go to home', exact: true })).toHaveText('Social.');
   await expect(page.getByText('Share your first ride')).toBeVisible();
   await expect(page.getByTestId('home-starter-feed').getByText('@ridercomms', { exact: true })).toHaveCount(2);
   const photo = page.getByLabel('Classic motorcycle near a coastal road at sunset');
@@ -236,6 +237,8 @@ test('production: signed-out sign-in, signup and recovery remain accessible', as
   });
   await page.goto('/');
   await expect(page.getByTestId('social-account-gate')).toBeVisible();
+  await expect(page.getByTestId('social-auth-wordmark')).toBeVisible();
+  await expect(page.getByTestId('social-auth-wordmark')).toHaveText('Social.');
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await mkdir('test-results/screenshots/production', { recursive: true });
   await page.screenshot({
