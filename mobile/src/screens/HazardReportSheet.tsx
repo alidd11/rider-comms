@@ -1,9 +1,9 @@
 import * as React from 'react';
-import { View, Text, Pressable, Modal, StyleSheet, Animated } from 'react-native';
+import { View, Text, Pressable, Modal, StyleSheet, Animated, ScrollView, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { HazardType } from '@rider-comms/shared';
-import { colors, spacing, radii, type, pressedFeedback } from '../theme';
+import { colors, spacing, radii, type, pressedFeedback, MIN_TOUCH_TARGET } from '../theme';
 import { HazardIcon } from '../components/HazardIcon';
 import { haptics } from '../haptics';
 import { SHEET_GRAB_ZONE, useDragToDismiss } from '../components/useDragToDismiss';
@@ -38,6 +38,8 @@ export function HazardReportSheet({
   onReport: (type: HazardType) => void;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { width, height, fontScale } = useWindowDimensions();
+  const narrowGrid = width < 350 || fontScale >= 1.45;
   const sheetDrag = useDragToDismiss(onClose);
   // One tap to report; if nothing is picked the picker closes itself, so a
   // rider never rides on with a sheet over the map. Same 10s as the PWA.
@@ -59,24 +61,24 @@ export function HazardReportSheet({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable accessible={false} style={styles.backdrop} onPress={onClose}>
         <Animated.View style={{ transform: [{ translateY: sheetDrag.translateY }] }}>
-        <Pressable accessible={false} style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} onPress={(e) => e.stopPropagation()}>
+        <Pressable accessible={false} style={[styles.sheet, { maxHeight: height - insets.top, paddingBottom: insets.bottom + spacing.md }]} onPress={(e) => e.stopPropagation()}>
           <View {...sheetDrag.panHandlers} style={SHEET_GRAB_ZONE}><View style={styles.handle} /></View>
           <View style={styles.header}>
             <View style={styles.headerCopy}>
               <Text style={styles.title}>Report on the road</Text>
-              <Text style={styles.subtitle}>Let nearby riders know what’s ahead. Reports fade out over time.</Text>
+              <Text style={styles.subtitle}>Tap a type to report it to nearby riders. Reports fade over time.</Text>
             </View>
             <Pressable style={({ pressed }) => [styles.closeButton, pressed && pressedFeedback]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close report sheet">
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </Pressable>
           </View>
-          <View style={styles.grid}>
+          <ScrollView style={styles.gridScroll} contentContainerStyle={styles.grid}>
             {HAZARD_TYPE_ORDER.map((type) => {
               const meta = HAZARD_TYPE_META[type];
               return (
                 <Pressable accessibilityRole="button"
                   key={type}
-                  style={({ pressed }) => [styles.typeButton, pressed && styles.typeButtonPressed]}
+                  style={({ pressed }) => [styles.typeButton, narrowGrid && styles.typeButtonWide, pressed && styles.typeButtonPressed]}
                   onPress={() => {
                     haptics.success();
                     onReport(type);
@@ -89,7 +91,7 @@ export function HazardReportSheet({
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
           <Text style={styles.autoClose} accessibilityLiveRegion="none">
             Closes in {remaining} seconds if you don’t pick one.
           </Text>
@@ -118,8 +120,9 @@ const styles = StyleSheet.create({
   title: { ...type.heading, textAlign: 'left', marginBottom: spacing.xs },
   subtitle: { ...type.caption, textAlign: 'left', lineHeight: 19 },
   closeButton: {
-    width: 40,
-    height: 40,
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
+    flexShrink: 0,
     borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -127,6 +130,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
   },
+  gridScroll: { flexGrow: 0, flexShrink: 1 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: spacing.sm, rowGap: spacing.sm },
   typeButton: {
     width: '31%',
@@ -135,12 +139,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
     paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xs,
     borderRadius: radii.md,
     backgroundColor: colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
   },
+  typeButtonWide: { width: '47%' },
   typeButtonPressed: { opacity: 0.7 },
   typeIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  typeLabel: { ...type.caption, color: colors.textSecondary, textAlign: 'center', fontWeight: '700' },
+  typeLabel: { ...type.caption, color: colors.textPrimary, textAlign: 'center', fontWeight: '700' },
 });

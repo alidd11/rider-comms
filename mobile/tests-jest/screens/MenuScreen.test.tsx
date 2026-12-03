@@ -157,6 +157,9 @@ test('premium menu groups the full rider journey and labels device-local ride to
   expect(screen.getByText('Last 10 · this device')).toBeTruthy();
   expect(screen.getByText('Ride & explore')).toBeTruthy();
   expect(screen.getByText('Account & support')).toBeTruthy();
+  const headings = screen.getAllByRole('header').map((node) => node.props.children);
+  expect(headings.indexOf('Ride & explore')).toBeLessThan(headings.indexOf('Recent rides'));
+  expect(headings.indexOf('Account & support')).toBeLessThan(headings.indexOf('Recent rides'));
   // No rides on this device yet: a line saying what will show, not a row of zeros.
   expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
   expect(screen.getByText('No rides yet. Your time and distance show here after your first ride.')).toBeTruthy();

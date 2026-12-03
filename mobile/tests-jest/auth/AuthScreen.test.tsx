@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { Alert, Text } from 'react-native';
+import { Alert, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AuthProvider } from '../../src/auth/AuthContext';
+import { styles as authStyles } from '../../src/auth/AuthContext.styles';
 
 // The sign-in screen AuthProvider shows when there is no saved session:
 // validation, login, signup, password recovery and server error messages.
@@ -87,6 +88,23 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+test('sign-in actions keep a 44pt target and high-contrast primary copy', async () => {
+  await renderSignedOut();
+  const signIn = StyleSheet.flatten(screen.getByTestId('auth-submit').props.style);
+  const label = StyleSheet.flatten(screen.getByText('Sign in').props.style);
+  expect(signIn.minHeight).toBeGreaterThanOrEqual(44);
+  expect(authStyles.passwordToggle).toMatchObject({ width: 44, height: 44 });
+  expect(authStyles.forgotButton.minHeight).toBeGreaterThanOrEqual(44);
+  expect(authStyles.createAccountButton.minHeight).toBeGreaterThanOrEqual(44);
+  const luminance = (hex: string) => {
+    const [r, g, b] = hex.slice(1).match(/../g)!.map((part) => parseInt(part, 16) / 255)
+      .map((x) => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+    return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
+  };
+  const [dark, light] = [luminance(label.color), luminance(signIn.backgroundColor)].sort((a, b) => a - b);
+  expect((light! + 0.05) / (dark! + 0.05)).toBeGreaterThanOrEqual(4.5);
 });
 
 test('validates the username and password before calling the server', async () => {

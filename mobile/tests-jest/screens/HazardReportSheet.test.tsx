@@ -29,6 +29,24 @@ describe('HazardReportSheet', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps one-tap category selection separate from dismissing the sheet', async () => {
+    const onClose = jest.fn();
+    const onReport = jest.fn();
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HazardReportSheet visible onClose={onClose} onReport={onReport} />
+      </SafeAreaProvider>,
+    );
+    expect(screen.getAllByRole('button')).toHaveLength(7);
+    await fireEvent.press(screen.getByText('Mobile speed camera'));
+    expect(onReport).toHaveBeenCalledTimes(1);
+    expect(onReport).toHaveBeenCalledWith('camera');
+    expect(onClose).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close report sheet' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onReport).toHaveBeenCalledTimes(1);
+  });
+
   it('doesn’t run the countdown while hidden', async () => {
     const onClose = jest.fn();
     await render(
