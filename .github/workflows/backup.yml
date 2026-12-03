@@ -79,3 +79,25 @@ jobs:
           path: ${{ runner.temp }}/backup/
           if-no-files-found: error
           retention-days: 30
+
+  # Independent read-only identity; never reuse Railway or upload credentials.
+  # Keep the legacy backup job above visible until a separately authorised
+  # migration retires it after independent recovery is actually demonstrated.
+  offsite-monitor:
+    if: vars.OFFSITE_BACKUP_MONITOR_ENABLED == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify independent encrypted backup freshness and content
+        env:
+          MONITOR_ENDPOINT: ${{ vars.OFFSITE_MONITOR_ENDPOINT }}
+          MONITOR_BUCKET: ${{ vars.OFFSITE_MONITOR_BUCKET }}
+          AWS_DEFAULT_REGION: ${{ vars.OFFSITE_MONITOR_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.OFFSITE_MONITOR_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.OFFSITE_MONITOR_SECRET_ACCESS_KEY }}
+        run: python3 scripts/backup-monitor.py

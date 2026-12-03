@@ -110,12 +110,29 @@ async function main() {
     const next = body ?? (existing ? `${MARKER}\n**Automatic check: other open PRs**\n\nNothing to report now.` : null);
     if (!next || existing?.body === next) continue;
     if (existing) await github(`/repos/${repo}/issues/comments/${existing.id}`, { method: 'PATCH', body: JSON.stringify({ body: next }) });
-    else await github(`/repos/${repo}/issues/${pr.number}/comments`, { method: 'POST', body: JSON.stringify({ body: next }) });
+    else {
+      await github(`/repos/${repo}/issues/${pr.number}/comments`, { method: 'POST', body: JSON.stringify({ body: next }) });
+      // Runs for different PRs can overlap; if two posted at once, keep the
+      // oldest comment and remove the rest.
+      const ours = (await all(`/repos/${repo}/issues/${pr.number}/comments`)).filter((comment) => comment.body?.startsWith(MARKER));
+      for (const extra of duplicatesToRemove(ours)) {
+        // Another run may have removed it already.
+        await github(`/repos/${repo}/issues/comments/${extra.id}`, { method: 'DELETE' }).catch(() => {});
+      }
+    }
     console.log(`#${pr.number}: ${existing ? 'updated' : 'posted'}`);
   }
 }
 
+/** Every marked comment but the oldest (lowest id). */
+function duplicatesToRemove(comments) {
+  const sorted = [...comments].sort((a, b) => a.id - b.id);
+  return sorted.slice(1);
+}
+
 function selfTest() {
+  assert.deepEqual(duplicatesToRemove([{ id: 9 }, { id: 3 }, { id: 5 }]).map((c) => c.id), [5, 9]);
+  assert.deepEqual(duplicatesToRemove([{ id: 3 }]), []);
   const patch = "@@\n+  {\n+    name: '0070_staff_content_removal',\n-    name: '0001_old',\n";
   assert.deepEqual(addedMigrations(patch), [{ number: '0070', name: 'staff_content_removal' }]);
   const reports = buildReports([
