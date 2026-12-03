@@ -1,5 +1,26 @@
 # Rider Comms: notes for coding agents
 
+## Main Rider Comms app boundaries
+
+- Treat native and the installed web app as one rider product. Audit entire
+  journeys, not just screens: permissions, loading, errors, offline recovery,
+  accessibility, safe areas and parked versus moving behavior. Label evidence
+  as source review, fixture or simulator observation, or physical-device
+  verification. A green simulator does not establish real GPS, Bluetooth,
+  background behavior or a distributable build.
+- Maps preview and the routing provider are separate. An admin-only preview
+  must exercise implemented preview interactions, recheck access, and provide
+  a safe way back to the classic map. Preserve Ride Safe, keep provider content
+  separate, and leave public defaults and beta access unchanged unless the
+  approved change specifically covers release. Do not claim unsupported
+  platform or routing features are available.
+- Coordinate one writer per branch and shared file. Work in a draft, report
+  the branch, exact commit, checks and unresolved risks, and distinguish
+  merged code from deployed and enabled behavior. Do not treat design or
+  implementation approval as permission to merge, deploy or change live
+  settings. Do not put credentials, private notes, or operational approvals
+  in this public repository.
+
 ## Keep GitHub Actions runtime low
 
 Every push to a PR starts CI again. `native-builds` (iOS on macOS plus
