@@ -2,6 +2,46 @@
 
 Baseline: ff724cbfd2c6a6dbb804424304840f765632c556. Production audit on 29 November 2026 confirmed that STAFF_MFA_ENCRYPTION_KEY is absent. Existing code permits plaintext TOTP secret storage. The number of affected enrolments is unknown; no live records have been read.
 
+## Current status (3 December 2026)
+
+This section supersedes "pending CI", "no local verification" and "deferred" wording in the increment notes below, which are kept as the history of the draft.
+
+**Done in code and verified.** Each item was checked on synthetic data only:
+
+- Gate 1, the bulk migration tool (`backend/scripts/staff-mfa-migration.ts` → `backend/src/staffMfaMigration.ts`). It has three modes, `--inventory`, `--check` and `--apply --confirm-staff-mfa-migration`, and is never run at startup. It:
+  - runs in one transaction with the table locked and lock, statement and idle timeouts;
+  - stops above 5,000 rows;
+  - covers enabled and pending enrolments, and plaintext, current-key and previous-key records;
+  - validates every record before any write, then decrypts each new ciphertext again to confirm it;
+  - after writing, re-reads every stored value and aborts the whole transaction on any mismatch;
+  - prints counts only.
+- Tests in `backend/tests/staffMfaMigration.test.ts`, on a temporary PostgreSQL table, cover:
+  - inventory without a key;
+  - check making no writes;
+  - upgrading enabled and pending records with their other fields kept, and a second apply changing nothing (idempotency);
+  - rejecting a wrong key before any write;
+  - plaintext and previous-key records rotated in the same transaction, then verified with only the new key;
+  - a write that reports success but didn't store the value;
+  - rolling back earlier writes when a later write fails.
+- Gate 2, controlled failure handling:
+  - Enrolment, confirmation and verification return HTTP 503 `mfa_encryption_unavailable` when the key is missing or wrong.
+  - A staff login that fails verification has its temporary session revoked and keeps its recovery codes.
+  - Staff Hub says why, at Account security set-up, at password sign-in and in the two-step code prompt, instead of a generic "check your connection" message. The #652 overlap that held this back merged on 1 December 2026.
+- Gate 3, test coverage:
+  - `backend/tests/staffMfa.test.ts`, `staffMfaMigration.test.ts` and `staffPwaLogin.test.ts` pass, 18 of 18 with none skipped, on local disposable PostgreSQL 16.
+  - The four two-step sign-in visual tests and the two new sign-in error tests in `tests/visual/admin.spec.js` pass in the Chromium projects.
+  - Exact-head CI passed on 1260cca7, before this documentation and sign-in message change; this push needs its own CI.
+
+**Not covered by tests.** The tests simulate a failed write inside the transaction but do not kill the process mid-apply. That case relies on PostgreSQL discarding the uncommitted transaction. Exercise it on a disposable database if independent QA wants it shown.
+
+**Still open: owner and operator steps, none of them done.** Nothing below has been run against production, and no key exists yet.
+
+- Gate 4: inventory by counts in an authorised read-only context; generate and store the key in Railway secret management, with a recovery copy in a vault.
+- Gate 5: key-aware check, then apply, then check and inventory again (expect zero plaintext records), in an approved maintenance window. Then test synthetic staff sign-in and recovery, and record the deployed commit. Older backups keep plaintext until their retention expires.
+- Gate 6: plan key rotation and recovery drills separately; keep legacy-read support until migration and rollback are confirmed.
+
+Merge, deployment, key provisioning and migration each need the owner's explicit approval. This draft authorises none of them.
+
 ## First increment
 
 - Require a canonical base64-encoded 32-byte AES-256-GCM key for new secret writes; refuse malformed and absent keys.
@@ -29,11 +69,11 @@ Run on disposable PostgreSQL first, from repository root with dependencies insta
 - `node --experimental-strip-types backend/scripts/staff-mfa-migration.ts --check`
 - `node --experimental-strip-types backend/scripts/staff-mfa-migration.ts --apply --confirm-staff-mfa-migration`
 
-Use the same key as the deployed backend. Do not pass credentials on the command line. If preflight fails, stop; do not replace the key or reset staff accounts to force a pass. After an approved apply, repeat check and expect zero remaining legacy rows; keep the original key available through rollback and recovery. A rollback of the software must never restore plaintext secrets. Tests use a temporary PostgreSQL table to verify no-write preflight, metadata preservation, idempotency, wrong-key rejection, and rollback after a deliberately failed second write. These tests are awaiting exact-head CI; no local PostgreSQL verification has been completed.
+Use the same key as the deployed backend. Do not pass credentials on the command line. If preflight fails, stop; do not replace the key or reset staff accounts to force a pass. After an approved apply, repeat check and expect zero remaining legacy rows; keep the original key available through rollback and recovery. A rollback of the software must never restore plaintext secrets. Tests use a temporary PostgreSQL table to verify no-write preflight, metadata preservation, idempotency, wrong-key rejection, and rollback after a deliberately failed second write. These tests were awaiting exact-head CI when written; they have since passed in CI and on local disposable PostgreSQL (see Current status).
 
 ## Third increment — controlled failure handling
 
-Enrollment and confirmation require an available valid key; encrypted-record verification failures return a non-sensitive HTTP 503 `mfa_encryption_unavailable` through the existing RequestError handler. Legacy active plaintext verification continues during the transition. Staff login revokes the provisional bearer session if staff-role or MFA verification throws; failure does not return a token or consume a recovery code when decryption fails. PostgreSQL HTTP regressions cover missing configuration, unchanged pending records, retry after restoring the key, wrong-key login failure, unchanged session counts and recovery-code preservation. No production configuration touched. The Staff Hub custom explanatory error message is deferred because docs/admin.js and backend/src/routes/admin.ts overlap active PR #652; the current UI falls back to its generic error state. Coordinate the UI follow-up before editing those files.
+Enrollment and confirmation require an available valid key; encrypted-record verification failures return a non-sensitive HTTP 503 `mfa_encryption_unavailable` through the existing RequestError handler. Legacy active plaintext verification continues during the transition. Staff login revokes the provisional bearer session if staff-role or MFA verification throws; failure does not return a token or consume a recovery code when decryption fails. PostgreSQL HTTP regressions cover missing configuration, unchanged pending records, retry after restoring the key, wrong-key login failure, unchanged session counts and recovery-code preservation. No production configuration touched. The Staff Hub custom explanatory error message was deferred at the time because of overlap with PR #652; it has since been added (see Current status).
 
 ## Key custody and rotation release gate
 
@@ -60,4 +100,4 @@ Exact head f60c408 passed Main CI (including coverage, visual shards and native 
 3. Run key-aware check in the authorised maintenance window, verify counts and compatible rollback, then obtain approval for the merge/deployment and apply. Keep the key throughout any rollback. Use the operator apply command with explicit confirmation; repeat key-aware check and inventory afterwards. A failure or nonzero legacy/previous-key count is not a completed remediation.
 4. Verify approved synthetic staff enrolment, sign-in, recovery, failed-login cleanup and Staff Hub on desktop and installed iPhone; verify backend health and record the exact deployment SHA. No real staff credentials or seeds should be collected. Old backups retain historical exposure until expiry; do not prematurely destroy recovery keys.
 
-Staff Hub error copy remains deferred because active PR #652 modifies docs/admin.js and backend/src/routes/admin.ts. The generic failure state remains functional. No production access or migration execution in this increment; new CI results pending. The initial remediation does not require rotating a key that has never been configured.
+Staff Hub error copy was deferred at this point because of PR #652; it has since been added (see Current status). No production access or migration execution in this increment; new CI results pending. The initial remediation does not require rotating a key that has never been configured.

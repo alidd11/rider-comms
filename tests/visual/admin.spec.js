@@ -2702,6 +2702,37 @@ test('two-step sign-in: the dashboard asks for a code when a session has not pas
   await expect(page.getByRole('dialog', { name: 'Two-step sign-in' })).toHaveCount(0);
 });
 
+test('two-step sign-in: staff sign-in names the cause when the server can’t check codes', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page, { mfa: true });
+  await page.route('**/auth/staff-login', (route) => {
+    state.staffLogins.push(route.request().postDataJSON());
+    return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'mfa_encryption_unavailable' }) });
+  });
+  await page.goto('/staff/');
+  await page.getByRole('textbox', { name: 'Rider Comms username' }).fill('ali');
+  await page.getByLabel('Password', { exact: true }).fill('right-password');
+  await page.getByRole('button', { name: 'Sign in to Operations Hub' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Two-step sign-in isn’t available right now: the server can’t check codes. Ask an administrator.');
+  await expect(page.getByRole('alert')).not.toContainText('connection');
+  await expect(page.getByRole('button', { name: 'Sign in to Operations Hub' })).toBeEnabled();
+  expect(state.staffLogins).toHaveLength(1);
+});
+
+test('two-step sign-in: the code prompt names the cause when the server can’t check codes', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page, { mfa: true });
+  await page.route('**/admin/mfa/verify', (route) => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'mfa_encryption_unavailable' }),
+  }));
+  await page.goto('/admin.html#overview');
+  const dialog = page.getByRole('dialog', { name: 'Two-step sign-in' });
+  await dialog.getByRole('textbox', { name: 'Authenticator or recovery code' }).fill('123456');
+  await dialog.getByRole('button', { name: 'Verify' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Two-step sign-in isn’t available right now: the server can’t check codes. Ask an administrator.');
+  await expect(dialog).toBeVisible();
+});
+
 test('two-step sign-in: staff set it up from Account security and see recovery codes once', async ({ page }) => {
   await signIn(page);
   await mockModerationApi(page);
