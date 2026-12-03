@@ -40,6 +40,31 @@ every PR push and again on `main` after each merge. Lessons from earlier PRs:
 The repository is public, so GitHub doesn't bill these minutes; the reason
 is turnaround: a red native run costs the better part of an hour.
 
+## CI and other agents
+
+Several agents work on open PRs at once. These rules keep them out of each
+other's way:
+
+- **Nothing pushes to your branch but you.** After a merge to main, the
+  "Check PR branches against main" workflow only comments when your PR no
+  longer merges cleanly. PR workflows already test your branch merged with
+  the current main (`refs/pull/N/merge`) on every push.
+- **Before merging, catch up if main has moved.** If main changed since the
+  PR's last green run, merge main into the branch (a merge commit; never
+  rebase or force-push), push, and merge only once that run is green. Push
+  with your own credentials so the checks run without anyone approving them.
+- **Read the overlap comment.** The "PR overlap check" comment lists files
+  and migration numbers another open PR also changes; whichever merges second
+  merges main and resolves them. Take the next free migration number.
+- **Never push to another agent's branch** unless the owner hands the PR
+  over. Coordinate through the overlap comment or the owner.
+- **What a check result means:**
+  - red with test output is a code failure in your PR: fix it;
+  - red before any test ran (install, runner) is infrastructure: re-run once;
+  - grey "cancelled" means a newer push to the same PR replaced the run;
+  - "approval required" is a commit pushed with the workflow token, which
+    nothing in this repo does any more.
+
 ## Rider Social (`social/`)
 
 A separate Expo app (`social/mobile`, its own `package.json` and lockfile,

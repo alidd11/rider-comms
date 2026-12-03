@@ -17,8 +17,11 @@ permissions:
   pull-requests: write
   issues: write
 
+# One group per PR: a newer push to the same PR replaces its older run, but
+# activity on another PR never cancels this one. Every run rechecks all open
+# PRs, so runs for different PRs may overlap; the script keeps one comment.
 concurrency:
-  group: pr-overlap
+  group: pr-overlap-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
