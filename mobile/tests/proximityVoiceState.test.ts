@@ -3,7 +3,10 @@ import { describe, it } from 'node:test';
 import {
   DEFAULT_PROXIMITY_VOICE_AUTHORIZATION_LEASE_MS,
   DEFAULT_PROXIMITY_VOICE_REFRESH_MS,
+  nextPeerRetry,
+  PEER_RETRY_WINDOW_MS,
   formatActiveSpeakerSummary,
+  eligibleVoicePeerIds,
   proximityVoiceStatus,
   prunePeerSet,
   resolveProximityVoiceRetryDelay,
@@ -42,6 +45,29 @@ describe('proximity voice state', () => {
       [...prunePeerSet(new Set(['a', 'b', 'c']), new Set(['b', 'd']))],
       ['b'],
     );
+  });
+
+  it('excludes muted and duplicate peers from the audio-session roster', () => {
+    assert.deepEqual([...eligibleVoicePeerIds(['a', 'b', 'a', 'c'], new Set(['b', 'c']))], ['a']);
+    assert.equal(eligibleVoicePeerIds(['a'], new Set(['a'])).size, 0);
+    assert.equal(eligibleVoicePeerIds([], new Set()).size, 0);
+  });
+
+  it('distinguishes waiting for a remote rider from connected voice and muted peers', () => {
+    const base = {
+      error: false,
+      authorizationExpired: false,
+      manuallyMuted: false,
+      localSpeaking: false,
+      remoteSpeakingNames: [],
+      connectedCount: 0,
+      pendingCount: 1,
+    };
+    assert.equal(proximityVoiceStatus(base), 'Connecting Nearby Voice');
+    assert.equal(proximityVoiceStatus({ ...base, transportCount: 1 }), 'Nearby Voice · waiting for rider');
+    assert.equal(proximityVoiceStatus({ ...base, transportCount: 1, manuallyMuted: true }), 'Nearby Voice · Mic muted');
+    assert.equal(proximityVoiceStatus({ ...base, pendingCount: 0, mutedCount: 2 }), 'Nearby Voice · Riders muted');
+    assert.equal(proximityVoiceStatus({ ...base, connectedCount: 1, transportCount: 1 }), 'Nearby Voice · Listening');
   });
 
   it('formats active-speaker summaries for one, two, and larger groups', () => {
@@ -133,5 +159,30 @@ describe('proximity voice state', () => {
       connectedCount: 0,
       pendingCount: 0,
     }), 'Nearby Voice · waiting for riders');
+  });
+});
+
+describe('nextPeerRetry', () => {
+  it('reconnects a one-off dropped call at once', () => {
+    const first = nextPeerRetry({ count: 0, lastAt: -Infinity }, 1_000);
+    assert.equal(first.delayMs, 0);
+    assert.deepEqual(first.state, { count: 1, lastAt: 1_000 });
+  });
+
+  it('backs off 2 s, 4 s, 8 s… up to a minute when calls keep dropping', () => {
+    let state = { count: 0, lastAt: -Infinity };
+    const delays: number[] = [];
+    for (let n = 0; n < 9; n += 1) {
+      const next = nextPeerRetry(state, 10_000 + n * 1_000);
+      delays.push(next.delayMs);
+      state = next.state;
+    }
+    assert.deepEqual(delays, [0, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]);
+  });
+
+  it('starts fresh after a quiet minute', () => {
+    const busy = { count: 5, lastAt: 0 };
+    assert.equal(nextPeerRetry(busy, PEER_RETRY_WINDOW_MS).delayMs, 32_000);
+    assert.equal(nextPeerRetry(busy, PEER_RETRY_WINDOW_MS + 1).delayMs, 0);
   });
 });

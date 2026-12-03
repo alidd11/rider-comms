@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { ensureMigrated, getPool } from '../src/db.ts';
 import { TERMS_VERSION } from '../src/authStore.ts';
+import { SocialUploadJobQueue, processOneSocialUploadJob, queuedUploadAuthorization } from '../src/socialUploadJobQueue.ts';
+import { SocialPostStore } from '../src/socialPostStore.ts';
 import { SocialUploadSessionStore } from '../src/socialUploadSessionStore.ts';
 import type { UploadQuarantine } from '../src/socialUploadSessionStore.ts';
 import type { SocialMediaService } from '../src/socialMediaService.ts';
@@ -18,6 +20,7 @@ describe('isolated resumable Social HTTP API', { skip: !process.env.DATABASE_URL
   };
   const sessions = new SocialUploadSessionStore(quarantine);
   const puts: string[] = [];
+  const queue = new SocialUploadJobQueue(), posts = new SocialPostStore();
   const media: SocialMediaService = {
     urlSecret: Buffer.alloc(32),
     storage: {
@@ -91,12 +94,42 @@ describe('isolated resumable Social HTTP API', { skip: !process.env.DATABASE_URL
     assert.equal((await put(id, bytes)).status, 200);
     assert.equal((await put(id, Buffer.from([255,216,255,2]))).status, 409);
     assert.equal((await authenticatedFetch(ctx, owner, path)).status, 200);
-    const completed = await postJson(ctx, owner, path + '/complete', {});
+    assert.equal((await authenticatedFetch(ctx, owner, path + '/complete')).status, 404);
+    const queued = await postJson(ctx, owner, path + '/complete', {});
+    assert.equal(queued.status, 202);
+    assert.deepEqual(await queued.json(), { state: 'queued' });
+    const duplicate = await postJson(ctx, owner, path + '/complete', {});
+    assert.equal(duplicate.status, 202);
+    assert.deepEqual(await duplicate.json(), { state: 'queued' });
+    assert.equal(puts.length, 0, 'the HTTP request must not process media');
+    assert.equal((await authenticatedFetch(ctx, other, path + '/complete')).status, 404);
+    assert.deepEqual(await (await authenticatedFetch(paused, owner, path + '/complete')).json(), { state: 'queued' });
+    const auth = queuedUploadAuthorization(ctx.authStore, () => true, () => true);
+    assert.equal(await processOneSocialUploadJob(queue, sessions, posts, media, auth), true);
+    const completed = await authenticatedFetch(ctx, owner, path + '/complete');
     assert.equal(completed.status, 200);
-    assert.deepEqual(await (await postJson(ctx, owner, path + '/complete', {})).json(), await completed.json());
+    const result = await completed.json() as { state: string; media: { id: string } };
+    assert.equal(result.state, 'completed');
+    assert.ok(result.media.id);
+    assert.deepEqual(await (await postJson(ctx, owner, path + '/complete', {})).json(), result);
     assert.equal(puts.length, 1);
     assert.equal((await authenticatedFetch(ctx, owner, path, { method: 'DELETE' })).status, 409);
     assert.equal((await postJson(ctx, other, path + '/complete', {})).status, 404);
+  });
+
+  it('does not process an initiating session that has signed out, even after a new login', async () => {
+    const { id } = await start(4);
+    const path = base + '/' + id;
+    assert.equal((await put(id, Buffer.from([255,216,255,1]))).status, 200);
+    const { token } = ctx.authStore.createTestSession(owner);
+    const queued = await fetch(ctx.baseUrl() + path + '/complete', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(queued.status, 202);
+    await ctx.authStore.revokeToken(token);
+    const auth = queuedUploadAuthorization(ctx.authStore, () => true, () => true);
+    assert.equal(await processOneSocialUploadJob(queue, sessions, posts, media, auth), true);
+    assert.deepEqual(await (await authenticatedFetch(ctx, owner, path + '/complete')).json(), { state: 'failed', error: 'not_eligible' });
+    assert.equal(puts.length, 1);
+    assert.equal((await authenticatedFetch(ctx, owner, path, { method: 'DELETE' })).status, 204);
   });
 
   it('allows cancellation during a posting pause but denies further chunks and hides cancelled sessions', async () => {

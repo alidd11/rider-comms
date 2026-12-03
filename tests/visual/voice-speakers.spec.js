@@ -176,6 +176,9 @@ test('PWA retries a transient pre-connect voice failure and preserves VOX/speake
           constructor() {
             this.handlers = new Map();
             this.canPlaybackAudio = true;
+            // The peer is already in its pair room, so the app reports a
+            // live connection rather than "Waiting for rider".
+            this.remoteParticipants = new Map([['rider_voice_peer', { identity: 'rider_voice_peer' }]]);
             this.localParticipant = {
               setMicrophoneEnabled: async (enabled) => {
                 window.__voiceMicrophoneStates.push(Boolean(enabled));

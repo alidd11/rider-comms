@@ -12,4 +12,4 @@ A separate entertainment and community product for motorcyclists, built on a sha
 6. **Commercial readiness** — creator eligibility, marketplace/affiliate disclosure, advertising, payouts, taxation and rights review, fraud prevention, moderation staffing and unit economics. Separate approval for financial changes and any production billing activation.
 7. **Launch** — creator seeding, invite cohort, measured retention and safety review, gradual expansion, rollback switches. Do not claim competitive parity or viability before evidence.
 
-Each increment must have server authorization, negative tests, native/PWA parity, CI exact-head evidence and independent real-device checks where appropriate. Keep the current Social work in #652 as directed; document dependencies and coordinate cross-PR files. Do not merge or deploy from this roadmap.
+Each increment must have server authorization, negative tests, native/PWA parity, CI exact-head evidence and independent real-device checks where appropriate. PR #652 merged on 1 December 2026. Continue in a new draft PR from main; document dependencies and coordinate cross-PR files. Do not merge or deploy from this roadmap.
