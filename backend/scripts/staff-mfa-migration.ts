@@ -1,4 +1,4 @@
-import { closeDatabase } from '../src/db.ts';
+import { closeDatabase, getPool } from '../src/db.ts';
 import { inventoryStaffMfa, migrateStaffMfa } from '../src/staffMfaMigration.ts';
 
 const args = process.argv.slice(2);
@@ -15,6 +15,15 @@ if (!mode) {
   process.exitCode = 1;
 } else {
   try {
+    // A dropped connection (server restart, terminated backend, network loss)
+    // makes pg emit 'error' on the client or pool as well as rejecting the
+    // query. Unhandled, that event crashes Node with the raw pg error and a
+    // stack. The rejected query already reaches the catch below, which rolls
+    // back, reports failure safely and exits nonzero, so these listeners only
+    // keep the raw error out of the output.
+    const pool = getPool();
+    pool.on('error', () => undefined);
+    pool.on('connect', (client) => { client.on('error', () => undefined); });
     const counts = mode === 'inventory' ? await inventoryStaffMfa() : await migrateStaffMfa(mode);
     console.log(JSON.stringify({ mode, ...counts }));
   } catch {

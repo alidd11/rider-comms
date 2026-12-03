@@ -1,7 +1,10 @@
-import { after, before, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import type { PoolClient } from 'pg';
-import { resetDbForTests, withTransaction } from '../src/db.ts';
+import { getPool, resetDbForTests, withTransaction } from '../src/db.ts';
 import { openSecret, sealSecret } from '../src/staffMfa.ts';
 import { inventoryStaffMfaInTransaction, migrateStaffMfaInTransaction } from '../src/staffMfaMigration.ts';
 
@@ -151,5 +154,95 @@ describe('staff MFA bulk migration', { skip: !process.env.DATABASE_URL && 'DATAB
       await client.query('ROLLBACK TO SAVEPOINT migration_attempt');
       assert.deepEqual(await snapshot(client), beforeRows);
     });
+  });
+});
+
+// The operator CLI itself, as a separate process against a throwaway schema
+// that shadows staff_mfa through search_path. Synthetic rows only.
+describe('staff MFA migration CLI', { skip: !process.env.DATABASE_URL && 'DATABASE_URL not set' }, () => {
+  const schema = `mfa_cli_${process.pid}`;
+  const appName = `${schema}_cli`;
+  const script = fileURLToPath(new URL('../scripts/staff-mfa-migration.ts', import.meta.url));
+  const legacy = 'plain:' + seed;
+  const pool = () => getPool();
+
+  function cliUrl(): string {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('options', `-c search_path=${schema}`);
+    url.searchParams.set('application_name', appName);
+    return url.toString();
+  }
+
+  function runCli(args: string[]): { exit: Promise<number | null>; stdout: () => string; stderr: () => string } {
+    const child = spawn(process.execPath, ['--experimental-strip-types', script, ...args], {
+      env: { ...process.env, DATABASE_URL: cliUrl(), STAFF_MFA_ENCRYPTION_KEY: key },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (chunk) => { out += chunk; });
+    child.stderr.on('data', (chunk) => { err += chunk; });
+    return { exit: once(child, 'exit').then(([code]) => code as number | null), stdout: () => out, stderr: () => err };
+  }
+
+  const secrets = async () => (await pool().query<{ secret: string }>(`SELECT secret FROM ${schema}.staff_mfa ORDER BY rider_id`)).rows.map((r) => r.secret);
+
+  before(async () => {
+    await pool().query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await pool().query(`CREATE SCHEMA ${schema}`);
+    await pool().query(`CREATE TABLE ${schema}.staff_mfa (
+      rider_id text PRIMARY KEY, secret text NOT NULL, enabled_at bigint,
+      last_step bigint, recovery_hashes text[] NOT NULL
+    )`);
+  });
+  beforeEach(async () => {
+    await pool().query(`TRUNCATE ${schema}.staff_mfa`);
+    await pool().query(
+      `INSERT INTO ${schema}.staff_mfa VALUES ('synthetic-a', $1, 100, 9, ARRAY['synthetic-hash']), ('synthetic-b', $1, NULL, NULL, ARRAY[]::text[])`,
+      [legacy],
+    );
+  });
+  after(async () => {
+    await pool().query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await resetDbForTests();
+  });
+
+  it('prints counts only and changes nothing in check mode', async () => {
+    const cli = runCli(['--check']);
+    assert.equal(await cli.exit, 0);
+    assert.deepEqual(JSON.parse(cli.stdout()),
+      { mode: 'check', total: 2, legacy: 2, encrypted: 0, migrated: 0, remainingLegacy: 2, previousKey: 0, remainingPreviousKey: 0 });
+    assert.equal(cli.stderr(), '');
+    assert.deepEqual(await secrets(), [legacy, legacy]);
+  });
+
+  it('reports a dropped database connection with the safe message only, exits nonzero and changes nothing', async () => {
+    // Hold a conflicting lock so apply waits inside its transaction, then
+    // terminate its backend as a server restart or network loss would.
+    const blocker = await pool().connect();
+    let cli: ReturnType<typeof runCli> | undefined;
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query(`LOCK TABLE ${schema}.staff_mfa IN ACCESS EXCLUSIVE MODE`);
+      cli = runCli(['--apply', '--confirm-staff-mfa-migration']);
+      let terminated = false;
+      for (let attempt = 0; attempt < 100 && !terminated; attempt += 1) {
+        const { rows } = await pool().query<{ ok: boolean }>(
+          `SELECT pg_terminate_backend(pid) AS ok FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'`, [appName],
+        );
+        terminated = rows.some((row) => row.ok);
+        if (!terminated) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(terminated, true, 'the CLI never waited on the lock');
+      assert.equal(await cli.exit, 1);
+    } finally {
+      await blocker.query('ROLLBACK').catch(() => undefined);
+      blocker.release();
+    }
+    assert.equal(cli.stdout(), '');
+    assert.equal(cli.stderr().trim(),
+      'Staff MFA migration failed; no successful migration was reported. Verify the key, record formats, database connectivity and lock availability.');
+    assert.doesNotMatch(cli.stderr(), /synthetic|GEZDG|Unhandled|\n\s+at /);
+    assert.deepEqual(await secrets(), [legacy, legacy]);
   });
 });
