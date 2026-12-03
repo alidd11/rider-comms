@@ -138,9 +138,10 @@ export async function handleLiveRoutes(ctx: RouteContext): Promise<unknown> {
           authorizationLeaseMs: PROXIMITY_VOICE_AUTHORIZATION_LEASE_MS,
         });
       }
-      const peerIds = await presenceStore.getCurrentPeerIds(actorId, Date.now(), MAX_PRESENCE_FIX_AGE_MS);
-      // filterAllowedPeerIds keeps the closest-first order.
-      const authorisedPeerIds = (await moderationStore.filterAllowedPeerIds(actorId, peerIds)).slice(0, MAX_NEARBY_VOICE_PEERS);
+      const peerIds = await presenceStore.getMutualVoicePeerIds(actorId, Date.now(), MAX_PRESENCE_FIX_AGE_MS, MAX_NEARBY_VOICE_PEERS);
+      // The store applies bilateral blocks before ranking. Recheck at the
+      // token boundary too, in case a block arrived after the ranking query.
+      const authorisedPeerIds = await moderationStore.filterAllowedPeerIds(actorId, peerIds);
       const connections = await Promise.all(authorisedPeerIds.map(async (peerId) => ({
         peerId,
         ...(await mintVoiceToken(

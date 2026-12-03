@@ -131,12 +131,14 @@ test('ends the live session when a private ride starts', async () => {
 
 test('says it can’t reach Rider Comms, never the raw error, and stays live when a presence tick gets no answer', async () => {
   const setError = jest.fn();
-  const client = { updatePresence: jest.fn(async () => { throw new Error('network down'); }) };
+  const client = { updatePresence: jest.fn(async (): Promise<Awaited<ReturnType<RiderCommsClient['updatePresence']>>> => { throw new Error('network down'); }) };
+  client.updatePresence.mockImplementationOnce(async () => ({ inZoneWith: [], transitions: [], radiusMiles: 1 }));
   const { result } = await renderPresence({ client, setError });
 
   await act(async () => {
     await result.current.handleNearbyToggle();
   });
+  await act(async () => { jest.advanceTimersByTime(8_000); });
 
   await waitFor(() => expect(setError).toHaveBeenCalledWith('Couldn’t reach Rider Comms. Trying again shortly.'));
   expect(result.current.publicLive).toBe(true);
@@ -145,15 +147,17 @@ test('says it can’t reach Rider Comms, never the raw error, and stays live whe
 test('turns itself off when the server says location sharing is disabled', async () => {
   const setError = jest.fn();
   const client = {
-    updatePresence: jest.fn(async () => {
+    updatePresence: jest.fn(async (): Promise<Awaited<ReturnType<RiderCommsClient['updatePresence']>>> => {
       throw new ApiError(403, { error: 'location_sharing_disabled' });
     }),
   };
+  client.updatePresence.mockImplementationOnce(async () => ({ inZoneWith: [], transitions: [], radiusMiles: 1 }));
   const { result } = await renderPresence({ client, setError });
 
   await act(async () => {
     await result.current.handleNearbyToggle();
   });
+  await act(async () => { jest.advanceTimersByTime(8_000); });
 
   await waitFor(() => expect(result.current.publicLive).toBe(false));
   expect(setError).toHaveBeenCalledWith('Nearby location sharing is off. Tap Go live to enable it again.');
@@ -162,15 +166,17 @@ test('turns itself off when the server says location sharing is disabled', async
 test('explains a rejected location jump and stays live so the next steady fix recovers', async () => {
   const setError = jest.fn();
   const client = {
-    updatePresence: jest.fn(async () => {
+    updatePresence: jest.fn(async (): Promise<Awaited<ReturnType<RiderCommsClient['updatePresence']>>> => {
       throw new ApiError(422, { error: 'implausible_location_jump' });
     }),
   };
+  client.updatePresence.mockImplementationOnce(async () => ({ inZoneWith: [], transitions: [], radiusMiles: 1 }));
   const { result } = await renderPresence({ client, setError });
 
   await act(async () => {
     await result.current.handleNearbyToggle();
   });
+  await act(async () => { jest.advanceTimersByTime(8_000); });
 
   await waitFor(() => expect(setError).toHaveBeenCalledWith('Your location jumped unexpectedly. Waiting for a steadier GPS fix.'));
   expect(result.current.publicLive).toBe(true);
@@ -179,15 +185,17 @@ test('explains a rejected location jump and stays live so the next steady fix re
 test('a stale-fix refusal shows a readable message instead of the raw API error', async () => {
   const setError = jest.fn();
   const client = {
-    updatePresence: jest.fn(async () => {
+    updatePresence: jest.fn(async (): Promise<Awaited<ReturnType<RiderCommsClient['updatePresence']>>> => {
       throw new ApiError(400, { error: 'location fix timestamp is stale or invalid' });
     }),
   };
+  client.updatePresence.mockImplementationOnce(async () => ({ inZoneWith: [], transitions: [], radiusMiles: 1 }));
   const { result } = await renderPresence({ client, setError });
 
   await act(async () => {
     await result.current.handleNearbyToggle();
   });
+  await act(async () => { jest.advanceTimersByTime(8_000); });
 
   await waitFor(() => expect(setError).toHaveBeenCalledWith('Waiting for a fresh location. Trying again shortly.'));
   expect(result.current.publicLive).toBe(true);
@@ -196,15 +204,17 @@ test('a stale-fix refusal shows a readable message instead of the raw API error'
 test('explains a presence rate limit and stays live', async () => {
   const setError = jest.fn();
   const client = {
-    updatePresence: jest.fn(async () => {
+    updatePresence: jest.fn(async (): Promise<Awaited<ReturnType<RiderCommsClient['updatePresence']>>> => {
       throw new ApiError(429, { error: 'rate_limited' });
     }),
   };
+  client.updatePresence.mockImplementationOnce(async () => ({ inZoneWith: [], transitions: [], radiusMiles: 1 }));
   const { result } = await renderPresence({ client, setError });
 
   await act(async () => {
     await result.current.handleNearbyToggle();
   });
+  await act(async () => { jest.advanceTimersByTime(8_000); });
 
   await waitFor(() => expect(setError).toHaveBeenCalledWith('Nearby is updating too often. It will catch up in a moment.'));
   expect(result.current.publicLive).toBe(true);
@@ -285,4 +295,37 @@ test('go-live explains when the account status can’t be checked', async () => 
 
   expect(Alert.alert).toHaveBeenCalledWith('Nearby Voice unavailable', expect.stringContaining('Couldn’t check your account'));
   expect(result.current.publicLive).toBe(false);
+});
+
+test('does not go live when the first location fix is unavailable', async () => {
+  const { result, props } = await renderPresence({ requestCurrentLocation: jest.fn(async () => null) });
+  await act(async () => { await result.current.handleNearbyToggle(); });
+  expect(result.current.publicLive).toBe(false);
+  expect(props.client.updatePresence).not.toHaveBeenCalled();
+  expect(props.client.updateProfile).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledWith('Nearby Voice unavailable', expect.stringContaining('GPS'));
+});
+
+test('rolls back newly enabled sharing if the first presence write fails', async () => {
+  const client = { updatePresence: jest.fn(async () => { throw new Error('network down'); }) };
+  const { result, props } = await renderPresence({ client, shareLocation: false });
+  await act(async () => { await result.current.handleNearbyToggle(); });
+  expect(result.current.publicLive).toBe(false);
+  expect(props.client.updateProfile).toHaveBeenNthCalledWith(1, 'me', { shareLocation: true });
+  expect(props.client.updateProfile).toHaveBeenNthCalledWith(2, 'me', { shareLocation: false });
+  expect(props.setShareLocation).not.toHaveBeenCalled();
+});
+
+test('slow GPS polling does not overlap subsequent refresh ticks', async () => {
+  let resolveFix!: (fix: typeof FIX) => void;
+  const requestCurrentLocation = jest.fn(async () => FIX)
+    .mockImplementationOnce(async () => FIX)
+    .mockImplementationOnce(() => new Promise<typeof FIX>((resolve) => { resolveFix = resolve; }));
+  const { result, props } = await renderPresence({ requestCurrentLocation });
+  await act(async () => { await result.current.handleNearbyToggle(); });
+  await act(async () => { jest.advanceTimersByTime(24_000); });
+  expect(requestCurrentLocation).toHaveBeenCalledTimes(2);
+  expect(props.client.updatePresence).toHaveBeenCalledTimes(1);
+  await act(async () => { resolveFix(FIX); });
+  expect(props.client.updatePresence).toHaveBeenCalledTimes(2);
 });
