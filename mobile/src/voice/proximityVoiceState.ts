@@ -1,3 +1,4 @@
+import { voiceRetryDelayMs } from './voiceRetry.ts';
 export const DEFAULT_PROXIMITY_VOICE_REFRESH_MS = 20_000;
 export const DEFAULT_PROXIMITY_VOICE_AUTHORIZATION_LEASE_MS = 60_000;
 
@@ -51,6 +52,11 @@ export function prunePeerSet(current: ReadonlySet<string>, authorisedPeerIds: Re
   return next;
 }
 
+/** Only unmuted, currently authorised peers may own an audio session. */
+export function eligibleVoicePeerIds(peerIds: readonly string[], mutedPeers: ReadonlySet<string>): Set<string> {
+  return new Set(peerIds.filter((peerId) => !mutedPeers.has(peerId)));
+}
+
 export function formatActiveSpeakerSummary(names: readonly string[]): string | null {
   const visibleNames = names.map((name) => name.trim()).filter(Boolean);
   if (visibleNames.length === 0) return null;
@@ -67,6 +73,8 @@ export function proximityVoiceStatus({
   remoteSpeakingNames,
   connectedCount,
   pendingCount,
+  transportCount = 0,
+  mutedCount = 0,
 }: {
   error: boolean;
   authorizationExpired: boolean;
@@ -75,6 +83,8 @@ export function proximityVoiceStatus({
   remoteSpeakingNames: readonly string[];
   connectedCount: number;
   pendingCount: number;
+  transportCount?: number;
+  mutedCount?: number;
 }): string {
   if (error) return 'Nearby Voice unavailable';
   if (authorizationExpired) return 'Nearby Voice · reconnecting';
@@ -85,9 +95,28 @@ export function proximityVoiceStatus({
   if (remoteSpeakingNames.length > 1) {
     return `Nearby Voice · ${remoteSpeakingNames[0]} + ${remoteSpeakingNames.length - 1} speaking${manuallyMuted ? ' · Mic muted' : ''}`;
   }
-  if (manuallyMuted && connectedCount > 0) return 'Nearby Voice · Mic muted';
+  if (manuallyMuted && (connectedCount > 0 || transportCount > 0)) return 'Nearby Voice · Mic muted';
   if (connectedCount === 1) return 'Nearby Voice · Listening';
   if (connectedCount > 1) return `Nearby Voice · Listening · ${connectedCount} riders`;
+  if (transportCount > 0) return 'Nearby Voice · waiting for rider';
   if (pendingCount > 0) return 'Connecting Nearby Voice';
+  if (mutedCount > 0) return 'Nearby Voice · Riders muted';
   return 'Nearby Voice · waiting for riders';
+}
+
+/** How long a run of dropped Nearby calls counts as one outage. */
+export const PEER_RETRY_WINDOW_MS = 60_000;
+
+export interface PeerRetryState { count: number; lastAt: number }
+
+/**
+ * When to fetch fresh credentials after a Nearby call drops. A one-off drop
+ * reconnects at once; repeated drops within a minute wait 2 s, 4 s, 8 s and
+ * so on up to a minute, so a LiveKit outage doesn't become a tight
+ * fail-and-reconnect loop (the web app backs off the same way).
+ */
+export function nextPeerRetry(state: PeerRetryState, now: number): { delayMs: number; state: PeerRetryState } {
+  const count = now - state.lastAt > PEER_RETRY_WINDOW_MS ? 0 : state.count;
+  const delayMs = count === 0 ? 0 : voiceRetryDelayMs(count - 1);
+  return { delayMs, state: { count: count + 1, lastAt: now } };
 }

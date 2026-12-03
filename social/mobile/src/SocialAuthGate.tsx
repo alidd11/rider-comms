@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RiderAccountClient, AccountApiError, AccountConnectionError, accountErrorMessage, RESET_SENT_TEXT, SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL } from './authClient';
@@ -39,16 +39,17 @@ function deviceName() {
   return Platform.OS === 'ios' ? 'Rider Social on iPhone'
     : Platform.OS === 'android' ? 'Rider Social on Android' : 'Rider Social on web';
 }
-function Action({ label, onPress, disabled = false }: {
-  label: string; onPress: () => void; disabled?: boolean;
+function Action({ label, onPress, disabled = false, busy = false, busyLabel }: {
+  label: string; onPress: () => void; disabled?: boolean; busy?: boolean; busyLabel?: string;
 }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label}
-    disabled={disabled} onPress={onPress} style={{
+    accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress} style={({ pressed }) => ({
       borderRadius: R.control, paddingVertical: 13, backgroundColor: disabled ? C.accentDark : accent,
-      alignItems: 'center', justifyContent: 'center', minHeight: 50,
-      opacity: disabled ? 0.75 : 1,
-    }}>
-    <Text style={{ color: C.accentText, fontSize: 15, fontWeight: '800' }}>{label}</Text>
+      alignItems: 'center', justifyContent: 'center', minHeight: 52, flexDirection: 'row', gap: 9,
+      opacity: disabled || busy ? 0.75 : pressed ? 0.85 : 1,
+    })}>
+    {busy ? <ActivityIndicator color={C.accentText} size="small"/> : null}
+    <Text style={{ color: C.accentText, fontSize: 15, fontWeight: '800' }}>{busy ? busyLabel ?? 'Please wait…' : label}</Text>
   </Pressable>;
 }
 type AuthField = 'username' | 'email' | 'password' | 'terms';
@@ -81,16 +82,17 @@ function InlineMessage({ message, type = 'error', label }: {
   </View>;
 }
 function Field({ label, value, onChangeText, secureTextEntry = false, keyboardType,
-  autoComplete, error, onSubmitEditing }: {
+  autoComplete, error, onSubmitEditing, inputRef, disabled, hint, finalField = false }: {
   label: string; value: string; onChangeText: (text: string) => void;
   secureTextEntry?: boolean; keyboardType?: 'email-address' | 'default';
   autoComplete?: 'email' | 'username' | 'password' | 'new-password';
   error?: string; onSubmitEditing?: () => void;
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>; disabled?: boolean; hint?: string; finalField?: boolean;
 }) {
   const [reveal, setReveal] = React.useState(false);
   const [focused, setFocused] = React.useState(false);
   return <View style={{ gap: 6 }} testID={'auth-field-' + label.toLowerCase()}>
-    <Text style={{ color: ink, fontSize: 12, fontWeight: '700' }}>{label}</Text>
+    <Text style={{ color: ink, fontSize: 13, fontWeight: '700' }}>{label}</Text>
     <View style={{
       flexDirection: 'row', alignItems: 'center',
       // No filled/outlined input rectangles. A single accessible underline
@@ -99,10 +101,12 @@ function Field({ label, value, onChangeText, secureTextEntry = false, keyboardTy
       borderBottomColor: error ? C.danger : focused ? accent : border,
       backgroundColor: 'transparent', minHeight: 50,
     }}>
-      <TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText}
+      <TextInput ref={inputRef} accessibilityLabel={label} value={value} onChangeText={onChangeText}
+        editable={!disabled} accessibilityState={{ disabled: Boolean(disabled) }}
         autoCapitalize="none" autoCorrect={false} autoComplete={autoComplete}
         keyboardType={keyboardType ?? 'default'} secureTextEntry={secureTextEntry && !reveal}
-        returnKeyType={secureTextEntry ? 'go' : 'next'}
+        returnKeyType={finalField || secureTextEntry ? 'go' : 'next'}
+        submitBehavior={finalField || secureTextEntry ? 'blurAndSubmit' : 'submit'}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         onSubmitEditing={onSubmitEditing}
         placeholder={label} placeholderTextColor="#758392"
@@ -110,11 +114,12 @@ function Field({ label, value, onChangeText, secureTextEntry = false, keyboardTy
           backgroundColor: 'transparent', color: ink, minHeight: 49, fontSize: 16 }}/>
       {secureTextEntry ? <Pressable accessibilityRole="button"
         accessibilityLabel={reveal ? 'Hide password' : 'Show password'}
-        onPress={() => setReveal(v => !v)}
+        disabled={disabled} accessibilityState={{ disabled: Boolean(disabled) }} onPress={() => setReveal(v => !v)}
         style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
         <Ionicons name={reveal ? 'eye-off-outline' : 'eye-outline'} size={20} color={muted}/>
       </Pressable> : null}
     </View>
+    {!error && hint ? <Text style={{ color: muted, fontSize: 12, lineHeight: 18 }}>{hint}</Text> : null}
     {error ? <Text accessibilityRole="alert" testID={'auth-field-error-' + label.toLowerCase()}
       style={{ color: C.danger, fontSize: 12, lineHeight: 18, paddingHorizontal: 2 }}>
       {error}
@@ -124,6 +129,12 @@ function Field({ label, value, onChangeText, secureTextEntry = false, keyboardTy
 /** Shared identity, independent device session. No Social password database. */
 export function SocialAuthGate({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const wide = width >= 900;
+  const usernameRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  const emailRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  const pending = React.useRef(false);
   const client = React.useMemo(() => new RiderAccountClient(accountTokenStorage), []);
   const [identity, setIdentity] = React.useState<AccountIdentity | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -138,6 +149,15 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({});
+  const [policyFallback, setPolicyFallback] = React.useState<{ label: string; url: string } | null>(null);
+  const openPolicy = async (label: string, url: string) => {
+    try { await Linking.openURL(url); }
+    catch { setPolicyFallback({ label, url }); }
+  };
+  const changeMode = (next: Mode) => {
+    if (pending.current) return;
+    setMode(next); setError(''); setNotice(''); setFieldErrors({}); setPassword(''); setTermsChecked(false);
+  };
   React.useEffect(() => {
     let alive = true;
     client.setSessionExpiredHandler(() => {
@@ -201,23 +221,24 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
       : 'Your Rider Comms account was deleted. You have been signed out.');
   };
   const submit = async () => {
-    if (busy) return;
+    if (pending.current) return;
     setError(''); setNotice(''); setFieldErrors({});
     if (!username.trim() && mode !== 'recover') {
-      setFieldErrors({ username: 'Enter your Rider Comms username.' }); return;
+      setFieldErrors({ username: 'Enter your Rider Comms username.' }); usernameRef.current?.focus(); return;
     }
     if (mode === 'recover' && !email.trim()) {
-      setFieldErrors({ email: 'Enter your email address.' }); return;
+      setFieldErrors({ email: 'Enter your email address.' }); emailRef.current?.focus(); return;
     }
     if (mode === 'signup' && !email.trim()) {
-      setFieldErrors({ email: 'Enter your email address.' }); return;
+      setFieldErrors({ email: 'Enter your email address.' }); emailRef.current?.focus(); return;
     }
     if (mode !== 'recover' && !password) {
-      setFieldErrors({ password: 'Enter your password.' }); return;
+      setFieldErrors({ password: 'Enter your password.' }); passwordRef.current?.focus(); return;
     }
     if (mode === 'signup' && !termsChecked) {
       setFieldErrors({ terms: 'Accept the Terms and Community Guidelines to continue.' }); return;
     }
+    pending.current = true;
     setBusy(true);
     try {
       if (mode === 'recover') {
@@ -242,7 +263,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
       const field = fieldFor(cause);
       if (field) setFieldErrors({ [field]: message });
       else setError(message);
-    } finally { setBusy(false); }
+    } finally { pending.current = false; setBusy(false); }
   };
   const acknowledgeAge = () => {
     if (!ageChecked || !identity) return;
@@ -253,11 +274,11 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
     }
   };
   const acceptTerms = async () => {
-    if (!identity || !termsChecked || busy) return;
-    setBusy(true); setError('');
+    if (!identity || !termsChecked || pending.current) return;
+    pending.current = true; setBusy(true); setError('');
     try { setIdentity(await client.acceptTerms(identity.termsVersion)); setTermsChecked(false); }
     catch (cause) { setError(accountErrorMessage(cause)); }
-    finally { setBusy(false); }
+    finally { pending.current = false; setBusy(false); }
   };
   const retry = () => {
     setLoading(true); setError('');
@@ -302,18 +323,29 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
         paddingTop: Platform.OS === 'web' ? 30 : Math.max(28, insets.top + 18),
         paddingBottom: Platform.OS === 'web' ? 28 : Math.max(28, insets.bottom + 18) }}
       showsVerticalScrollIndicator={false}>
-      <View nativeID="social-auth-form" style={{ width: '100%', maxWidth: 430,
-        alignSelf: 'center', gap: 17 }}>
-        {/* The same night-rider photo and mark as the Rider Comms sign-in. */}
-        <View style={{ height: 150, borderRadius: R.card, overflow: 'hidden', backgroundColor: C.panel }}>
+      <View nativeID="social-auth-form" style={{ width: '100%', maxWidth: wide ? 1000 : 430,
+        alignSelf: 'center', flexDirection: wide ? 'row' : 'column', alignItems: 'stretch', gap: wide ? 44 : 20 }}>
+        {/* Reuse the bundled photograph without external asset requests. */}
+        <View testID="social-auth-hero" style={{ height: wide ? 520 : 142, flex: wide ? 1 : undefined,
+          borderRadius: R.card, overflow: 'hidden', backgroundColor: C.panel }}>
           <Image source={authHero} resizeMode="cover" accessibilityIgnoresInvertColors
-            style={{ position: 'absolute', width: '100%', height: '100%', opacity: 0.85 }}/>
-          <View style={{ position: 'absolute', left: 14, bottom: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <BrandMark size={40}/>
-            <Text style={{ color: '#FFFFFF', fontSize: 17, fontWeight: '800', textShadowColor: '#000000AA', textShadowRadius: 6 }}>{BRAND.socialName}</Text>
+            style={{ position: 'absolute', width: '100%', height: '100%' }}/>
+          <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#00000066' }}/>
+          <View style={{ position: 'absolute', left: 18, right: 18, top: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <BrandMark size={36}/>
+            <Text style={{ color: '#FFFFFF', fontSize: 19, fontWeight: '900' }}>{BRAND.socialName}</Text>
+          </View>
+          <View style={{ position: 'absolute', left: 18, right: 18, bottom: 16, gap: 5 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: wide ? 36 : 22, lineHeight: wide ? 42 : 28, fontWeight: '900' }}>Made for the ride.</Text>
+            {wide ? <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 23 }}>Share the moments that make riding more than a journey.</Text> : null}
           </View>
         </View>
-        <View style={{ gap: 5, paddingBottom: 9 }}>
+        <View testID="social-auth-controls" style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: 17, paddingTop: wide ? 26 : 0 }}>
+        <View style={{ gap: 6, paddingBottom: 3 }}>
+          {!isTermsReview && !isAgeReview && mode !== 'login' ? <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in"
+            disabled={busy} onPress={() => changeMode('login')} style={{ minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="chevron-back" size={18} color={accent}/><Text style={{ color: accent, fontWeight: '700' }}>{BRAND_COPY.backToSignIn}</Text>
+          </Pressable> : null}
           <Text accessibilityRole="header" style={{ fontSize: 29, letterSpacing: -0.7, color: ink, fontWeight: '900' }}>
             {isTermsReview ? 'Review the Terms'
               : isAgeReview ? 'One more thing'
@@ -323,7 +355,9 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
           </Text>
           <Text style={{ fontSize: 14, color: muted, lineHeight: 21 }}>
             {isTermsReview || isAgeReview ? `Your ${BRAND.name} account`
-              : `One ${BRAND.name} account for both apps. Your name, avatar and friends come with you.`}
+              : mode === 'recover' ? 'Enter the email linked to your Rider Comms account. We’ll send a password reset link if an account exists.'
+              : mode === 'signup' ? 'Create one Rider Comms account for both apps. Your profile and friends travel with you.'
+              : 'Sign in with your existing Rider Comms account. No separate account needed.'}
           </Text>
         </View>
         {isTermsReview || isAgeReview ? <>
@@ -336,17 +370,17 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
             Your Rider Comms account needs to accept the current Terms before you use Social.
           </Text>
           <Pressable accessibilityRole="link" accessibilityLabel="Read Rider Comms Terms"
-            onPress={() => void Linking.openURL(SOCIAL_TERMS_URL)}>
+            onPress={() => void openPolicy('Terms of service', SOCIAL_TERMS_URL)}>
             <Text style={{ color: accent, fontWeight: '700' }}>Read the Rider Comms Terms</Text>
           </Pressable>
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: termsChecked }}
-            accessibilityLabel="I agree to the current Terms"
+            accessibilityLabel="I agree to the current Terms" disabled={busy}
             onPress={() => setTermsChecked(current => !current)}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <Ionicons name={termsChecked ? 'checkbox' : 'square-outline'} size={24} color={accent}/>
             <Text style={{ color: ink, flex: 1 }}>I agree to the current Terms</Text>
           </Pressable>
-          <Action label="Continue" disabled={!termsChecked || busy} onPress={() => void acceptTerms()}/>
+          <Action label="Continue" disabled={!termsChecked} busy={busy} onPress={() => void acceptTerms()}/>
           <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={() => void signOut()}>
             <Text style={{ color: muted, textAlign: 'center' }}>Sign out</Text>
           </Pressable>
@@ -372,29 +406,33 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
         </> : <>
           {mode !== 'recover' ? <Field label="Username" value={username}
             onChangeText={value => { setUsername(value); setFieldErrors(e => ({ ...e, username: undefined })); }}
-            error={fieldErrors.username} autoComplete="username"/> : null}
+            error={fieldErrors.username} autoComplete="username" inputRef={usernameRef} disabled={busy}
+            hint={mode === 'signup' ? '3–20 letters, numbers or underscores.' : undefined}
+            onSubmitEditing={() => (mode === 'signup' ? emailRef : passwordRef).current?.focus()}/> : null}
           {mode === 'signup' || mode === 'recover' ? <Field label="Email" value={email}
             onChangeText={value => { setEmail(value); setFieldErrors(e => ({ ...e, email: undefined })); }}
-            error={fieldErrors.email} keyboardType="email-address" autoComplete="email"/> : null}
-          {mode !== 'recover' ? <Field label="Password" value={password}
+            error={fieldErrors.email} keyboardType="email-address" autoComplete="email" inputRef={emailRef} disabled={busy}
+            finalField={mode === 'recover'} onSubmitEditing={() => mode === 'recover' ? void submit() : passwordRef.current?.focus()}/> : null}
+          {mode !== 'recover' ? <Field key={mode} label="Password" value={password}
             onChangeText={value => { setPassword(value); setFieldErrors(e => ({ ...e, password: undefined })); }}
             error={fieldErrors.password} onSubmitEditing={() => void submit()}
-            autoComplete={mode === 'signup' ? 'new-password' : 'password'} secureTextEntry/> : null}
+            autoComplete={mode === 'signup' ? 'new-password' : 'password'} secureTextEntry inputRef={passwordRef} disabled={busy}
+            hint={mode === 'signup' ? 'Use at least 8 characters. A unique password is best.' : undefined}/> : null}
           {mode === 'signup' ? <>
             {/* One sentence: the checkbox, with both documents linked inside it. */}
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: termsChecked }}
-                accessibilityLabel="Accept Terms and Guidelines" hitSlop={10}
+                accessibilityLabel="Accept Terms and Guidelines" hitSlop={10} disabled={busy}
                 onPress={() => { setTermsChecked(v => !v); setFieldErrors(e => ({ ...e, terms: undefined })); }}>
                 <Ionicons name={termsChecked ? 'checkbox' : 'square-outline'} size={24} color={accent}/>
               </Pressable>
               <Text style={{ color: ink, flex: 1, lineHeight: 22, paddingTop: 1 }}>
                 I agree to the Rider Comms{' '}
                 <Text accessibilityRole="link" accessibilityLabel="Read Rider Comms Terms"
-                  onPress={() => void Linking.openURL(SOCIAL_TERMS_URL)} style={{ color: accent }}>Terms of Service</Text>
+                  onPress={() => void openPolicy('Terms of service', SOCIAL_TERMS_URL)} style={{ color: accent }}>Terms of Service</Text>
                 {' '}and{' '}
                 <Text accessibilityRole="link" accessibilityLabel="Read Community Guidelines"
-                  onPress={() => void Linking.openURL(SOCIAL_GUIDELINES_URL)} style={{ color: accent }}>Community Guidelines</Text>
+                  onPress={() => void openPolicy('Community guidelines', SOCIAL_GUIDELINES_URL)} style={{ color: accent }}>Community Guidelines</Text>
               </Text>
             </View>
             {fieldErrors.terms ? <Text accessibilityRole="alert" style={{ color: C.danger, fontSize: 12 }}>
@@ -415,21 +453,41 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
           {notice ? <InlineMessage type="success" message={notice}/> : null}
           <Action label={mode === 'signup' ? BRAND_COPY.createAccount
             : mode === 'recover' ? 'Send reset link' : BRAND_COPY.signIn}
-            disabled={busy} onPress={() => void submit()}/>
+            busy={busy} busyLabel={mode === 'recover' ? 'Sending link…' : mode === 'signup' ? 'Creating account…' : 'Signing in…'} onPress={() => void submit()}/>
           {mode === 'login' ? <>
-            <Pressable accessibilityRole="button" accessibilityLabel="Create account"
-              onPress={() => { setMode('signup'); setError(''); setFieldErrors({}); setNotice(''); setTermsChecked(false); }}>
-              <Text style={{ textAlign: 'center', color: ink }}>New here? <Text style={{ color: accent, fontWeight: '800' }}>{BRAND_COPY.createAccount}</Text></Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Forgot password" disabled={busy}
+              onPress={() => changeMode('recover')} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: accent, fontWeight: '700' }}>{BRAND_COPY.forgotPassword}</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Forgot password"
-              onPress={() => { setMode('recover'); setError(''); setFieldErrors({}); setNotice(''); }}>
-              <Text style={{ textAlign: 'center', color: muted }}>{BRAND_COPY.forgotPassword}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ height: 1, backgroundColor: border, flex: 1 }}/><Text style={{ color: muted, fontSize: 12 }}>New to Rider Social?</Text>
+              <View style={{ height: 1, backgroundColor: border, flex: 1 }}/>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Create account" disabled={busy}
+              onPress={() => changeMode('signup')} style={({ pressed }) => ({ borderWidth: 1, borderColor: border, borderRadius: R.control,
+                minHeight: 50, justifyContent: 'center', alignItems: 'center', opacity: busy || pressed ? 0.7 : 1 })}>
+              <Text style={{ color: ink, fontWeight: '800', fontSize: 15 }}>{BRAND_COPY.createAccount}</Text>
             </Pressable>
-          </> : <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in"
-            onPress={() => { setMode('login'); setError(''); setFieldErrors({}); setNotice(''); }}>
-            <Text style={{ textAlign: 'center', color: accent }}>{BRAND_COPY.backToSignIn}</Text>
-          </Pressable>}
+          </> : null}
         </>}
+        <View style={{ borderTopWidth: 1, borderTopColor: border, paddingTop: 12, gap: 4 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 20 }}>
+            {[['Privacy policy', 'https://alidd11.github.io/rider-comms/privacy.html'],
+              ['Help & support', 'https://alidd11.github.io/rider-comms/support.html']].map(([label, url]) =>
+              <Pressable key={label} accessibilityRole="link" accessibilityLabel={label} onPress={() => void openPolicy(label, url)}
+                style={{ minHeight: 44, justifyContent: 'center' }}>
+                <Text style={{ color: muted, fontSize: 13, fontWeight: '600' }}>{label}</Text>
+              </Pressable>)}
+          </View>
+          {policyFallback ? <View testID="auth-policy-fallback" style={{ gap: 6 }}>
+            <Text accessibilityRole="alert" style={{ color: ink }}>Couldn't open {policyFallback.label}. Copy this address into your browser.</Text>
+            <Text selectable accessibilityLabel="Policy website address" style={{ color: accent, fontSize: 12 }}>{policyFallback.url}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss policy link error" onPress={() => setPolicyFallback(null)}
+              style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: muted }}>Dismiss</Text></Pressable>
+          </View> : null}
+          <Text style={{ color: muted, fontSize: 12, textAlign: 'center' }}>Part of the Rider Comms ecosystem</Text>
+        </View>
+        </View>
       </View>
     </ScrollView>
   </KeyboardAvoidingView>;

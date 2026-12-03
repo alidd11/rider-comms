@@ -236,13 +236,21 @@ test('PWA Nearby Voice waits without holding the mic, then connects when a rider
         constructor() {
           window.__nearbyVoiceRoomsCreated += 1;
           this.localParticipant = { setMicrophoneEnabled: async () => {} };
+          this.remoteParticipants = new Map();
+          this.handlers = new Map();
+          this.canPlaybackAudio = true;
+          window.__nearbyVoiceRoom = this;
         }
-        on() { return this; }
+        on(event, handler) { this.handlers.set(event, handler); return this; }
+        emit(event, ...args) { this.handlers.get(event)?.(...args); }
         async connect() {}
-        async startAudio() {}
+        async startAudio() { this.canPlaybackAudio = true; }
         async disconnect() {}
       },
       RoomEvent: {
+        ParticipantConnected: 'participantConnected',
+        ParticipantDisconnected: 'participantDisconnected',
+        AudioPlaybackStatusChanged: 'audioPlaybackStatusChanged',
         TrackSubscribed: 'trackSubscribed',
         TrackUnsubscribed: 'trackUnsubscribed',
         ActiveSpeakersChanged: 'activeSpeakersChanged',
@@ -269,7 +277,29 @@ test('PWA Nearby Voice waits without holding the mic, then connects when a rider
 
   peerInRange = true;
   await expect.poll(() => page.evaluate(() => window.__nearbyVoiceRoomsCreated)).toBe(1);
+  await expect(voice).toHaveAttribute('aria-label', 'Nearby Voice · waiting for rider');
+  await page.evaluate(() => {
+    const room = window.__nearbyVoiceRoom;
+    const peer = { identity: 'rider_peer01' };
+    room.remoteParticipants.set(peer.identity, peer);
+    room.emit('participantConnected', peer);
+  });
   await expect(voice).toHaveAttribute('aria-label', 'Listening hands-free');
+  await page.evaluate(() => {
+    const room = window.__nearbyVoiceRoom;
+    room.canPlaybackAudio = false;
+    room.emit('audioPlaybackStatusChanged');
+  });
+  await expect(voice).toHaveAttribute('aria-label', 'Resume voice');
+  await voice.click();
+  await expect(voice).toHaveAttribute('aria-label', 'Listening hands-free');
+  await page.evaluate(() => {
+    const room = window.__nearbyVoiceRoom;
+    const peer = room.remoteParticipants.get('rider_peer01');
+    room.remoteParticipants.delete('rider_peer01');
+    room.emit('participantDisconnected', peer);
+  });
+  await expect(voice).toHaveAttribute('aria-label', 'Nearby Voice · waiting for rider');
 });
 
 test('PWA public voice fails closed when proximity authorization can’t be renewed', async ({ page }) => {
@@ -339,6 +369,7 @@ test('PWA public voice fails closed when proximity authorization can’t be rene
       Room: class {
         constructor() {
           this.localParticipant = { setMicrophoneEnabled: async () => {} };
+          this.remoteParticipants = new Map([['rider_peer01', { identity: 'rider_peer01' }]]);
         }
         on() { return this; }
         async connect() {}
@@ -456,6 +487,93 @@ test('PWA cancels a delayed Nearby Voice connect after the rider turns Nearby of
   releaseVoiceToken();
   await expect.poll(() => page.evaluate(() => window.__nearbyVoiceRoomsCreated)).toBe(0);
   await expect(page.locator('#voiceStatusBtn')).toBeHidden();
+});
+
+test('PWA rejects old Nearby credentials after a rapid leave and rejoin', async ({ page }) => {
+  let shareLocation = false;
+  let voiceTokenRequests = 0;
+  let releaseVoiceToken;
+  const voiceTokenGate = new Promise((resolve) => { releaseVoiceToken = resolve; });
+
+  await mockAuthenticatedApi(page, 'stationary', async ({ url, request }) => {
+    if (url.pathname === `/riders/${RIDER_ID}/profile`) {
+      if (request.method() === 'PUT') {
+        const update = request.postDataJSON();
+        if (typeof update.shareLocation === 'boolean') shareLocation = update.shareLocation;
+      }
+      return { body: { ...PROFILE, shareLocation } };
+    }
+    if (url.pathname === '/presence' && request.method() === 'POST') {
+      return {
+        body: {
+          inZoneWith: ['rider_peer01'],
+          transitions: [{ a: RIDER_ID, b: 'rider_peer01', type: 'entered' }],
+          radiusMiles: 1,
+        },
+      };
+    }
+    if (url.pathname === '/presence' && request.method() === 'DELETE') return { body: {} };
+    if (url.pathname === '/profiles/rider_peer01') {
+      return { body: { riderId: 'rider_peer01', displayName: 'Peer Rider', handle: '@peer', avatarId: 'ridge' } };
+    }
+    if (url.pathname === '/voice/token' && request.method() === 'POST') {
+      voiceTokenRequests += 1;
+      if (voiceTokenRequests > 1) return { body: { connections: [], refreshAfterMs: 20_000 } };
+      await voiceTokenGate;
+      return {
+        body: {
+          connections: [{ peerId: 'rider_peer01', token: 'delayed-token', url: 'wss://voice.example.test' }],
+          refreshAfterMs: 20_000,
+        },
+      };
+    }
+    return null;
+  });
+
+  await page.addInitScript(() => {
+    const fakeStream = { getTracks: () => [{ stop() {} }] };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => fakeStream },
+    });
+    window.__nearbyVoiceRoomsCreated = 0;
+    window.LivekitClient = {
+      Room: class {
+        constructor() {
+          window.__nearbyVoiceRoomsCreated += 1;
+          this.localParticipant = { setMicrophoneEnabled: async () => {} };
+        }
+        on() { return this; }
+        async connect() {}
+        async startAudio() {}
+        async disconnect() {}
+      },
+      RoomEvent: { Disconnected: 'disconnected' },
+      Track: { Kind: { Audio: 'audio' } },
+    };
+  });
+
+  await page.goto('/');
+  const nearby = page.locator('#joinNearbyBtn');
+
+  await nearby.click();
+  await expect(nearby).toHaveAttribute('data-active', 'true');
+  await expect.poll(() => voiceTokenRequests).toBe(1);
+
+  // The token request is deliberately still in flight. Turning Nearby off
+  // invalidates it before it can construct/publish a proximity room.
+  await nearby.click();
+  await expect(nearby).toHaveAttribute('data-active', 'false');
+  await expect(nearby).toHaveAttribute('aria-pressed', 'false');
+
+  // Go live again before the previous authorization finishes. The old
+  // 'channel' response must never be used for this new session.
+  await nearby.click();
+  await expect(nearby).toHaveAttribute('data-active', 'true');
+  releaseVoiceToken();
+  await expect.poll(() => voiceTokenRequests).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('#voiceStatusBtn')).toHaveAttribute('aria-label', 'Nearby Voice · waiting for riders');
+  expect(await page.evaluate(() => window.__nearbyVoiceRoomsCreated)).toBe(0);
 });
 
 test('PWA coalesces overlapping Nearby Voice authorization refreshes', async ({ page }) => {

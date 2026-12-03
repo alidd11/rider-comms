@@ -198,7 +198,7 @@ describe('POST /voice/token', () => {
       }
     });
 
-    it('holds Nearby Voice calls with the closest riders only, at most eight', needsDb, async () => {
+    it('selects reciprocal closest Nearby Voice peers, at most eight even in a crowd', needsDb, async () => {
       const riders = Array.from({ length: 10 }, (_, index) => `crowd-${String(index).padStart(2, '0')}`);
       await ctx.profileStore.update('crowd-me', { shareLocation: true });
       assert.equal((await postJson(ctx, 'crowd-me', '/presence', { lat: 51.5, lon: -0.1, accuracyMeters: 5, fixAgeMs: 0 })).status, 200);
@@ -211,7 +211,31 @@ describe('POST /voice/token', () => {
       const response = await postJson(ctx, 'crowd-me', '/voice/token', { target: 'channel' });
       assert.equal(response.status, 200);
       const { connections } = await response.json() as { connections: Array<{ peerId: string }> };
-      assert.deepEqual(connections.map((connection) => connection.peerId), riders.slice(0, 8));
+      const actorPeers = connections.map((connection) => connection.peerId);
+      assert.ok(actorPeers.length > 0, 'the cap must not suppress all calls');
+      assert.ok(actorPeers.length <= 8);
+      assert.ok(actorPeers.includes(riders[0]), 'the closest mutually eligible rider is selected');
+      assert.ok(actorPeers.every((id) => riders.slice(0, 8).includes(id)));
+
+      // Inspect the entire crowded graph: independent top-eight selection
+      // used to authorise some of these edges on only one endpoint.
+      const graph = new Map<string, string[]>([['crowd-me', actorPeers]]);
+      for (const id of riders) {
+        const peerResponse = await postJson(ctx, id, '/voice/token', { target: 'channel' });
+        assert.equal(peerResponse.status, 200);
+        const peerBody = await peerResponse.json() as { connections: Array<{ peerId: string }> };
+        const peerIds = peerBody.connections.map((connection) => connection.peerId);
+        assert.ok(peerIds.length <= 8);
+        graph.set(id, peerIds);
+      }
+      for (const [id, peers] of graph) {
+        for (const peer of peers) {
+          assert.ok(graph.get(peer)?.includes(id), `one-sided voice edge: ${id} -> ${peer}`);
+        }
+      }
+      // A rider who is close enough for discovery but falls outside a
+      // reciprocal top-eight ranking must not get an unusable token.
+      assert.ok(!actorPeers.includes(riders[7]), 'eighth closest is not reciprocal in this cluster');
     });
 
     it('ejects a blocked rider from shared private voice and denies a fresh token', needsDb, async () => {
