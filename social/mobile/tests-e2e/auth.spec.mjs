@@ -465,11 +465,17 @@ test('auth layout is responsive and retains keyboard-sized fields and accessible
   await mkdir('test-results/screenshots', { recursive: true });
   await page.screenshot({ path: 'test-results/screenshots/' + testInfo.project.name + '-login-compact.png' });
   await page.setViewportSize({ width: 1200, height: 800 });
-  const hero = await page.getByTestId('social-auth-hero').boundingBox();
-  const controls = await page.getByTestId('social-auth-controls').boundingBox();
   // Device emulation can use a smaller layout viewport; only assert the split
-  // when the actual CSS viewport meets the component's wide breakpoint.
-  if (await page.evaluate(() => window.innerWidth >= 900)) expect(controls.x).toBeGreaterThan(hero.x + hero.width - 1);
+  // when the actual CSS viewport meets the component's wide breakpoint. The
+  // layout follows the window size on the next render, so measure until the
+  // form has moved beside the picture rather than once, straight after the resize.
+  if (await page.evaluate(() => window.innerWidth >= 900)) {
+    await expect.poll(async () => {
+      const hero = await page.getByTestId('social-auth-hero').boundingBox();
+      const controls = await page.getByTestId('social-auth-controls').boundingBox();
+      return controls.x - (hero.x + hero.width - 1);
+    }).toBeGreaterThan(0);
+  }
   await page.screenshot({ path: 'test-results/screenshots/' + testInfo.project.name + '-login-wide.png' });
 });
 
