@@ -1,0 +1,24 @@
+# Rider Social — post-#652 baseline audit
+
+Reviewed main b95fd4338a71baffe13cebbaf6230a113ffc90cc (merged 1 December 2026). Source review of Social entry, feed, discovery, composer, draft/transfer, media processing, quarantine/manifest/finalizer/queue, links, editorial and preview functionality. This is not a complete line-by-line security audit, live production smoke test or physical-device certification. #652 exact-head CI, Social checks and security staging passed; merge-commit deployment was not independently confirmed.
+
+| Priority | Area | Baseline finding and remaining acceptance gate |
+| --- | --- | --- |
+| P0 | Resumable activation | Production does not inject the session store. Existing single-request upload remains active only when entitled, storage/scanner configured and posting enabled. Isolated completion was synchronous despite durable queue. This PR changes isolated completion to enqueue/poll; scheduled workers remain disabled. |
+| P0 | Processing authorization | Worker previously accepted an injected callback without a shared concrete session/account/terms policy. This PR adds server-owned authorization helper and revoked-session regression. Must wire real entitlement configuration, pause-aware scheduler, bounded aggregate concurrency and commit-time session/switch checks before activation. |
+| P0 | Raw storage and reliability | Private filesystem adapter validates identity, permissions and receipts; database leases alone cannot fence filesystem writers after connection loss. Verify a persistent dedicated volume and single fenced writer, orphan reconciliation, bounded staging, retry/backoff for failed purges. No new paid infrastructure assumed. |
+| P0 | Resume identity | Transfer loop compares size/offset, not exact prepared-file identity. Add persistent account-scoped fingerprint/session binding and idempotent session creation before client integration. Native large Blob memory and WebKit recovery unmeasured. |
+| P0 | Privacy and safety | Search defaults visible for joined eligible members; opt-out excludes directory results, not existing posts/profile links. Search capped/rate-limited; no general private-profile audience controls. Age self-declaration is not age assurance; review moderation coverage, child safety, account deletion/export and privacy notice before release. |
+| P1 | Media pipeline | Existing re-encode and scan before processed storage, per-viewer signed links, delete outbox, optional HD off by default. Sampled video frames are not full video/audio moderation. Benchmark real helmet/GoPro, HDR/HEVC, thermal and CPU/disk/network contention with rides/voice. |
+| P1 | Publication | Same exact media set dedupes posts, retry cache and local drafts exist. Durable publication operation ID across app termination still absent; ambiguous final submit needs reconciliation. |
+| P1 | Discovery and feed | Backend feed is chronological; deterministic topic ranking helpers use fixture candidates, not live recommendation signals. Build transparent live ranking with chronological fallback, explicit preferences and minimised metrics. |
+| P1 | Engagement | Likes/saves server-backed, comments are session-local previews. Build persistent moderated comments, notifications and creator tools; do not present demo data as real. |
+| P1 | Sharing | socialLinks.ts hardcodes preview origin and accepts hashes on arbitrary URL origins; restrict incoming origins and register approved production links, test installed native/PWA. |
+| P1 | Editorial | Staff permissions, fresh reauth, audit notes and revision checks implemented; official media limited to bundled assets. Add permission-scoped processed upload pipeline; verify account identity and editorial feed integration. |
+| P1 | Messaging | Shared account messaging exists; separate agent PR #658 is working on core live social updates. Coordinate shared dependencies and test disconnect, access revocation and pagination. |
+| P2 | Creator tools | Basic composer and 60s reels, not advanced editor, captions, covers, audio rights, analytics or scheduled posts. Stories not live. |
+| P2 | Rider features | Garage domain is demo-only; clubs/events/shop fixture surfaces are not live products. Design verified ride links with endpoint privacy, digital garage, clubs and events. |
+| P2 | Commercial | No Social creator payout/marketplace launch approval or commercial validation. Keep payment/Stripe and advertising separate, coordinate billing agent. |
+| Gate | Release | Real device tests, authenticated screenshots, storage capacity, performance, abuse/moderation readiness, deployment verification and creator/content seeding remain outstanding. |
+
+No production changes, merges, new infrastructure or public release authorised by this audit. Follow repository checks and native/PWA parity; a green branch does not certify live readiness.
