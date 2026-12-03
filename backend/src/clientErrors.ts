@@ -1,7 +1,8 @@
 // Vendor-free crash reporting: the native app and the PWA post uncaught
 // errors here and the backend writes them to its structured log, where the
-// hosting provider's log search and alerting can pick them up. Nothing is
-// stored in the database, and only bounded, non-content fields are accepted.
+// hosting provider's log search and alerting can pick them up, and counts
+// them by kind for the Staff Hub (clientErrorStore.ts, kept 30 days). Only
+// bounded, non-content fields are accepted, with no rider id or address.
 
 export const CLIENT_ERROR_PLATFORMS = ['ios', 'android', 'web'] as const;
 export type ClientErrorPlatform = (typeof CLIENT_ERROR_PLATFORMS)[number];

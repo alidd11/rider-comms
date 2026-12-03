@@ -203,6 +203,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/admin/partners/{applicationId}/assign', 'Partners', 'staff', 'Take, release or (admins) reassign an application', { permission: 'review_partners', reauth: true }),
   e('GET', '/admin/system', 'Staff dashboard', 'staff', 'What the backend is set up to do', { permission: 'view_system' }),
   e('GET', '/admin/metrics', 'Staff dashboard', 'staff', 'Last hour of requests on this replica', { permission: 'view_system' }),
+  e('GET', '/admin/client-errors', 'Staff dashboard', 'staff', 'App crash reports, grouped', { permission: 'view_system' }),
   e('GET', '/admin/riders', 'Staff dashboard', 'staff', 'Find riders', { permission: 'view_riders' }),
   e('GET', '/admin/riders/{riderId}', 'Staff dashboard', 'staff', 'One rider: account, reports, staff history, devices and sign-ins as the role allows', { permission: 'view_riders' }),
   e('POST', '/admin/riders/{riderId}/export', 'Staff dashboard', 'staff', 'Export a rider\'s data for an access request', { permission: 'manage_staff', reauth: true }),
