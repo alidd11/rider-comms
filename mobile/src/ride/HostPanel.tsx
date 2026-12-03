@@ -22,7 +22,6 @@ import { RideRoster } from './RideRoster';
 import { RecentRides } from './RecentRides';
 import { buildRideInviteLink, isCompleteRideCode, normalizeRideCodeInput } from './rideInvite';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
-import { microphoneErrorMessage, preflightVoiceMicrophone } from '../audio/microphone';
 import { haptics } from '../haptics';
 
 
@@ -53,12 +52,6 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
     setLoading(true);
     setError(null);
     try {
-      try {
-        await preflightVoiceMicrophone();
-      } catch (microphoneError) {
-        setError(microphoneErrorMessage(microphoneError));
-        return;
-      }
       const { rideId } = await client.joinRide(code);
       // Location sharing is chosen inside the ride, once the rider can see
       // who is in it; it always starts off.

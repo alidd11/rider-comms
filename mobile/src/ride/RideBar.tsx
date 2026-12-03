@@ -9,6 +9,7 @@ import { userFacingError } from '../errors/userFacingError';
 import * as React from 'react';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
 import { View, Text, Pressable, Modal, Alert, AppState, Share } from 'react-native';
+import { useIsFocused, useRoute } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LiveKitRoom } from '@livekit/react-native';
@@ -16,6 +17,7 @@ import { ApiError } from '../api/client';
 import { audioEngine } from '../audio/audioEngine';
 import { LiveKitAudioPriorityBridge } from '../audio/LiveKitAudioPriorityBridge';
 import { acquireVoiceAudioSession, releaseVoiceAudioSession } from '../audio/audioSession';
+import { microphoneErrorMessage, preflightVoiceMicrophone } from '../audio/microphone';
 import { useVoiceActivity } from '../audio/useVoiceActivity';
 import { useAuth } from '../auth/AuthContext';
 import { ActiveSpeakerBridge } from '../voice/ActiveSpeakerBridge';
@@ -29,9 +31,9 @@ import { haptics } from '../haptics';
 
 /**
  * Configures + starts the native audio session (device routing — see
- * audioSession.ts) as soon as a ride is active, and stops it on leave.
+ * audioSession.ts) once private ride voice is enabled, and stops it on leave.
  * Must run before LiveKitRoom's `connect` flips true, which is why this
- * fires on `active` (the ride existing) rather than waiting on the voice
+ * fires on `active` (voice being enabled) rather than waiting on the voice
  * token to resolve — the token fetch and the audio session setup happen
  * in parallel, not one after the other.
  */
@@ -151,7 +153,16 @@ function VoiceActivityBridge({
  * screen — tap it to expand the full mixer + leave-ride controls.
  */
 export function RideBar({ controlsVisible = true }: { controlsVisible?: boolean } = {}): React.JSX.Element | null {
-  const { activeRide, leaveRide, roster, shareRideLocation, setRideLocationSharing, rideLocationsUnreachable } = useRide();
+  const { activeRide } = useRide();
+  const { riderId } = useAuth();
+  // A different ride/account must not inherit a previous microphone opt-in.
+  return activeRide
+    ? <ActiveRideBar key={JSON.stringify([riderId, activeRide.rideId])} controlsVisible={controlsVisible} initiallyVoiceEnabled={activeRide.isHost} />
+    : null;
+}
+
+function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVisible: boolean; initiallyVoiceEnabled: boolean }): React.JSX.Element | null {
+  const { activeRide, leaveRide, enableGuestRideVoice, roster, shareRideLocation, setRideLocationSharing, rideLocationsUnreachable } = useRide();
   const { client, riderId } = useAuth();
   const { lockedForSafety } = useMovementSafety();
   const [expanded, setExpanded] = React.useState(false);
@@ -167,17 +178,51 @@ export function RideBar({ controlsVisible = true }: { controlsVisible?: boolean 
   const [voiceRetryVersion, setVoiceRetryVersion] = React.useState(0);
   const [audioSessionRetryVersion, setAudioSessionRetryVersion] = React.useState(0);
   const voiceRetryTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // Hooks run unconditionally, before the !activeRide early return below.
-  const voice = useRideVoiceToken(activeRide?.rideId, voiceRetryVersion);
-  const audioSession = useVoiceAudioSession(Boolean(activeRide), audioSessionRetryVersion);
+  const route = useRoute();
+  const focused = useIsFocused();
+  const voiceEnabled = initiallyVoiceEnabled || activeRide?.guestVoiceEnabled === true;
+  // Map stays mounted behind the other tabs. Their bars can turn on guest
+  // voice but must not open separate rooms with the same rider identity.
+  const ownsVoice = initiallyVoiceEnabled || route.name === 'Map';
+  const connectVoice = ownsVoice && voiceEnabled;
+  const [voiceStarting, setVoiceStarting] = React.useState(false);
+  const [voicePermissionError, setVoicePermissionError] = React.useState<string | null>(null);
+  const voiceStartPending = React.useRef(false);
+  const canTurnOnVoice = React.useRef(false);
+  canTurnOnVoice.current = focused && controlsVisible && !lockedForSafety;
+  const mounted = React.useRef(false);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const enableVoice = React.useCallback(async () => {
+    if (!activeRide || !canTurnOnVoice.current || voiceStartPending.current) return;
+    voiceStartPending.current = true;
+    setVoiceStarting(true);
+    setVoicePermissionError(null);
+    try {
+      await preflightVoiceMicrophone();
+      if (mounted.current && canTurnOnVoice.current) {
+        enableGuestRideVoice(activeRide.rideId);
+      }
+    } catch (error) {
+      if (mounted.current && canTurnOnVoice.current) setVoicePermissionError(microphoneErrorMessage(error));
+    } finally {
+      if (mounted.current) setVoiceStarting(false);
+      voiceStartPending.current = false;
+    }
+  }, [activeRide, enableGuestRideVoice]);
+  const voice = useRideVoiceToken(connectVoice ? activeRide?.rideId : undefined, voiceRetryVersion);
+  const audioSession = useVoiceAudioSession(connectVoice, audioSessionRetryVersion);
   const audioSessionError = audioSession.error;
   const [roomStatus, setRoomStatus] = React.useState<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
   const [roomError, setRoomError] = React.useState<string | null>(null);
-  const voiceConnected = Boolean(voice.token && voice.url && audioSession.ready);
+  const voiceConnected = connectVoice && Boolean(voice.token && voice.url && audioSession.ready);
   React.useEffect(() => {
+    if (!ownsVoice) return;
     reportConnected('ride', voiceConnected);
     return () => reportConnected('ride', false);
-  }, [reportConnected, voiceConnected]);
+  }, [ownsVoice, reportConnected, voiceConnected]);
   const handleSpeakingChange = React.useCallback((speaking: boolean) => {
     // This is the local rider's VOX state. Remote speaking state comes from
     // LiveKit's room-level ActiveSpeakersChanged event below.
@@ -356,7 +401,7 @@ export function RideBar({ controlsVisible = true }: { controlsVisible?: boolean 
         ? 'You speaking'
         : null
     : null;
-  const voiceLabel = voiceFailure
+  const voiceLabel = !voiceEnabled ? 'Voice off' : !ownsVoice ? 'Voice enabled' : voiceFailure
     ? 'Voice unavailable'
     : roomStatus === 'connected'
       ? activeSpeakerLabel ?? 'Voice connected'
@@ -384,13 +429,17 @@ export function RideBar({ controlsVisible = true }: { controlsVisible?: boolean 
       }}
       onMediaDeviceFailure={() => handleVoiceRuntimeError('Microphone or audio device became unavailable.')}
     >
-      <VoiceActivityBridge
-        enabled={voiceConnected && !manuallyMuted}
-        onSpeakingChange={handleSpeakingChange}
-        onError={handleVoiceRuntimeError}
-      />
-      <ActiveSpeakerBridge onSpeakerIdsChange={handleActiveSpeakerIds} />
-      <LiveKitAudioPriorityBridge sourceId={`ride:${activeRide.rideId}`} />
+      {connectVoice && (
+        <>
+          <VoiceActivityBridge
+            enabled={voiceConnected && !manuallyMuted}
+            onSpeakingChange={handleSpeakingChange}
+            onError={handleVoiceRuntimeError}
+          />
+          <ActiveSpeakerBridge onSpeakerIdsChange={handleActiveSpeakerIds} />
+          <LiveKitAudioPriorityBridge sourceId={`ride:${activeRide.rideId}`} />
+        </>
+      )}
 
       {controlsVisible && lockedForSafety ? (
         <View style={styles.lockedBar} accessibilityLiveRegion="polite">
@@ -483,7 +532,7 @@ export function RideBar({ controlsVisible = true }: { controlsVisible?: boolean 
                 </View>
               )}
               <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceLabel}</Text>
-              {voiceFailure && <Text style={styles.voiceError}>{voiceFailure}</Text>}
+              {(voicePermissionError ?? voiceFailure) && <Text style={styles.voiceError}>{voicePermissionError ?? voiceFailure}</Text>}
 
               <View style={styles.locationCard}>
                 <View style={styles.locationCardCopy}>
@@ -520,7 +569,7 @@ export function RideBar({ controlsVisible = true }: { controlsVisible?: boolean 
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={voiceFailure
+                accessibilityLabel={!voiceEnabled ? 'Turn on ride voice' : voiceFailure
                   ? 'Retry voice connection'
                   : manuallyMuted
                     ? 'Unmute hands-free voice'
@@ -530,18 +579,20 @@ export function RideBar({ controlsVisible = true }: { controlsVisible?: boolean 
                   talking && !voiceFailure && styles.talkButtonActive,
                   pressed && styles.talkButtonPressed,
                 ]}
+                disabled={voiceStarting}
                 onPress={() => {
-                  if (voiceFailure) retryVoiceManually();
+                  if (!voiceEnabled) void enableVoice();
+                  else if (voiceFailure) retryVoiceManually();
                   else setManuallyMuted((muted) => !muted);
                 }}
               >
                 <Ionicons
-                  name={voiceFailure ? 'refresh' : manuallyMuted ? 'mic-off' : talking ? 'mic' : 'mic-outline'}
+                  name={voiceFailure ? 'refresh' : !voiceEnabled || manuallyMuted ? 'mic-off' : talking ? 'mic' : 'mic-outline'}
                   size={22}
                   color={colors.textPrimary}
                 />
                 <Text style={styles.talkButtonText}>
-                  {voiceFailure
+                  {!voiceEnabled ? (voiceStarting ? 'Checking microphone…' : 'Turn on voice') : voiceFailure
                     ? 'Retry voice'
                     : manuallyMuted
                       ? 'Muted. Tap to unmute.'

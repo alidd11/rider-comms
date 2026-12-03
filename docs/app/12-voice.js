@@ -21,11 +21,10 @@
     return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
   }
 
-  /** Ask while the rider is still inside the original Create, Join or Go
-   * live tap. Waiting for API calls first loses the browser's user-gesture
-   * allowance and can suppress the installed-PWA permission prompt. */
-  async function preflightMicrophoneAccess() {
-    if (microphonePermissionReady) return true;
+  /** Ask during the original Start a ride, Enable ride voice or Go live
+   * tap. Waiting for API calls first can suppress a browser permission prompt. */
+  async function preflightMicrophoneAccess({ checkNow = false } = {}) {
+    if (!checkNow && microphonePermissionReady) return true;
     if (!navigator.mediaDevices?.getUserMedia) {
       showToast(microphoneAccessMessage(), 'error');
       return false;
@@ -65,7 +64,7 @@
   }
 
   async function resumePreviouslyAllowedVoice() {
-    if (!state.activeRide && !state.publicLive) return;
+    if ((!state.activeRide && !state.publicLive) || privateRideVoiceNeedsOptIn()) return;
 
     // Safari can preserve the LiveKit room while suspending the Web Audio
     // context that drives VOX after an app switch, lock-screen interruption
@@ -122,6 +121,19 @@
   // channel. Invalidate outstanding work on teardown and lease expiry.
   let publicVoiceGeneration = 0;
   let privateVoiceGeneration = 0;
+  let privateRideVoiceGrant;
+  let privateRideVoicePrompt;
+
+  function clearPrivateRideVoiceOptIn() {
+    privateRideVoiceGrant = undefined;
+    privateRideVoicePrompt = undefined;
+  }
+
+  function privateRideVoiceNeedsOptIn() {
+    const ride = state.activeRide;
+    return Boolean(ride && !ride.isHost
+      && (privateRideVoiceGrant?.rideId !== ride.rideId || privateRideVoiceGrant?.session !== session));
+  }
   let voiceMeterGeneration = 0;
   const voiceTransmitControllers = new WeakMap();
   const reconnectingVoiceRooms = new WeakSet();
@@ -150,7 +162,8 @@
   }
 
   function currentVoiceTarget() {
-    return state.activeRide ? `ride:${state.activeRide.rideId}` : state.publicLive ? 'channel' : undefined;
+    if (state.activeRide) return privateRideVoiceNeedsOptIn() ? undefined : `ride:${state.activeRide.rideId}`;
+    return state.publicLive ? 'channel' : undefined;
   }
 
   function cleanupRemoteVoiceAudio(room) {
@@ -592,7 +605,8 @@
     const avatar = $('#mapAvatarButton');
     const badge = $('#voiceStatusBtn');
     const connected = Boolean(voiceRoom || proximityVoiceRooms.size);
-    const wantsVoice = Boolean(state.activeRide || state.publicLive);
+    const needsRideOptIn = privateRideVoiceNeedsOptIn();
+    const wantsVoice = !needsRideOptIn && Boolean(state.activeRide || state.publicLive);
     const meterNeedsResume = connected && voiceMeterContextNeedsResume();
     const playbackNeedsResume = connected && voicePlaybackNeedsResume();
     const publicRooms = [...proximityVoiceRooms.entries()];
@@ -665,13 +679,14 @@
     // same toggleVoiceMute control, just a text chip instead of a glow.
     const rideChip = $('#rideVoiceStatus');
     if (rideChip) {
-      rideChip.hidden = !connected && !needsResume;
-      rideChip.toggleAttribute('inert', resumeLocked);
-      rideChip.setAttribute('aria-disabled', String(resumeLocked));
+      rideChip.hidden = !connected && !needsResume && !needsRideOptIn;
+      const optInLocked = needsRideOptIn && (privateRideVoicePrompt || window.RiderMovementSafety.isLockedForSafety(movementState));
+      rideChip.toggleAttribute('inert', resumeLocked || Boolean(optInLocked));
+      rideChip.setAttribute('aria-disabled', String(resumeLocked || Boolean(optInLocked)));
       rideChip.classList.toggle('talking', voiceIsSpeaking);
       rideChip.classList.toggle('muted', voiceManuallyMuted);
       const rideChipText = $('#rideVoiceStatusText', rideChip);
-      const rideLabel = needsResume ? 'Resume voice' : remoteSpeakerSummary || label;
+      const rideLabel = needsRideOptIn ? 'Enable ride voice' : needsResume ? 'Resume voice' : remoteSpeakerSummary || label;
       if (rideChipText) rideChipText.textContent = rideLabel;
       rideChip.setAttribute('aria-label', rideLabel);
     }
@@ -1094,7 +1109,7 @@
   // leave the connection to that retry. Any other call (a tap, going live)
   // retries straight away.
   function syncVoiceConnection({ automatic = false } = {}) {
-    const desired = state.activeRide ? `ride:${state.activeRide.rideId}` : state.publicLive ? 'channel' : undefined;
+    const desired = currentVoiceTarget();
     // Public proximity is refreshed even while already on `channel`: the
     // server returns the current authorised pair roster, and this call
     // disconnects rooms immediately when riders leave range or block one
@@ -1102,7 +1117,7 @@
     if (desired === voiceTargetKey && desired !== 'channel') return;
     if (desired !== voiceTargetKey && (voiceRoom || proximityVoiceRooms.size)) disconnectVoice();
     // A restored session must not make getUserMedia prompt during boot.
-    // Create, Join and Go live set this only from their direct tap.
+    // Start a ride, Enable ride voice and Go live can set it from their direct tap.
     if (desired && !microphonePermissionReady) return;
     if (voiceReconnectTimer) {
       if (automatic) return;
@@ -1110,8 +1125,8 @@
       voiceReconnectTimer = undefined;
       voiceReconnectAttempts = 0;
     }
-    if (state.activeRide) void connectVoice('ride', state.activeRide.rideId);
-    else if (state.publicLive) void connectVoice('channel');
+    if (desired && state.activeRide) void connectVoice('ride', state.activeRide.rideId);
+    else if (desired === 'channel') void connectVoice('channel');
   }
 
   function setNavVoiceMenuOpen(open) {
@@ -1154,7 +1169,28 @@
     $('#navVoiceMenu')?.addEventListener('keydown', (event) => { if (event.key === 'Escape') { setNavVoiceMenuOpen(false); button.focus(); } });
   }
 
+  async function toggleRideVoice() {
+    if (!privateRideVoiceNeedsOptIn()) return toggleVoiceMute();
+    // A new member joins without opening a room or requesting microphone
+    // access. Only the in-ride control can opt this session into voice.
+    if (privateRideVoicePrompt || !session || window.RiderMovementSafety.isLockedForSafety(movementState)) return;
+    const prompt = { rideId: state.activeRide.rideId, session };
+    privateRideVoicePrompt = prompt;
+    renderVoiceStatus();
+    try {
+      if (!(await preflightMicrophoneAccess({ checkNow: true }))
+          || privateRideVoicePrompt !== prompt || state.activeRide?.rideId !== prompt.rideId
+          || session !== prompt.session || window.RiderMovementSafety.isLockedForSafety(movementState)) return;
+      privateRideVoiceGrant = prompt;
+      syncVoiceConnection();
+    } finally {
+      if (privateRideVoicePrompt === prompt) privateRideVoicePrompt = undefined;
+      renderVoiceStatus();
+    }
+  }
+
   async function toggleVoiceMute() {
+    if (privateRideVoiceNeedsOptIn()) return;
     if (voicePlaybackNeedsResume()) {
       if (window.RiderMovementSafety.isLockedForSafety(movementState)) return;
       // Invoke playback from the direct rider gesture; retry only blocked
