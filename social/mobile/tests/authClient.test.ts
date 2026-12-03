@@ -317,3 +317,55 @@ test('cancels an authenticated media upload without clearing the session or chan
   assert.equal(started, true);
   assert.equal(stored, token);
 });
+
+
+test('step-up wrong password and malformed success do not clear the current session', async () => {
+  const token = randomUUID(), env = environment(token);
+  env.queue.push(response(200, identity()), response(401, { error: 'invalid_credentials' }),
+    response(200, { reauthenticated: true }), response(200, { reauthenticated: true, validForMs: 900_000 }));
+  await env.client.restore();
+  const current = env.client.bindAccountSession();
+  await assert.rejects(env.client.reauthenticate('synthetic-input'),
+    error => error instanceof AccountApiError && error.code === 'invalid_credentials');
+  await assert.rejects(env.client.reauthenticate('synthetic-input'),
+    error => error instanceof AccountApiError && error.code === 'invalid_reauth_response');
+  await env.client.reauthenticate('synthetic-input');
+  assert.equal(env.stored, token);
+  assert.equal(env.clears, 0);
+  assert.equal(current(), true);
+  assert.ok(env.calls.slice(1).every(call => call.authenticated && call.method === 'POST' && call.pathname === '/auth/reauthenticate'));
+});
+
+test('late password proof cannot carry a confirmed deletion to a new session', async () => {
+  let token = 'previous-synthetic-token';
+  let finish!: (value: Response) => void;
+  const held = new Promise<Response>(resolve => { finish = resolve; });
+  const next = identity();
+  let me = identity();
+  const client = new RiderAccountClient({
+    read: async () => token,
+    write: async value => { token = value; },
+    clear: async () => { token = ''; },
+  }, async url => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/me') return response(200, me);
+    if (path === '/auth/logout') return response(204, undefined);
+    if (path === '/auth/login') {
+      me = next;
+      return response(200, { ...me, token: 'next-synthetic-token' });
+    }
+    if (path === '/auth/reauthenticate') return held;
+    throw Error('Unexpected fixture request');
+  });
+  await client.restore();
+  const current = client.bindAccountSession();
+  const rejected = assert.rejects(client.reauthenticate('synthetic-input'),
+    error => error instanceof AccountApiError && error.code === 'session_changed');
+  await client.logout();
+  await client.login('next-test-rider', 'synthetic-login', 'fixture');
+  finish(response(200, { reauthenticated: true, validForMs: 900_000 }));
+  await rejected;
+  assert.equal(current(), false);
+  assert.equal(token, 'next-synthetic-token');
+  assert.equal(client.identity?.riderId, next.riderId);
+});

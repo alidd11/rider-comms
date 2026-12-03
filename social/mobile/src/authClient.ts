@@ -204,11 +204,12 @@ export class RiderAccountClient {
   }
   private async request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, required = false,
     raw?: { body: Blob; contentType: string; timeoutMs: number; signal?: AbortSignal }): Promise<T> {
-    if (required && !this.token) throw new AccountApiError(401, 'not_signed_in');
+    const token = this.token;
+    if (required && !token) throw new AccountApiError(401, 'not_signed_in');
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (raw) headers['Content-Type'] = raw.contentType;
     else if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (required) headers.Authorization = 'Bearer ' + this.token;
+    if (required) headers.Authorization = 'Bearer ' + token;
     // A network stall on iPhone Home Screen or a blocked response stream
     // must resolve to a recoverable connection notice, never a frozen spinner.
     // Redirects remain disabled so Authorization cannot leak to a new origin.
@@ -230,13 +231,15 @@ export class RiderAccountClient {
         // Do not retain or log the token or browser/network error details.
         throw new AccountConnectionError();
       }
-      if (response.status === 401 && required) await this.clear();
       if (!response.ok) {
         let code = 'request_failed';
         try {
           const parsed = await response.json() as { error?: unknown };
           if (typeof parsed?.error === 'string') code = parsed.error;
         } catch { /* A non-JSON error is still a failed request. */ }
+        // Wrong proof is not session expiry; stale responses cannot sign out a new session.
+        if (response.status === 401 && required && token === this.token &&
+          !(path === '/auth/reauthenticate' && code === 'invalid_credentials')) await this.clear();
         throw new AccountApiError(response.status, code);
       }
       if (response.status === 204) return undefined as T;
@@ -330,6 +333,22 @@ export class RiderAccountClient {
       if (!(error instanceof AccountApiError && error.status === 401)) throw error;
     } finally { await this.clear(); }
   }
+  /** Capture this session without exposing its bearer to the settings screen. */
+  bindAccountSession(): () => boolean {
+    const token = this.token;
+    return () => token !== null && this.token === token;
+  }
+  async reauthenticate(password: string): Promise<void> {
+    const sameSession = this.bindAccountSession();
+    if (!sameSession() || !this.user) throw new AccountApiError(401, 'not_signed_in');
+    const proof = await this.request<{ reauthenticated?: boolean; validForMs?: number }>(
+      'POST', '/auth/reauthenticate', { password }, true);
+    if (!sameSession()) throw new AccountApiError(409, 'session_changed');
+    if (proof?.reauthenticated !== true || typeof proof.validForMs !== 'number' ||
+      !Number.isFinite(proof.validForMs) || proof.validForMs <= 0) {
+      throw new AccountApiError(502, 'invalid_reauth_response');
+    }
+  }
   /**
    * Permanently deletes the shared Rider Comms account across both apps.
    * Only clear the local authenticated session after the backend confirms
@@ -337,7 +356,9 @@ export class RiderAccountClient {
    */
   async deleteAccount(): Promise<void> {
     if (!this.token || !this.user) throw new AccountApiError(401, 'not_signed_in');
+    const sameSession = this.bindAccountSession();
     await this.request<void>('DELETE', '/auth/me', undefined, true);
+    if (!sameSession()) throw new AccountApiError(409, 'session_changed');
     await this.clear();
   }
   async socialBootstrap(): Promise<SocialPilotBootstrap> {
