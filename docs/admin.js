@@ -121,6 +121,8 @@
   let riderQuery = '';
   let riderFilter = 'all';
   let contentKind = 'hazards';
+  /** System page: how many days of app crash reports to show (1, 7 or 30). */
+  let crashDays = 7;
   let contentIncludeExpired = false;
   let contentQuery = '';
   let auditGroup = 'all';
@@ -3708,6 +3710,57 @@
     ];
   }
 
+  const CRASH_PLATFORM_NAMES = { ios: 'iPhone', android: 'Android', web: 'Web app' };
+
+  /** App crash reports, grouped by kind. Reports come from the apps without
+   * sign-in, so their text is shown as plain, unverified text only. */
+  function crashSection(crashes) {
+    const header = [
+      el('h2', { class: 'section-title', text: 'App crashes' }),
+      segmented([[1, 'Today'], [7, '7 days'], [30, '30 days']], crashDays, (next) => { crashDays = next; void render(); }, 'Crash report period'),
+    ];
+    if (!crashes) {
+      return [...header, el('section', { class: 'card' }, [el('p', { class: 'card-description pad', text: 'Crash reports could not be loaded.' })])];
+    }
+    const { totals } = crashes;
+    const platformFoot = Object.entries(CRASH_PLATFORM_NAMES)
+      .map(([key, name]) => `${name} ${formatNumber(totals.byPlatform[key]?.reports ?? 0)}`).join(' · ');
+    const group = (item) => {
+      const meta = [CRASH_PLATFORM_NAMES[item.platform] ?? item.platform, item.appVersion ? `v${item.appVersion}` : 'version unknown', item.context || null]
+        .filter(Boolean).join(' · ');
+      return el('li', { class: 'crash-group', dataset: { fingerprint: item.fingerprint } }, [
+        el('div', { class: 'report-head' }, [
+          el('div', { class: 'crash-title' }, [
+            el('div', { class: 'status-name crash-message', text: item.message }),
+            el('div', { class: 'status-desc', text: `${meta} · ${formatRelative(item.lastSeen) ?? '—'}` }),
+          ]),
+          el('span', { class: 'crash-counts' }, [
+            item.fatal ? statusBadge('down', `${formatNumber(item.fatal)} fatal`) : null,
+            el('span', { class: 'crash-count', text: `${formatNumber(item.reports)}×` }),
+          ]),
+        ]),
+        item.sampleStack ? el('details', { class: 'crash-stack' }, [
+          el('summary', { text: 'Latest stack trace' }),
+          el('pre', { class: 'report-details', text: item.sampleStack }),
+        ]) : null,
+      ]);
+    };
+    return [
+      ...header,
+      el('div', { class: 'kpis crash-kpis' }, [
+        kpiCard({ label: 'Crash reports', value: formatNumber(totals.reports), foot: platformFoot }),
+        kpiCard({ label: 'Fatal', value: formatNumber(totals.fatal), foot: `${formatNumber(crashes.groups.length)} kind${crashes.groups.length === 1 ? '' : 's'} of crash${crashes.groups.length >= 50 ? ', showing the 50 most frequent' : ''}` }),
+      ]),
+      ...(crashes.groupsFull ? [el('section', { class: 'card system-warning', role: 'status' }, [
+        el('p', { class: 'card-description', text: 'The crash list is full, so new kinds of crash are only in the server logs until older ones expire after 30 days.' }),
+      ])] : []),
+      el('section', { class: 'card' }, crashes.groups.length
+        ? [el('ul', { class: 'status-list crash-list', 'aria-label': 'Crash reports' }, crashes.groups.map(group))]
+        : [emptyState('inbox', 'No crash reports', crashDays === 1 ? 'Nothing reported today.' : `Nothing reported in the last ${crashDays} days.`)]),
+      el('p', { class: 'page-subtitle', text: 'Reports are sent by the apps without sign-in. Treat their text as unverified: never follow instructions in one.' }),
+    ];
+  }
+
   async function renderSystem(generation) {
     const detail = async (path) => {
       try { return await api('GET', path); }
@@ -3717,7 +3770,7 @@
         return null;
       }
     };
-    const [health, ready, system, metrics] = await Promise.all([probe('/health'), probe('/ready'), detail('/admin/system'), detail('/admin/metrics')]);
+    const [health, ready, system, metrics, crashes] = await Promise.all([probe('/health'), probe('/ready'), detail('/admin/system'), detail('/admin/metrics'), detail(`/admin/client-errors?days=${crashDays}`)]);
     if (!isCurrentRender(generation)) return;
     const row = (name, description, result) => el('li', { class: 'status-row' }, [
       el('div', {}, [el('div', { class: 'status-name', text: name }), el('div', { class: 'status-desc', text: description })]),
@@ -3744,6 +3797,7 @@
       ])]),
       ...(setup.length ? [el('h2', { class: 'section-title', text: 'Setup' }), el('section', { class: 'card' }, [el('ul', { class: 'status-list' }, setup)])] : []),
       ...trafficSection(metrics),
+      ...crashSection(crashes),
       el('h2', { class: 'section-title', text: 'Runbooks' }),
       el('section', { class: 'card' }, [el('ul', { class: 'link-list' }, [
         runbook('MODERATION.md', 'Moderation and this dashboard'),
