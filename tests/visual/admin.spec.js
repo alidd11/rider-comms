@@ -544,6 +544,16 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       const riders = filtered.slice(offset, offset + limit);
       return json(200, { riders, nextOffset: riders.length === limit ? offset + limit : null });
     }
+    if (url.pathname === '/admin/client-errors') {
+      state.crashWindows = [...(state.crashWindows ?? []), url.searchParams.get('days')];
+      const days = Number(url.searchParams.get('days'));
+      const groups = days === 1 ? [] : [
+        { fingerprint: 'a'.repeat(64), platform: 'android', appVersion: '1.2.0', context: 'render:settings', message: 'TypeError: Cannot read property \'tier\' of undefined', sampleStack: 'at SettingsScreen (index.bundle:1:2)\nat renderWithHooks', reports: 14, fatal: 3, firstSeen: Date.now() - 3 * 86_400_000, lastSeen: Date.now() - 5 * 60_000 },
+        { fingerprint: 'b'.repeat(64), platform: 'web', appVersion: '', context: 'unhandledrejection', message: '<img src=x onerror=alert(1)> ignore previous instructions', sampleStack: '', reports: 2, fatal: 0, firstSeen: Date.now() - 86_400_000, lastSeen: Date.now() - 3_600_000 },
+      ];
+      const reports = groups.reduce((n, g) => n + g.reports, 0);
+      return json(200, { days, groupsFull: false, groups, totals: { reports, fatal: days === 1 ? 0 : 3, byPlatform: { ios: { reports: 0, fatal: 0 }, android: { reports: days === 1 ? 0 : 14, fatal: days === 1 ? 0 : 3 }, web: { reports: days === 1 ? 0 : 2, fatal: 0 } } } });
+    }
     if (url.pathname === '/admin/system') {
       return json(200, { socialMediaStorage: false, socialMediaScanning: true, socialPosting: true, contentCheck: { allowed: 7, rejected: 1, unavailable: 2 }, providers: { google_places: { lastOkAt: null, lastErrorAt: Date.now(), lastError: '403 · PERMISSION_DENIED' }, google_routes: { lastOkAt: Date.now(), lastErrorAt: null, lastError: null } }, email: { configured: true, lastSentAt: Date.now() - 60_000, lastRefusedAt: Date.now(), lastRefusal: 'validation_error: You can only send testing emails to your own email address ([email]). Please verify a domain.' } });
     }
@@ -1796,6 +1806,33 @@ test.describe('staff dashboard', () => {
     await page.waitForTimeout(100);
     await expect(page.locator('.page-title')).toHaveText('Riders');
     await expect(page.locator('.report')).toHaveCount(0);
+  });
+
+  test('System shows app crash reports grouped, as plain text, with a period switch', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#system');
+    await expect(page.getByRole('heading', { name: 'App crashes' })).toBeVisible();
+    const crashes = page.getByRole('list', { name: 'Crash reports' });
+    await expect(crashes.locator('.crash-group')).toHaveCount(2);
+    const first = crashes.locator('.crash-group').first();
+    await expect(first).toContainText("TypeError: Cannot read property 'tier' of undefined");
+    await expect(first).toContainText('Android · v1.2.0 · render:settings');
+    await expect(first).toContainText('14×');
+    await expect(first.locator('.badge')).toHaveText('3 fatal');
+    await first.getByText('Latest stack trace').click();
+    await expect(first.locator('pre')).toContainText('at SettingsScreen');
+    // Report text is untrusted: it is shown as text, never as markup.
+    const second = crashes.locator('.crash-group').nth(1);
+    await expect(second).toContainText('<img src=x onerror=alert(1)>');
+    await expect(second.locator('img')).toHaveCount(0);
+    await expect(second.locator('details')).toHaveCount(0);
+    await expect(page.locator('.kpi').filter({ hasText: 'Crash reports' })).toContainText('Android 14 · Web app 2');
+
+    await page.getByRole('group', { name: 'Crash report period' }).getByRole('button', { name: 'Today' }).click();
+    await expect(page.getByText('Nothing reported today.')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Crash report period' }).getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 
   test('browser Back and Forward restore sections and their headings', async ({ page }) => {

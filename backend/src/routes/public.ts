@@ -4,6 +4,7 @@ import { reportOperationalError } from '../errorAlerts.ts';
 import { log } from '../log.ts';
 import { consumeRateLimit, rateLimitSubject, readJsonBody, sendJson } from '../serverHttp.ts';
 import { isGoogleMapsModuleLoadFailure, parseClientErrorReport } from '../clientErrors.ts';
+import { clientErrorStore } from '../clientErrorStore.ts';
 import { countFilterRejection, NOT_HANDLED } from './context.ts';
 import type { PublicRouteContext } from './context.ts';
 import { parsePartnerApplication } from '../partnerStore.ts';
@@ -163,6 +164,15 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
       return sendJson(res, 202, { received: true });
     }
     log(report.fatal ? 'fatal' : 'error', 'client_error', { ...report });
+    // Grouped for the Staff Hub's System page. Best-effort: a database
+    // problem must not turn a crash report into a second error for the app.
+    if (process.env.DATABASE_URL) {
+      try {
+        if (!(await clientErrorStore.record(report))) log('warn', 'client_error_groups_full', { platform: report.platform });
+      } catch (error) {
+        log('warn', 'client_error_store_failed', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     // Anyone can post a crash report, so the alert marks its text as
     // unverified: staff shouldn't act on instructions inside one.
     reportOperationalError('client_error', `${report.platform}${report.fatal ? ' (fatal)' : ''}${report.appVersion ? ` v${report.appVersion}` : ''} [unverified client report]: ${report.message}`);

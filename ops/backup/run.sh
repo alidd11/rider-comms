@@ -52,8 +52,7 @@ fi
 cat "$workdir/backup-report"
 file="$(cat "$workdir/backup-path")"
 name="$(basename "$file")"
-s3 cp --only-show-errors "$file" "s3://$BUCKET/daily/$name"
-s3 cp --only-show-errors "$file.sha256" "s3://$BUCKET/daily/$name.sha256"
+TRANSFER_ENDPOINT="$ENDPOINT" TRANSFER_BUCKET="$BUCKET" /app/backup-transfer.sh "$file"
 echo "{\"level\":\"info\",\"event\":\"backup_uploaded\",\"object\":\"daily/$name\",\"bytes\":$(stat -c %s "$file")}"
 
 # Retention: object names carry the UTC date (rider-comms-YYYYMMDDTHHMMSSZ...).
@@ -65,3 +64,27 @@ s3 ls "s3://$BUCKET/daily/" | awk '{print $4}' | while read -r object; do
     echo "{\"level\":\"info\",\"event\":\"backup_expired\",\"object\":\"daily/$object\"}"
   fi
 done
+
+# Independent destination is opt-in, never configured automatically. Retain
+# the same-provider copy and complete its retention even when this fails.
+case "${OFFSITE_BACKUP_ENABLED:-0}" in
+  0) echo '{"level":"info","event":"backup_offsite_disabled"}' ;;
+  1)
+    : "${OFFSITE_BACKUP_ENDPOINT:?}" "${OFFSITE_BACKUP_BUCKET:?}"
+    : "${OFFSITE_BACKUP_ACCESS_KEY_ID:?}" "${OFFSITE_BACKUP_SECRET_ACCESS_KEY:?}" "${OFFSITE_BACKUP_REGION:?}"
+    if [[ "${OFFSITE_BACKUP_ENDPOINT%/}" == "${ENDPOINT%/}" || "$OFFSITE_BACKUP_ACCESS_KEY_ID" == "$ACCESS_KEY_ID" ]]; then
+      echo "refusing same endpoint or source credentials for independent backup" >&2
+      exit 1
+    fi
+    # Provider independence must be confirmed by the operator. Different URL
+    # strings are only a minimal guard, not proof of a different provider.
+    AWS_ACCESS_KEY_ID="$OFFSITE_BACKUP_ACCESS_KEY_ID" \
+      AWS_SECRET_ACCESS_KEY="$OFFSITE_BACKUP_SECRET_ACCESS_KEY" \
+      AWS_SESSION_TOKEN="" AWS_SECURITY_TOKEN="" \
+      AWS_DEFAULT_REGION="$OFFSITE_BACKUP_REGION" \
+      TRANSFER_ENDPOINT="$OFFSITE_BACKUP_ENDPOINT" \
+      TRANSFER_BUCKET="$OFFSITE_BACKUP_BUCKET" /app/backup-transfer.sh "$file"
+    echo '{"level":"info","event":"backup_offsite_verified"}'
+    ;;
+  *) echo "invalid OFFSITE_BACKUP_ENABLED value" >&2; exit 1 ;;
+esac
