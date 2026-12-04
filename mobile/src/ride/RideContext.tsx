@@ -34,6 +34,8 @@ export interface ActiveRide {
   code?: string;
   isHost: boolean;
   shareRideLocation?: boolean;
+  /** Client-only guest opt-in. Never restored from saved membership. */
+  guestVoiceEnabled?: boolean;
   /** Where the host has asked the group to meet up. */
   regroup?: RegroupPoint | null;
   /** When the ride started, from the server. */
@@ -44,6 +46,7 @@ interface Value {
   activeRide: ActiveRide | null;
   startRide: (ride: ActiveRide, shareRideLocation?: boolean) => Promise<void>;
   leaveRide: () => Promise<void>;
+  enableGuestRideVoice: (rideId: string) => void;
   roster: string[];
   removeRider: (id: string) => Promise<void>;
   rideLocations: RideMemberLocation[];
@@ -167,12 +170,19 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
 
   const startRide = React.useCallback(async (ride: ActiveRide, shareRideLocation = false) => {
     localRideChange.current += 1;
-    const initial = { ...ride, shareRideLocation: false };
+    const initial: ActiveRide = { ...ride, shareRideLocation: false };
+    delete initial.guestVoiceEnabled;
     setActiveRide(initial);
     setRoster([riderId]);
     setRideLocations([]);
     if (shareRideLocation) await setSharingForRide(ride.rideId, true);
   }, [riderId, setSharingForRide]);
+
+  const enableGuestRideVoice = React.useCallback((rideId: string) => {
+    setActiveRide((current) => current?.rideId === rideId && !current.guestVoiceEnabled
+      ? { ...current, guestVoiceEnabled: true }
+      : current);
+  }, []);
 
   const setRideLocationSharing = React.useCallback(async (enabled: boolean) => {
     if (!activeRide) return false;
@@ -337,6 +347,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     activeRide,
     startRide,
     leaveRide,
+    enableGuestRideVoice,
     roster,
     removeRider,
     rideLocations,
@@ -344,7 +355,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     shareRideLocation: activeRide?.shareRideLocation === true,
     setRideLocationSharing,
     setRegroupPoint,
-  }), [activeRide, startRide, leaveRide, roster, removeRider, rideLocations, rideLocationsUnreachable, setRideLocationSharing, setRegroupPoint]);
+  }), [activeRide, startRide, leaveRide, enableGuestRideVoice, roster, removeRider, rideLocations, rideLocationsUnreachable, setRideLocationSharing, setRegroupPoint]);
 
   return <RideContext.Provider value={value}>{children}</RideContext.Provider>;
 }

@@ -485,3 +485,29 @@ test('a member whose ride ends hears it, without a distance when they never shar
   await waitFor(() => expect(result.current.activeRide).toBeNull());
   expect(Alert.alert).toHaveBeenCalledWith('Your ride has ended', expect.stringMatching(/ · 2 riders$/));
 });
+
+test('guest voice opt-in survives roster refresh but never carries to a new or restored membership', async () => {
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride: fakeRide({ createdBy: 'host' }) })),
+    getRide: jest.fn(async (rideId: string) => fakeRide({ rideId, createdBy: 'host' })),
+  };
+  const { result, unmount } = await renderRide(client);
+  await waitFor(() => expect(result.current.activeRide?.rideId).toBe('ride-1'));
+  expect(result.current.activeRide?.guestVoiceEnabled).toBeUndefined();
+  await act(async () => result.current.enableGuestRideVoice('some-other-ride'));
+  expect(result.current.activeRide?.guestVoiceEnabled).toBeUndefined();
+
+  await act(async () => result.current.enableGuestRideVoice('ride-1'));
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  expect(result.current.activeRide?.guestVoiceEnabled).toBe(true);
+
+  await act(async () => result.current.startRide({ rideId: 'ride-two', isHost: false }));
+  await act(async () => result.current.enableGuestRideVoice('ride-1'));
+  expect(result.current.activeRide?.rideId).toBe('ride-two');
+  expect(result.current.activeRide?.guestVoiceEnabled).toBeUndefined();
+
+  await unmount();
+  const restored = await renderRide(client);
+  await waitFor(() => expect(restored.result.current.activeRide?.rideId).toBe('ride-1'));
+  expect(restored.result.current.activeRide?.guestVoiceEnabled).toBeUndefined();
+});
