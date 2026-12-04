@@ -357,6 +357,11 @@ test('read-only ride voice status distinguishes connection, failure and mute wit
   await fireEvent.press(screen.getByLabelText('Collapse ride controls'));
   await roomEvent('onConnected');
   expect(status()).toBe('Voice connected');
+  const emitSpeakers = (ids: string[]) => act(async () => mockSpeakers.mock.lastCall?.[0].onSpeakerIdsChange(ids));
+  await emitSpeakers(['remote-rider']);
+  expect(screen.getByText('Rider speaking')).toBeTruthy();
+  expect(status()).toBe('Rider speaking');
+  await emitSpeakers([]);
 
   mockVox.mockReturnValue(true);
   try {

@@ -409,12 +409,14 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
             ? 'Connecting voice'
             : manuallyMuted
               ? 'Mic muted'
-              : remoteSpeakerLabel ?? (localSpeaking ? 'You speaking' : 'Voice connected');
-  // Let riders see remote activity even while their own mic is muted. Never
-  // present the rider's last local VOX event as current after muting/retry.
-  const voiceSummary = voiceLabel === 'Mic muted' && remoteSpeakerLabel
+              : 'Voice connected';
+  // Keep speaker activity visible in the persistent ride UI without
+  // disguising the rider's own mute state or stale local VOX.
+  const activeSpeakerLabel = voiceLabel === 'Mic muted' && remoteSpeakerLabel
     ? `${voiceLabel} · ${remoteSpeakerLabel}`
-    : voiceLabel;
+    : voiceLabel === 'Voice connected'
+      ? remoteSpeakerLabel ?? (localSpeaking ? 'You speaking' : null)
+      : null;
 
   return (
     <LiveKitRoom
@@ -454,7 +456,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
           <MaterialCommunityIcons name="motorbike" size={18} color={colors.accent} />
           <View style={styles.barCopy}>
             <Text numberOfLines={1} style={styles.barText}>In ride{activeRide.code ? ` · ${activeRide.code}` : ''}</Text>
-            <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceSummary}</Text>
+            <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
             {shareRideLocation && rideLocationsUnreachable && (
               <Text style={styles.locationStaleStatusText}>Can’t reach Rider Comms · positions out of date</Text>
             )}
@@ -474,7 +476,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open ride controls"
-            accessibilityValue={{ text: voiceSummary }}
+            accessibilityValue={{ text: activeSpeakerLabel ?? voiceLabel }}
             accessibilityHint="Shows voice, location sharing and leave-ride controls"
             style={({ pressed }) => [styles.bar, pressed && styles.barPressed]}
             onPress={() => setExpanded(true)}
@@ -484,7 +486,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
             <View style={styles.barCopy}>
               <Text numberOfLines={1} style={styles.barText}>In ride{activeRide.code ? ` · ${activeRide.code}` : ''}</Text>
               {!expanded && (
-                <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceSummary}</Text>
+                <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
               )}
             </View>
             {shareRideLocation && (rideLocationsUnreachable ? (
@@ -544,7 +546,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
                   <Text style={styles.codeValue}>{activeRide.code}</Text>
                 </View>
               )}
-              <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceSummary}</Text>
+              <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
               {(voicePermissionError ?? voiceFailure) && <Text style={styles.voiceError}>{voicePermissionError ?? voiceFailure}</Text>}
 
               <View style={styles.locationCard}>
