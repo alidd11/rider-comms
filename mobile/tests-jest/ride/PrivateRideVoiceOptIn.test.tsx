@@ -85,6 +85,8 @@ test('joining with a valid invite leaves mic, voice credentials and routing unto
   expect(mockClient.joinRide).toHaveBeenCalledWith('ABC234');
   expect(mockStartRide).toHaveBeenCalledWith({ rideId: 'ride-one', code: 'ABC234', isHost: false }, false);
   await app.rerender(<RideBar />);
+  expect(screen.getByLabelText('Open ride controls').props.accessibilityValue.text).toBe('Voice off');
+  expect(screen.getByText('Voice off').props.numberOfLines).toBe(1);
   await fireEvent.press(screen.getByLabelText('Open ride controls'));
   expect(screen.getByText('Voice off')).toBeTruthy();
   expect(mockPreflight).not.toHaveBeenCalled();
@@ -242,9 +244,9 @@ test('connected ride announces remote speakers and preserves existing mute and m
   await roomEvent('onConnected');
   const emit = (ids: string[]) => act(async () => mockSpeakers.mock.lastCall?.[0].onSpeakerIdsChange(ids));
   await emit(['local-rider', 'rider-two']);
-  expect(screen.getByText('@rider-two speaking')).toBeTruthy();
+  expect(screen.getByText('Mic muted · @rider-two speaking')).toBeTruthy();
   await emit(['rider-two', 'rider-three']);
-  expect(screen.getByText('@rider-two + 1 speaking')).toBeTruthy();
+  expect(screen.getByText('Mic muted · @rider-two + 1 speaking')).toBeTruthy();
   await emit(['rider-two', 'rider-three']);
   expect(screen.getByText('Live')).toBeTruthy();
   mockOffline = true;
@@ -341,4 +343,49 @@ test('the invite form handles pasted links and messages, missing or wrong target
   await fireEvent.press(screen.getByRole('button', { name: 'Start a ride' }));
   expect(mockNavigation).toHaveBeenCalledWith('CreateRide');
   expect(mockPreflight).not.toHaveBeenCalled();
+});
+
+test('read-only ride voice status distinguishes connection, failure and mute without introducing new controls', async () => {
+  mockRide = { rideId: 'ride-one', isHost: false, code: 'ABC234' };
+  mockOptIn = true;
+  const app = await render(<RideBar />);
+  const status = () => screen.getByLabelText('Open ride controls').props.accessibilityValue.text;
+  expect(status()).toBe('Connecting voice');
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  expect(screen.getByText('Mute microphone')).toBeTruthy();
+  expect(screen.queryByText('Listening hands-free')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Collapse ride controls'));
+  await roomEvent('onConnected');
+  expect(status()).toBe('Voice connected');
+  const emitSpeakers = (ids: string[]) => act(async () => mockSpeakers.mock.lastCall?.[0].onSpeakerIdsChange(ids));
+  await emitSpeakers(['remote-rider']);
+  expect(screen.getByText('Rider speaking')).toBeTruthy();
+  expect(status()).toBe('Rider speaking');
+  await emitSpeakers([]);
+
+  mockVox.mockReturnValue(true);
+  try {
+    await app.rerender(<RideBar />);
+    expect(status()).toBe('You speaking');
+    mockMuted = true;
+    await app.rerender(<RideBar />);
+    expect(status()).toBe('Mic muted');
+    expect(screen.queryByText('You speaking')).toBeNull();
+    expect(mockSetMuted).not.toHaveBeenCalled();
+    expect(mockPreflight).not.toHaveBeenCalled();
+
+    mockLocked = true;
+    await app.rerender(<RideBar />);
+    expect(screen.getByText('Mic muted').props.numberOfLines).toBe(1);
+    expect(screen.getByLabelText('Leave active ride')).toBeTruthy();
+    expect(screen.queryByLabelText('Open ride controls')).toBeNull();
+    expect(screen.queryByLabelText('Unmute hands-free voice')).toBeNull();
+
+    await roomEvent('onDisconnected');
+    expect(screen.getByText('Voice disconnected')).toBeTruthy();
+    await roomEvent('onMediaDeviceFailure');
+    expect(screen.getByText('Voice unavailable')).toBeTruthy();
+  } finally {
+    mockVox.mockReturnValue(false);
+  }
 });
