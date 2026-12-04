@@ -394,20 +394,27 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
     : remoteSpeakerNames.length === 1
       ? remoteSpeakerNames[0]
       : `${remoteSpeakerNames[0]} + ${remoteSpeakerNames.length - 1}`;
-  const activeSpeakerLabel = roomStatus === 'connected'
-    ? remoteSpeakerSummary
-      ? `${remoteSpeakerSummary} speaking`
-      : talking
-        ? 'You speaking'
-        : null
-    : null;
-  const voiceLabel = !voiceEnabled ? 'Voice off' : !ownsVoice ? 'Voice enabled' : voiceFailure
-    ? 'Voice unavailable'
-    : roomStatus === 'connected'
-      ? activeSpeakerLabel ?? 'Voice connected'
-      : roomStatus === 'disconnected'
-        ? 'Voice disconnected'
-        : 'Connecting voice';
+  const roomIsConnected = voiceConnected && roomStatus === 'connected';
+  const localSpeaking = roomIsConnected && !manuallyMuted && talking;
+  const remoteSpeakerLabel = roomIsConnected && remoteSpeakerSummary ? `${remoteSpeakerSummary} speaking` : null;
+  const voiceLabel = !voiceEnabled
+    ? 'Voice off'
+    : voiceFailure
+      ? 'Voice unavailable'
+      : !ownsVoice
+        ? manuallyMuted ? 'Mic muted' : 'Voice enabled'
+        : roomStatus === 'disconnected'
+          ? 'Voice disconnected'
+          : !roomIsConnected
+            ? 'Connecting voice'
+            : manuallyMuted
+              ? 'Mic muted'
+              : remoteSpeakerLabel ?? (localSpeaking ? 'You speaking' : 'Voice connected');
+  // Let riders see remote activity even while their own mic is muted. Never
+  // present the rider's last local VOX event as current after muting/retry.
+  const voiceSummary = voiceLabel === 'Mic muted' && remoteSpeakerLabel
+    ? `${voiceLabel} · ${remoteSpeakerLabel}`
+    : voiceLabel;
 
   return (
     <LiveKitRoom
@@ -445,9 +452,9 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
         <View style={styles.lockedBar} accessibilityLiveRegion="polite">
           <View style={[styles.liveDot, voiceFailure && styles.errorDot]} />
           <MaterialCommunityIcons name="motorbike" size={18} color={colors.accent} />
-          <View style={styles.lockedBarCopy}>
-            <Text style={styles.barText}>In ride{activeRide.code ? ` · ${activeRide.code}` : ''}</Text>
-            <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceLabel}</Text>
+          <View style={styles.barCopy}>
+            <Text numberOfLines={1} style={styles.barText}>In ride{activeRide.code ? ` · ${activeRide.code}` : ''}</Text>
+            <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceSummary}</Text>
             {shareRideLocation && rideLocationsUnreachable && (
               <Text style={styles.locationStaleStatusText}>Can’t reach Rider Comms · positions out of date</Text>
             )}
@@ -464,16 +471,22 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
         </View>
       ) : controlsVisible ? (
         <>
-          <Pressable accessibilityRole="button" accessibilityLabel="Open ride controls" accessibilityHint="Shows voice, location sharing and leave-ride controls" style={({ pressed }) => [styles.bar, pressed && styles.barPressed]} onPress={() => setExpanded(true)}>
-            <View style={styles.liveDot} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open ride controls"
+            accessibilityValue={{ text: voiceSummary }}
+            accessibilityHint="Shows voice, location sharing and leave-ride controls"
+            style={({ pressed }) => [styles.bar, pressed && styles.barPressed]}
+            onPress={() => setExpanded(true)}
+          >
+            <View style={[styles.liveDot, voiceFailure && styles.errorDot]} />
             <MaterialCommunityIcons name="motorbike" size={18} color={colors.accent} />
-            <Text style={styles.barText}>In ride{activeRide.code ? ` · ${activeRide.code}` : ''}</Text>
-            {activeSpeakerLabel && (
-              <View style={styles.speakerPill} accessibilityLiveRegion="polite">
-                <Ionicons name="mic" size={13} color={colors.accent} />
-                <Text numberOfLines={1} style={styles.speakerPillText}>{activeSpeakerLabel}</Text>
-              </View>
-            )}
+            <View style={styles.barCopy}>
+              <Text numberOfLines={1} style={styles.barText}>In ride{activeRide.code ? ` · ${activeRide.code}` : ''}</Text>
+              {!expanded && (
+                <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceSummary}</Text>
+              )}
+            </View>
             {shareRideLocation && (rideLocationsUnreachable ? (
               <View
                 style={styles.locationLivePill}
@@ -531,7 +544,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
                   <Text style={styles.codeValue}>{activeRide.code}</Text>
                 </View>
               )}
-              <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceLabel}</Text>
+              <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{voiceSummary}</Text>
               {(voicePermissionError ?? voiceFailure) && <Text style={styles.voiceError}>{voicePermissionError ?? voiceFailure}</Text>}
 
               <View style={styles.locationCard}>
@@ -576,7 +589,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
                     : 'Mute hands-free voice'}
                 style={({ pressed }) => [
                   styles.talkButton,
-                  talking && !voiceFailure && styles.talkButtonActive,
+                  localSpeaking && !voiceFailure && styles.talkButtonActive,
                   pressed && styles.talkButtonPressed,
                 ]}
                 disabled={voiceStarting}
@@ -587,7 +600,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
                 }}
               >
                 <Ionicons
-                  name={voiceFailure ? 'refresh' : !voiceEnabled || manuallyMuted ? 'mic-off' : talking ? 'mic' : 'mic-outline'}
+                  name={voiceFailure ? 'refresh' : !voiceEnabled || manuallyMuted ? 'mic-off' : localSpeaking ? 'mic' : 'mic-outline'}
                   size={22}
                   color={colors.textPrimary}
                 />
@@ -596,9 +609,9 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
                     ? 'Retry voice'
                     : manuallyMuted
                       ? 'Muted. Tap to unmute.'
-                      : talking
+                      : localSpeaking
                         ? 'Talking'
-                        : 'Listening hands-free'}
+                        : roomIsConnected ? 'Listening hands-free' : 'Mute microphone'}
                 </Text>
               </Pressable>
 
