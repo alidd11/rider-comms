@@ -46,6 +46,22 @@ test('rider menu is grouped, legible and keeps every destination reachable', asy
   await expect(page.locator('#sheetTitle')).toHaveText('Help & Support');
 });
 
+test('menu rows render together while the panel opens', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await mockAuthenticatedApi(page, 'stationary');
+  await page.goto('/');
+  await page.locator('#mapAvatarButton').click();
+  const rows = await page.locator('#appMenu .app-menu-list button:visible').evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { animationName, animationDelay, opacity } = getComputedStyle(button);
+      return { animationName, animationDelay, opacity };
+    }));
+  expect(rows.length).toBeGreaterThanOrEqual(6);
+  for (const row of rows) {
+    expect(row).toEqual({ animationName: 'none', animationDelay: '0s', opacity: '1' });
+  }
+});
+
 test('rider menu profile remains a direct, accessible destination', async ({ page }) => {
   await mockAuthenticatedApi(page, 'stationary');
   await page.goto('/');

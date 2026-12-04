@@ -3,6 +3,7 @@ import { StyleSheet } from 'react-native';
 export const AUTH_ACCENT = '#5CC6EC';
 export const AUTH_ACCENT_DEEP = '#1A7EA6';
 export const AUTH_TEXT = '#F2F7F7';
+export const AUTH_BUTTON_INK = '#0A1F28';
 export const AUTH_MUTED = '#9DAAAD';
 const AUTH_SURFACE = 'rgba(7,15,18,0.58)';
 const AUTH_BORDER = 'rgba(214,236,238,0.22)';
@@ -30,18 +31,18 @@ export const styles = StyleSheet.create({
   fieldIcon: { marginLeft: 12, marginRight: 3 },
   input: { minHeight: 43, flex: 1, color: AUTH_TEXT, fontSize: 13, paddingHorizontal: 8 },
   passwordInput: { minHeight: 43, flex: 1, color: AUTH_TEXT, fontSize: 13, paddingHorizontal: 8 },
-  passwordToggle: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
-  loginMeta: { minHeight: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  rememberRow: { minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  passwordToggle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  loginMeta: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  rememberRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
   checkbox: { width: 17, height: 17, borderRadius: 4, borderWidth: 1, borderColor: 'rgba(215,231,233,0.36)', backgroundColor: 'rgba(4,11,13,0.45)', alignItems: 'center', justifyContent: 'center' },
   checkboxChecked: { borderColor: AUTH_ACCENT, backgroundColor: AUTH_ACCENT_DEEP },
   checkboxInner: { width: 7, height: 7, borderRadius: 2, backgroundColor: AUTH_ACCENT },
   rememberText: { color: '#D7E0E1', fontSize: 12, fontWeight: '500' },
-  forgotButton: { minHeight: 30, justifyContent: 'center' },
+  forgotButton: { minHeight: 44, justifyContent: 'center' },
   forgotText: { color: AUTH_ACCENT, fontSize: 12, fontWeight: '600' },
-  primaryButton: { minHeight: 46, marginTop: 5, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(92,198,236,0.38)', backgroundColor: AUTH_ACCENT_DEEP, alignItems: 'center', justifyContent: 'center', shadowColor: AUTH_ACCENT, shadowOpacity: 0.12, shadowRadius: 10 },
+  primaryButton: { minHeight: 46, marginTop: 5, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(92,198,236,0.38)', backgroundColor: AUTH_ACCENT, alignItems: 'center', justifyContent: 'center', shadowColor: AUTH_ACCENT, shadowOpacity: 0.12, shadowRadius: 10 },
   primaryButtonPressed: { opacity: 0.7 },
-  primaryButtonText: { color: AUTH_TEXT, fontSize: 13, fontWeight: '700' },
+  primaryButtonText: { color: AUTH_BUTTON_INK, fontSize: 13, fontWeight: '700' },
   buttonDisabled: { opacity: 0.62 },
   requirements: { color: '#95A2A5', fontSize: 12, lineHeight: 15 },
   termsRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 10 },
@@ -59,7 +60,7 @@ export const styles = StyleSheet.create({
   infoNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderWidth: 1, borderColor: 'rgba(92,198,236,0.32)', borderRadius: 7, padding: 10, backgroundColor: 'rgba(14,52,66,0.55)', marginBottom: 10 },
   infoNoticeIcon: { marginTop: 1 },
   infoNoticeText: { color: AUTH_TEXT, fontSize: 12, lineHeight: 16, flex: 1 },
-  createAccountButton: { minHeight: 34, alignSelf: 'center', justifyContent: 'center', paddingHorizontal: 8, marginTop: 1 },
+  createAccountButton: { minHeight: 44, alignSelf: 'center', justifyContent: 'center', paddingHorizontal: 8, marginTop: 1 },
   createAccountText: { color: AUTH_ACCENT, fontSize: 12, fontWeight: '600' },
   splash: { flex: 1, backgroundColor: '#03090B' },
   splashShade: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(2,8,10,0.62)' },

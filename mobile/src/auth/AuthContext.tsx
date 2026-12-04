@@ -22,7 +22,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
 import { LEGAL_LINKS } from '../legalLinks';
-import { AUTH_ACCENT, AUTH_MUTED, AUTH_TEXT, styles } from './AuthContext.styles';
+import { AUTH_ACCENT, AUTH_BUTTON_INK, AUTH_MUTED, styles } from './AuthContext.styles';
 import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
@@ -384,7 +384,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 onPress={() => void submit()}
                 style={({ pressed }) => [styles.primaryButton, pressed && !busy && styles.primaryButtonPressed, busy && styles.buttonDisabled]}
               >
-                {busy ? <ActivityIndicator color={AUTH_TEXT} /> : <Text style={styles.primaryButtonText}>{isSignup ? BRAND_COPY.createAccount : BRAND_COPY.signIn}</Text>}
+                {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>{isSignup ? BRAND_COPY.createAccount : BRAND_COPY.signIn}</Text>}
               </Pressable>
 
               {isSignup ? (
@@ -421,7 +421,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <Text style={styles.requirements}>For privacy, the response is the same whether or not an account exists.</Text>
               {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
-                {busy ? <ActivityIndicator color={AUTH_TEXT} /> : <Text style={styles.primaryButtonText}>Send reset link</Text>}
+                {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Send reset link</Text>}
               </Pressable>
               <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}><Text style={styles.createAccountText}>{BRAND_COPY.backToSignIn}</Text></Pressable>
             </View>
@@ -465,7 +465,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               </View>
               {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
-                {busy ? <ActivityIndicator color={AUTH_TEXT} /> : <Text style={styles.primaryButtonText}>Reset password</Text>}
+                {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Reset password</Text>}
               </Pressable>
               <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}><Text style={styles.createAccountText}>{BRAND_COPY.backToSignIn}</Text></Pressable>
             </View>
@@ -532,7 +532,7 @@ function TermsAgreementScreen({ client, knownVersion, onAccepted, onLogOut }: {
       </View>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       <Pressable accessibilityRole="button" disabled={busy} onPress={() => void agree()} style={[styles.primaryButton, busy && styles.buttonDisabled]}>
-        {busy ? <ActivityIndicator color={AUTH_TEXT} /> : <Text style={styles.primaryButtonText}>I agree</Text>}
+        {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>I agree</Text>}
       </Pressable>
       <Pressable accessibilityRole="button" onPress={onLogOut} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
         <Text style={styles.createAccountText}>Sign out</Text>
