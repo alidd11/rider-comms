@@ -2,7 +2,10 @@
   function renderRide() {
     const active = Boolean(state.activeRide);
     $('#rideJoinState').hidden = active;
-    if (!active) renderRecentRides();
+    if (!active) {
+      clearPrivateRideVoiceOptIn();
+      renderRecentRides();
+    }
     $('#rideActiveState').hidden = !active;
     $('#rideShareTop').hidden = !active;
     $('#ridePill').hidden = !active;
@@ -13,6 +16,7 @@
     document.documentElement.classList.toggle('ride-pill-visible', active);
     syncRideLocationSharing();
     syncVoiceConnection({ automatic: true });
+    if (privateRideVoiceNeedsOptIn()) renderVoiceStatus();
     syncRideRosterPolling();
     if (!active) {
       renderRegroupPoint();
@@ -182,10 +186,10 @@
     button.disabled = true;
     button.textContent = 'Joining…';
     try {
-      if (!(await preflightMicrophoneAccess())) return;
       const joined = await apiFetch('POST', '/rides/join', { code });
       const ride = await apiFetch('GET', `/rides/${encodeURIComponent(joined.rideId)}`);
       rideRefreshVersion += 1;
+      clearPrivateRideVoiceOptIn();
       state.activeRide = { rideId: ride.rideId, code, isHost: ride.createdBy === state.profile.riderId, createdBy: ride.createdBy, memberIds: ride.memberIds, shareRideLocation: false };
       await stopPublicPresenceForRide();
       state.selectedRiderId = null;

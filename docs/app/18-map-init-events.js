@@ -539,7 +539,7 @@
     $('#locateBtn').addEventListener('click', locate);
     $('#joinNearbyBtn').addEventListener('click', () => { haptic('tap'); toggleNearby(); });
     $('#voiceStatusBtn').addEventListener('click', toggleVoiceMute);
-    $('#rideVoiceStatus').addEventListener('click', toggleVoiceMute);
+    $('#rideVoiceStatus').addEventListener('click', toggleRideVoice);
     $('#endNavBtn').addEventListener('click', () => { haptic('tap'); finishNavigation(false); });
     $('#navTripToggle').addEventListener('click', () => { haptic('select'); setNavTripDetailsOpen($('#navTripDetails').hidden); });
     $('#navTripEnd').addEventListener('click', () => { haptic('tap'); finishNavigation(false); });

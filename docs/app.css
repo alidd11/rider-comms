@@ -2947,11 +2947,11 @@ html.map-day .nav-end-button{background:rgb(11 18 22/.06);border-color:rgb(11 18
 .section-heading h2{font-size:.8125rem;letter-spacing:.06em}
 .screen{animation-duration:220ms;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
 @keyframes row-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.friend-row,.roster-row,.request-row,.app-menu-list button{animation:row-in 260ms cubic-bezier(.2,.8,.2,1) both}
-.friend-row:nth-child(2),.roster-row:nth-child(2),.app-menu-list button:nth-child(2){animation-delay:30ms}
-.friend-row:nth-child(3),.roster-row:nth-child(3),.app-menu-list button:nth-child(3){animation-delay:60ms}
-.friend-row:nth-child(4),.roster-row:nth-child(4),.app-menu-list button:nth-child(4){animation-delay:90ms}
-.friend-row:nth-child(n+5),.roster-row:nth-child(n+5),.app-menu-list button:nth-child(n+5){animation-delay:120ms}
+.friend-row,.roster-row,.request-row{animation:row-in 260ms cubic-bezier(.2,.8,.2,1) both}
+.friend-row:nth-child(2),.roster-row:nth-child(2){animation-delay:30ms}
+.friend-row:nth-child(3),.roster-row:nth-child(3){animation-delay:60ms}
+.friend-row:nth-child(4),.roster-row:nth-child(4){animation-delay:90ms}
+.friend-row:nth-child(n+5),.roster-row:nth-child(n+5){animation-delay:120ms}
 .chat-bubble{border-radius:18px 18px 18px 6px;padding:10px 14px}
 .chat-bubble-row.mine .chat-bubble{border-radius:18px 18px 6px 18px}
 .chat-bubble-row.follows{margin-top:-6px}
@@ -3353,74 +3353,3 @@ html.map-day .nav-trip-turns li{border-top-color:rgb(11 18 22/.08)}
 }
 /* Press and hold drops a pin: no text selection or iOS callout on the map. */
 .google-map{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
-
-/* Classic navigation and route preview. */
-#app.nav-mode #navInstruction.nav-instruction-road,
-#app.nav-mode #navProviderInstruction {
-  overflow-wrap: anywhere;
-}
-
-#app.nav-mode .nav-road-ahead {
-  flex-wrap: wrap;
-}
-
-#app.nav-mode .nav-road-ahead-events {
-  flex: 1 1 max-content;
-  flex-wrap: wrap;
-}
-
-#app.route-preview-mode .route-preview-summary {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-#app.route-preview-mode #routePreviewTo {
-  display: block;
-  line-height: 1.3;
-  padding-block: 8px;
-}
-
-#app.route-preview-mode .route-preview-meta-line,
-#app.route-preview-mode #routePreviewNoteText {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 360px) {
-  #app.nav-mode .nav-banner-main {
-    gap: 8px;
-    padding-inline: 10px;
-  }
-
-  #app.nav-mode .nav-maneuver-icon {
-    width: 62px;
-  }
-
-  #app.nav-mode .nav-maneuver-icon svg {
-    width: 58px;
-    height: 58px;
-  }
-
-  #app.nav-mode .nav-road-ahead {
-    gap: 4px 7px;
-    padding-inline: 10px;
-  }
-
-  #app.nav-mode .nav-road-ahead-event {
-    gap: 5px;
-    padding-inline: 7px;
-  }
-
-  #app.route-preview-mode .route-preview-bar {
-    gap: 4px;
-    padding-inline: 4px 8px;
-  }
-
-  #app.route-preview-mode .route-preview-ends {
-    column-gap: 5px;
-  }
-
-  #app.route-preview-mode .route-preview-field {
-    padding-inline: 7px;
-  }
-}
