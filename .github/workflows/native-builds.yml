@@ -64,6 +64,8 @@ jobs:
         # Release, so the JavaScript bundle is embedded and the app can start
         # without a Metro server. The full log is long; on failure the
         # compiler's own error lines are also published as an annotation.
+        # Sign to run locally so the simulator app can use the iOS Keychain
+        # during the cold-relaunch test. No distribution credentials are used.
         env:
           EXPO_PUBLIC_API_URL: https://backend-production-7fa0.up.railway.app
         run: |
@@ -74,7 +76,7 @@ jobs:
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
             build > build.log 2>&1; then
             grep -E 'Could not (GET|HEAD|resolve)|Received status code|status code [0-9]|SSL|timed out|Connection refused|Offline' build.log | head -n 20 || true
             tail -n 150 build.log
@@ -83,6 +85,7 @@ jobs:
             exit 1
           fi
           tail -n 20 build.log
+          codesign --verify build/Build/Products/Release-iphonesimulator/RiderComms.app
       # App Store Connect rejects uploads that link a privacy-sensitive
       # framework without its purpose string; catch a new SDK doing that here.
       - name: Check purpose strings for linked frameworks
