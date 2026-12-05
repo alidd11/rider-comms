@@ -17,7 +17,8 @@ export interface VoiceSearch {
  */
 export function useVoiceSearch(onWords: (words: string) => void, onProblem: (message: string) => void): VoiceSearch {
   const [listening, setListening] = React.useState(false);
-  const listeningRef = React.useRef(false);
+  const phase = React.useRef<'idle' | 'requesting' | 'running'>('idle');
+  const generation = React.useRef(0);
   const available = React.useMemo(() => {
     try {
       return ExpoSpeechRecognitionModule.isRecognitionAvailable();
@@ -26,18 +27,22 @@ export function useVoiceSearch(onWords: (words: string) => void, onProblem: (mes
     }
   }, []);
 
-  const setBoth = React.useCallback((next: boolean) => {
-    listeningRef.current = next;
-    setListening(next);
+  const setPhase = React.useCallback((next: typeof phase.current) => {
+    phase.current = next;
+    setListening(next !== 'idle');
   }, []);
 
-  useSpeechRecognitionEvent('end', () => setBoth(false));
+  useSpeechRecognitionEvent('end', () => {
+    if (phase.current === 'running') setPhase('idle');
+  });
   useSpeechRecognitionEvent('result', (event) => {
+    if (phase.current !== 'running') return;
     const words = event.results[0]?.transcript?.trim();
     if (words) onWords(words);
   });
   useSpeechRecognitionEvent('error', (event) => {
-    setBoth(false);
+    if (phase.current !== 'running') return;
+    setPhase('idle');
     if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
       onProblem('Allow the microphone and speech recognition to search by voice');
     } else if (event.error !== 'no-speech' && event.error !== 'aborted' && event.error !== 'speech-timeout') {
@@ -45,37 +50,48 @@ export function useVoiceSearch(onWords: (words: string) => void, onProblem: (mes
     }
   });
 
-  // Stop listening when the search closes.
+  // A permission request isn't a running recognizer. Invalidate it on
+  // unmount even though there is nothing native to abort yet.
   React.useEffect(() => () => {
-    if (listeningRef.current) ExpoSpeechRecognitionModule.abort();
+    generation.current += 1;
+    const wasRunning = phase.current === 'running';
+    phase.current = 'idle';
+    if (wasRunning) ExpoSpeechRecognitionModule.abort();
   }, []);
 
   const toggle = React.useCallback(() => {
-    if (listeningRef.current) {
-      ExpoSpeechRecognitionModule.abort();
-      setBoth(false);
+    const request = ++generation.current;
+    if (phase.current !== 'idle') {
+      const wasRunning = phase.current === 'running';
+      setPhase('idle');
+      if (wasRunning) ExpoSpeechRecognitionModule.abort();
       return;
     }
-    setBoth(true);
-    void ExpoSpeechRecognitionModule.requestPermissionsAsync().then((permission) => {
-      if (!listeningRef.current) return;
-      if (!permission.granted) {
-        setBoth(false);
-        onProblem('Allow the microphone and speech recognition to search by voice');
-        return;
+    setPhase('requesting');
+    void (async () => {
+      try {
+        const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+        if (request !== generation.current) return;
+        if (!permission.granted) {
+          setPhase('idle');
+          onProblem('Allow the microphone and speech recognition to search by voice');
+          return;
+        }
+        setPhase('running');
+        ExpoSpeechRecognitionModule.start({
+          interimResults: true,
+          maxAlternatives: 1,
+          // Mix with whatever is playing (directions), and hand the session
+          // back when done.
+          iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'mixWithOthers'], mode: 'measurement' },
+        });
+      } catch {
+        if (request !== generation.current) return;
+        setPhase('idle');
+        onProblem('Couldn’t hear that. Try again or type instead.');
       }
-      ExpoSpeechRecognitionModule.start({
-        interimResults: true,
-        maxAlternatives: 1,
-        // Mix with whatever is playing (directions), and hand the session
-        // back when done.
-        iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'mixWithOthers'], mode: 'measurement' },
-      });
-    }, () => {
-      setBoth(false);
-      onProblem('Couldn’t hear that. Try again or type instead.');
-    });
-  }, [onProblem, setBoth]);
+    })();
+  }, [onProblem, setPhase]);
 
   return { available, listening, toggle };
 }

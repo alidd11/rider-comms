@@ -18,6 +18,7 @@ import {
   eligibleVoicePeerIds,
   nextPeerRetry,
   type PeerRetryState,
+  proximityPeerVoiceStatus,
   proximityVoiceStatus,
   prunePeerSet,
   resolveProximityVoiceRetryDelay,
@@ -29,6 +30,7 @@ import { useRide } from '../ride/RideContext';
 import { colors, elevation, radii, spacing, type } from '../theme';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { VoicePeopleSheet } from './VoicePeopleSheet';
+import { useNearbyVoiceAuthorization } from './useNearbyVoiceAuthorization';
 
 /** Riders heard this session stay listed (up to this many) so they can be
  * reported after they've moved out of range. */
@@ -143,8 +145,6 @@ export function ProximityVoice({
   const activeRoomTokens = React.useRef(new Map<string, string>());
   activeRoomTokens.current = new Map(connections.filter((connection) => eligiblePeerIds.has(connection.peerId))
     .map((connection) => [connection.peerId, connection.token]));
-  const authorizationLeaseTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const hasAuthorizedOnce = React.useRef(false);
   const peerRosterKey = React.useMemo(
     () => [...peerIds].sort().join('\u0000'),
     [peerIds],
@@ -154,15 +154,7 @@ export function ProximityVoice({
     [connections],
   );
 
-  const clearAuthorizationLease = React.useCallback(() => {
-    if (authorizationLeaseTimer.current) {
-      clearTimeout(authorizationLeaseTimer.current);
-      authorizationLeaseTimer.current = undefined;
-    }
-  }, []);
-
   const expireAuthorizationLease = React.useCallback(() => {
-    authorizationLeaseTimer.current = undefined;
     setConnections([]);
     activeRoomTokens.current.clear();
     setConnectedPeers(new Set());
@@ -173,13 +165,9 @@ export function ProximityVoice({
     setError(null);
     setAuthorizationExpired(true);
   }, []);
-
-  const renewAuthorizationLease = React.useCallback((leaseMs: number) => {
-    clearAuthorizationLease();
-    authorizationLeaseTimer.current = setTimeout(expireAuthorizationLease, leaseMs);
-  }, [clearAuthorizationLease, expireAuthorizationLease]);
-
-  React.useEffect(() => () => clearAuthorizationLease(), [clearAuthorizationLease]);
+  const {
+    startRequest, acceptResponse, hasAuthorized, resumeVersion,
+  } = useNearbyVoiceAuthorization(active, expireAuthorizationLease);
 
   const handlePeerSpeaking = React.useCallback((peerId: string, speaking: boolean) => {
     setSpeakingPeers((current) => {
@@ -207,8 +195,6 @@ export function ProximityVoice({
       if (peerRetryTimer.current) clearTimeout(peerRetryTimer.current);
       peerRetryTimer.current = undefined;
       peerRetry.current = { count: 0, lastAt: -Infinity };
-      clearAuthorizationLease();
-      hasAuthorizedOnce.current = false;
       setConnections([]);
       activeRoomTokens.current.clear();
       setConnectedPeers(new Set());
@@ -233,6 +219,7 @@ export function ProximityVoice({
 
     async function refresh() {
       let nextRefreshMs = normalRefreshMs;
+      const request = startRequest();
       try {
         const response = await client.getChannelVoiceToken();
         const timing = resolveProximityVoiceTiming(
@@ -242,7 +229,7 @@ export function ProximityVoice({
         normalRefreshMs = timing.refreshAfterMs;
         nextRefreshMs = normalRefreshMs;
         consecutiveRefreshFailures = 0;
-        if (!cancelled) {
+        if (!cancelled && acceptResponse(request, timing.authorizationLeaseMs)) {
           const authorisedPeerIds = new Set(response.connections.map((connection) => connection.peerId));
           // Keep the existing credential for unchanged peers so connected
           // rooms are not needlessly remounted every refresh. New peers get
@@ -258,11 +245,9 @@ export function ProximityVoice({
           setPeerNames((current) => new Map(
             [...current].filter(([peerId]) => authorisedPeerIds.has(peerId)),
           ));
-          hasAuthorizedOnce.current = true;
           setPaused(response.paused === true);
           setAuthorizationExpired(false);
           setError(null);
-          renewAuthorizationLease(timing.authorizationLeaseMs);
         }
       } catch (cause) {
         consecutiveRefreshFailures += 1;
@@ -272,7 +257,7 @@ export function ProximityVoice({
         nextRefreshMs = shouldRetrySoon
           ? resolveProximityVoiceRetryDelay(consecutiveRefreshFailures, normalRefreshMs)
           : normalRefreshMs;
-        if (!cancelled && !hasAuthorizedOnce.current) {
+        if (!cancelled && !hasAuthorized()) {
           setError(userFacingError(cause, 'Nearby Voice isn’t available.'));
         }
         // If a previous authorization is still leased, preserve that existing
@@ -292,13 +277,15 @@ export function ProximityVoice({
       if (refreshTimer) clearTimeout(refreshTimer);
     };
   }, [
+    acceptResponse,
     active,
-    clearAuthorizationLease,
     client,
+    hasAuthorized,
     peerRosterKey,
     refreshVersion,
-    renewAuthorizationLease,
+    resumeVersion,
     setManuallyMuted,
+    startRequest,
   ]);
 
   React.useEffect(() => {
@@ -525,11 +512,12 @@ export function ProximityVoice({
         client={client}
         peers={recentPeers}
         mutedPeers={mutedPeers}
-        statusOf={(peerId) => {
-          if (mutedPeers.has(peerId)) return 'Muted';
-          if (!connections.some((connection) => connection.peerId === peerId)) return 'Out of range';
-          return availablePeers.has(peerId) ? 'On voice' : connectedPeers.has(peerId) ? 'Waiting for rider' : 'Connecting';
-        }}
+        statusOf={(peerId) => proximityPeerVoiceStatus({
+          muted: mutedPeers.has(peerId),
+          hasVoiceAccess: connections.some((connection) => connection.peerId === peerId),
+          peerPresent: availablePeers.has(peerId),
+          transportConnected: connectedPeers.has(peerId),
+        })}
         onToggleMute={(peerId) => changePeerMute(peerId, !mutedPeers.has(peerId))}
         onBlocked={(peerId) => {
           changePeerMute(peerId, true);

@@ -419,3 +419,34 @@ test('host controls explain that ending affects everyone and retry without closi
     alert.mockRestore();
   }
 });
+
+test('mounting another tab must not create a second host voice owner', async () => {
+  mockRide = { rideId: 'local-host-ride', isHost: true };
+  const surfaces = (friendsFocused: boolean) => (
+    <>
+      <mockRoute.Provider value={{ name: 'Map', focused: !friendsFocused }}><RideBar /></mockRoute.Provider>
+      <mockRoute.Provider value={{ name: 'Friends', focused: friendsFocused }}>
+        {friendsFocused && <RideBar />}
+      </mockRoute.Provider>
+    </>
+  );
+  const app = await render(surfaces(false));
+  await waitFor(() => expect(mockVox).toHaveBeenCalledWith(true));
+  await app.rerender(surfaces(true));
+  expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(1);
+  expect(mockAudio).toHaveBeenCalledTimes(1);
+});
+
+test('retry voice never cancels an explicit local mute', async () => {
+  mockMuted = true;
+  mockRide = { rideId: 'local-guest-ride', isHost: false };
+  mockOptIn = true;
+  mockAudio.mockRejectedValueOnce(new Error('routing'));
+  await render(<RideBar />);
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  await fireEvent.press(screen.getByLabelText('Retry voice connection'));
+  expect(mockSetMuted).not.toHaveBeenCalledWith(false);
+  await roomEvent('onConnected');
+  expect(screen.getByLabelText('Unmute hands-free voice')).toBeTruthy();
+  expect(mockVox).not.toHaveBeenCalledWith(true);
+});
