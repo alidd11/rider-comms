@@ -456,27 +456,29 @@ export function ProximityVoice({
       style={[styles.host, { top: insets.top + 72 }]}
       accessibilityLiveRegion="polite"
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={voiceControlLabel}
-        accessibilityState={{ disabled: !voiceControlEnabled }}
-        disabled={!voiceControlEnabled}
-        onPress={handleVoiceControlPress}
-        style={({ pressed }) => [
-          styles.status,
-          partialConnectionIssue ? styles.statusWarning : statusHasIssue && styles.statusError,
-          pressed && voiceControlEnabled && styles.statusPressed,
-        ]}
+      {voiceControlEnabled || paused ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={voiceControlLabel}
+          accessibilityState={{ disabled: !voiceControlEnabled }}
+          disabled={!voiceControlEnabled}
+          onPress={handleVoiceControlPress}
+          style={({ pressed }) => [
+            styles.status,
+            partialConnectionIssue ? styles.statusWarning : statusHasIssue && styles.statusError,
+            pressed && voiceControlEnabled && styles.statusPressed,
+          ]}
         >
           <View style={[styles.dot, partialConnectionIssue ? styles.dotWarning : statusHasIssue && styles.dotError]} />
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          style={[styles.text, styles.statusText, partialConnectionIssue ? styles.textWarning : statusHasIssue && styles.textError]}
-        >
-          {displayStatusText}
-        </Text>
-      </Pressable>
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={[styles.text, styles.statusText, partialConnectionIssue ? styles.textWarning : statusHasIssue && styles.textError]}
+          >
+            {displayStatusText}
+          </Text>
+        </Pressable>
+      ) : null}
       {speakingSummary ? (
         <View
           accessible
