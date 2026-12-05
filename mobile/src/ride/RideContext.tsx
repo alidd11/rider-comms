@@ -236,8 +236,10 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
 
   const removeRider = React.useCallback(async (id: string) => {
     if (!activeRide?.isHost || id === riderId) return;
+    const { rideId } = activeRide;
     try {
-      const updated = await client.removeRideMember(activeRide.rideId, id);
+      const updated = await client.removeRideMember(rideId, id);
+      if (activeRideId.current !== rideId) return;
       setRoster(updated.memberIds);
       setRideLocations((current) => current.filter((location) => location.riderId !== id));
     } catch {
@@ -310,6 +312,10 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
         if (!permission.granted || cancelled) return;
         const fix = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         if (cancelled) return;
+        const batteryLow = await rideBatteryLow();
+        // A foreground reading can finish after sharing stops, the ride
+        // changes, or the app backgrounds. Recheck before sending the update.
+        if (cancelled || activeRideId.current !== activeRide.rideId || AppState.currentState !== 'active') return;
         if (rideStats.current.rideId === activeRide.rideId) {
           const fixPoint = { lat: fix.coords.latitude, lon: fix.coords.longitude, accuracyMeters: fix.coords.accuracy };
           rideStats.current.trip = recordNavigationTripFix(rideStats.current.trip ?? startNavigationTrip(Date.now()), fixPoint);
@@ -320,7 +326,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
             activeRide.rideId,
             fix.coords.latitude,
             fix.coords.longitude,
-            await rideBatteryLow(),
+            batteryLow,
           ));
         } catch (error) {
           // A network failure, timeout or 5xx means the backend is

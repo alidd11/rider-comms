@@ -411,3 +411,28 @@ test('logs out even when the saved session can’t be deleted', async () => {
   await waitFor(() => expect(screen.getByLabelText('Username')).toBeTruthy());
   warn.mockRestore();
 });
+
+test('a late session-ended response from before logout leaves the newly signed-in rider alone', async () => {
+  mockGetItemAsync.mockImplementation(async (key: string) => (key === KEY ? cachedSession() : null));
+  const { result } = await renderAuth();
+  await flushSplashDelay();
+  await waitFor(() => expect(result.current.riderId).toBe('me'));
+
+  const calls = (RiderCommsClient as unknown as jest.Mock).mock.calls;
+  const staleUnauthorized = calls[calls.length - 1][3] as () => void;
+  await act(async () => { await result.current.logOut(); });
+
+  mockClientImpl.logIn.mockResolvedValue(JSON.parse(cachedSession({ riderId: 'other_rider', token: 'replacement-session', emailVerified: true })));
+  mockClientImpl.getMe.mockResolvedValue({ riderId: 'other_rider', username: 'other_rider', emailVerified: true });
+  await fireEvent.changeText(await screen.findByLabelText('Username'), 'other_rider');
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'fixture_password');
+  await fireEvent.press(screen.getByTestId('auth-submit'));
+  await waitFor(() => expect(result.current.riderId).toBe('other_rider'));
+  mockDeleteItemAsync.mockClear();
+
+  await act(async () => { staleUnauthorized(); });
+
+  expect(result.current?.riderId).toBe('other_rider');
+  expect(mockDeleteItemAsync).not.toHaveBeenCalled();
+  expect(screen.queryByText(SESSION_ENDED_NOTICE)).toBeNull();
+});

@@ -541,3 +541,47 @@ test('guest voice opt-in survives roster refresh but never carries to a new or r
   await waitFor(() => expect(restored.result.current.activeRide?.rideId).toBe('ride-1'));
   expect(restored.result.current.activeRide?.guestVoiceEnabled).toBeUndefined();
 });
+
+test('a delayed rider removal cannot overwrite the roster of a replacement ride', async () => {
+  let finishRemoving!: (value: ReturnType<typeof fakeRide>) => void;
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride: fakeRide({ memberIds: [RIDER_ID, 'old-member'] }) })),
+    removeRideMember: jest.fn(() => new Promise<ReturnType<typeof fakeRide>>((resolve) => { finishRemoving = resolve; })),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(result.current.roster).toEqual([RIDER_ID, 'old-member']));
+  const removing = result.current.removeRider('old-member');
+  await act(async () => { await result.current.startRide({ rideId: 'ride-2', isHost: false }); });
+  await act(async () => {
+    finishRemoving(fakeRide({ memberIds: [RIDER_ID, 'another-old-member'] }));
+    await removing;
+  });
+  expect(result.current.activeRide?.rideId).toBe('ride-2');
+  expect(result.current.roster).toEqual([RIDER_ID]);
+});
+
+test.each(['sharing off', 'replacement ride', 'background'] as const)('a prepared location update is discarded after %s', async (transition) => {
+  let finishBattery!: (value: { batteryLevel: number; batteryState: number }) => void;
+  let batteryStarted!: () => void;
+  const readingBattery = new Promise<void>((resolve) => { batteryStarted = resolve; });
+  mockPowerState.mockImplementationOnce(() => {
+    batteryStarted();
+    return new Promise((resolve) => { finishBattery = resolve; });
+  });
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride: fakeRide({ shareRideLocation: true }) })),
+    updateRideLocation: jest.fn(async () => ({ locations: [] })),
+    setRideLocationSharing: jest.fn(async () => ({ enabled: false })),
+  };
+  const { result } = await renderRide(client);
+  await act(async () => { await readingBattery; });
+  if (transition === 'sharing off') {
+    await act(async () => { expect(await result.current.setRideLocationSharing(false)).toBe(true); });
+  } else if (transition === 'replacement ride') {
+    await act(async () => { await result.current.startRide({ rideId: 'ride-2', isHost: false }); });
+  } else {
+    AppState.currentState = 'background';
+  }
+  await act(async () => { finishBattery({ batteryLevel: 0.8, batteryState: 1 }); });
+  expect(client.updateRideLocation).not.toHaveBeenCalled();
+});

@@ -565,6 +565,12 @@ export function sessionCheckUnreachable(error: unknown): boolean {
 
 export function AuthProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const [session, setSession] = React.useState<StoredSession | null>(null);
+  const sessionToken = session?.token;
+  const activeSessionToken = React.useRef<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    activeSessionToken.current = sessionToken;
+    return () => { activeSessionToken.current = undefined; };
+  }, [sessionToken]);
   const [loading, setLoading] = React.useState(true);
   const [restoreError, setRestoreError] = React.useState<string | null>(null);
   const [signedOutNotice, setSignedOutNotice] = React.useState<string | null>(null);
@@ -654,7 +660,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     setSignedOutNotice(null);
   }, []);
 
-  const clearLocalSession = React.useCallback(async () => {
+  const clearLocalSession = React.useCallback(async (expectedToken: string) => {
+    // A pending request from before logout must not clear a replacement session.
+    if (activeSessionToken.current !== expectedToken) return;
+    activeSessionToken.current = undefined;
     // Export JSON is private to the rider. Clear locally retained copies
     // whenever this session exits, even when server logout is offline.
     // A locked OS viewer must never prevent local sign-out.
@@ -671,22 +680,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     // device, by a password reset or by deleting the account. Return to sign
     // in instead of retrying requests that can't succeed.
     const client = new RiderCommsClient(API_BASE_URL, fetch, session.token, () => {
-      if (expired) return;
+      if (expired || activeSessionToken.current !== session.token) return;
       expired = true;
       setSignedOutNotice(SESSION_ENDED_NOTICE);
-      void clearLocalSession();
+      void clearLocalSession(session.token);
     });
     return {
       riderId: session.riderId,
       emailVerified: session.emailVerified,
       client,
       logOut: async () => {
-        try { await client.logOut(); } finally { await clearLocalSession(); }
+        try { await client.logOut(); } finally { await clearLocalSession(session.token); }
       },
       deleteAccount: async () => {
         await client.deleteAccount();
         await forgetRiderOnDevice(session.riderId);
-        await clearLocalSession();
+        await clearLocalSession(session.token);
       },
     };
   }, [session, clearLocalSession]);
@@ -706,7 +715,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
         stopped = true;
         if (me.riderId !== session.riderId) {
           setRestoreError('We couldn’t check your saved session. Retry or sign in again.');
-          await clearLocalSession();
+          await clearLocalSession(session.token);
           return;
         }
         setUnverified(false);

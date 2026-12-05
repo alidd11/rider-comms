@@ -153,3 +153,51 @@ test('best-effort sign-out cleanup still removes the local registration when off
   await expect(disablePush(client, 'r1')).resolves.toBeUndefined();
   expect(await pushEnabledOnDevice('r1')).toBe(false);
 });
+
+test('turning notifications off wins over a startup refresh already registering this phone', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  await enablePush(client, 'r1');
+  let releaseRegister!: (value: object) => void;
+  let markRegisterStarted!: () => void;
+  const registerStarted = new Promise<void>((resolve) => { markRegisterStarted = resolve; });
+  client.registerPushToken.mockImplementationOnce(() => {
+    markRegisterStarted();
+    return new Promise<object>((resolve) => { releaseRegister = resolve; });
+  });
+
+  const startup = syncPush(client, 'r1');
+  await registerStarted;
+  const off = disablePush(client, 'r1', { requireServerAck: true });
+  // Let Off reach storage/network before completing the background request.
+  const initialOff = await Promise.race([off.then(() => 'complete'), new Promise<string>((resolve) => setTimeout(() => resolve('waiting'), 0))]);
+  releaseRegister({});
+  await Promise.all([startup, off]);
+
+  expect(initialOff).toBe('waiting');
+  expect(client.unregisterPushToken).toHaveBeenCalledWith('ExponentPushToken[test-token-000]');
+  expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
+
+test('a token lookup started before Off does not register afterwards', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  await enablePush(client, 'r1');
+  client.registerPushToken.mockClear();
+  let releaseToken!: (value: Awaited<ReturnType<typeof Notifications.getExpoPushTokenAsync>>) => void;
+  let markLookupStarted!: () => void;
+  const lookupStarted = new Promise<void>((resolve) => { markLookupStarted = resolve; });
+  mocked.getExpoPushTokenAsync.mockImplementationOnce(() => {
+    markLookupStarted();
+    return new Promise((resolve) => { releaseToken = resolve; });
+  });
+
+  const startup = syncPush(client, 'r1');
+  await lookupStarted;
+  await disablePush(client, 'r1', { requireServerAck: true });
+  releaseToken({ type: 'expo', data: 'ExponentPushToken[rotated-token-000]' });
+  await startup;
+
+  expect(client.registerPushToken).not.toHaveBeenCalled();
+  expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
