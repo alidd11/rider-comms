@@ -48,6 +48,8 @@ describe('Settings mockup contract', () => {
     assert.match(pages, /function changeRideSafe[\s\S]*Turn off Automatic Ride Safe\?/);
     assert.match(pages, /function confirmDeleteAccount[\s\S]*Delete account\?/);
     assert.match(pages, /title="Delete account" danger chevron=\{false\}/);
+  assert.match(pages, /Account deletion is permanent\. See the Privacy Policy for details on what may be retained\./);
+  assert.doesNotMatch(pages, /permanently removes it and its data straight away/);
     // Sub-pages have back and an X that closes every Settings level.
     assert.match(settingsSource, /MENU_PAGES\.has\(page\) \? \(\) => navigation\.popToTop\(\) : \(\) => navigation\.popTo\('Settings'\)/);
     assert.match(settingsSource, /onClose=\{close\}/);
@@ -115,6 +117,21 @@ describe('Settings mockup contract', () => {
   it('matches backend and PWA profile field limits', () => {
     assert.match(settingsSource, /value=\{nameDraft\}[\s\S]*?maxLength=\{50\}/);
     assert.match(settingsSource, /value=\{handleDraft\}[\s\S]*?maxLength=\{25\}/);
+  });
+
+  it('only shows Instagram and TikTok controls for already-linked profiles', () => {
+    const view = settingsSource.slice(settingsSource.indexOf('function MyProfilePage()'), settingsSource.indexOf('function EditProfilePage()'));
+    const edit = settingsSource.slice(settingsSource.indexOf('function EditProfilePage()'), settingsSource.indexOf('function EmailPage()'));
+    for (const page of [view, edit]) {
+      assert.match(page, /\{\(instagramUsername \|\| tiktokUsername\) \? \(/);
+      assert.doesNotMatch(page, /['"]Add['"]/);
+    }
+    assert.match(view, /\{instagramUsername \? <PlainRow[^>]*title="Instagram"/);
+    assert.match(view, /\{tiktokUsername \? <PlainRow[^>]*title="TikTok"/);
+    assert.match(edit, /\{instagramUsername \? <SocialField label="Instagram"/);
+    assert.match(edit, /\{tiktokUsername \? <SocialField label="TikTok"/);
+    assert.match(edit, /instagramUsername && instagramDraft !== null \? normalizeSocialUsername/);
+    assert.match(edit, /tiktokUsername && tiktokDraft !== null \? normalizeSocialUsername/);
   });
 
   it('validates and normalizes profile fields before syncing', () => {

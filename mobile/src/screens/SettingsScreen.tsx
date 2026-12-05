@@ -559,7 +559,7 @@ function NotificationsPage(): React.JSX.Element {
           ]);
         }
       } else {
-        await disablePush(client, riderId);
+        await disablePush(client, riderId, { requireServerAck: true });
         setDeviceOn(false);
       }
     } catch (error) {
@@ -772,7 +772,7 @@ function AccountPage(): React.JSX.Element {
         <PlainRow first title="Email" value={emailVerified ? 'Verified' : 'Not verified'} onPress={() => navigation.push('SettingsPage', { page: 'email' })} />
         <PlainRow title="Signed-in devices" onPress={() => navigation.push('SettingsPage', { page: 'devices' })} />
       </SettingsGroup>
-      <SettingsGroup title="Advanced" note="Deleting your account permanently removes it and its data straight away.">
+      <SettingsGroup title="Advanced" note="Account deletion is permanent. See the Privacy Policy for details on what may be retained.">
         <PlainRow first title="Sign out" chevron={false} onPress={confirmLogOut} />
         <PlainRow title="Reset settings" chevron={false} onPress={confirmReset} />
         <PlainRow title="Download my data" chevron={false} onPress={confirmExportAccount} />
@@ -818,9 +818,7 @@ function MyProfilePage(): React.JSX.Element {
   // the same route name would replace it, so Back from Edit profile would
   // skip past your profile.
   const editProfile = () => navigation.push('SettingsPage', { page: 'editProfile' });
-  // Connected profiles: who sees each, or Add; tapping opens Edit profile
-  // (PWA: socialValue in profileView).
-  const socialValue = (username: string, visibility: SocialVisibility) => username ? `@${username} · ${VISIBILITY_LABELS[visibility]}` : 'Add';
+  const socialValue = (username: string, visibility: SocialVisibility) => `@${username} · ${VISIBILITY_LABELS[visibility]}`;
   return (
     <>
       <View style={styles.myProfileHero} accessibilityLabel="Your rider profile">
@@ -847,10 +845,12 @@ function MyProfilePage(): React.JSX.Element {
           <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
         </Pressable>
       </View>
-      <SettingsGroup title="Connected profiles" note="Your connected profiles are shown only to the people you choose.">
-        <PlainRow first title="Instagram" value={socialValue(instagramUsername, instagramVisibility)} onPress={editProfile} />
-        <PlainRow title="TikTok" value={socialValue(tiktokUsername, tiktokVisibility)} onPress={editProfile} />
-      </SettingsGroup>
+      {(instagramUsername || tiktokUsername) ? (
+        <SettingsGroup title="Connected profiles" note="Your connected profiles are shown only to the people you choose.">
+          {instagramUsername ? <PlainRow first title="Instagram" value={socialValue(instagramUsername, instagramVisibility)} onPress={editProfile} /> : null}
+          {tiktokUsername ? <PlainRow first={!instagramUsername} title="TikTok" value={socialValue(tiktokUsername, tiktokVisibility)} onPress={editProfile} /> : null}
+        </SettingsGroup>
+      ) : null}
     </>
   );
 }
@@ -872,10 +872,10 @@ function EditProfilePage(): React.JSX.Element {
   const [nameDraft, setNameDraft] = React.useState(displayName);
   const [handleDraft, setHandleDraft] = React.useState(handle);
   const [bioDraft, setBioDraft] = React.useState(bio);
-  const [instagramDraft, setInstagramDraft] = React.useState(instagramUsername);
-  const [tiktokDraft, setTiktokDraft] = React.useState(tiktokUsername);
-  const [instagramVisibilityDraft, setInstagramVisibilityDraft] = React.useState(instagramVisibility);
-  const [tiktokVisibilityDraft, setTiktokVisibilityDraft] = React.useState(tiktokVisibility);
+  const [instagramDraft, setInstagramDraft] = React.useState<string | null>(null);
+  const [tiktokDraft, setTiktokDraft] = React.useState<string | null>(null);
+  const [instagramVisibilityDraft, setInstagramVisibilityDraft] = React.useState<SocialVisibility | null>(null);
+  const [tiktokVisibilityDraft, setTiktokVisibilityDraft] = React.useState<SocialVisibility | null>(null);
   const [profileDraftError, setProfileDraftError] = React.useState<string | null>(null);
   const [instagramError, setInstagramError] = React.useState<string | null>(null);
   const [tiktokError, setTiktokError] = React.useState<string | null>(null);
@@ -895,10 +895,10 @@ function EditProfilePage(): React.JSX.Element {
     const name = nameDraft.trim();
     const rawHandle = handleDraft.trim();
     const nextHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
-    const instagram = normalizeSocialUsername(instagramDraft);
-    const tiktok = normalizeSocialUsername(tiktokDraft);
-    setInstagramError(instagram.error);
-    setTiktokError(tiktok.error);
+    const instagram = instagramUsername && instagramDraft !== null ? normalizeSocialUsername(instagramDraft) : null;
+    const tiktok = tiktokUsername && tiktokDraft !== null ? normalizeSocialUsername(tiktokDraft) : null;
+    setInstagramError(instagram?.error ?? null);
+    setTiktokError(tiktok?.error ?? null);
     if (!name) {
       setProfileDraftError('Add a display name.');
       return;
@@ -908,16 +908,16 @@ function EditProfilePage(): React.JSX.Element {
       return;
     }
     setProfileDraftError(null);
-    if (instagram.error || tiktok.error) return;
+    if (instagram?.error || tiktok?.error) return;
 
     let changed = false;
     if (name !== displayName) { setDisplayName(name); changed = true; }
     if (nextHandle !== handle) { setHandle(nextHandle); changed = true; }
     if (bioDraft.trim() !== bio) { setBio(bioDraft); changed = true; }
-    if (instagram.value !== instagramUsername) { setInstagramUsername(instagram.value); changed = true; }
-    if (instagramVisibilityDraft !== instagramVisibility) { setInstagramVisibility(instagramVisibilityDraft); changed = true; }
-    if (tiktok.value !== tiktokUsername) { setTiktokUsername(tiktok.value); changed = true; }
-    if (tiktokVisibilityDraft !== tiktokVisibility) { setTiktokVisibility(tiktokVisibilityDraft); changed = true; }
+    if (instagram && instagram.value !== instagramUsername) { setInstagramUsername(instagram.value); changed = true; }
+    if (instagramUsername && instagramVisibilityDraft !== null && instagramVisibilityDraft !== instagramVisibility) { setInstagramVisibility(instagramVisibilityDraft); changed = true; }
+    if (tiktok && tiktok.value !== tiktokUsername) { setTiktokUsername(tiktok.value); changed = true; }
+    if (tiktokUsername && tiktokVisibilityDraft !== null && tiktokVisibilityDraft !== tiktokVisibility) { setTiktokVisibility(tiktokVisibilityDraft); changed = true; }
     if (changed) setSubmitted(true);
     else navigation.goBack();
   }
@@ -950,10 +950,12 @@ function EditProfilePage(): React.JSX.Element {
         <Text style={styles.fieldHint}>Shown on your profile in Rider Comms and Rider Social.</Text>
       </PageSection>
 
-      <PageSection title="Connected profiles" note="Choose who can see each one on your Rider Comms profile.">
-        <SocialField label="Instagram" icon="logo-instagram" draft={instagramDraft} error={instagramError} visibility={instagramVisibilityDraft} onDraft={(value) => { setInstagramDraft(value); setInstagramError(null); }} onVisibility={setInstagramVisibilityDraft}/>
-        <SocialField label="TikTok" icon="logo-tiktok" draft={tiktokDraft} error={tiktokError} visibility={tiktokVisibilityDraft} onDraft={(value) => { setTiktokDraft(value); setTiktokError(null); }} onVisibility={setTiktokVisibilityDraft}/>
-      </PageSection>
+      {(instagramUsername || tiktokUsername) ? (
+        <PageSection title="Connected profiles" note="Choose who can see each one on your Rider Comms profile.">
+          {instagramUsername ? <SocialField label="Instagram" icon="logo-instagram" draft={instagramDraft ?? instagramUsername} error={instagramError} visibility={instagramVisibilityDraft ?? instagramVisibility} onDraft={(value) => { setInstagramDraft(value); setInstagramError(null); }} onVisibility={setInstagramVisibilityDraft}/> : null}
+          {tiktokUsername ? <SocialField label="TikTok" icon="logo-tiktok" draft={tiktokDraft ?? tiktokUsername} error={tiktokError} visibility={tiktokVisibilityDraft ?? tiktokVisibility} onDraft={(value) => { setTiktokDraft(value); setTiktokError(null); }} onVisibility={setTiktokVisibilityDraft}/> : null}
+        </PageSection>
+      ) : null}
 
       {(saving || profileDraftError || profileError) ? (
         <View style={styles.sheetSaveStatus} accessibilityLiveRegion="polite">

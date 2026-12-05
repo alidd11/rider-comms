@@ -38,7 +38,7 @@ import { HazardReportSheet } from './HazardReportSheet';
 import type { HazardReport } from '@rider-comms/shared';
 import { simplifyRoutePath } from '../navigationRoadEvents';
 import { HazardDetailCard } from '../components/HazardDetailCard';
-import { useNavigationLiveActivity, useRideLiveActivity } from './useNavigationLiveActivity';
+import { useTripLiveActivity } from './useNavigationLiveActivity';
 import { buildNavigationProviderUrl, navigationTargetFromValues, openNavigationUrl } from '../navigationLinks';
 import type { NavigationTarget } from '../navigationLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
@@ -457,10 +457,7 @@ export function MapScreen(): React.JSX.Element {
       void Share.share({ message }).then(() => haptics.success()).catch(() => undefined);
     },
   } : undefined), [activeRoute, lockedForSafety, navigationStepIndex, navigationDestination, navigationArrivalLabel, navigationStop, remainingNavigationMeters, skipNavigationStop, unitSystem]);
-  useRideLiveActivity(activeRide && !activeRoute
-    ? { riderCount: roster.length, regroupLabel: regroup?.label }
-    : null);
-  useNavigationLiveActivity(
+  useTripLiveActivity(
     activeRoute && currentNavigationStep
       ? {
         maneuver: upcomingNavigationStep?.maneuver ?? 'arrive',
@@ -470,6 +467,7 @@ export function MapScreen(): React.JSX.Element {
         progress: activeRoute.distanceMeters > 0 ? 1 - remainingNavigationMeters / activeRoute.distanceMeters : 0,
       }
       : null,
+    activeRide ? { riderCount: roster.length, regroupLabel: regroup?.label } : null,
     navigationNotice === 'You’ve arrived.',
     // Within ~250 m of the turn, show every distance change.
     distanceToCurrentStepEnd < 250,

@@ -45,7 +45,7 @@ export interface ActiveRide {
 interface Value {
   activeRide: ActiveRide | null;
   startRide: (ride: ActiveRide, shareRideLocation?: boolean) => Promise<void>;
-  leaveRide: () => Promise<void>;
+  leaveRide: () => Promise<boolean>;
   enableGuestRideVoice: (rideId: string) => void;
   roster: string[];
   removeRider: (id: string) => Promise<void>;
@@ -69,6 +69,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
   const [rideLocations, setRideLocations] = React.useState<RideMemberLocation[]>([]);
   const [rideLocationsUnreachable, setRideLocationsUnreachable] = React.useState(false);
   const localRideChange = React.useRef(0);
+  const pendingLeave = React.useRef<{ rideId: string; result: Promise<boolean> } | null>(null);
   const activeRideId = React.useRef<string | null>(null);
   activeRideId.current = activeRide?.rideId ?? null;
   // What the end-of-ride summary needs: when it started, the most riders
@@ -205,18 +206,31 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
 
   const leaveRide = React.useCallback(async () => {
     const ride = activeRide;
-    if (!ride) return;
+    if (!ride) return false;
+    if (pendingLeave.current?.rideId === ride.rideId) return pendingLeave.current.result;
+
+    const result = (async () => {
+      try {
+        if (ride.isHost) await client.endRide(ride.rideId);
+        else await client.leaveRide(ride.rideId);
+        if (activeRideId.current === ride.rideId) {
+          showRideSummary('Ride over');
+          localRideChange.current += 1;
+          setActiveRide(null);
+          setRoster([]);
+          setRideLocations([]);
+        }
+        return true;
+      } catch {
+        // Keep server-authoritative local state and tell the UI to offer retry.
+        return false;
+      }
+    })();
+    pendingLeave.current = { rideId: ride.rideId, result };
     try {
-      if (ride.isHost) await client.endRide(ride.rideId);
-      else await client.leaveRide(ride.rideId);
-      showRideSummary('Ride over');
-      localRideChange.current += 1;
-      setActiveRide(null);
-      setRoster([]);
-      setRideLocations([]);
-    } catch {
-      // Keep authoritative local ride state when the server operation fails.
-      // The rider can retry instead of appearing to have left when they have not.
+      return await result;
+    } finally {
+      if (pendingLeave.current?.result === result) pendingLeave.current = null;
     }
   }, [activeRide, client, showRideSummary]);
 

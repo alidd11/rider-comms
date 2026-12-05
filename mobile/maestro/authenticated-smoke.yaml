@@ -69,6 +69,19 @@ appId: com.ridercomms.app
             - extendedWaitUntil:
                 notVisible: "The username or password is incorrect.*"
                 timeout: 15000
+# A locally signed simulator build can show the system password-save sheet
+# after sign-in. Decline it for the disposable test account; don't save or
+# change device settings. Onboarding and cold relaunch are still required.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            visible: '^Save Password[?]$'
+          commands:
+            - tapOn: '^Not Now$'
 # First launch (clearState) shows the two-step onboarding: welcome, then
 # location. iOS adds to labels ("Get started, ", "Group Ride, tab, 2 of 5"),
 # so each match allows a comma and more after the visible text. Sign-in can
@@ -336,3 +349,14 @@ appId: com.ridercomms.app
           visible: "Plans change how far Nearby reaches.*"
           timeout: 10000
 - takeScreenshot: authenticated-billing
+# A real process restart must restore the default Remember me session.
+# Do not clear app state or repeat sign-in for this check.
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: drawer-home
+    timeout: 15000
+- assertNotVisible:
+    id: auth-username

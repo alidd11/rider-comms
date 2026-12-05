@@ -15,7 +15,7 @@ let mockOffline = false;
 let mockRoster: string[] = [];
 const mockNavigation = jest.fn();
 const mockClipboard = jest.fn(async () => undefined);
-const mockLeave = jest.fn();
+const mockLeave = jest.fn<Promise<boolean>, []>();
 const mockSetSharing = jest.fn(async () => false);
 const mockSpeakers = jest.fn();
 const mockRoom = jest.fn();
@@ -76,6 +76,7 @@ beforeEach(() => {
   mockRoster = [];
   mockOptIn = false;
   mockPreflight.mockResolvedValue(undefined);
+  mockLeave.mockReset().mockResolvedValue(true);
 });
 
 test('joining with a valid invite leaves mic, voice credentials and routing untouched', async () => {
@@ -272,8 +273,8 @@ test('connected ride announces remote speakers and preserves existing mute and m
     expect(screen.getByText(/positions out of date/)).toBeTruthy();
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     try {
-      await fireEvent.press(screen.getByLabelText('Leave active ride'));
-      await act(async () => alert.mock.lastCall?.[2]?.find(({ text }) => text === 'Leave')?.onPress?.());
+      await fireEvent.press(screen.getByLabelText('Leave ride'));
+      await act(async () => alert.mock.lastCall?.[2]?.find(({ text }) => text === 'Leave ride')?.onPress?.());
       expect(mockLeave).toHaveBeenCalledTimes(1);
     } finally { alert.mockRestore(); }
   } finally { share.mockRestore(); }
@@ -377,7 +378,7 @@ test('read-only ride voice status distinguishes connection, failure and mute wit
     mockLocked = true;
     await app.rerender(<RideBar />);
     expect(screen.getByText('Mic muted').props.numberOfLines).toBe(1);
-    expect(screen.getByLabelText('Leave active ride')).toBeTruthy();
+    expect(screen.getByLabelText('Leave ride')).toBeTruthy();
     expect(screen.queryByLabelText('Open ride controls')).toBeNull();
     expect(screen.queryByLabelText('Unmute hands-free voice')).toBeNull();
 
@@ -387,5 +388,34 @@ test('read-only ride voice status distinguishes connection, failure and mute wit
     expect(screen.getByText('Voice unavailable')).toBeTruthy();
   } finally {
     mockVox.mockReturnValue(false);
+  }
+});
+
+
+test('host controls explain that ending affects everyone and retry without closing on failure', async () => {
+  mockRide = { rideId: 'ride-one', isHost: true };
+  let resolveRequest!: (success: boolean) => void;
+  mockLeave.mockReturnValueOnce(new Promise(resolve => { resolveRequest = resolve; }));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    await render(<RideBar />);
+    await fireEvent.press(screen.getByLabelText('Open ride controls'));
+    await fireEvent.press(screen.getByLabelText('End ride'));
+    const [title, description, buttons] = alert.mock.lastCall!;
+    expect([title, description]).toEqual(['End ride?', 'This ends the ride for everyone.']);
+    const confirm = buttons?.find(({ text }) => text === 'End ride')?.onPress;
+    expect(confirm).toBeDefined();
+    await act(async () => { confirm?.(); confirm?.(); });
+    expect(mockLeave).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Ending ride…').props.accessibilityState).toEqual({ disabled: true, busy: true });
+    await act(async () => { resolveRequest(false); });
+    expect(alert).toHaveBeenLastCalledWith('Couldn’t end ride', 'Check your connection and try again.');
+    expect(screen.getByLabelText('Collapse ride controls')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('End ride'));
+    await act(async () => { alert.mock.lastCall?.[2]?.find(({ text }) => text === 'End ride')?.onPress?.(); });
+    expect(mockLeave).toHaveBeenCalledTimes(2);
+    expect(screen.queryByLabelText('Collapse ride controls')).toBeNull();
+  } finally {
+    alert.mockRestore();
   }
 });

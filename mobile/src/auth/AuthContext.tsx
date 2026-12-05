@@ -31,8 +31,9 @@ import { pressedFeedback } from '../theme';
 import { socialRetryDelayMs } from '../friends/socialRetry';
 
 
-const KEY = '@rider-comms/auth-v2';
-const LEGACY_GUEST_KEY = '@rider-comms/auth-v1';
+// Expo SecureStore allows only letters, digits, periods, hyphens and underscores.
+// The previous @rider-comms/auth-v2 key was rejected and has nothing to migrate.
+const KEY = 'rider-comms.auth-v2';
 const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,20}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -586,9 +587,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       let cached: StoredSession | null = null;
       let identityMismatch = false;
       try {
-        // v1 stored auto-created guest identities. Account auth deliberately
-        // does not migrate those disposable sessions into a real account.
-        await savedSession(() => SecureStore.deleteItemAsync(LEGACY_GUEST_KEY));
         let stored: string | null;
         try {
           stored = await SecureStore.getItemAsync(KEY);

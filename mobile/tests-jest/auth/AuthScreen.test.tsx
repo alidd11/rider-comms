@@ -12,7 +12,7 @@ const SAFE_AREA_METRICS = {
   insets: { top: 0, left: 0, right: 0, bottom: 0 },
   frame: { x: 0, y: 0, width: 320, height: 640 },
 };
-const KEY = '@rider-comms/auth-v2';
+const KEY = 'rider-comms.auth-v2';
 
 const mockGetItemAsync = jest.fn();
 const mockSetItemAsync = jest.fn();

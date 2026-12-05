@@ -128,3 +128,28 @@ test('notification buttons: the categories register, and each press maps to an a
   expect(notificationQuickAction('accept', null)).toBeNull();
   expect(notificationQuickAction('expo.modules.notifications.actions.DEFAULT', { route: '#friends' })).toBeNull();
 });
+
+test('the signed-in Off toggle retains the registered token until the server acknowledges', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  client.unregisterPushToken.mockRejectedValueOnce(new Error('offline'));
+  await enablePush(client, 'r1');
+
+  await expect(disablePush(client, 'r1', { requireServerAck: true })).rejects.toThrow('offline');
+  expect(await pushEnabledOnDevice('r1')).toBe(true);
+  await expect(disablePush(client, 'r1', { requireServerAck: true })).resolves.toBeUndefined();
+  expect(client.unregisterPushToken.mock.calls).toEqual([
+    ['ExponentPushToken[test-token-000]'],
+    ['ExponentPushToken[test-token-000]'],
+  ]);
+  expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
+
+test('best-effort sign-out cleanup still removes the local registration when offline', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  client.unregisterPushToken.mockRejectedValueOnce(new Error('offline'));
+  await enablePush(client, 'r1');
+  await expect(disablePush(client, 'r1')).resolves.toBeUndefined();
+  expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
