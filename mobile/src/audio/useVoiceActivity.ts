@@ -29,7 +29,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useConnectionState, useLocalParticipant, useTrackVolume } from '@livekit/react-native';
-import { ConnectionState, createLocalAudioTrack } from 'livekit-client';
+import { ConnectionState, createLocalAudioTrack, Track } from 'livekit-client';
 import type { LocalAudioTrack } from 'livekit-client';
 import { VoiceActivityGate } from '@rider-comms/shared';
 import { microphoneErrorMessage } from './microphone';
@@ -102,7 +102,7 @@ export function createVoiceTransmitController(
 export function useVoiceActivity(enabled: boolean, onError?: (message: string) => void): boolean {
   const connectionState = useConnectionState();
   const { localParticipant, microphoneTrack } = useLocalParticipant();
-  const publishingRef = useRef(false);
+  const microphoneWork = useRef<Promise<void> | undefined>(undefined);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   // useLocalParticipant() returns a TrackPublication; useTrackVolume needs
@@ -125,15 +125,18 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
   // publication, then publish that already-muted track. The VOX effect below
   // is the only code allowed to unmute it.
   useEffect(() => {
-    if (connectionState !== ConnectionState.Connected || microphoneTrack?.track || publishingRef.current) return;
+    if (connectionState !== ConnectionState.Connected || microphoneTrack?.track) return;
     let cancelled = false;
-    let createdTrack: LocalAudioTrack | undefined;
-    publishingRef.current = true;
-
-    void (async () => {
+    const previousWork = microphoneWork.current;
+    const work = (async () => {
+      // A reconnect can happen before the previous native capture finishes.
+      // Wait for it to settle instead of dropping this connection's attempt.
+      await previousWork;
+      if (cancelled || localParticipant.getTrackPublication(Track.Source.Microphone)?.track) return;
+      let createdTrack: LocalAudioTrack | undefined;
       try {
         createdTrack = await createLocalAudioTrack();
-        await createdTrack.mute();
+        if (!cancelled) await createdTrack.mute();
         if (cancelled) {
           createdTrack.stop();
           return;
@@ -144,10 +147,12 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
         if (!cancelled) {
           onErrorRef.current?.(microphoneErrorMessage(error));
         }
-      } finally {
-        publishingRef.current = false;
       }
     })();
+    microphoneWork.current = work;
+    void work.finally(() => {
+      if (microphoneWork.current === work) microphoneWork.current = undefined;
+    });
 
     return () => { cancelled = true; };
   }, [connectionState, localParticipant, microphoneTrack?.track]);
