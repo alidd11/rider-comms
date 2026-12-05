@@ -124,7 +124,7 @@ function authErrorMessage(error: unknown): string {
 export const SESSION_ENDED_NOTICE = 'You’ve been signed out, perhaps from another device or after a password change. Sign in to carry on.';
 
 function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNotice = null }: {
-  onAuthenticated: (session: StoredSession, remember?: boolean) => Promise<void>;
+  onAuthenticated: (session: StoredSession, remember: boolean) => Promise<void>;
   restoreError: string | null;
   onRetryRestore: () => void;
   /** Why the rider is back here, when the server ended their session. */
@@ -570,6 +570,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
   const [signedOutNotice, setSignedOutNotice] = React.useState<string | null>(null);
   const [restoreAttempt, setRestoreAttempt] = React.useState(0);
   const [termsVersion, setTermsVersion] = React.useState<string | null>(null);
+  // Restored sessions were already saved; fresh sign-ins supply their own choice.
+  const rememberSession = React.useRef(true);
   // Opened from the saved session without reaching the server (no signal at
   // launch). Checked again in the background until the server answers.
   const [unverified, setUnverified] = React.useState(false);
@@ -644,7 +646,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     return () => { cancelled = true; };
   }, [restoreAttempt]);
 
-  const onAuthenticated = React.useCallback(async (nextSession: StoredSession, remember = true) => {
+  const onAuthenticated = React.useCallback(async (nextSession: StoredSession, remember: boolean) => {
+    rememberSession.current = remember;
     await savedSession(() => (remember ? SecureStore.setItemAsync(KEY, JSON.stringify(nextSession)) : SecureStore.deleteItemAsync(KEY)));
     setSession(nextSession);
     setRestoreError(null);
@@ -731,7 +734,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       <TermsAgreementScreen
         client={value.client}
         knownVersion={termsVersion}
-        onAccepted={() => void onAuthenticated({ ...session, termsAccepted: true })}
+        onAccepted={() => void onAuthenticated({ ...session, termsAccepted: true }, rememberSession.current)}
         onLogOut={() => void value.logOut()}
       />
     );
