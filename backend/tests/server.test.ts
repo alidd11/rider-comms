@@ -813,8 +813,16 @@ describe('authenticated API', () => {
     // Phone clock two minutes behind: the absolute timestamp alone looks stale.
     const skewed = Date.now() - 120_000;
     assert.equal((await postJson(ctx, 'skewed', '/presence', { ...fix, recordedAt: skewed })).status, 400);
-    assert.equal((await postJson(ctx, 'skewed', '/presence', { ...fix, recordedAt: skewed, fixAgeMs: 1_500 })).status, 200);
-    assert.equal((await postJson(ctx, 'skewed', '/presence', { ...fix, recordedAt: Date.now(), fixAgeMs: 45_000 })).status, 400);
+    // iOS may send sub-millisecond values in either timestamp format. Test
+    // the live route through PostgreSQL, where presence timestamps are bigint.
+    assert.equal((await postJson(ctx, 'skewed', '/presence', { ...fix, recordedAt: skewed, fixAgeMs: 1_500.25 })).status, 200);
+    const legacyRecordedAt = Date.now() + 0.25;
+    assert.equal((await postJson(ctx, 'skewed', '/presence', { ...fix, recordedAt: legacyRecordedAt })).status, 200);
+    const { rows } = await getPool().query<{ updated_at: string }>(
+      'SELECT updated_at FROM rider_presence WHERE rider_id = $1', ['skewed'],
+    );
+    assert.equal(Number(rows[0]?.updated_at), Math.trunc(legacyRecordedAt));
+    assert.equal((await postJson(ctx, 'skewed', '/presence', { ...fix, recordedAt: Date.now(), fixAgeMs: 45_000.25 })).status, 400);
   });
 
   it('rejects an implausible presence jump with 422', needsDb, async () => {
