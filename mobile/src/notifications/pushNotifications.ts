@@ -113,11 +113,18 @@ export async function enablePush(client: PushClient, riderId: string): Promise<b
   return true;
 }
 
-/** Stops notifications to this phone for this account (also on sign-out). */
-export async function disablePush(client: PushClient, riderId: string): Promise<void> {
+/** Stops notifications on this phone. Settings requires server acknowledgement
+ * before showing Off; sign-out keeps its existing best-effort cleanup. */
+export async function disablePush(
+  client: PushClient,
+  riderId: string,
+  { requireServerAck = false }: { requireServerAck?: boolean } = {},
+): Promise<void> {
   const token = await AsyncStorage.getItem(tokenKey(riderId));
   if (!token) return;
-  await client.unregisterPushToken(token).catch(() => undefined);
+  const unregister = client.unregisterPushToken(token);
+  if (requireServerAck) await unregister;
+  else await unregister.catch(() => undefined);
   await AsyncStorage.removeItem(tokenKey(riderId));
 }
 

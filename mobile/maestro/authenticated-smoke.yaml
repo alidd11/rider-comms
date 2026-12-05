@@ -336,3 +336,14 @@ appId: com.ridercomms.app
           visible: "Plans change how far Nearby reaches.*"
           timeout: 10000
 - takeScreenshot: authenticated-billing
+# A real process restart must restore the default Remember me session.
+# Do not clear app state or repeat sign-in for this check.
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: drawer-home
+    timeout: 15000
+- assertNotVisible:
+    id: auth-username

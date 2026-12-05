@@ -11,8 +11,7 @@ const SAFE_AREA_METRICS = {
   frame: { x: 0, y: 0, width: 320, height: 640 },
 };
 
-const KEY = '@rider-comms/auth-v2';
-const LEGACY_GUEST_KEY = '@rider-comms/auth-v1';
+const KEY = 'rider-comms.auth-v2';
 
 const mockGetItemAsync = jest.fn();
 const mockSetItemAsync = jest.fn();
@@ -31,6 +30,7 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 interface MockClient {
+  logIn: jest.Mock;
   getMe: jest.Mock;
   acceptTerms?: jest.Mock;
   logOut: jest.Mock;
@@ -68,6 +68,7 @@ beforeEach(() => {
   mockDeleteItemAsync.mockReset().mockResolvedValue(undefined);
   mockClearTemporaryExports.mockReset();
   mockClientImpl = {
+    logIn: jest.fn(async () => JSON.parse(cachedSession())),
     getMe: jest.fn(async () => ({ riderId: 'me', username: 'me', emailVerified: true })),
     logOut: jest.fn(async () => undefined),
     deleteAccount: jest.fn(async () => ({})),
@@ -84,11 +85,50 @@ async function flushSplashDelay(): Promise<void> {
   });
 }
 
-test('deletes the legacy v1 guest key on every mount, regardless of restore outcome', async () => {
-  await renderAuth();
-  await flushSplashDelay();
+test.each([true, false])('Remember me %s controls durable login across a new native app launch', async (remember) => {
+  const keychain = new Map<string, string>();
+  function validateKey(key: string): void {
+    // Expo SecureStore rejects keys outside this alphabet before reaching iOS.
+    if (!/^[a-zA-Z0-9._-]+$/.test(key)) throw new Error('Invalid SecureStore key');
+  }
+  mockGetItemAsync.mockImplementation(async (key: string) => {
+    validateKey(key);
+    return keychain.get(key) ?? null;
+  });
+  mockSetItemAsync.mockImplementation(async (key: string, value: string) => {
+    validateKey(key);
+    keychain.set(key, value);
+  });
+  mockDeleteItemAsync.mockImplementation(async (key: string) => {
+    validateKey(key);
+    keychain.delete(key);
+  });
 
-  expect(mockDeleteItemAsync).toHaveBeenCalledWith(LEGACY_GUEST_KEY);
+  const mount = () => render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <AuthProvider><Text>Signed in content</Text></AuthProvider>
+    </SafeAreaProvider>,
+  );
+  const first = await mount();
+  await flushSplashDelay();
+  await fireEvent.changeText(await screen.findByLabelText('Username'), 'rider_one');
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'fixture_password');
+  expect(screen.getByRole('checkbox', { checked: true })).toBeTruthy();
+  if (!remember) await fireEvent.press(screen.getByRole('checkbox'));
+  await fireEvent.press(screen.getByTestId('auth-submit'));
+  expect(await screen.findByText('Signed in content')).toBeTruthy();
+  expect(keychain.has(KEY)).toBe(remember);
+  await first.unmount();
+
+  await mount();
+  await flushSplashDelay();
+  if (remember) {
+    expect(await screen.findByText('Signed in content')).toBeTruthy();
+    expect(mockClientImpl.getMe).toHaveBeenCalledTimes(1);
+  } else {
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(mockClientImpl.getMe).not.toHaveBeenCalled();
+  }
 });
 
 test('restores a cached session and re-persists it with a fresh emailVerified flag', async () => {

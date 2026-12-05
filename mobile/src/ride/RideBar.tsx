@@ -166,6 +166,8 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
   const { client, riderId } = useAuth();
   const { lockedForSafety } = useMovementSafety();
   const [expanded, setExpanded] = React.useState(false);
+  const [leaveBusy, setLeaveBusy] = React.useState(false);
+  const leavePending = React.useRef(false);
   const [gains, setGains] = React.useState(audioEngine.getGains());
   const [talking, setTalking] = React.useState(false);
   const [remoteSpeakerIds, setRemoteSpeakerIds] = React.useState<Set<string>>(new Set());
@@ -361,20 +363,34 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
     codeCopiedTimeout.current = setTimeout(() => setCodeCopied(false), 2000);
   };
 
+  const isHost = activeRide.isHost;
+  const leaveLabel = isHost ? 'End ride' : 'Leave ride';
+  const leaveStatus = leaveBusy ? (isHost ? 'Ending ride…' : 'Leaving ride…') : leaveLabel;
+  const performLeave = async () => {
+    if (leavePending.current || !mounted.current) return;
+    leavePending.current = true;
+    setLeaveBusy(true);
+    const success = await leaveRide();
+    leavePending.current = false;
+    if (!mounted.current) return;
+    setLeaveBusy(false);
+    if (success) setExpanded(false);
+    else Alert.alert(
+      isHost ? 'Couldn’t end ride' : 'Couldn’t leave ride',
+      'Check your connection and try again.',
+    );
+  };
+
   const handleLeave = () => {
+    if (leavePending.current) return;
     Alert.alert(
-      'Leave ride?',
-      "You’ll stop sharing your location with this group.",
+      `${leaveLabel}?`,
+      isHost
+        ? 'This ends the ride for everyone.'
+        : 'You’ll leave the group and stop sharing your location with it.',
       [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Leave',
-          style: 'destructive',
-          onPress: () => {
-            setExpanded(false);
-            void leaveRide();
-          },
-        },
+        { text: leaveLabel, style: 'destructive', onPress: () => { void performLeave(); } },
       ]
     );
   };
@@ -463,12 +479,14 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Leave active ride"
+            accessibilityLabel={leaveStatus}
+            accessibilityState={{ disabled: leaveBusy, busy: leaveBusy }}
+            disabled={leaveBusy}
             style={({ pressed }) => [styles.compactLeaveButton, pressed && pressedFeedback]}
             onPress={handleLeave}
           >
             <Ionicons name="exit-outline" size={20} color={colors.danger} />
-            <Text style={styles.compactLeaveText}>Leave</Text>
+            <Text style={styles.compactLeaveText}>{isHost ? (leaveBusy ? 'Ending…' : 'End') : (leaveBusy ? 'Leaving…' : 'Leave')}</Text>
           </Pressable>
         </View>
       ) : controlsVisible ? (
@@ -617,9 +635,9 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
                 </Text>
               </Pressable>
 
-              <Pressable accessibilityRole="button" style={({ pressed }) => [styles.leaveButton, pressed && styles.leaveButtonPressed]} onPress={handleLeave}>
+              <Pressable accessibilityRole="button" accessibilityLabel={leaveStatus} accessibilityState={{ disabled: leaveBusy, busy: leaveBusy }} disabled={leaveBusy} style={({ pressed }) => [styles.leaveButton, pressed && styles.leaveButtonPressed]} onPress={handleLeave}>
                 <Ionicons name="exit-outline" size={20} color={colors.danger} />
-                <Text style={styles.leaveButtonText}>Leave Ride</Text>
+                <Text style={styles.leaveButtonText}>{leaveStatus}</Text>
               </Pressable>
             </View>
           </Modal>

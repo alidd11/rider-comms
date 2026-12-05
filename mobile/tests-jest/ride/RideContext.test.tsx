@@ -189,19 +189,49 @@ test('leaveRide leaves (rather than ends) the ride as a non-host member', async 
   expect(result.current.activeRide).toBeNull();
 });
 
-test('leaveRide keeps local state when the server call fails', async () => {
+test('leaveRide keeps local state when the server call fails and shares a pending retry', async () => {
+  let resolveEnd!: (value: Record<string, never>) => void;
   const client = {
     getCurrentRide: jest.fn(async () => ({ ride: fakeRide() })),
-    endRide: jest.fn(async () => { throw new Error('network down'); }),
+    endRide: jest.fn<Promise<Record<string, never>>, [string]>()
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveEnd = resolve; })),
   };
   const { result } = await renderRide(client);
   await waitFor(() => expect(result.current.activeRide?.rideId).toBe('ride-1'));
 
-  await act(async () => {
-    await result.current.leaveRide();
-  });
-
+  await act(async () => { expect(await result.current.leaveRide()).toBe(false); });
   expect(result.current.activeRide?.rideId).toBe('ride-1');
+  expect(Alert.alert).not.toHaveBeenCalled();
+
+  await act(async () => {
+    const first = result.current.leaveRide();
+    const second = result.current.leaveRide();
+    expect(client.endRide).toHaveBeenCalledTimes(2);
+    resolveEnd({});
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+  });
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(result.current.activeRide).toBeNull();
+});
+
+test('a late successful end does not clear or summarise a replacement ride', async () => {
+  let resolveEnd!: (value: Record<string, never>) => void;
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride: fakeRide() })),
+    endRide: jest.fn<Promise<Record<string, never>>, [string]>()
+      .mockImplementationOnce(() => new Promise(resolve => { resolveEnd = resolve; })),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(result.current.activeRide?.rideId).toBe('ride-1'));
+  const ending = result.current.leaveRide();
+  await act(async () => { await result.current.startRide({ rideId: 'ride-2', isHost: false }); });
+  await act(async () => {
+    resolveEnd({});
+    expect(await ending).toBe(true);
+  });
+  expect(result.current.activeRide?.rideId).toBe('ride-2');
+  expect(Alert.alert).not.toHaveBeenCalled();
 });
 
 test('removeRider is a no-op for a non-host or when removing yourself', async () => {
