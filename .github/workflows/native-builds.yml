@@ -36,7 +36,9 @@ jobs:
     # build alone can take 28 and booting the simulator 25 (#455 timed out
     # twice at 60 minutes before Maestro could finish). A fast run never
     # uses the extra time.
-    timeout-minutes: 90
+    # Preserve time for the authenticated smoke when the runner takes 76
+    # minutes just to reach it. The smoke is still required for a pass.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -130,6 +132,7 @@ jobs:
             echo "token=$token"
           } >> "$GITHUB_OUTPUT"
       - name: Install Maestro and exercise authenticated iOS screens
+        id: ios-maestro
         env:
           # Hosted simulators can take minutes to start Maestro's driver.
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
@@ -213,6 +216,8 @@ jobs:
             # Fail closed: never upload raw typed credentials if redaction fails.
             rm -rf maestro-ios-artifacts maestro-ios.xml maestro-ios-attempt-*.xml maestro-ios-attempt-*.log
             test_status=1
+          else
+            echo "artifacts_sanitized=true" >> "$GITHUB_OUTPUT"
           fi
           exit "$test_status"
       - name: Delete the disposable test account
@@ -224,7 +229,8 @@ jobs:
           curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
             -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w 'Account deletion: HTTP %{http_code}\n' || true
       - name: Upload authenticated iOS screenshots
-        if: always()
+        # Cancellations can interrupt log redaction. Never archive partial logs.
+        if: always() && steps.ios-maestro.outputs.artifacts_sanitized == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-authenticated-ux

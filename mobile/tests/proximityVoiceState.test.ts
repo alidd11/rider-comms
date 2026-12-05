@@ -11,9 +11,16 @@ import {
   prunePeerSet,
   resolveProximityVoiceRetryDelay,
   resolveProximityVoiceTiming,
+  shouldShowProximityVoiceBanner,
 } from '../src/voice/proximityVoiceState.ts';
 
 describe('proximity voice state', () => {
+  it('hides passive Nearby Voice status but preserves controls and service pauses', () => {
+    assert.equal(shouldShowProximityVoiceBanner(false, false), false);
+    assert.equal(shouldShowProximityVoiceBanner(true, false), true);
+    assert.equal(shouldShowProximityVoiceBanner(false, true), true);
+  });
+
   it('uses the server cadence and lease when valid', () => {
     assert.deepEqual(resolveProximityVoiceTiming(20_000, 60_000), {
       refreshAfterMs: 20_000,

@@ -12,7 +12,7 @@ import { useRide } from '../ride/RideContext';
 import { useFriends } from '../friends/FriendsContext';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/client';
-import { RIDER_SOCIAL_URL } from '@rider-comms/shared';
+import { RIDER_SOCIAL_URL, rideHistoryLine } from '@rider-comms/shared';
 import { colors, MIN_TOUCH_TARGET, radii, spacing, type } from '../theme';
 import { useRideHistory } from '../ride/rideHistory';
 import type { RideHistoryEntry } from '@rider-comms/shared';
@@ -75,7 +75,9 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const menuNeedsScroll = menuHeight > 0 && menuContentHeight > menuHeight + 2;
   const { avatarId, displayName, handle, zoneTier, unitSystem } = useSettings();
   const { riderId } = useAuth();
-  const stats = menuRideStats(useRideHistory(riderId), unitSystem);
+  const history = useRideHistory(riderId);
+  const stats = menuRideStats(history, unitSystem);
+  const [historyExpanded, setHistoryExpanded] = React.useState(false);
   const appVersion = Constants.expoConfig?.version ?? '0.1.0';
   const { activeRide } = useRide();
   const { incomingRequests, unreadMessageCount } = useFriends();
@@ -122,20 +124,56 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
         showsVerticalScrollIndicator={false}
         testID="menu-content"
       >
-        <View style={styles.profile}>
-          <RiderAvatar avatarId={avatarId} size={64} />
-          <View style={styles.profileCopy}>
-            <Text numberOfLines={1} style={styles.name}>{displayName}</Text>
-            <Text numberOfLines={1} style={styles.handle}>{handle}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="View profile"
-              onPress={() => navigation.navigate('SettingsPage', { page: 'myProfile' })}
-              style={({ pressed }) => [styles.profileButton, pressed && styles.rowPressed]}
-            >
-              <Text style={styles.profileButtonText}>View profile</Text>
-              <Ionicons name="chevron-forward" size={16} color={colors.accentInk} />
-            </Pressable>
+        <View style={styles.profile} testID="menu-profile-card">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="View profile"
+            accessibilityHint={`${displayName}, ${handle}`}
+            onPress={() => navigation.navigate('SettingsPage', { page: 'myProfile' })}
+            style={({ pressed }) => [styles.profileIdentity, pressed && styles.rowPressed]}
+          >
+            <RiderAvatar avatarId={avatarId} size={48} />
+            <View style={styles.profileCopy}>
+              <Text numberOfLines={1} style={styles.name}>{displayName}</Text>
+              <Text numberOfLines={1} style={styles.handle}>{handle}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />
+          </Pressable>
+
+          <View style={styles.history} testID="menu-profile-history">
+            <Text style={styles.sectionTitle} accessibilityRole="header">Recent rides</Text>
+            {history.length === 0 ? (
+              <Text style={styles.statsEmptyText} testID="menu-ride-stats-empty">No recent rides yet.</Text>
+            ) : (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={historyExpanded ? 'Hide recent rides' : 'Show recent rides'}
+                  accessibilityHint="Ride summaries saved on this device"
+                  accessibilityState={{ expanded: historyExpanded }}
+                  onPress={() => setHistoryExpanded((expanded) => !expanded)}
+                  style={({ pressed }) => [styles.historyToggle, pressed && styles.rowPressed]}
+                >
+                  <Text style={styles.latestRide} numberOfLines={2}>{rideHistoryLine(history[0]!, unitSystem, Date.now())}</Text>
+                  <Ionicons name={historyExpanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} accessible={false} />
+                </Pressable>
+                {historyExpanded ? (
+                  <>
+                    <View style={styles.stats} accessibilityLabel="Recent ride totals on this device" testID="menu-ride-stats">
+                      {[[stats.rides, 'Rides'], [stats.time, 'Ride time'], [stats.distance, stats.distanceLabel]].map(([value, label], index) => (
+                        <View key={label} style={[styles.stat, index > 0 && styles.statDivider]} accessible accessibilityLabel={`${label}: ${value}`}>
+                          <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+                          <Text style={styles.statLabel} numberOfLines={1}>{label}</Text>
+                        </View>
+                      ))}
+                    </View>
+                    {history.slice(1).map((ride) => (
+                      <Text key={ride.endedAt} style={styles.pastRide}>{rideHistoryLine(ride, unitSystem, Date.now())}</Text>
+                    ))}
+                  </>
+                ) : null}
+              </>
+            )}
           </View>
         </View>
 
@@ -156,26 +194,6 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           </View>
         </View>
 
-        <View style={styles.sectionHeading}>
-          <Text style={styles.sectionTitle} accessibilityRole="header">Recent rides</Text>
-          <Text style={styles.sectionCaption}>Last 10 · this device</Text>
-        </View>
-        {/* A new rider sees what the totals will be, not a row of zeros (web: #appMenuStatsEmpty). */}
-        {stats.rides === '0' ? (
-          <View style={styles.statsEmpty} testID="menu-ride-stats-empty">
-            <Text style={styles.statsEmptyText}>No rides yet. Your time and distance show here after your first ride.</Text>
-          </View>
-        ) : (
-          <View style={styles.stats} accessibilityLabel="Recent ride totals on this device" testID="menu-ride-stats">
-            {[[stats.rides, 'Rides'], [stats.time, 'Ride time'], [stats.distance, stats.distanceLabel]].map(([value, label], index) => (
-              <View key={label} style={[styles.stat, index > 0 && styles.statDivider]} accessible accessibilityLabel={`${label}: ${value}`}>
-                <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
-                <Text style={styles.statLabel} numberOfLines={1}>{label}</Text>
-              </View>
-            ))}
-          </View>
-        )}
-
         <Text style={styles.version}>Rider Comms v{appVersion}</Text>
       </ScrollView>
     </View>
@@ -189,19 +207,19 @@ const styles = StyleSheet.create({
   pageTitle: { ...type.title, fontSize: 26, lineHeight: 32, color: colors.textPrimary },
   close: { width: MIN_TOUCH_TARGET + 4, height: MIN_TOUCH_TARGET + 4, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth },
   scroll: { width: '100%', maxWidth: 628, alignSelf: 'center', flexGrow: 1, paddingHorizontal: spacing.lg },
-  profile: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingTop: 10, paddingBottom: 12, paddingHorizontal: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  profile: { marginTop: spacing.xs, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, overflow: 'hidden' },
+  profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 64, gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  history: { gap: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  historyToggle: { minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  latestRide: { ...type.body, flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: 14, lineHeight: 19 },
+  pastRide: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 19, paddingVertical: spacing.xs },
   profileCopy: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 3 },
   name: { ...type.title, color: colors.textPrimary, fontSize: 23, lineHeight: 28 },
   handle: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 19 },
-  profileButton: { marginTop: 1, minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
-  profileButtonText: { ...type.button, color: colors.accentInk, fontSize: 15 },
-  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: spacing.sm, marginTop: 12, marginBottom: 6, paddingHorizontal: 2 },
   sectionTitle: { ...type.caption, color: colors.textSecondary, fontSize: 12, letterSpacing: 0.8, textTransform: 'uppercase', fontWeight: '800' },
-  sectionCaption: { ...type.caption, color: colors.textMuted, fontSize: 12 },
   stats: { flexDirection: 'row', minHeight: 68, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: 'hidden' },
   stat: { flex: 1, minWidth: 0, justifyContent: 'center', paddingVertical: 9, paddingHorizontal: 10 },
   statDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
-  statsEmpty: { paddingVertical: 14, paddingHorizontal: 16, borderRadius: radii.lg, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border },
   statsEmptyText: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
   statValue: { ...type.heading, color: colors.textPrimary, fontSize: 22, lineHeight: 26, fontWeight: '800' },
   statLabel: { ...type.caption, color: colors.textSecondary, marginTop: 4, fontSize: 12 },

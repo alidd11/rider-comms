@@ -63,21 +63,20 @@ export function navigationLiveActivityContent(input: NavigationLiveActivityInput
 
 export interface RideLiveActivityInput {
   riderCount: number;
-  code?: string;
   /** Where the host has asked the group to meet, if anywhere. */
   regroupLabel?: string | null;
 }
 
 /**
  * A group ride on the lock screen while not navigating: how many are riding
- * and the regroup point when there is one (else the code to share).
+ * and the regroup point when there is one. Invite codes stay in the app.
  */
 export function rideLiveActivityContent(input: RideLiveActivityInput): NavigationLiveActivityContent {
   const riders = Math.max(1, Math.round(input.riderCount));
   const regroup = input.regroupLabel?.trim();
   return {
     title: `Group ride · ${riders} ${riders === 1 ? 'rider' : 'riders'}`,
-    subtitle: regroup ? `Regroup at ${regroup}` : input.code ? `Ride code ${input.code}` : 'Riding together',
+    subtitle: regroup ? `Regroup at ${regroup}` : 'Riding together',
     imageName: 'ride_group',
     dynamicIslandImageName: 'ride_group',
   };

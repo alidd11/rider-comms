@@ -22,10 +22,11 @@ import {
   prunePeerSet,
   resolveProximityVoiceRetryDelay,
   resolveProximityVoiceTiming,
+  shouldShowProximityVoiceBanner,
 } from './proximityVoiceState';
 import { useAuth } from '../auth/AuthContext';
 import { useRide } from '../ride/RideContext';
-import { colors, elevation, MIN_TOUCH_TARGET, radii, spacing, type } from '../theme';
+import { colors, elevation, radii, spacing, type } from '../theme';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { VoicePeopleSheet } from './VoicePeopleSheet';
 
@@ -76,11 +77,14 @@ function PeerPresenceBridge({ peerId, onPresenceChange }: {
 export function ProximityVoice({
   enabled,
   peerIds = [],
+  showHeaderDetails,
   summary,
 }: {
   enabled: boolean;
   peerIds?: string[];
-  /** Shown under the voice controls, in the same stack, so it can't overlap them. */
+  /** Only when the map also shows the rider avatar. */
+  showHeaderDetails: boolean;
+  /** Optional passive nearby count and privacy explanation, shown inside the riders sheet. */
   summary?: React.ReactNode;
 }): React.JSX.Element | null {
   const { client } = useAuth();
@@ -124,6 +128,10 @@ export function ProximityVoice({
   const [recentPeers, setRecentPeers] = React.useState<Map<string, string>>(new Map());
   const [peopleOpen, setPeopleOpen] = React.useState(false);
   const { lockedForSafety } = useMovementSafety();
+  const headerDetailsAvailable = showHeaderDetails && !lockedForSafety;
+  React.useEffect(() => {
+    if (!headerDetailsAvailable) setPeopleOpen(false);
+  }, [headerDetailsAvailable]);
   const insets = useSafeAreaInsets();
   const eligiblePeerIds = React.useMemo(
     () => eligibleVoicePeerIds(active ? connections.map((connection) => connection.peerId) : [], mutedPeers),
@@ -450,61 +458,70 @@ export function ProximityVoice({
     }
   };
 
-  return (
-    <View
-      pointerEvents="box-none"
-      style={[styles.host, { top: insets.top + 72 }]}
-      accessibilityLiveRegion="polite"
+  const voiceStatus = shouldShowProximityVoiceBanner(voiceControlEnabled, paused) ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={voiceControlLabel}
+      accessibilityState={{ disabled: !voiceControlEnabled }}
+      disabled={!voiceControlEnabled}
+      onPress={handleVoiceControlPress}
+      style={({ pressed }) => [
+        styles.status,
+        partialConnectionIssue ? styles.statusWarning : statusHasIssue && styles.statusError,
+        pressed && voiceControlEnabled && styles.statusPressed,
+      ]}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={voiceControlLabel}
-        accessibilityState={{ disabled: !voiceControlEnabled }}
-        disabled={!voiceControlEnabled}
-        onPress={handleVoiceControlPress}
-        style={({ pressed }) => [
-          styles.status,
-          partialConnectionIssue ? styles.statusWarning : statusHasIssue && styles.statusError,
-          pressed && voiceControlEnabled && styles.statusPressed,
-        ]}
-        >
-          <View style={[styles.dot, partialConnectionIssue ? styles.dotWarning : statusHasIssue && styles.dotError]} />
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          style={[styles.text, styles.statusText, partialConnectionIssue ? styles.textWarning : statusHasIssue && styles.textError]}
-        >
-          {displayStatusText}
-        </Text>
-      </Pressable>
-      {speakingSummary ? (
-        <View
-          accessible
-          accessibilityRole="text"
-          accessibilityLabel={speakingSummary}
-          style={styles.speakingSummary}
-        >
-          <Ionicons name="mic" size={14} color={colors.accent} />
-          <Text numberOfLines={1} ellipsizeMode="tail" style={styles.speakingSummaryText}>
-            {speakingSummary}
-          </Text>
-        </View>
-      ) : null}
-      {!lockedForSafety && recentPeers.size > 0 ? (
+      <View style={[styles.dot, partialConnectionIssue ? styles.dotWarning : statusHasIssue && styles.dotError]} />
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        style={[styles.text, styles.statusText, partialConnectionIssue ? styles.textWarning : statusHasIssue && styles.textError]}
+      >
+        {displayStatusText}
+      </Text>
+    </Pressable>
+  ) : null;
+  const speakerStatus = speakingSummary ? (
+    <View
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={speakingSummary}
+      style={styles.speakingSummary}
+    >
+      <Ionicons name="mic" size={14} color={colors.accent} />
+      <Text numberOfLines={1} ellipsizeMode="tail" style={styles.speakingSummaryText}>
+        {speakingSummary}
+      </Text>
+    </View>
+  ) : null;
+
+  return (
+    <>
+      {headerDetailsAvailable ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Riders on Nearby Voice: ${recentPeers.size}. Mute, report or block.`}
+          accessibilityLabel="Nearby riders and voice controls"
+          accessibilityHint="Opens nearby riders, voice status and privacy details"
           onPress={() => setPeopleOpen(true)}
-          style={({ pressed }) => [styles.peopleButton, pressed && styles.statusPressed]}
+          style={({ pressed }) => [styles.peopleButton, { top: insets.top + spacing.sm }, pressed && styles.statusPressed]}
         >
-          <NearbyRidersIcon size={16} color={colors.textSecondary} />
-          <Text numberOfLines={1} style={styles.text}>{recentPeers.size} {recentPeers.size === 1 ? 'rider' : 'riders'}</Text>
+          <NearbyRidersIcon size={21} color={statusHasIssue ? colors.danger : localSpeaking || speakingSummary ? colors.success : colors.textPrimary} />
         </Pressable>
       ) : null}
-      {summary}
+      <View
+        pointerEvents="box-none"
+        style={[styles.host, { top: insets.top + 72 }]}
+        accessibilityLiveRegion="polite"
+      >
+        {statusHasIssue || !showHeaderDetails ? voiceStatus : null}
+        {!showHeaderDetails ? speakerStatus : null}
+      </View>
       <VoicePeopleSheet
-        visible={peopleOpen && !lockedForSafety}
+        visible={peopleOpen && headerDetailsAvailable}
         onClose={() => setPeopleOpen(false)}
+        nearbySummary={summary}
+        voiceStatus={statusHasIssue ? null : voiceStatus}
+        speakerStatus={speakerStatus}
         client={client}
         peers={recentPeers}
         mutedPeers={mutedPeers}
@@ -584,7 +601,7 @@ export function ProximityVoice({
         </LiveKitRoom>
         );
       })}
-    </View>
+    </>
   );
 }
 
@@ -611,9 +628,10 @@ const styles = StyleSheet.create({
   text: { ...type.caption, color: colors.textSecondary, fontWeight: '700' },
   statusText: { maxWidth: '82%' },
   peopleButton: {
-    alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.xs,
-    minHeight: MIN_TOUCH_TARGET, backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.border,
-    borderRadius: radii.pill, paddingHorizontal: spacing.md, ...elevation.raised,
+    position: 'absolute', right: spacing.md, zIndex: 10,
+    width: 50, height: 50, borderRadius: 25,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.surface, ...elevation.raised,
   },
   textError: { color: colors.danger },
   textWarning: { color: colors.warning },

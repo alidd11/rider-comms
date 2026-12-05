@@ -9,6 +9,9 @@ import { confirmBlock, openReportFlow } from '../safety/riderSafetyActions';
 export interface VoicePeopleSheetProps {
   visible: boolean;
   onClose: () => void;
+  nearbySummary?: React.ReactNode;
+  voiceStatus?: React.ReactNode;
+  speakerStatus?: React.ReactNode;
   client: Pick<RiderCommsClient, 'reportRider' | 'blockRider'>;
   /** Riders heard this session, oldest first: riderId → display name. */
   peers: ReadonlyMap<string, string>;
@@ -19,20 +22,29 @@ export interface VoicePeopleSheetProps {
 }
 
 /** Mute, report and block for every rider heard on Nearby Voice (App Store guideline 1.2). */
-export function VoicePeopleSheet({ visible, onClose, client, peers, mutedPeers, statusOf, onToggleMute, onBlocked }: VoicePeopleSheetProps): React.JSX.Element {
+export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus, speakerStatus, client, peers, mutedPeers, statusOf, onToggleMute, onBlocked }: VoicePeopleSheetProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable accessible={false} style={styles.backdrop} onPress={onClose}>
         <Pressable accessible={false} style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} onPress={(event) => event.stopPropagation()}>
           <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>Riders on Nearby Voice</Text>
+            <Text style={styles.sheetTitle}>Nearby riders</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={({ pressed }) => [styles.iconButton, pressed && pressedFeedback]}>
               <Ionicons name="close" size={22} color={colors.textPrimary} />
             </Pressable>
           </View>
-          <Text style={styles.sheetCaption}>Muting stops you hearing each other for this session. Blocking also hides you from each other in Nearby.</Text>
           <ScrollView>
+            {voiceStatus}
+            {speakerStatus}
+            {nearbySummary}
+            {peers.size === 0 ? (
+              <Text style={styles.sheetCaption}>No riders on voice yet.</Text>
+            ) : (
+              <Text style={styles.sheetCaption}>
+                Recent voice riders. Muting stops you hearing each other for this session. Blocking also hides you from each other in Nearby.
+              </Text>
+            )}
             {[...peers].reverse().map(([peerId, name]) => {
               const muted = mutedPeers.has(peerId);
               const target = { riderId: peerId, name, source: 'Nearby Voice' };
