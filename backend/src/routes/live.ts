@@ -71,7 +71,8 @@ export async function handleLiveRoutes(ctx: RouteContext): Promise<unknown> {
       await goOffline(ctx, actorId);
       return sendJson(res, 403, { error: 'location_sharing_disabled' });
     }
-    const rider: Rider = { id: actorId, location: { lat: body.lat as number, lon: body.lon as number }, radiusMiles: TIER_RADIUS_MILES[profile.zoneTier], updatedAt: recordedAt };
+    // Native fixes can have sub-millisecond precision; PostgreSQL stores whole milliseconds.
+    const rider: Rider = { id: actorId, location: { lat: body.lat as number, lon: body.lon as number }, radiusMiles: TIER_RADIUS_MILES[profile.zoneTier], updatedAt: Math.trunc(recordedAt) };
     let presenceResult: Awaited<ReturnType<PresenceStore['updatePresence']>>;
     try {
       presenceResult = await presenceStore.updatePresence({ ...rider, accuracyMeters: body.accuracyMeters });
