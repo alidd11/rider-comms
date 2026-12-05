@@ -46,7 +46,7 @@ const AUTH_COPY = {
   signup: {
     eyebrow: 'NEW RIDER',
     title: 'Create your account',
-    description: 'Your friends, rides and settings stay with your account on any phone.',
+    description: '',
   },
   recover: {
     eyebrow: 'ACCOUNT RECOVERY',
@@ -82,15 +82,18 @@ function parse(raw: string | null): StoredSession | null {
   }
 }
 
-// The saved session only spares the rider signing in again on the next
-// launch. Secure storage can fail (some devices, and simulator builds without
-// keychain access), and that must never block signing in or out.
-async function savedSession(operation: () => Promise<unknown>): Promise<void> {
-  try {
-    await operation();
-  } catch (error) {
-    console.warn('[rider-comms] Saved session storage failed', error);
-  }
+// Keep writes and deletes in order so a refresh already in progress cannot
+// restore a credential after sign-out. Storage failures remain best-effort.
+let sessionStorageQueue = Promise.resolve();
+function savedSession(operation: () => Promise<unknown>): Promise<void> {
+  sessionStorageQueue = sessionStorageQueue.then(async () => {
+    try {
+      await operation();
+    } catch (error) {
+      console.warn('[rider-comms] Saved session storage failed', error);
+    }
+  });
+  return sessionStorageQueue;
 }
 
 function authErrorMessage(error: unknown): string {
@@ -711,7 +714,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     const check = async () => {
       try {
         const me = await value.client.getMe();
-        if (stopped) return;
+        if (stopped || activeSessionToken.current !== session.token) return;
         stopped = true;
         if (me.riderId !== session.riderId) {
           setRestoreError('We couldn’t check your saved session. Retry or sign in again.');

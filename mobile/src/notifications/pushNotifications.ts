@@ -116,13 +116,15 @@ async function deviceToken(): Promise<string> {
 
 /** Asks for permission if needed, then registers this phone. False if declined. */
 export async function enablePush(client: PushClient, riderId: string): Promise<boolean> {
-  const current = await Notifications.getPermissionsAsync();
-  const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status;
-  if (status !== 'granted') return false;
-  const token = await deviceToken();
-  await client.registerPushToken(token);
-  await AsyncStorage.setItem(tokenKey(riderId), token);
-  return true;
+  return withPushRegistration(riderId, async () => {
+    const current = await Notifications.getPermissionsAsync();
+    const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status;
+    if (status !== 'granted') return false;
+    const token = await deviceToken();
+    await client.registerPushToken(token);
+    await AsyncStorage.setItem(tokenKey(riderId), token);
+    return true;
+  });
 }
 
 /** Stops notifications on this phone. Settings requires server acknowledgement

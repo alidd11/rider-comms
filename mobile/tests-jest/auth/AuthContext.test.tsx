@@ -90,7 +90,8 @@ test.each([
   { remember: false, needsTerms: false },
   { remember: true, needsTerms: true },
   { remember: false, needsTerms: true },
-])('Remember me $remember controls durable login across a new launch (terms gate: $needsTerms)', async ({ remember, needsTerms }) => {
+  { remember: true, needsTerms: false, offline: true },
+])('Remember me $remember controls durable login across a new launch (terms gate: $needsTerms, offline: $offline)', async ({ remember, needsTerms, offline }) => {
   const keychain = new Map<string, string>();
   function validateKey(key: string): void {
     // Expo SecureStore rejects keys outside this alphabet before reaching iOS.
@@ -140,7 +141,9 @@ test.each([
   mockClientImpl.getMe.mockClear();
   expect(await screen.findByText('Signed in content')).toBeTruthy();
   expect(keychain.has(KEY)).toBe(remember);
+  // Remount the full provider with only SecureStore carrying state forward.
   await first.unmount();
+  if (offline) mockClientImpl.getMe.mockRejectedValueOnce(new Error('offline'));
 
   await mount();
   await flushSplashDelay();
@@ -238,12 +241,44 @@ test('logOut calls the server, then always clears the local session even if that
   await flushSplashDelay();
   await waitFor(() => expect(result.current.riderId).toBe('me'));
 
-  await expect(act(async () => {
-    await result.current.logOut();
-  })).rejects.toThrow('network down');
+  await act(async () => {
+    // Catch the expected network rejection inside act so local cleanup settles.
+    await expect(result.current.logOut()).rejects.toThrow('network down');
+  });
 
   expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
+  expect(screen.getByLabelText('Username')).toBeTruthy();
   expect(mockClearTemporaryExports).toHaveBeenCalledTimes(1);
+});
+
+test('sign-out clears the saved credential after an in-flight offline refresh writes it', async () => {
+  let stored: string | null = cachedSession();
+  mockGetItemAsync.mockImplementation(async () => stored);
+  mockDeleteItemAsync.mockImplementation(async () => { stored = null; });
+  mockClientImpl.getMe.mockRejectedValueOnce(new Error('offline'));
+
+  let finishWrite!: () => void;
+  mockSetItemAsync.mockImplementation((_key: string, value: string) => new Promise<void>((resolve) => {
+    finishWrite = () => { stored = value; resolve(); };
+  }));
+  const first = await renderAuth();
+  await flushSplashDelay();
+  const signedIn = first.result.current;
+  expect(signedIn.riderId).toBe('me');
+
+  await act(async () => { jest.advanceTimersByTime(2_000); });
+  expect(mockSetItemAsync).toHaveBeenCalledWith(KEY, expect.stringContaining('"emailVerified":true'));
+
+  let signOut!: Promise<void>;
+  await act(async () => { signOut = signedIn.logOut(); });
+  expect(mockDeleteItemAsync).not.toHaveBeenCalled();
+  await act(async () => { finishWrite(); await signOut; });
+  expect(stored).toBeNull();
+
+  await first.unmount();
+  await renderAuth();
+  await flushSplashDelay();
+  expect(screen.getByLabelText('Username')).toBeTruthy();
 });
 
 test('signs out when the server rejects the session mid-use, once', async () => {

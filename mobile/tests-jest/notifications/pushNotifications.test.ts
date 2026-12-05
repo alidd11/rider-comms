@@ -179,6 +179,27 @@ test('turning notifications off wins over a startup refresh already registering 
   expect(await pushEnabledOnDevice('r1')).toBe(false);
 });
 
+test('sign-out unregisters a token when explicit enable is still in flight', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  let releaseRegister!: (value: object) => void;
+  let markRegisterStarted!: () => void;
+  const registerStarted = new Promise<void>((resolve) => { markRegisterStarted = resolve; });
+  client.registerPushToken.mockImplementationOnce(() => {
+    markRegisterStarted();
+    return new Promise<object>((resolve) => { releaseRegister = resolve; });
+  });
+
+  const enable = enablePush(client, 'r1');
+  await registerStarted;
+  const signOut = disablePush(client, 'r1');
+  releaseRegister({});
+  await Promise.all([enable, signOut]);
+
+  expect(client.unregisterPushToken).toHaveBeenCalledWith('ExponentPushToken[test-token-000]');
+  expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
+
 test('a token lookup started before Off does not register afterwards', async () => {
   mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
   const client = fakeClient();

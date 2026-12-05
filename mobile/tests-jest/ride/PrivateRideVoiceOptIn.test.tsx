@@ -303,6 +303,28 @@ test('routing failure needs a deliberate audio retry; media failure cancels stal
   await app.unmount();
 });
 
+test('a recovered room cancels its pending retry without unmuting', async () => {
+  mockRide = { rideId: 'ride-one', isHost: false };
+  mockOptIn = true;
+  mockMuted = true;
+  const resumeListeners: ((state: AppStateStatus) => void)[] = [];
+  (AppState.addEventListener as jest.Mock).mockImplementation((_event, handler) => {
+    resumeListeners.push(handler);
+    return { remove: () => {} };
+  });
+
+  const app = await render(<RideBar />);
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  await roomEvent('onError', new Error('dropped'));
+  await roomEvent('onConnected');
+  await act(async () => resumeListeners.forEach((listener) => listener('active')));
+
+  expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(1);
+  expect(mockSetMuted).not.toHaveBeenCalled();
+  expect(mockVox).not.toHaveBeenCalledWith(true);
+  await app.unmount();
+});
+
 test('retryable token failure retries on reconnect to foreground; email refusal needs rider action', async () => {
   mockRide = { rideId: 'ride-one', isHost: false };
   mockOptIn = true;

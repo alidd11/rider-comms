@@ -1,23 +1,14 @@
 # App Store submission guide
 
-Everything App Store Connect asks for, with the answers that match what the
-iOS app actually does. The code side is ready. The **You** items need your
-Apple account, legal entity or a decision.
+Draft App Store Connect answers for Rider Comms. Verify them against the signed release build and the intended storefronts before submission.
 
 ## Before you submit (you)
 
-1. **Fill in `legal/site-details.json`.** Add your company legal name,
-   support email and postal address, then run `npm run build:legal` and
-   merge. Until then, those fields show in brackets on the published pages.
-   Your lawyer should also complete the bracketed sections the generator
-   leaves visible:
-   - Privacy: Data Protection Officer or representative, and international transfers.
-   - Terms: police and camera reports, liability, and governing law.
-2. **Make sure the support email is monitored.** It appears on the Support
-   page and in the app. Apple checks that it works.
-3. **Staff the moderation queue.** The app and the Community Guidelines tell
-   riders that reports are reviewed within 24 hours, which is what guideline
-   1.2 requires. Review reports in the staff dashboard (`MODERATION.md`).
+1. **Verify the Rider Comms policies on BTS Labs** against the release build and confirm the intended storefronts.
+2. **Confirm who monitors Rider Comms support requests.** The public Support and account-deletion pages direct riders to the BTS Labs contact page.
+3. **Confirm who owns the moderation queue.** The public policy commits to
+   reviewing reports within 24 hours. Verify staffing and escalation coverage
+   before submitting the listing or review notes.
 4. **Create a demo account for App Review**, with the email verified.
    Ideally create a second account and make the two friends, so the reviewer
    can see chat and the ride roster.
@@ -25,18 +16,17 @@ Apple account, legal entity or a decision.
    the bundle ID `com.ridercomms.app`, and signing via
    `npx eas-cli build --platform ios --profile production`, then upload to
    TestFlight.
-6. **Test on a physical iPhone.** Run the checks in `ACCESSIBILITY.md`, plus
-   voice over a helmet intercom.
+6. **Test the signed release candidate on two physical iPhones.** Run [Signed iPhone acceptance](#signed-iphone-acceptance) and the checks in `ACCESSIBILITY.md`.
 
 ## App Store Connect answers
 
 | Field | Answer |
 | --- | --- |
-| Privacy Policy URL | https://alidd11.github.io/rider-comms/privacy.html |
-| Support URL | https://alidd11.github.io/rider-comms/support.html |
-| Marketing URL (optional) | https://alidd11.github.io/rider-comms/ |
+| Privacy Policy URL | https://btslabs.co.uk/privacy/ |
+| Support URL | https://btslabs.co.uk/support/ |
+| Marketing URL (optional) | https://btslabs.co.uk/apps/rider-comms/ |
 | Category | Navigation (primary), Social Networking (secondary) |
-| Price | Free, with in-app purchases: Premium ($4.99/month) and Premium+ ($9.99/month) auto-renewing subscriptions. Setup steps are in `SUBSCRIPTIONS.md`. |
+| Price | Proposed free download. Premium and Premium+ are monthly auto-renewing subscriptions. Verify availability and localized prices in App Store Connect and against the prices shown by StoreKit for each intended storefront. See `SUBSCRIPTIONS.md`. |
 | Sign-in required | Yes. Give the demo account in Review Notes. |
 | Encryption export | **Decide before the first upload** (see "Known judgement calls"). The build currently declares `ITSAppUsesNonExemptEncryption: false`. |
 | Content rights | The app shows riders' own content, plus Google and Apple maps under their terms. Route photos are licensed (`ROUTE_IMAGE_LICENSES.md`). |
@@ -121,8 +111,7 @@ advertising it.
 >
 > SAFETY
 > Location sharing is opt-in. You can report or block any rider from their
-> profile, chat or the ride roster. Reports are reviewed by a person within
-> 24 hours. You can delete your account and data from Settings at any time.
+> profile, chat or the ride roster. You can delete your account and data from Settings at any time.
 >
 > Please ride safely and follow local laws. Set up voice and your route
 > before you set off, and don't use your phone while riding.
@@ -161,11 +150,12 @@ take them from a TestFlight build rather than the PWA.
 >   server.
 > - Riders can report and block from profiles, chats, the ride roster, friend
 >   requests and the Nearby Voice rider list, and can mute a nearby rider.
-> - Reports reach a staffed moderation queue and are reviewed within 24 hours.
+> - Reports enter a moderation queue. The published policy commits to review within 24 hours.
 >   Moderators can suspend accounts.
 >
-> **Account deletion:** tap your avatar on the map → Settings → Delete
-> account.
+> **Account deletion** is under Settings → Account and login → Delete
+> account. Follow the confirmation prompts. If you can’t sign in, request
+> deletion help through https://btslabs.co.uk/account-deletion/.
 >
 > **Subscriptions:** tap your avatar on the map → Your plan. Premium and Premium+
 > are auto-renewing monthly subscriptions in one subscription group; they
@@ -177,6 +167,31 @@ take them from a TestFlight build rather than the PWA.
 >
 > Voice needs two devices to hear each other. To test Nearby, both accounts
 > must go live within a mile of each other.
+
+## Signed iPhone acceptance
+
+Record the commit, iOS version and hardware for each phone, build number and
+signing profile, tester names, and test date. Use two disposable test riders
+and an approved test environment. Run the helmet and network tests while parked.
+Record pass, fail or blocked for every row, with the phone, timestamps and
+sanitised evidence for failures.
+
+| Check | Expected on the signed build |
+| --- | --- |
+| Sign-in persistence | With Remember me on, relaunch online and offline and confirm the same rider. With it off, relaunch to sign-in. Sign out, relaunch and switch riders. Verify that a revoked saved session returns to sign-in when connectivity returns. |
+| Group voice both ways | Have A host and B join by code, enable voice, and speak A → B, then B → A. Repeat with the guest joining before enabling voice. Record what each rider hears. |
+| Helmet routing | Pair each iPhone to a separate helmet intercom. Verify the headset microphone and output on both phones. Disconnect and reconnect one headset at a time and check the route and both directions again. |
+| Lock and background | Lock A, then B, then both. Speak in both directions at each step. Unlock and confirm the ride and voice controls reflect the connection. |
+| Reconnect and manual mute | Interrupt A’s data connection during voice setup and again during an established call. Restore data, verify automatic reconnect, and exercise Retry if offered. Repeat with A manually muted. B hears nothing from A until A explicitly unmutes, and A can still hear B. Swap roles. |
+| Nearby resume | With test riders eligible and Nearby enabled, lock and resume one phone. Verify that voice resumes only with current authorization. Withdraw consent during the interruption and verify that the old peer does not reconnect. |
+| Remote push | With permission granted and device notifications on, send a message and friend request. Verify foreground, background, lock-screen and cold-launch delivery and tap routing. Test notification actions if enabled. Turn device notifications off and send fresh events. Sign out A, sign in as another test rider on the same phone, and verify that a notification for A cannot open a conversation or perform an action in the new account. |
+| System permission and accessibility | Deny microphone and notification permission in separate runs. Verify the recovery copy and paths. Check Settings back and close with VoiceOver and larger text. |
+
+Tester sign-off, date and evidence location: ____________________
+
+PR #684’s native CI at `3589ba2` passed the iOS simulator build and
+authenticated smoke flow. Record physical acceptance separately for the
+exact signed build tested. Physical acceptance remains pending.
 
 ## Google Play Console answers
 
@@ -233,7 +248,7 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
 ## Rejection risks already handled in code
 
 - **2.1 completeness:**
-  - Notification toggles were removed, because push delivery doesn't exist yet.
+  - Settings includes a device-level notification toggle. Verify delivery, routing and opt-out on the signed release candidate.
   - Offline maps were removed.
   - The placeholder Apple, Google and Discord sign-in buttons were removed.
   - Hideouts use a map picker instead of typed coordinates.
@@ -306,5 +321,4 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
   requiring an account is defensible. If App Review pushes back, the fix is
   to let the map and routes open signed-out.
 - **Nearby Voice connects riders who aren't friends.** That's the product. The
-  rider list with mute, report and block, plus the filter and staffed
-  moderation, is what makes it acceptable under guideline 1.2.
+  rider list with mute, report and block, plus filtering and moderation, addresses guideline 1.2. Confirm the moderation coverage before submission.

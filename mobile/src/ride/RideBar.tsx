@@ -440,7 +440,15 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
       serverUrl={voice.url}
       token={voice.token}
       connect={voiceConnected}
-      onConnected={() => { voiceRetryAttempts.current = 0; setRoomStatus('connected'); setRoomError(null); }}
+      onConnected={() => {
+        if (voiceRetryTimer.current) {
+          clearTimeout(voiceRetryTimer.current);
+          voiceRetryTimer.current = undefined;
+        }
+        voiceRetryAttempts.current = 0;
+        setRoomStatus('connected');
+        setRoomError(null);
+      }}
       onDisconnected={() => {
         setRoomStatus('disconnected');
         setRemoteSpeakerIds(new Set());
