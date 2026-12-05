@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, MIN_TOUCH_TARGET, radii, spacing, type, pressedFeedback } from '../theme';
 import { useSettings } from '../settings/SettingsContext';
 import { isPaidTier, PLAN_INFO, planOptions, renewalLabel, type PlanOption } from '../settings/plans';
-import { TIER_RADIUS_MILES } from '@rider-comms/shared';
+import { SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES } from '@rider-comms/shared';
 import { useBilling } from '../billing/BillingContext';
 import { LEGAL_LINKS } from '../legalLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
@@ -92,11 +92,15 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   // The server's answer is the truth; the profile copy covers the moment
   // before it arrives.
   const tier = billing.status?.tier ?? zoneTier;
-  const options = planOptions(tier, billing.prices);
   const renewal = billing.status ? renewalLabel(billing.status) : null;
   const storeName = Platform.OS === 'android' ? 'Google Play' : 'App Store';
   const accountName = Platform.OS === 'android' ? 'Google Play account' : 'Apple Account';
   const unavailable = !billing.storeAvailable;
+  const options = planOptions(tier, billing.prices).map((option) =>
+    unavailable && isPaidTier(option.tier) && !billing.prices[SUBSCRIPTION_PRODUCT_IDS[option.tier]]
+      ? { ...option, priceLabel: 'Price unavailable' }
+      : option,
+  );
   React.useEffect(() => { if (billing.busy === null) setChoosing(null); }, [billing.busy]);
 
   const choose = (option: PlanOption) => {
@@ -134,7 +138,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
           </Pressable>
         ) : null}
         {unavailable ? (
-          <Text style={styles.unavailable}>Subscriptions can’t be bought right now. Check your connection, or try again later.</Text>
+          <Text style={styles.unavailable}>Subscriptions can’t be bought right now.</Text>
         ) : null}
 
         <View style={styles.plans}>

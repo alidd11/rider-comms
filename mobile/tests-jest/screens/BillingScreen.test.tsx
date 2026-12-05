@@ -162,8 +162,10 @@ describe('BillingScreen', () => {
   it('disables buying when the store isn’t reachable, but still allows restore', async () => {
     const { store } = fakeStore({ connect: jest.fn(async () => false) });
     await renderScreen(store);
-    expect(await screen.findByText(/can’t be bought right now/)).toBeTruthy();
-    expect(screen.getByLabelText('Subscribe to Premium, £4.99 / month').props.accessibilityState.disabled).toBe(true);
+    expect(await screen.findByText('Subscriptions can’t be bought right now.')).toBeTruthy();
+    expect(screen.getByLabelText('Subscribe to Premium, Price unavailable').props.accessibilityState.disabled).toBe(true);
+    expect(screen.queryByText('£4.99 / month')).toBeNull();
+    expect(screen.getByText('Restore purchases')).toBeTruthy();
   });
 
   it('explains a store failure while starting a purchase', async () => {

@@ -85,7 +85,12 @@ async function flushSplashDelay(): Promise<void> {
   });
 }
 
-test.each([true, false])('Remember me %s controls durable login across a new native app launch', async (remember) => {
+test.each([
+  { remember: true, needsTerms: false },
+  { remember: false, needsTerms: false },
+  { remember: true, needsTerms: true },
+  { remember: false, needsTerms: true },
+])('Remember me $remember controls durable login across a new launch (terms gate: $needsTerms)', async ({ remember, needsTerms }) => {
   const keychain = new Map<string, string>();
   function validateKey(key: string): void {
     // Expo SecureStore rejects keys outside this alphabet before reaching iOS.
@@ -104,6 +109,16 @@ test.each([true, false])('Remember me %s controls durable login across a new nat
     keychain.delete(key);
   });
 
+  if (needsTerms) {
+    const currentTerms = '2026-10-01';
+    let accepted = false;
+    mockClientImpl.logIn.mockResolvedValue({ ...JSON.parse(cachedSession()), termsAccepted: false });
+    mockClientImpl.getMe.mockImplementation(async () => ({
+      riderId: 'me', username: 'me', emailVerified: true, termsAccepted: accepted, termsVersion: currentTerms,
+    }));
+    mockClientImpl.acceptTerms = jest.fn(async () => { accepted = true; return { accepted }; });
+  }
+
   const mount = () => render(
     <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
       <AuthProvider><Text>Signed in content</Text></AuthProvider>
@@ -116,6 +131,13 @@ test.each([true, false])('Remember me %s controls durable login across a new nat
   expect(screen.getByRole('checkbox', { checked: true })).toBeTruthy();
   if (!remember) await fireEvent.press(screen.getByRole('checkbox'));
   await fireEvent.press(screen.getByTestId('auth-submit'));
+  if (needsTerms) {
+    expect(await screen.findByText('Updated terms')).toBeTruthy();
+    expect(keychain.has(KEY)).toBe(remember);
+    await fireEvent.press(screen.getByText('I agree'));
+    expect(mockClientImpl.acceptTerms).toHaveBeenCalledWith('2026-10-01');
+  }
+  mockClientImpl.getMe.mockClear();
   expect(await screen.findByText('Signed in content')).toBeTruthy();
   expect(keychain.has(KEY)).toBe(remember);
   await first.unmount();
