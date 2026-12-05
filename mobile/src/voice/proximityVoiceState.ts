@@ -65,6 +65,11 @@ export function formatActiveSpeakerSummary(names: readonly string[]): string | n
   return `${visibleNames[0]} and ${visibleNames.length - 1} others are speaking`;
 }
 
+/** Show a status banner only when it offers a control or explains a service pause. */
+export function shouldShowProximityVoiceBanner(actionable: boolean, paused: boolean): boolean {
+  return actionable || paused;
+}
+
 export function proximityVoiceStatus({
   error,
   authorizationExpired,

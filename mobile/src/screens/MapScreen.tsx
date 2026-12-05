@@ -458,7 +458,7 @@ export function MapScreen(): React.JSX.Element {
     },
   } : undefined), [activeRoute, lockedForSafety, navigationStepIndex, navigationDestination, navigationArrivalLabel, navigationStop, remainingNavigationMeters, skipNavigationStop, unitSystem]);
   useRideLiveActivity(activeRide && !activeRoute
-    ? { riderCount: roster.length, code: activeRide.code, regroupLabel: regroup?.label }
+    ? { riderCount: roster.length, regroupLabel: regroup?.label }
     : null);
   useNavigationLiveActivity(
     activeRoute && currentNavigationStep
@@ -1296,6 +1296,7 @@ export function MapScreen(): React.JSX.Element {
       <ProximityVoice
         enabled={publicLive}
         peerIds={ridersInZone}
+        showHeaderDetails={segment === 'public' && !lockedForSafety && !activeRoute && !routePreview}
         summary={segment === 'public' && !activeRoute && ridersInZone.length > 0 && !selectedPlace && !selectedHazard && !error ? (
           <View
             style={styles.nearbyCount}

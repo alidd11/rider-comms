@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Linking } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { MenuScreen } from '../../src/screens/MenuScreen';
 import { ApiError } from '../../src/api/client';
@@ -149,20 +149,20 @@ test('the ride stats total the rides kept on this device', () => {
   expect(menuRideStats(history.slice(1), 'mi').time).toBe('15m');
 });
 
-test('premium menu groups the full rider journey and labels device-local ride totals', async () => {
+test('the menu puts recent rides in the profile card above all navigation', async () => {
   mockSocialBootstrap.mockResolvedValue({ entitlement: 'beta' });
   await renderMenu();
   expect(screen.getByText('Menu')).toBeTruthy();
   expect(screen.getByText('Recent rides')).toBeTruthy();
-  expect(screen.getByText('Last 10 · this device')).toBeTruthy();
+  expect(within(screen.getByTestId('menu-profile-card')).getByTestId('menu-profile-history')).toBeTruthy();
   expect(screen.getByText('Ride & explore')).toBeTruthy();
   expect(screen.getByText('Account & support')).toBeTruthy();
   const headings = screen.getAllByRole('header').map((node) => node.props.children);
-  expect(headings.indexOf('Ride & explore')).toBeLessThan(headings.indexOf('Recent rides'));
-  expect(headings.indexOf('Account & support')).toBeLessThan(headings.indexOf('Recent rides'));
+  expect(headings.indexOf('Recent rides')).toBeLessThan(headings.indexOf('Ride & explore'));
+  expect(headings.indexOf('Recent rides')).toBeLessThan(headings.indexOf('Account & support'));
   // No rides on this device yet: a line saying what will show, not a row of zeros.
   expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
-  expect(screen.getByText('No rides yet. Your time and distance show here after your first ride.')).toBeTruthy();
+  expect(screen.getByText('No recent rides yet.')).toBeTruthy();
   for (const name of ['Ride', 'Friends', 'Routes', 'Rider Social', 'Your plan', 'Settings', 'Help & Support']) {
     expect(screen.getByLabelText(new RegExp(`^${name}(?:,|$)`))).toBeTruthy();
   }
@@ -172,10 +172,18 @@ test('totals the rides kept on this device once there are some', async () => {
   mockSocialBootstrap.mockResolvedValue({ entitlement: 'none' });
   await AsyncStorage.setItem(rideHistoryStorageKey('rider_menu'), JSON.stringify([
     { endedAt: Date.now(), durationMs: 5_400_000, riders: 3, distanceMeters: 80_467 },
+    { endedAt: Date.now() - 86_400_000, durationMs: 900_000, riders: 2, distanceMeters: null },
   ]));
   await renderMenu();
+  expect(screen.getByText(/^Today ·/)).toBeTruthy();
+  expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
+  expect(screen.queryByText(/^Yesterday ·/)).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Show recent rides'));
   expect(screen.getByTestId('menu-ride-stats')).toBeTruthy();
-  expect(screen.queryByTestId('menu-ride-stats-empty')).toBeNull();
-  expect(screen.getByLabelText('Rides: 1')).toBeTruthy();
+  expect(screen.getByLabelText('Rides: 2')).toBeTruthy();
+  expect(screen.getByText(/^Yesterday ·/)).toBeTruthy();
+  expect(screen.queryByText('Saved on this device')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Hide recent rides'));
+  expect(screen.queryByText(/^Yesterday ·/)).toBeNull();
   await AsyncStorage.clear();
 });

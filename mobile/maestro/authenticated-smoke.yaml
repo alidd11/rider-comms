@@ -87,6 +87,11 @@ appId: com.ridercomms.app
     maxRetries: 4
     commands:
       - waitForAnimationToEnd
+      - runFlow:
+          when:
+            visible: "Get started"
+          commands:
+            - tapOn: "Get started"
       - tapOn:
           id: onboarding-get-started
           optional: true
@@ -98,9 +103,20 @@ appId: com.ridercomms.app
     maxRetries: 4
     commands:
       - waitForAnimationToEnd
-      - tapOn:
-          id: onboarding-continue
-          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: onboarding-continue
+          commands:
+            - tapOn:
+                id: onboarding-continue
+      - runFlow:
+          when:
+            visible: "Your location"
+          commands:
+            - tapOn:
+                text: "^Continue$"
+                optional: true
       - extendedWaitUntil:
           visible:
             id: drawer-home

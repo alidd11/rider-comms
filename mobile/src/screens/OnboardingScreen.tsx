@@ -16,12 +16,13 @@ export const ONBOARDING_COMPLETED_KEY = '@rider-comms/onboarding/completed';
 function PrimaryButton({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }): React.JSX.Element {
   return (
     <Pressable accessibilityRole="button"
+      accessibilityLabel={label}
       testID={testID}
       style={({ pressed }) => [styles.primaryButton, pressed && styles.primaryButtonPressed]}
       onPress={onPress}
     >
       <Text style={styles.primaryButtonText}>{label}</Text>
-      <Ionicons name="arrow-forward" size={20} color={colors.accentText} />
+      <Ionicons name="arrow-forward" size={20} color={colors.accentText} accessible={false} />
     </Pressable>
   );
 }
