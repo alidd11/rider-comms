@@ -20,6 +20,16 @@ const publicFiles = [
   'privacy.html', 'terms.html', 'guidelines.html', 'support.html', 'legal.css',
 ];
 await Promise.all(publicFiles.map((file) => cp(resolve(source, file), resolve(destination, file))));
+// The rider web app is retired: the deployed page redirects to the
+// Rider Comms page on btslabs.co.uk (docs/app/20-startup.js). The test
+// build keeps the full app running so its visual tests still guard the code
+// until it is deleted; only this flag turns it on, and the Pages deploy never
+// passes it (and replaces config.js wholesale anyway).
+if (process.argv.includes('--keep-rider-web-app')) {
+  const configPath = resolve(destination, 'config.js');
+  const config = await readFile(configPath, 'utf8');
+  await writeFile(configPath, `${config}window.RIDER_COMMS_CONFIG.riderWebApp = window.RIDER_COMMS_CONFIG.riderWebApp ?? true;\n`);
+}
 // Dedicated /staff/ PWA: separate manifest, scope, service worker and shell.
 await cp(resolve(source, 'staff'), resolve(destination, 'staff'), { recursive: true });
 // Public seller/advertiser application form (no account needed).
