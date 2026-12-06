@@ -90,23 +90,31 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
     }
     const result = await authStore.logIn(body.username, body.password, body.deviceName);
     if ('error' in result) return sendJson(res, result.error === 'account_suspended' ? 403 : 401, { error: result.error });
-    const staffRole = await authStore.staffRole(result.riderId);
-    if (!staffRole) {
+    try {
+      const staffRole = await authStore.staffRole(result.riderId);
+      if (!staffRole) {
+        await authStore.revokeToken(result.token);
+        return sendJson(res, 403, { error: 'staff_only' });
+      }
+      // Two-step sign-in: without a valid code the new session is revoked at
+      // once, so a stolen password alone never yields a staff session.
+      if ((await staffMfa.status(result.riderId)).enabled) {
+        if (body.code === undefined || body.code === '') {
+          await authStore.revokeToken(result.token);
+          return sendJson(res, 401, { error: 'mfa_required' });
+        }
+        if (!(await staffMfa.verify(result.riderId, body.code))) {
+          await authStore.revokeToken(result.token);
+          return sendJson(res, 401, { error: 'invalid_code' });
+        }
+        await staffMfa.markSessionVerified(result.token);
+      }
+    } catch (error) {
+      // Verification/configuration/database failures must not retain a
+      // provisional session. The original error is safe to propagate only
+      // after revocation; never return its token to the client.
       await authStore.revokeToken(result.token);
-      return sendJson(res, 403, { error: 'staff_only' });
-    }
-    // Two-step sign-in: without a valid code the new session is revoked at
-    // once, so a stolen password alone never yields a staff session.
-    if ((await staffMfa.status(result.riderId)).enabled) {
-      if (body.code === undefined || body.code === '') {
-        await authStore.revokeToken(result.token);
-        return sendJson(res, 401, { error: 'mfa_required' });
-      }
-      if (!(await staffMfa.verify(result.riderId, body.code))) {
-        await authStore.revokeToken(result.token);
-        return sendJson(res, 401, { error: 'invalid_code' });
-      }
-      await staffMfa.markSessionVerified(result.token);
+      throw error;
     }
     // /admin/me still rechecks current role on every dashboard launch.
     return sendJson(res, 200, result);
