@@ -3,7 +3,6 @@ import { Linking, View, Text, Pressable, ScrollView, StyleSheet } from 'react-na
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import Constants from 'expo-constants';
 import type { RootStackParamList } from '../navigation';
 import { useSettings } from '../settings/SettingsContext';
 import { PLAN_INFO } from '../settings/plans';
@@ -34,10 +33,12 @@ export function menuRideStats(history: readonly RideHistoryEntry[], unit: 'mi' |
 /** The last Rider Social access answer for each signed-in client. */
 const socialAccess = new WeakMap<object, boolean>();
 
-function MenuRow({ icon, label, detail, onPress }: {
+function MenuRow({ icon, label, detail, divided = false, active = false, onPress }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   detail?: string;
+  divided?: boolean;
+  active?: boolean;
   onPress: () => void;
 }): React.JSX.Element {
   return (
@@ -45,15 +46,16 @@ function MenuRow({ icon, label, detail, onPress }: {
       accessibilityRole="button"
       accessibilityLabel={[label, detail].filter(Boolean).join(', ')}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+      style={({ pressed }) => [styles.row, active && styles.activeRow, pressed && styles.rowPressed]}
     >
-      <View style={styles.rowIcon}>
+      {divided ? <View style={styles.rowDivider} importantForAccessibility="no" pointerEvents="none" testID="menu-row-divider" /> : null}
+      <View style={[styles.rowIcon, active && styles.activeIcon]}>
         <Ionicons name={icon} size={21} color={colors.accentInk} accessible={false} />
       </View>
-      <Text style={styles.rowLabel} numberOfLines={2}>{label}</Text>
+      <Text style={styles.rowLabel}>{label}</Text>
       {detail ? (
         <View style={styles.detailChip}>
-          <Text style={[styles.rowDetail, label === 'Ride' && detail === 'Live' && styles.liveDetail]} numberOfLines={1}>{detail}</Text>
+          <Text style={[styles.rowDetail, active && styles.liveDetail]} numberOfLines={1}>{detail}</Text>
         </View>
       ) : null}
       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} accessible={false} />
@@ -63,8 +65,7 @@ function MenuRow({ icon, label, detail, onPress }: {
 
 /**
  * Opened from the rider's avatar on the map (PWA: #appMenu). Ride and
- * Friends go back to the tabs; the other rows replace this screen with
- * their destination so Back returns to the map.
+ * Friends go back to the tabs; other destinations can return to the menu.
  */
 export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const insets = useSafeAreaInsets();
@@ -74,15 +75,13 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
   // Re-enable scrolling only if the viewport/font size cannot fit every action.
   const menuNeedsScroll = menuHeight > 0 && menuContentHeight > menuHeight + 2;
   const { avatarId, displayName, handle, zoneTier, unitSystem } = useSettings();
-  const { riderId } = useAuth();
+  const { riderId, client } = useAuth();
   const history = useRideHistory(riderId);
   const stats = menuRideStats(history, unitSystem);
   const [historyExpanded, setHistoryExpanded] = React.useState(false);
-  const appVersion = Constants.expoConfig?.version ?? '0.1.0';
   const { activeRide } = useRide();
   const { incomingRequests, unreadMessageCount } = useFriends();
   const friendsCount = incomingRequests.length + unreadMessageCount;
-  const { client } = useAuth();
   // Rider Social is listed only for riders the server lets in. The last
   // answer for this session shows straight away, so the row doesn't flicker
   // while the check runs; a refusal removes it, a lost connection doesn't.
@@ -181,10 +180,10 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Ride &amp; explore</Text>
             <View style={styles.rowGroup}>
-              <MenuRow icon="bicycle-outline" label="Ride" detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
-              <MenuRow icon="people-outline" label="Friends" detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
-              <MenuRow icon="flag-outline" label="Routes" onPress={() => navigation.navigate('Routes')} />
-              {socialAllowed ? <MenuRow icon="camera-outline" label="Social." detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} /> : null}
+              <MenuRow icon="bicycle-outline" label="Ride" active={Boolean(activeRide)} detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
+              <MenuRow icon="people-outline" label="Friends" divided detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
+              <MenuRow icon="flag-outline" label="Routes" divided onPress={() => navigation.navigate('Routes')} />
+              {socialAllowed ? <MenuRow icon="camera-outline" label="Social." divided detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} /> : null}
             </View>
           </View>
 
@@ -192,17 +191,15 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             <Text style={styles.groupTitle} accessibilityRole="header">Account &amp; support</Text>
             <View style={styles.rowGroup}>
               <MenuRow icon="card-outline" label="Your plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
-              <MenuRow icon="settings-outline" label="Settings" onPress={() => navigation.navigate('Settings')} />
-              <MenuRow icon="help-circle-outline" label="Help & Support" onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
+              <MenuRow icon="settings-outline" label="Settings" divided onPress={() => navigation.navigate('Settings')} />
+              <MenuRow icon="help-circle-outline" label="Help & Support" divided onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
             </View>
           </View>
         </View>
 
-        <Text style={styles.version}>Rider Comms v{appVersion}</Text>
       </ScrollView>
     </View>
   );
-
 }
 
 const styles = StyleSheet.create({
@@ -228,14 +225,16 @@ const styles = StyleSheet.create({
   statValue: { ...type.heading, color: colors.textPrimary, fontSize: 22, lineHeight: 26, fontWeight: '800' },
   statLabel: { ...type.caption, color: colors.textSecondary, marginTop: 4, fontSize: 12 },
   navigationSections: { gap: 16, marginTop: 16 },
-  groupTitle: { ...type.caption, color: colors.textSecondary, fontSize: 12, letterSpacing: 0.8, textTransform: 'uppercase', fontWeight: '800', marginBottom: 6, marginHorizontal: 3 },
+  groupTitle: { ...type.subheading, color: colors.textSecondary, fontSize: 14, lineHeight: 20, marginBottom: 6, marginHorizontal: 3 },
   rowGroup: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.lg, overflow: 'hidden' },
-  row: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 5 },
+  row: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 7 },
+  rowDivider: { position: 'absolute', left: 56, right: 12, top: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
+  activeRow: { backgroundColor: colors.accentSoft },
+  activeIcon: { backgroundColor: colors.surface },
   rowPressed: { backgroundColor: colors.surfaceRaised },
-  rowIcon: { width: 27, height: 32, alignItems: 'center', justifyContent: 'center' },
+  rowIcon: { width: 32, height: 32, borderRadius: radii.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised },
   rowLabel: { ...type.body, flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: '600' },
   detailChip: { borderRadius: radii.pill, backgroundColor: colors.surfaceRaised, maxWidth: '38%', paddingHorizontal: 8, paddingVertical: 4 },
   rowDetail: { ...type.caption, color: colors.textSecondary, fontSize: 12 },
-  liveDetail: { color: colors.success },
-  version: { ...type.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.md, fontSize: 12 },
+  liveDetail: { color: colors.success, fontWeight: '800' },
 });

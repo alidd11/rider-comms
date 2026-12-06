@@ -111,13 +111,13 @@ describe('BillingScreen', () => {
     expect(store.purchase).not.toHaveBeenCalled();
   });
 
-  it('shows an unavailable price with a disabled purchase action until StoreKit returns monthly terms', async () => {
+  it('shows unavailable prices without purchase buttons until StoreKit returns monthly terms', async () => {
     const { store } = fakeStore({ loadProducts: jest.fn(async () => [
       { id: 'premium_monthly', displayPrice: '£4.49' },
     ]) });
     await renderScreen(store);
-    const subscribe = await screen.findByLabelText('Subscribe to Premium, Price unavailable');
-    expect(subscribe.props.accessibilityState.disabled).toBe(true);
+    await waitFor(() => expect(screen.getAllByText('Price unavailable')).toHaveLength(2));
+    expect(screen.queryByRole('button', { name: /Subscribe/ })).toBeNull();
     expect(screen.queryByText(/4\.99|4\.49/)).toBeNull();
     expect(screen.getByText('Restore purchases')).toBeTruthy();
     expect(store.purchase).not.toHaveBeenCalled();
@@ -159,8 +159,7 @@ describe('BillingScreen', () => {
     expect(mockClient.verifyPurchase).toHaveBeenCalledWith({ platform: 'apple', transactionId: '1000' });
     expect(mockRefreshProfile).toHaveBeenCalled();
     expect(await screen.findByText('Manage subscription')).toBeTruthy();
-    // The renewal date is part of the "You're on" summary.
-    expect(screen.getByText(/· Renews /)).toBeTruthy();
+    expect(screen.getByText(/Renews /)).toBeTruthy();
   });
 
   it('stays quiet when the rider cancels, and explains a failed purchase', async () => {
@@ -210,8 +209,9 @@ describe('BillingScreen', () => {
   it('disables buying when the store isn’t reachable, but still allows restore', async () => {
     const { store } = fakeStore({ connect: jest.fn(async () => false) });
     await renderScreen(store);
-    expect(await screen.findByText('Subscriptions can’t be bought right now.')).toBeTruthy();
-    expect(screen.getByLabelText('Subscribe to Premium, Price unavailable').props.accessibilityState.disabled).toBe(true);
+    expect(await screen.findByText(/Subscriptions aren’t available right now/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Subscribe/ })).toBeNull();
+    expect(screen.queryByText('Price unavailable')).toBeNull();
     expect(screen.queryByText('£4.99 / month')).toBeNull();
     expect(screen.getByText('Restore purchases')).toBeTruthy();
   });

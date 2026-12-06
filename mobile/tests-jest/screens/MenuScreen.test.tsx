@@ -170,6 +170,14 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
   }
 });
 
+test('keeps the menu scannable without repeating the version or widening Social access', async () => {
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  await renderMenu();
+  expect(screen.getAllByTestId('menu-row-divider')).toHaveLength(4);
+  expect(screen.queryByText(/^Rider Comms v/)).toBeNull();
+  expect(screen.queryByLabelText(/Social\./)).toBeNull();
+});
+
 test('totals the rides kept on this device once there are some', async () => {
   mockSocialBootstrap.mockResolvedValue({ entitlement: 'none' });
   await AsyncStorage.setItem(rideHistoryStorageKey('rider_menu'), JSON.stringify([

@@ -81,10 +81,14 @@ async function sendEmail(
   text: string,
   html: string,
   fetchImpl: typeof fetch,
+  purpose: 'account' | 'operational',
   timeoutMs = RESEND_TIMEOUT_MS
 ): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM_EMAIL;
+  const defaultSender = process.env.RESEND_FROM_EMAIL;
+  const from = purpose === 'account'
+    ? process.env.RESEND_USER_FROM_EMAIL?.trim() || defaultSender
+    : defaultSender;
   const recipient = recipientId(email);
   // CI test accounts (native builds) use reserved test domains: skip, quietly.
   if (isUndeliverableAddress(email)) {
@@ -151,7 +155,7 @@ export async function sendVerificationEmail(
   ].join('\n');
   const html = `<p>Welcome to Rider Comms!</p><p>Verify your email by clicking the link below:</p><p><a href="${verifyUrlString}">${verifyUrlString}</a></p><p>Or enter this verification code in the app: <strong>${token}</strong></p><p>This link/code expires in 24 hours. If you did not create this account, you can ignore this email.</p>`;
 
-  return sendEmail(email, 'Verify your Rider Comms email', text, html, fetchImpl, timeoutMs);
+  return sendEmail(email, 'Verify your Rider Comms email', text, html, fetchImpl, 'account', timeoutMs);
 }
 
 export async function sendPasswordResetEmail(
@@ -179,7 +183,7 @@ export async function sendPasswordResetEmail(
     'This link/code expires in one hour. If you did not request it, you can ignore this email.',
   ].join('\n');
   const html = `<p>Reset your Rider Comms password</p><p><a href="${resetUrlString}">Choose a new password</a></p><p>Or enter this reset code in the app: <strong>${token}</strong></p><p>This link/code expires in one hour. If you did not request it, you can ignore this email.</p>`;
-  return sendEmail(email, 'Reset your Rider Comms password', text, html, fetchImpl);
+  return sendEmail(email, 'Reset your Rider Comms password', text, html, fetchImpl, 'account');
 }
 
 function escapeHtml(value: string): string {
@@ -193,5 +197,5 @@ export async function sendOperationalEmail(
   text: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<boolean> {
-  return sendEmail(to, subject, text, `<pre style="white-space:pre-wrap;font-family:monospace">${escapeHtml(text)}</pre>`, fetchImpl);
+  return sendEmail(to, subject, text, `<pre style="white-space:pre-wrap;font-family:monospace">${escapeHtml(text)}</pre>`, fetchImpl, 'operational');
 }
