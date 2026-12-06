@@ -230,7 +230,7 @@ describe('moderation queue API', { skip: !hasDatabase && 'DATABASE_URL not set; 
     assert.equal((await getPool().query('SELECT 1 FROM moderation_actions')).rowCount, 0);
   });
 
-  it('removes audit entries about a rider when that rider deletes their account', async () => {
+  it('keeps reports and audit entries about a rider after that rider deletes their account', async () => {
     await insertReport('d-1', REPORTED, 1_000);
     const store = new ModerationStore();
     const result = await store.resolveReport('d-1', ADMIN, 'dismiss', 'ok');
@@ -239,7 +239,8 @@ describe('moderation queue API', { skip: !hasDatabase && 'DATABASE_URL not set; 
 
     await new AccountDeletionStore().deleteRider(REPORTED);
 
-    assert.deepEqual(await store.listActions(REPORTED), []);
-    assert.equal(await reportStatus('d-1'), undefined);
+    // Moderation evidence has its own 2-year limit (retentionStore.ts).
+    assert.equal((await store.listActions(REPORTED)).length, 1);
+    assert.equal(await reportStatus('d-1'), 'dismissed');
   });
 });

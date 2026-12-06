@@ -210,6 +210,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('GET', '/admin/system', 'Staff dashboard', 'staff', 'What the backend is set up to do', { permission: 'view_system' }),
   e('GET', '/admin/metrics', 'Staff dashboard', 'staff', 'Last hour of requests on this replica', { permission: 'view_system' }),
   e('GET', '/admin/client-errors', 'Staff dashboard', 'staff', 'App crash reports, grouped', { permission: 'view_system' }),
+  e('GET', '/admin/retention', 'Staff dashboard', 'staff', 'What data is kept, for how long, and the last clean-up', { permission: 'view_system' }),
   e('GET', '/admin/riders', 'Staff dashboard', 'staff', 'Find riders', { permission: 'view_riders' }),
   e('GET', '/admin/riders/{riderId}', 'Staff dashboard', 'staff', 'One rider: account, reports, staff history, devices and sign-ins as the role allows', { permission: 'view_riders' }),
   e('POST', '/admin/riders/{riderId}/export', 'Staff dashboard', 'staff', 'Export a rider\'s data for an access request', { permission: 'manage_staff', reauth: true }),

@@ -1,11 +1,15 @@
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DIRECT_MESSAGE_RETENTION_MS,
+  MODERATION_RECORD_RETENTION_MS,
   MOVEMENT_ANCHOR_RETENTION_MS,
   PRESENCE_RETENTION_MS,
+  PUSH_SUBSCRIPTION_IDLE_MS,
   RetentionStore,
   RIDE_LOCATION_RETENTION_MS,
   RIDE_RETENTION_MS,
+  SECURITY_EVENT_RETENTION_MS,
 } from '../src/retentionStore.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
 import { CLIENT_ERROR_RETENTION_DAYS, ClientErrorStore } from '../src/clientErrorStore.ts';
@@ -49,8 +53,9 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
 
   beforeEach(async () => {
     await getPool().query(
-      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily',
+      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, moderation_actions, retention_sweep_status',
     );
+    await getPool().query("DELETE FROM security_events WHERE rider_id = 'rider_retention'");
   });
 
   after(async () => {
@@ -165,7 +170,84 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
   it('is a no-op on an already clean database', async () => {
     await insertPresence('rider-fresh', NOW);
     const counts = await new RetentionStore().sweep(NOW);
-    assert.deepEqual(counts, { presence: 0, movementAnchors: 0, rideLocations: 0, rideCodes: 0, rides: 0, idleRides: 0, hazardReports: 0, clientErrorGroups: 0 });
+    assert.deepEqual(counts, {
+      presence: 0, movementAnchors: 0, rideLocations: 0, rideCodes: 0, rides: 0, idleRides: 0, hazardReports: 0, clientErrorGroups: 0,
+      directMessages: 0, messageReadMarkers: 0, securityEvents: 0, pushSubscriptions: 0, safetyReports: 0, moderationActions: 0,
+    });
     assert.equal(await count('rider_presence'), 1);
+  });
+
+  it('removes direct messages older than 12 months, and read markers left with no messages', async () => {
+    await getPool().query(
+      `INSERT INTO direct_messages (id, from_rider_id, to_rider_id, text, created_at, conversation_key) VALUES
+         ('old', 'a', 'b', 'hi', $1, 'a:b'), ('recent', 'a', 'c', 'hi', $2, 'a:c')`,
+      [NOW - DIRECT_MESSAGE_RETENTION_MS - 1, NOW - 1_000],
+    );
+    await getPool().query(
+      `INSERT INTO direct_message_reads (rider_id, conversation_key, last_read_seq, updated_at) VALUES
+         ('b', 'a:b', 1, $1), ('c', 'a:c', 1, $1), ('d', 'a:d', 0, $2)`,
+      [NOW - DIRECT_MESSAGE_RETENTION_MS - 1, NOW - 1_000],
+    );
+    const counts = await new RetentionStore().sweep(NOW);
+    assert.equal(counts.directMessages, 1);
+    assert.deepEqual(await ids('SELECT id FROM direct_messages'), ['recent']);
+    // b's marker lost its only message; c's still has one; d's is recent.
+    assert.equal(counts.messageReadMarkers, 1);
+    assert.deepEqual(await ids('SELECT rider_id AS id FROM direct_message_reads'), ['c', 'd']);
+  });
+
+  it('removes security history after 90 days and push addresses unused for 60 days', async () => {
+    await getPool().query(
+      `INSERT INTO users (id, username, email, password_hash) VALUES ('rider_retention', 'tst_retention', 'retention@example.com', 'test-only')
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    await getPool().query(
+      `INSERT INTO security_events (rider_id, event, created_at) VALUES ('rider_retention', 'login', $1), ('rider_retention', 'login', $2)`,
+      [NOW - SECURITY_EVENT_RETENTION_MS - 1, NOW - 1_000],
+    );
+    await getPool().query(
+      `INSERT INTO push_subscriptions (address, rider_id, kind, created_at, updated_at) VALUES
+         ('stale', 'rider_retention', 'expo', $1, $1), ('fresh', 'rider_retention', 'expo', $1, $2)`,
+      [NOW - PUSH_SUBSCRIPTION_IDLE_MS - 1, NOW - 1_000],
+    );
+    const counts = await new RetentionStore().sweep(NOW);
+    assert.equal(counts.securityEvents, 1);
+    assert.equal(await count("security_events WHERE rider_id = 'rider_retention'"), 1);
+    assert.equal(counts.pushSubscriptions, 1);
+    assert.deepEqual(await ids('SELECT address AS id FROM push_subscriptions'), ['fresh']);
+    await getPool().query("DELETE FROM users WHERE id = 'rider_retention'");
+  });
+
+  it('keeps open reports, and removes closed reports and decisions 2 years on', async () => {
+    const old = NOW - MODERATION_RECORD_RETENTION_MS - 1;
+    await getPool().query(
+      `INSERT INTO safety_reports (id, reporter_id, reported_rider_id, reason, details, created_at, status, resolved_at) VALUES
+         ('open-old', 'a', 'b', 'abuse', '', $1, 'open', NULL),
+         ('closed-old', 'a', 'b', 'abuse', '', $1, 'dismissed', $1),
+         ('closed-recent', 'a', 'b', 'abuse', '', $1, 'actioned', $2)`,
+      [old, NOW - 1_000],
+    );
+    await getPool().query(
+      `INSERT INTO moderation_actions (id, moderator_id, target_rider_id, report_id, action, note, created_at) VALUES
+         ('decision-old', 'staff', 'b', NULL, 'dismiss', 'note', $1), ('decision-recent', 'staff', 'b', NULL, 'suspend', 'note', $2)`,
+      [old, NOW - 1_000],
+    );
+    const counts = await new RetentionStore().sweep(NOW);
+    assert.equal(counts.safetyReports, 1);
+    assert.deepEqual(await ids('SELECT id FROM safety_reports'), ['closed-recent', 'open-old']);
+    assert.equal(counts.moderationActions, 1);
+    assert.deepEqual(await ids('SELECT id FROM moderation_actions'), ['decision-recent']);
+  });
+
+  it('records the last successful sweep and the last failure for the Staff Hub', async () => {
+    const store = new RetentionStore();
+    assert.deepEqual(await store.status(), { lastSuccessAt: null, lastCounts: null, lastFailureAt: null });
+    await insertPresence('rider-stale', NOW - PRESENCE_RETENTION_MS - 1);
+    await store.sweep(NOW);
+    await store.recordFailure(NOW + 5);
+    const status = await store.status();
+    assert.equal(status.lastSuccessAt, NOW);
+    assert.equal(status.lastFailureAt, NOW + 5);
+    assert.equal(status.lastCounts?.presence, 1);
   });
 });
