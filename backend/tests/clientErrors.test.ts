@@ -5,8 +5,8 @@ import { startTestServer } from './httpTestUtils.ts';
 
 describe('parseClientErrorReport', () => {
   it('accepts a minimal report and fills bounded defaults', () => {
-    assert.deepEqual(parseClientErrorReport({ platform: 'ios', message: '  TypeError: x is undefined  ' }), {
-      platform: 'ios',
+    assert.deepEqual(parseClientErrorReport({ platform: 'web', message: '  TypeError: x is undefined  ' }), {
+      platform: 'web',
       message: 'TypeError: x is undefined',
       stack: '',
       fatal: false,
@@ -41,6 +41,28 @@ describe('parseClientErrorReport', () => {
   });
 });
 
+describe('iOS diagnostic data minimization', () => {
+  it('retains a stable group without keeping raw error details', () => {
+    const report = parseClientErrorReport({
+      platform: 'ios', message: 'TypeError: test rider display name', stack: 'test stack',
+      fatal: true, context: 'render:billing', appVersion: '1.0.0',
+    });
+    assert.ok(report);
+    assert.deepEqual(report, {
+      platform: 'ios', message: 'TypeError', stack: '', fatal: true,
+      context: 'render:billing', appVersion: '1.0.0',
+    });
+    assert.deepEqual(parseClientErrorReport({
+      ...report, message: 'Unclassified detail', context: 'custom detail', appVersion: 'custom version',
+    }), {
+      platform: 'ios', message: 'Unclassified iOS error', stack: '', fatal: true,
+      context: 'other', appVersion: '',
+    });
+    const web = { ...report, platform: 'web' as const };
+    assert.deepEqual(parseClientErrorReport(web), web);
+  });
+});
+
 describe('POST /client-errors', () => {
   async function post(ctx: ReturnType<typeof startTestServer>, body: unknown) {
     return fetch(`${ctx.baseUrl()}/client-errors`, {
@@ -72,6 +94,28 @@ describe('POST /client-errors', () => {
     assert.equal(entry.platform, 'web');
     assert.equal(entry.message, 'ReferenceError: foo');
     assert.equal(entry.context, 'boot');
+  });
+
+  it('does not keep raw iOS error details in the operational log', async () => {
+    const ctx = startTestServer();
+    await ctx.ready;
+    const lines: string[] = [];
+    const originalError = console.error;
+    console.error = (line: unknown) => { lines.push(String(line)); };
+    try {
+      const res = await post(ctx, {
+        platform: 'ios', message: 'TypeError: private test display name', stack: 'private test stack',
+        fatal: true, context: 'render:billing', appVersion: '1.0.0',
+      });
+      assert.equal(res.status, 202);
+    } finally {
+      console.error = originalError;
+      await ctx.close();
+    }
+    const line = lines.find((entry) => entry.includes('client_error'));
+    assert.ok(line);
+    assert.equal(line.includes('private test'), false);
+    assert.equal(JSON.parse(line).message, 'TypeError');
   });
 
   it('logs an opaque cross-origin "Script error." as a warning, not a fatal error', async () => {
