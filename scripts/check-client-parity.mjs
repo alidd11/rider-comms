@@ -207,12 +207,16 @@ const nativeAppVersion = JSON.parse(await readFile(new URL('../mobile/app.json',
 if (!pwaMapSource.includes(`const APP_VERSION = '${nativeAppVersion}';`) || !pwaIndexSource.includes(`Rider Comms · Version ${nativeAppVersion}<`)) {
   throw new Error(`The web app's APP_VERSION and menu footer must match mobile/app.json (${nativeAppVersion})`);
 }
-// Help & Support's common questions are the same on both clients.
+// Help & Support shares content except web-only installation guidance.
 const nativeFaqBlock = nativeSettingsSource.slice(nativeSettingsSource.indexOf('export const HELP_FAQ'), nativeSettingsSource.indexOf('function FaqItem('));
 const nativeFaq = [...nativeFaqBlock.matchAll(/\['([^']+)', '([^']+)'\]/g)];
 if (nativeFaq.length < 5) throw new Error('Native Help & Support must list its common questions');
 for (const [, question, answer] of nativeFaq) {
-  if (!pwaMapSource.includes(`['${question}', '${answer}']`)) throw new Error(`Help question drifted between clients: ${question}`);
+  const webInstallNote = ' On iPhone, add the web app to your Home Screen first.';
+  const isNotificationHelp = question === 'I’m not getting notifications';
+  if (isNotificationHelp && answer.includes(webInstallNote)) throw new Error('Native notification help must not require installing the web app');
+  const webAnswer = isNotificationHelp ? answer + webInstallNote : answer;
+  if (!pwaMapSource.includes(`['${question}', '${webAnswer}']`)) throw new Error(`Help question drifted between clients: ${question}`);
 }
 // Pages opened from the avatar menu rather than the Settings root: each
 // exists once, on both clients.

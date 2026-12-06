@@ -54,7 +54,15 @@ Before a route image is admitted or replaced:
 
 Route-card photography is now shipped as controlled Rider Comms assets for both native and PWA clients. The larger route-overview hero remains Wikimedia-hosted during prototype validation and is loaded only after a rider opens a route. Before a production store release, move those larger hero assets to controlled hosting as well, retain this register and complete another source/licence review.
 
-## Brand photography (sign-in and Ride screens)
+## Native launch candidate: sign-in and Ride photography
+
+Native sign-in and Ride reuse the CC0 Cairngorms photograph by Milada Vigerova.
+The existing route asset is bundled as `mobile/assets/routes/cards/snowroads.jpg`.
+[Source and CC0 evidence](https://commons.wikimedia.org/wiki/File:Cairngorms_National_Park_road_(Unsplash).jpg).
+The two older assets below are not referenced by the native launch-candidate bundle.
+The web references are unchanged by this change.
+
+## Previous brand photography (web assets and prior builds)
 
 Two photographs outside the route catalogue are bundled with the native apps (`mobile/assets/hero/`) and were previously hot-linked by the PWA. Both came from Unsplash (found in the history before #412, which bundled them) and are covered by the [Unsplash License](https://unsplash.com/license): free commercial use and modification, no attribution required, but they may not be sold unaltered or used to build a competing photo service.
 

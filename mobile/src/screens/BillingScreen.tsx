@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, MIN_TOUCH_TARGET, radii, spacing, type, pressedFeedback } from '../theme';
 import { useSettings } from '../settings/SettingsContext';
-import { isPaidTier, PLAN_INFO, planOptions, renewalLabel, type PlanOption } from '../settings/plans';
+import { isPaidTier, planOptions, renewalLabel, type PlanOption } from '../settings/plans';
 import { SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES } from '@rider-comms/shared';
 import { useBilling } from '../billing/BillingContext';
 import { LEGAL_LINKS } from '../legalLinks';
@@ -24,24 +24,33 @@ function PlanCard({
   disabled,
   busy,
   trialDays,
+  renewal,
+  unavailable,
+  showPrice,
   onChoose,
 }: {
   option: PlanOption;
   disabled: boolean;
   busy: boolean;
   trialDays?: 14;
+  renewal: string | null;
+  unavailable: boolean;
+  showPrice: boolean;
   onChoose: () => void;
 }) {
   const current = option.action === 'current';
   const terms = trialDays ? `2-week free trial, then ${option.priceLabel}` : option.priceLabel;
-  const label = `${option.info.name}, ${terms}${current ? ', current plan' : ''}`;
   return (
-    <View style={[styles.planCard, current && styles.planCardCurrent]} accessibilityLabel={label}>
+    <View style={[styles.planCard, current && styles.planCardCurrent]}>
       <View style={styles.planHeading}>
         <View style={styles.planCopy}>
           <Text style={styles.planName}>{option.info.name}</Text>
           {/* "Free" is already the plan's name; only paid plans show a price. */}
-          {isPaidTier(option.tier) ? <Text style={styles.planPrice}>{terms}</Text> : null}
+          <Text style={styles.planRange}>{TIER_RADIUS_MILES[option.tier]} mi Nearby range</Text>
+          {isPaidTier(option.tier) && showPrice ? (
+            <Text style={styles.planPrice}>{terms}</Text>
+          ) : null}
+          {renewal ? <Text style={styles.renewal}>{renewal}</Text> : null}
         </View>
         {current ? (
           <View style={styles.statusBadge}>
@@ -49,16 +58,7 @@ function PlanCard({
           </View>
         ) : null}
       </View>
-      <Text style={styles.planBlurb}>{option.info.blurb}</Text>
-      <View style={styles.featureList}>
-        {option.info.features.map((feature) => (
-          <View key={feature} style={styles.featureRow}>
-            <Ionicons name="checkmark" size={17} color={colors.success} />
-            <Text style={styles.featureText}>{feature}</Text>
-          </View>
-        ))}
-      </View>
-      {current ? null : (
+      {current || unavailable ? null : (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={option.action === 'manage' ? 'Return to Free: cancel in subscription settings' : `${ACTION_LABEL[option.action]} to ${option.info.name}, ${terms}`}
@@ -136,12 +136,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
       </View>
 
       <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xl }]} showsVerticalScrollIndicator={false}>
-        <View style={styles.summary} accessibilityLabel={`You’re on ${PLAN_INFO[tier].name}, ${TIER_RADIUS_MILES[tier]} mile Nearby range${renewal ? `, ${renewal}` : ''}`}>
-          <Text style={styles.summaryEyebrow}>You’re on</Text>
-          <Text style={styles.summaryName}>{PLAN_INFO[tier].name}</Text>
-          <Text style={styles.summaryDetail}>{TIER_RADIUS_MILES[tier]} mi Nearby range{renewal ? ` · ${renewal}` : ''}</Text>
-        </View>
-        <Text style={styles.intro}>Plans change how far Nearby reaches. Group rides, voice chat, navigation and road alerts are included on every plan.</Text>
+        <Text style={styles.intro}>Every plan includes group rides at any distance with a host code, voice chat, navigation and road alerts. Upgrading extends your Nearby voice range.</Text>
 
         {billing.message ? (
           <Pressable accessibilityRole="alert" accessibilityHint="Dismisses the message" onPress={billing.clearMessage} style={styles.message}>
@@ -150,7 +145,10 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
           </Pressable>
         ) : null}
         {unavailable ? (
-          <Text style={styles.unavailable}>Subscriptions can’t be bought right now.</Text>
+          <View style={styles.availabilityNotice}>
+            <Ionicons name="information-circle-outline" size={20} color={colors.textSecondary} />
+            <Text style={styles.messageText}>Subscriptions aren’t available right now. You can still restore purchases.</Text>
+          </View>
         ) : null}
 
         <View style={styles.plans}>
@@ -158,7 +156,10 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
             <PlanCard
               key={option.tier}
               option={option}
-              disabled={billing.busy !== null || (option.action !== 'manage' && (unavailable || disablePurchase === true))}
+              disabled={billing.busy !== null}
+              unavailable={option.action !== 'manage' && (unavailable || disablePurchase === true)}
+              renewal={option.action === 'current' ? renewal : null}
+              showPrice={!unavailable}
               trialDays={trialDays}
               busy={billing.busy === 'purchase' && choosing === option.tier}
               onChoose={() => choose(option)}
@@ -212,10 +213,6 @@ const styles = StyleSheet.create({
   headerSpacer: { width: MIN_TOUCH_TARGET },
   scroll: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.lg },
   intro: { ...type.body, color: colors.textSecondary, marginBottom: spacing.lg },
-  summary: { gap: 2, padding: spacing.md, marginBottom: spacing.md, borderRadius: radii.md, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.accentSoft },
-  summaryEyebrow: { ...type.caption, color: colors.textSecondary, fontWeight: '700' },
-  summaryName: { ...type.title, color: colors.textPrimary, fontSize: 22, lineHeight: 27 },
-  summaryDetail: { ...type.caption, color: colors.textSecondary },
   message: {
     flexDirection: 'row',
     gap: spacing.sm,
@@ -226,7 +223,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceRaised,
   },
   messageText: { ...type.body, flex: 1 },
-  unavailable: { ...type.caption, color: colors.warning, marginBottom: spacing.md },
+  availabilityNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, marginBottom: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
   plans: { gap: spacing.md },
   planCard: {
     padding: spacing.md,
@@ -235,17 +232,15 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
   },
-  planCardCurrent: { borderWidth: 2, borderColor: colors.accent },
+  planCardCurrent: { borderWidth: 1, borderColor: colors.accent },
   planHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
   planCopy: { flex: 1 },
   planName: { ...type.subheading },
   planPrice: { ...type.body, color: colors.textSecondary, marginTop: 2 },
   statusBadge: { minHeight: 28, justifyContent: 'center', paddingHorizontal: spacing.sm, borderRadius: radii.pill, backgroundColor: colors.accentSoft },
   statusText: { ...type.caption, color: colors.accentText, fontWeight: '800' },
-  planBlurb: { ...type.body, color: colors.textSecondary, marginTop: spacing.md },
-  featureList: { gap: spacing.xs, marginTop: spacing.md },
-  featureRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  featureText: { ...type.caption, color: colors.textSecondary, flex: 1 },
+  planRange: { ...type.caption, color: colors.textSecondary, marginTop: 3 },
+  renewal: { ...type.caption, color: colors.textSecondary, marginTop: 3 },
   primaryButton: {
     minHeight: MIN_TOUCH_TARGET,
     alignItems: 'center',
@@ -270,7 +265,7 @@ const styles = StyleSheet.create({
   linkButton: { minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   linkButtonText: { ...type.button, color: colors.textPrimary },
   terms: { ...type.caption, color: colors.textMuted, marginTop: spacing.lg },
-  legalLinks: { flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
+  legalLinks: { flexWrap: 'wrap', flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
   legalLink: { ...type.caption, color: colors.textPrimary, textDecorationLine: 'underline', paddingVertical: spacing.sm },
   legalDot: { ...type.caption, color: colors.textMuted, paddingVertical: spacing.sm },
 });

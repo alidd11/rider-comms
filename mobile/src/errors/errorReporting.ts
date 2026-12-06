@@ -34,13 +34,39 @@ function describeError(error: unknown): { message: string; stack: string } {
   return { message: typeof error === 'string' ? error : 'Non-error value thrown', stack: '' };
 }
 
+const IOS_ERROR_FAMILIES = new Set([
+  'Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError',
+  'URIError', 'EvalError', 'AggregateError', 'AbortError',
+]);
+
+const IOS_DIAGNOSTIC_CONTEXTS = new Set([
+  'global', 'unhandledrejection', 'render', 'render:routes', 'render:settings',
+  'render:settings-page', 'render:menu', 'render:billing', 'render:legal',
+  'render:friends', 'render:friend-chat', 'render:create-ride',
+]);
+
+function iosDiagnosticFields(error: unknown, context: string, version: string) {
+  const family = error instanceof Error ? error.name : '';
+  return {
+    message: IOS_ERROR_FAMILIES.has(family) ? family : 'Unclassified iOS error',
+    stack: '',
+    context: IOS_DIAGNOSTIC_CONTEXTS.has(context) ? context : 'other',
+    appVersion: /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? version : '',
+  };
+}
+
 export function reportClientError(
   { error, fatal = false, context = '' }: ClientErrorInput,
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): boolean {
-  const { message, stack } = describeError(error);
-  const key = `${context}|${message}`;
+  const platform = Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
+  const appVersion = Constants.expoConfig?.version ?? '';
+  // Minimize before transmission: messages and stack traces can contain rider data.
+  const diagnostic = platform === 'ios'
+    ? iosDiagnosticFields(error, context, appVersion)
+    : { ...describeError(error), context, appVersion };
+  const key = `${diagnostic.context}|${diagnostic.message}`;
   const last = state.lastSentAt.get(key);
   if (state.sent >= MAX_REPORTS_PER_SESSION || (last !== undefined && now - last < DUPLICATE_WINDOW_MS)) return false;
   state.sent += 1;
@@ -52,12 +78,9 @@ export function reportClientError(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
-      message,
-      stack,
+      platform,
+      ...diagnostic,
       fatal,
-      appVersion: Constants.expoConfig?.version ?? '',
-      context,
     }),
     signal: controller.signal,
   })
