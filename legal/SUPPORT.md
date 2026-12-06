@@ -36,9 +36,10 @@ location access is allowed for Rider Comms.
 
 In the app, or [on the web](https://alidd11.github.io/rider-comms/) after
 signing in: **Settings → Account and login → Delete account**. This
-permanently deletes your account, profile, messages, friendships, rides and
-reports straight away. Encrypted backups are kept for up to 30 days, then
-expire.
+permanently deletes your account, profile, messages, friendships and rides
+straight away. Safety reports and moderation decisions are kept for 2 years
+after they're closed, as the Privacy Policy explains. Encrypted backups are
+kept for up to 30 days, then expire.
 
 If you can't sign in (for example, your account is suspended), email
 [support email] from the address on your account and we'll delete it for you.

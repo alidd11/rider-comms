@@ -1,5 +1,5 @@
 import { RIDE_CODE_IDLE_TTL_MS } from '@rider-comms/shared';
-import { ensureMigrated, withTransaction } from './db.ts';
+import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { MOVEMENT_ANCHOR_WINDOW_MS } from './presenceStore.ts';
 import { CLIENT_ERROR_RETENTION_DAYS, epochDay } from './clientErrorStore.ts';
 
@@ -26,6 +26,22 @@ export const RIDE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
  * are older than the window the gate compares against (30 minutes). */
 export const MOVEMENT_ANCHOR_RETENTION_MS = MOVEMENT_ANCHOR_WINDOW_MS;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Direct messages are deleted 12 months after they were sent. */
+export const DIRECT_MESSAGE_RETENTION_MS = 365 * DAY_MS;
+/** Sign-in and security events (the rider's device history) are kept 90 days. */
+export const SECURITY_EVENT_RETENTION_MS = 90 * DAY_MS;
+/** A push address the app hasn't re-registered for this long is dropped.
+ * The apps re-register at every launch, so only abandoned devices go. */
+export const PUSH_SUBSCRIPTION_IDLE_MS = 60 * DAY_MS;
+/** Closed safety reports, and moderation decisions, are kept this long
+ * after closure (or after the decision), even if the rider deletes their
+ * account. Open reports stay until a moderator closes them. */
+export const MODERATION_RECORD_RETENTION_MS = 2 * 365 * DAY_MS;
+
+/** The job name the sweep records its last run under. */
+export const RETENTION_SWEEP_JOB = 'retention_sweep';
+
 export interface RetentionSweepCounts {
   presence: number;
   movementAnchors: number;
@@ -37,6 +53,19 @@ export interface RetentionSweepCounts {
   hazardReports: number;
   /** App crash report groups not seen for CLIENT_ERROR_RETENTION_DAYS. */
   clientErrorGroups: number;
+  directMessages: number;
+  /** Read markers for conversations that no longer have any messages. */
+  messageReadMarkers: number;
+  securityEvents: number;
+  pushSubscriptions: number;
+  safetyReports: number;
+  moderationActions: number;
+}
+
+export interface RetentionSweepStatus {
+  lastSuccessAt: number | null;
+  lastCounts: Partial<RetentionSweepCounts> | null;
+  lastFailureAt: number | null;
 }
 
 export class RetentionStore {
@@ -74,7 +103,36 @@ export class RetentionStore {
         'DELETE FROM client_error_groups WHERE last_seen < $1',
         [now - CLIENT_ERROR_RETENTION_DAYS * 24 * 60 * 60 * 1000],
       );
-      return {
+      const directMessages = await client.query(
+        'DELETE FROM direct_messages WHERE created_at < $1',
+        [now - DIRECT_MESSAGE_RETENTION_MS],
+      );
+      // A read marker only matters while its conversation has messages.
+      // Recently touched markers stay, so a marker written just before a
+      // conversation's first message is never removed under it.
+      const messageReadMarkers = await client.query(
+        `DELETE FROM direct_message_reads marker WHERE marker.updated_at < $1
+         AND NOT EXISTS (SELECT 1 FROM direct_messages message WHERE message.conversation_key = marker.conversation_key)`,
+        [now - DIRECT_MESSAGE_RETENTION_MS],
+      );
+      const securityEvents = await client.query(
+        'DELETE FROM security_events WHERE created_at < $1',
+        [now - SECURITY_EVENT_RETENTION_MS],
+      );
+      const pushSubscriptions = await client.query(
+        'DELETE FROM push_subscriptions WHERE updated_at < $1',
+        [now - PUSH_SUBSCRIPTION_IDLE_MS],
+      );
+      // Assignment history cascades with its report.
+      const safetyReports = await client.query(
+        "DELETE FROM safety_reports WHERE status <> 'open' AND resolved_at < $1",
+        [now - MODERATION_RECORD_RETENTION_MS],
+      );
+      const moderationActions = await client.query(
+        'DELETE FROM moderation_actions WHERE created_at < $1',
+        [now - MODERATION_RECORD_RETENTION_MS],
+      );
+      const counts: RetentionSweepCounts = {
         presence: presence.rowCount ?? 0,
         movementAnchors: movementAnchors.rowCount ?? 0,
         rideLocations: rideLocations.rowCount ?? 0,
@@ -83,7 +141,45 @@ export class RetentionStore {
         idleRides: idleRides.rowCount ?? 0,
         hazardReports: hazardReports.rowCount ?? 0,
         clientErrorGroups: clientErrorGroups.rowCount ?? 0,
+        directMessages: directMessages.rowCount ?? 0,
+        messageReadMarkers: messageReadMarkers.rowCount ?? 0,
+        securityEvents: securityEvents.rowCount ?? 0,
+        pushSubscriptions: pushSubscriptions.rowCount ?? 0,
+        safetyReports: safetyReports.rowCount ?? 0,
+        moderationActions: moderationActions.rowCount ?? 0,
       };
+      // Recorded in the same transaction, so a recorded success always
+      // means these deletes committed.
+      await client.query(
+        `INSERT INTO retention_sweep_status (job, last_success_at, last_counts) VALUES ($1, $2, $3)
+         ON CONFLICT (job) DO UPDATE SET last_success_at = EXCLUDED.last_success_at, last_counts = EXCLUDED.last_counts`,
+        [RETENTION_SWEEP_JOB, now, JSON.stringify(counts)],
+      );
+      return counts;
     });
+  }
+
+  /** Notes a failed sweep for the Staff Hub; the sweep itself rolled back. */
+  async recordFailure(now = Date.now()): Promise<void> {
+    await ensureMigrated();
+    await getPool().query(
+      `INSERT INTO retention_sweep_status (job, last_failure_at) VALUES ($1, $2)
+       ON CONFLICT (job) DO UPDATE SET last_failure_at = EXCLUDED.last_failure_at`,
+      [RETENTION_SWEEP_JOB, now],
+    );
+  }
+
+  async status(): Promise<RetentionSweepStatus> {
+    await ensureMigrated();
+    const { rows } = await getPool().query<{ last_success_at: string | null; last_counts: Partial<RetentionSweepCounts> | null; last_failure_at: string | null }>(
+      'SELECT last_success_at, last_counts, last_failure_at FROM retention_sweep_status WHERE job = $1',
+      [RETENTION_SWEEP_JOB],
+    );
+    const row = rows[0];
+    return {
+      lastSuccessAt: row?.last_success_at == null ? null : Number(row.last_success_at),
+      lastCounts: row?.last_counts ?? null,
+      lastFailureAt: row?.last_failure_at == null ? null : Number(row.last_failure_at),
+    };
   }
 }
