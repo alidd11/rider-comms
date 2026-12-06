@@ -53,11 +53,11 @@ test('login baseline matches the approved night-rider concept in day and night',
 
     const visual = await page.evaluate(() => {
       const screen = document.querySelector('#authScreen');
-      const background = getComputedStyle(document.querySelector('.auth-visual'));
+      const background = getComputedStyle(document.querySelector('#authScreen .auth-visual'));
       const username = getComputedStyle(document.querySelector('#loginUsername'));
       const button = getComputedStyle(document.querySelector('#loginSubmit'));
-      const card = getComputedStyle(document.querySelector('.auth-card'));
-      const intro = document.querySelector('.auth-intro').getBoundingClientRect();
+      const card = getComputedStyle(document.querySelector('#authScreen .auth-card'));
+      const intro = document.querySelector('#authScreen .auth-intro').getBoundingClientRect();
       // The last control on the log-in card: it must sit on screen, below the title.
       const terms = document.querySelector('#createAccountLink').getBoundingClientRect();
       return {
@@ -696,7 +696,7 @@ test('Public legal and support pages have no automatically detectable accessibil
 test('PWA sign-in column is centred on desktop browsers', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
-  const box = await page.locator('.auth-screen').boundingBox();
+  const box = await page.locator('#authScreen').boundingBox();
   expect(box).not.toBeNull();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(Math.abs(box.x + box.width / 2 - 640)).toBeLessThanOrEqual(1);

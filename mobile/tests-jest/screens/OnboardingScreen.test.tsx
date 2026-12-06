@@ -1,6 +1,7 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
+import { Platform } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { OnboardingScreen, ONBOARDING_COMPLETED_KEY } from '../../src/screens/OnboardingScreen';
@@ -27,14 +28,17 @@ async function openLocationStep(onDone: jest.Mock) {
   expect(screen.getByTestId('onboarding-continue')).toBeTruthy();
 }
 
+afterEach(() => jest.restoreAllMocks());
+
 beforeEach(async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   askPermission.mockReset();
   readPermission.mockReset();
   readPermission.mockResolvedValue({ status: 'undetermined', granted: false });
   await AsyncStorage.clear();
 });
 
-it('requests location on explicit Continue and opens the app when permission resolves', async () => {
+it('keeps the Android onboarding permission request on explicit Continue', async () => {
   askPermission.mockResolvedValue({ status: 'granted' });
   const onDone = jest.fn();
   await openLocationStep(onDone);
@@ -89,4 +93,20 @@ it('explains locked-screen directions and opt-in sharing before asking, and lets
   });
   expect(askPermission).toHaveBeenCalledTimes(1);
   expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+it('explains location on iOS without checking or asking for permission during onboarding', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const onDone = jest.fn();
+  await openLocationStep(onDone);
+  expect(screen.getByText(/first use a feature that needs your location/i)).toBeTruthy();
+  expect(screen.getByText(/active route, even with the\s+screen locked/i)).toBeTruthy();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId('onboarding-continue'));
+    fireEvent.press(screen.getByTestId('onboarding-continue'));
+  });
+  expect(askPermission).not.toHaveBeenCalled();
+  expect(readPermission).not.toHaveBeenCalled();
+  expect(onDone).toHaveBeenCalledTimes(1);
+  expect(await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)).toBe('true');
 });

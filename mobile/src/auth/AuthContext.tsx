@@ -17,7 +17,7 @@ import {
   StatusBar,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { BRAND_COPY } from '@rider-comms/shared';
+import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE, NEW_ACCOUNT_PASSWORD_MIN_LENGTH } from '@rider-comms/shared';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
@@ -60,7 +60,7 @@ const AUTH_COPY = {
   reset: {
     eyebrow: 'SECURE RESET',
     title: 'Choose a new password',
-    description: 'Enter the code from your email. It works for an hour, and you’ll be signed out on your other devices.',
+    description: 'Use the link in your email to choose a new password. If your email includes a reset code, you can enter it here instead.',
   },
 } as const;
 
@@ -112,7 +112,7 @@ function authErrorMessage(error: unknown): string {
     email_taken: 'That email is already registered.',
     invalid_username: 'Use 3–20 letters, numbers, or underscores.',
     invalid_email: 'Enter a valid email address.',
-    weak_password: 'Use a password between 8 and 128 characters.',
+    weak_password: NEW_ACCOUNT_PASSWORD_MESSAGE,
     invalid_credentials: 'The username or password is incorrect.',
     account_suspended: 'This account has been suspended for breaking the community rules. Contact support if you think this is a mistake.',
     invalid_token: 'That reset code is invalid or has already been used.',
@@ -182,8 +182,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       setError('Enter a valid email address.');
       return;
     }
-    if (mode !== 'recover' && (password.length < 8 || password.length > 128)) {
-      setError('Use a password between 8 and 128 characters.');
+    if ((isSignup || mode === 'reset') && !isNewAccountPassword(password)) {
+      setError(NEW_ACCOUNT_PASSWORD_MESSAGE);
+      return;
+    }
+    if (mode === 'login' && (!password || password.length > ACCOUNT_PASSWORD_MAX_LENGTH)) {
+      setError('Enter your password.');
       return;
     }
     if (mode === 'reset' && !resetToken.trim()) {
@@ -201,7 +205,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       if (mode === 'recover') {
         await publicClient.requestPasswordReset(normalizedEmail);
         setMode('reset');
-        setNotice('If that address belongs to an account, a one-hour reset link and code has been sent.');
+        setNotice('If that address belongs to an account, we’ve sent a password reset link. It expires in one hour.');
       } else if (mode === 'reset') {
         await publicClient.resetPassword(resetToken.trim(), password);
         setMode('login');
@@ -373,7 +377,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   autoComplete={isSignup ? 'new-password' : 'current-password'}
                   textContentType={isSignup ? 'newPassword' : 'password'}
                   secureTextEntry={!passwordVisible}
-                  maxLength={128}
+                  maxLength={ACCOUNT_PASSWORD_MAX_LENGTH}
                   returnKeyType="go"
                   onSubmitEditing={() => { if (!busy) void submit(); }}
                   value={password}
@@ -412,7 +416,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 </View>
               ) : (
                 <>
-                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. Password: at least 8 characters.</Text>
+                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. Password: at least {NEW_ACCOUNT_PASSWORD_MIN_LENGTH} characters.</Text>
                   <View style={styles.termsRow}>
                     <Pressable
                       accessibilityRole="checkbox"
@@ -510,8 +514,10 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   accessibilityLabel="New password"
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
                   secureTextEntry={!passwordVisible}
-                  maxLength={128}
+                  maxLength={ACCOUNT_PASSWORD_MAX_LENGTH}
                   value={password}
                   onChangeText={setPassword}
                   placeholder="New password"
@@ -527,6 +533,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   <MaterialCommunityIcons name={passwordVisible ? 'eye-off-outline' : 'eye-outline'} size={18} color={AUTH_MUTED} />
                 </Pressable>
               </View>
+              <Text style={styles.requirements}>{NEW_ACCOUNT_PASSWORD_MESSAGE}</Text>
               {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
                 {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Reset password</Text>}

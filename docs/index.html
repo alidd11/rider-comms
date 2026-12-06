@@ -3,11 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <!-- A verify/reset link's token is a query parameter; without this, the
+       Google Fonts stylesheet request below would carry the full URL
+       (token included) to fonts.googleapis.com in its Referer header. -->
+  <meta name="referrer" content="same-origin">
   <meta name="theme-color" content="#080d10" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#e9eef0" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#080d10">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
+  <!-- The web app and its "Add to Home Screen" install are retired; these
+       stay "no" so an existing Home Screen shortcut stops opening standalone
+       once it re-reads this page. See docs/app/20-startup.js. -->
+  <meta name="apple-mobile-web-app-capable" content="no">
+  <meta name="mobile-web-app-capable" content="no">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" id="statusBarStyleMeta">
   <meta name="apple-mobile-web-app-title" content="Rider Comms">
   <meta name="description" content="Rider Comms — nearby riders, private group rides and rider-first navigation.">
@@ -116,6 +123,44 @@
     <div class="auth-splash-progress" aria-hidden="true"><span></span></div>
   </div>
 
+  <!-- Narrow, purpose-built screens for links with nowhere else to go: an
+       emailed verify/reset link, a shared ride-invite, or a tapped
+       notification. None of these load the map, friends, chat, billing or
+       sign-in — see docs/app/20-startup.js. Every other visit is redirected
+       before this page renders anything (retireWebApp). -->
+  <div id="entryScreen" class="auth-screen" hidden>
+    <div class="auth-layout">
+      <main class="auth-card">
+        <div class="auth-intro">
+          <div class="auth-brand-emblem" aria-hidden="true"><svg viewBox="66 66 380 380"><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M118 238 A138 138 0 0 1 394 238" stroke-width="36"/><path d="M128 350 C138 404 186 420 232 420" stroke-width="22"/><path d="M226 252 V300 M256 228 V324 M286 252 V300" stroke-width="22"/></g><g fill="currentColor"><rect x="84" y="212" width="86" height="146" rx="38"/><rect x="342" y="212" width="86" height="146" rx="38"/><rect x="226" y="400" width="54" height="40" rx="20"/></g></svg></div>
+          <strong>RIDER COMMS</strong>
+        </div>
+
+        <div id="entryVerify" hidden>
+          <h1>Verifying your email…</h1>
+          <p id="entryVerifyMessage" class="auth-error" role="status" aria-live="polite" hidden></p>
+        </div>
+
+        <div id="entryReset" hidden>
+          <h1>Reset your password</h1>
+          <form id="entryResetForm" class="auth-form">
+            <label class="sr-only" for="entryResetPassword">New password</label>
+            <input id="entryResetPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="New password" required>
+            <button class="button primary wide auth-submit" type="submit" id="entryResetSubmit"><span>Reset password</span></button>
+          </form>
+          <p id="entryResetMessage" class="auth-error" role="alert" aria-live="polite" hidden></p>
+        </div>
+
+        <div id="entryHandoff" hidden>
+          <h1 id="entryHandoffTitle">Opening Rider Comms…</h1>
+          <p id="entryHandoffCode" class="auth-error" hidden></p>
+          <a id="entryHandoffOpen" class="button primary wide" href="#"><span>Open Rider Comms</span></a>
+          <a class="button secondary wide" href="https://btslabs.co.uk/apps/rider-comms/" rel="noopener"><span>Get Rider Comms</span></a>
+        </div>
+      </main>
+    </div>
+  </div>
+
   <div id="authScreen" class="auth-screen" hidden>
     <div id="authSplash" class="auth-splash" hidden aria-hidden="true">
       <div class="auth-splash-centre">
@@ -181,9 +226,9 @@
           <div class="auth-field">
             <label class="sr-only" for="signupPassword">Create a password</label>
             <span class="auth-field-icon" aria-hidden="true"><svg><use href="#i-lock"/></svg></span>
-            <div class="password-field"><input id="signupPassword" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="Password" aria-describedby="signupRequirements" required><button type="button" class="password-toggle" data-password-toggle="signupPassword" aria-label="Show password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button></div>
+            <div class="password-field"><input id="signupPassword" name="password" type="password" autocomplete="new-password" minlength="15" maxlength="128" placeholder="Password" aria-describedby="signupRequirements" required><button type="button" class="password-toggle" data-password-toggle="signupPassword" aria-label="Show password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button></div>
           </div>
-          <p class="auth-requirements" id="signupRequirements">Username: 3–20 letters, numbers or underscores. Password: at least 8 characters.</p>
+          <p class="auth-requirements" id="signupRequirements">Username: 3–20 letters, numbers or underscores. Password: at least 15 characters.</p>
           <label class="auth-agree"><input id="signupTerms" type="checkbox"><span>I’m 16 or older and agree to the <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a> and <a href="guidelines.html" target="_blank" rel="noopener">Community Guidelines</a>. Abusive or objectionable content and behaviour aren’t tolerated. See the <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
           <p id="signupError" class="auth-error" role="alert" aria-live="polite" hidden></p>
           <button class="button primary wide auth-submit" type="submit" id="signupSubmit"><span>Create account</span></button>
@@ -211,8 +256,9 @@
           <div class="auth-field">
             <label class="sr-only" for="resetPassword">New password</label>
             <span class="auth-field-icon" aria-hidden="true"><svg><use href="#i-lock"/></svg></span>
-            <div class="password-field"><input id="resetPassword" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="New password" required><button type="button" class="password-toggle" data-password-toggle="resetPassword" aria-label="Show password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button></div>
+            <div class="password-field"><input id="resetPassword" name="password" type="password" autocomplete="new-password" minlength="15" maxlength="128" placeholder="New password" aria-describedby="resetRequirements" required><button type="button" class="password-toggle" data-password-toggle="resetPassword" aria-label="Show password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button></div>
           </div>
+          <p class="auth-requirements" id="resetRequirements">Use 15–128 characters for your new password.</p>
           <p id="resetError" class="auth-error" role="alert" aria-live="polite" hidden></p>
           <button class="button primary wide auth-submit" type="submit" id="resetSubmit"><span>Reset password</span></button>
           <button type="button" class="auth-create-link auth-back-login">Back to sign in</button>
@@ -561,6 +607,6 @@
   <script src="navigation-camera.js?v=3" defer></script>
   <script src="navigation-puck.js?v=3" defer></script>
   <script src="voice-activity.js?v=1" defer></script>
-  <script src="app.js?v=155" defer></script>
+  <script src="app.js?v=158" defer></script>
 </body>
 </html>

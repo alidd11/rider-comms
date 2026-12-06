@@ -134,18 +134,18 @@ test('validates the username and password before calling the server', async () =
   await press('Sign in');
   expect(screen.getByRole('alert')).toHaveTextContent('Use 3–20 letters, numbers, or underscores for your username.');
 
-  await fillLogin('rider_one', 'short');
+  await fillLogin('rider_one', '');
   await press('Sign in');
-  expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 8 and 128 characters.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter your password.');
   expect(mockClientImpl.logIn).not.toHaveBeenCalled();
 });
 
-test('logs in, remembers the session by default and shows the app', async () => {
+test('logs in with an existing short password, remembers the session and shows the app', async () => {
   await renderSignedOut();
-  await fillLogin('  rider_one  ', 'correct-horse');
+  await fillLogin('  rider_one  ', 'old-pass');
   await press('Sign in');
 
-  expect(mockClientImpl.logIn).toHaveBeenCalledWith('rider_one', 'correct-horse');
+  expect(mockClientImpl.logIn).toHaveBeenCalledWith('rider_one', 'old-pass');
   await screen.findByText('Signed in content');
   expect(mockSetItemAsync).toHaveBeenCalledWith(KEY, JSON.stringify({ riderId: 'rider_me', token: 'tok', emailVerified: true }));
 });
@@ -184,12 +184,18 @@ test('creates an account, seeds the profile name and asks the rider to verify th
   await fireEvent.press(screen.getByText('Create account'));
   await fireEvent.changeText(screen.getByLabelText('Username'), 'new_rider');
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'bad-email');
-  await fireEvent.changeText(screen.getByLabelText('Password'), 'correct-horse');
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'correct-horse-1');
   await press('Create account');
   expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid email address.');
   expect(mockClientImpl.signUp).not.toHaveBeenCalled();
 
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'new@example.com');
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'a'.repeat(14));
+  await press('Create account');
+  expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 15 and 128 characters.');
+  expect(mockClientImpl.signUp).not.toHaveBeenCalled();
+
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'correct-horse-1');
   await press('Create account');
   expect(screen.getByRole('alert')).toHaveTextContent('Confirm you’re 16 or older and agree to the Terms of Service and Community Guidelines to create an account.');
   expect(mockClientImpl.signUp).not.toHaveBeenCalled();
@@ -197,7 +203,7 @@ test('creates an account, seeds the profile name and asks the rider to verify th
   await fireEvent.press(screen.getByLabelText('I’m 16 or older and agree to the Terms of Service and Community Guidelines'));
   await press('Create account');
 
-  expect(mockClientImpl.signUp).toHaveBeenCalledWith('new_rider', 'new@example.com', 'correct-horse');
+  expect(mockClientImpl.signUp).toHaveBeenCalledWith('new_rider', 'new@example.com', 'correct-horse-1');
   expect(mockClientImpl.updateProfile).toHaveBeenCalledWith('rider_new', { displayName: 'new_rider', handle: '@new_rider' });
   await screen.findByText('Signed in content');
   expect(Alert.alert).toHaveBeenCalledWith('Account created', expect.stringContaining('Open the verification link'));
@@ -210,7 +216,7 @@ test('still signs the rider in when the optional first profile write fails', asy
   await fireEvent.press(screen.getByText('Create account'));
   await fireEvent.changeText(screen.getByLabelText('Username'), 'new_rider');
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'new@example.com');
-  await fireEvent.changeText(screen.getByLabelText('Password'), 'correct-horse');
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'correct-horse-1');
   await fireEvent.press(screen.getByLabelText('I’m 16 or older and agree to the Terms of Service and Community Guidelines'));
   await press('Create account');
 
@@ -224,7 +230,7 @@ test('explains a signup conflict', async () => {
   await fireEvent.press(screen.getByText('Create account'));
   await fireEvent.changeText(screen.getByLabelText('Username'), 'taken_name');
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'new@example.com');
-  await fireEvent.changeText(screen.getByLabelText('Password'), 'correct-horse');
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'correct-horse-1');
   await fireEvent.press(screen.getByLabelText('I’m 16 or older and agree to the Terms of Service and Community Guidelines'));
   await press('Create account');
 
@@ -238,16 +244,21 @@ test('recovers a password: request a code, then reset and return to login', asyn
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'me@example.com');
   await press('Send reset link');
   expect(mockClientImpl.requestPasswordReset).toHaveBeenCalledWith('me@example.com');
-  expect(await screen.findByText('If that address belongs to an account, a one-hour reset link and code has been sent.')).toBeTruthy();
+  expect(await screen.findByText('If that address belongs to an account, we’ve sent a password reset link. It expires in one hour.')).toBeTruthy();
 
-  await fireEvent.changeText(screen.getByLabelText('New password'), 'new-password-1');
+  await fireEvent.changeText(screen.getByLabelText('New password'), 'new-password-12');
   await press('Reset password');
   expect(screen.getByRole('alert')).toHaveTextContent('Enter the reset code from your email.');
   expect(mockClientImpl.resetPassword).not.toHaveBeenCalled();
 
   await fireEvent.changeText(screen.getByLabelText('Password reset code'), '  code-123  ');
+  await fireEvent.changeText(screen.getByLabelText('New password'), 'b'.repeat(14));
   await press('Reset password');
-  expect(mockClientImpl.resetPassword).toHaveBeenCalledWith('code-123', 'new-password-1');
+  expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 15 and 128 characters.');
+  expect(mockClientImpl.resetPassword).not.toHaveBeenCalled();
+  await fireEvent.changeText(screen.getByLabelText('New password'), 'new-password-12');
+  await press('Reset password');
+  expect(mockClientImpl.resetPassword).toHaveBeenCalledWith('code-123', 'new-password-12');
   expect(await screen.findByText('Password updated. Sign in again on each device.')).toBeTruthy();
   expect(screen.getByText('Sign in')).toBeTruthy();
 });
@@ -259,7 +270,7 @@ test('explains an expired reset code', async () => {
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'me@example.com');
   await press('Send reset link');
   await fireEvent.changeText(screen.getByLabelText('Password reset code'), 'old-code');
-  await fireEvent.changeText(screen.getByLabelText('New password'), 'new-password-1');
+  await fireEvent.changeText(screen.getByLabelText('New password'), 'new-password-12');
   await press('Reset password');
 
   expect(await screen.findByRole('alert')).toHaveTextContent('That reset code has expired. Request a new one.');

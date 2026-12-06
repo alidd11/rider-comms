@@ -1,9 +1,9 @@
 // First-launch, 2-screen onboarding flow — gated on a persisted AsyncStorage
 // flag (see navigation/index.tsx) so it's shown once, before the user is
-// ever dropped straight into MapScreen. Screen 2 makes the foreground
-// location request only after the rider taps the explicit enable action.
+// ever dropped straight into MapScreen. iOS explains location here but
+// asks only when a rider first uses a location-dependent feature.
 import * as React from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { Platform, View, Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -58,6 +58,9 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
           Location shows where you are on the map and keeps directions going during an active route, even with the
           screen locked.
         </Text>
+        {Platform.OS === 'ios' ? (
+          <Text style={styles.body}>We’ll ask for access when you first use a feature that needs your location.</Text>
+        ) : null}
         <Text style={styles.body}>
           Share your position with your group only if you turn sharing on. Go Live in Nearby finds riders without showing
           them your exact location.
@@ -73,15 +76,15 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.
   const continuing = React.useRef(false);
 
   const handleContinue = React.useCallback(async () => {
-    // iOS can leave the permission-request promise pending even after the
-    // rider taps Continue. Never trap them on onboarding indefinitely.
-    // Repeated taps must not start overlapping native permission dialogs.
     if (continuing.current) return;
     continuing.current = true;
-    await waitForLocationPermissionOrTimeout(
-      () => Location.requestForegroundPermissionsAsync(),
-      () => Location.getForegroundPermissionsAsync(),
-    );
+    if (Platform.OS !== 'ios') {
+      // Keep the Android onboarding flow unchanged for this iOS release.
+      await waitForLocationPermissionOrTimeout(
+        () => Location.requestForegroundPermissionsAsync(),
+        () => Location.getForegroundPermissionsAsync(),
+      );
+    }
     AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true').catch(() => {
       // Best-effort — if this write fails, onboarding just shows again next
       // launch, which is a minor annoyance, not a broken app.

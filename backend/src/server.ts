@@ -1,3 +1,4 @@
+import { accountActionOrigins } from './accountWebLinks.ts';
 import { readJsonBody } from './serverHttp.ts';
 import { appSwitches } from './appSwitches.ts';
 import http from 'node:http';
@@ -344,7 +345,11 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       const url = new URL(req.url ?? '/', 'http://localhost');
       // Every route also answers under /v1, so clients can pin the version.
       url.pathname = apiPath(url.pathname);
-      if (!applyCors(req, res, allowedOrigins)) return sendJson(res, 403, { error: 'origin_not_allowed' });
+      const requestOrigins = accountActionOrigins({
+        enabled: process.env.ACCOUNT_WEB_ACTIONS_ENABLED === 'true',
+        origin: req.headers.origin, method: req.method, pathname: url.pathname, existing: allowedOrigins,
+      });
+      if (!applyCors(req, res, requestOrigins)) return sendJson(res, 403, { error: 'origin_not_allowed' });
       if (req.method === 'OPTIONS') return sendEmpty(res, 204);
       if (req.method === 'GET' && url.pathname === '/openapi.json') return sendJson(res, 200, openApiDocument(options.publicApiUrl ?? process.env.PUBLIC_API_URL));
       if (req.method === 'POST' && url.pathname === '/auth/apple/notifications') {
