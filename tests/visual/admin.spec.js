@@ -66,11 +66,20 @@ const ROLE_PERMISSIONS = {
   social_media: ['manage_social_brand'],
 };
 
-/** Opens a dashboard section, through the side menu on phones. */
+/** Opens a dashboard section: through the side menu on phones; on wide
+ *  screens through its top-bar tab, then the page tab beneath it. */
 async function openSection(page, name) {
   const toggle = page.locator('#menuToggle');
   if (await toggle.isVisible()) await toggle.click();
-  await page.locator('#nav').getByRole('button', { name }).click();
+  const item = page.locator('#nav').getByRole('button', { name, includeHidden: true }).and(page.locator('[data-view]'));
+  if (await item.isVisible()) {
+    await item.click();
+    return;
+  }
+  const [group, target] = await Promise.all([item.getAttribute('data-group'), item.getAttribute('data-view')]);
+  const subtab = page.locator(`#subnav [data-subview="${target}"]`);
+  if (!(await subtab.isVisible())) await page.locator(`#nav [data-group-tab="${group}"]`).click();
+  await subtab.click();
 }
 async function openMenuIfPhone(page) {
   const toggle = page.locator('#menuToggle');
@@ -1383,12 +1392,14 @@ test.describe('staff dashboard', () => {
     await page.goto('/admin.html#overview');
     const toolbar = page.getByRole('banner', { name: 'Workspace navigation' });
     const current = page.locator('#workspaceCurrentSection');
-    const trigger = page.getByRole('button', { name: 'Open command search' });
+    // Wide screens: search sits in the top bar; the toolbar row appears only
+    // for sections with several pages, where it lists them.
+    const trigger = page.locator('#globalSearchTrigger');
     await expect(current).toHaveText('Overview');
     await expect(page.locator('.page-eyebrow')).toHaveCount(0);
     await expect(page.locator('.page-title')).toHaveText('Overview');
     if (page.viewportSize().width >= 900) {
-      await expect(toolbar).toBeVisible();
+      await expect(toolbar).toBeHidden();
       await expect(trigger).toBeVisible();
       await trigger.click();
       const dialog = page.getByRole('dialog', { name: 'Search operations' });
@@ -1404,6 +1415,12 @@ test.describe('staff dashboard', () => {
     await openSection(page, 'Action inbox');
     await expect(current).toHaveText('Action inbox');
     await expect(page.locator('.page-title')).toHaveText('Action inbox');
+    await openSection(page, 'Audit log');
+    await expect(current).toHaveText('Audit log');
+    if (page.viewportSize().width >= 900) {
+      await expect(toolbar).toBeVisible();
+      await expect(page.locator('#subnav [aria-current="page"]')).toHaveText('Audit log');
+    }
   });
 
   test('page headers keep tasks visible and context available without repeated branding', async ({ page }) => {
@@ -1434,7 +1451,9 @@ test.describe('staff dashboard', () => {
     // When the queue figures were taken sits beside the queue heading.
     await expect(work.locator('.operations-updated')).toContainText('Updated');
     await expect(page.locator('.overview-highlight')).toHaveCount(0);
-    await expect(page.locator('.kpi')).toHaveCount(0);
+    // This week's four headline figures, with trend lines but no charts.
+    await expect(page.getByRole('region', { name: 'This week' }).locator('.kpi')).toHaveCount(4);
+    await expect(page.locator('.kpi')).toHaveCount(4);
     await expect(page.locator('.chart-card')).toHaveCount(0);
     await expect(page.locator('.reporting-range-select')).toHaveCount(0);
     await work.getByRole('button', { name: 'Assign cases' }).click();
@@ -1885,14 +1904,14 @@ test.describe('staff dashboard', () => {
     await page.goto('/admin.html');
     await openSection(page, 'Riders');
     await expect(page.getByRole('heading', { name: 'Riders', exact: true })).toBeFocused();
-    await openSection(page, 'System');
-    await expect(page.locator('.page-title')).toHaveText('System');
+    await openSection(page, 'Insights');
+    await expect(page.locator('.page-title')).toHaveText('Insights');
     await page.goBack();
     await expect(page).toHaveURL(/#riders$/);
     await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
     await page.goForward();
-    await expect(page).toHaveURL(/#system$/);
-    await expect(page.locator('.page-title')).toHaveText('System');
+    await expect(page).toHaveURL(/#insights$/);
+    await expect(page.locator('.page-title')).toHaveText('Insights');
   });
 
   test('a failed section load offers Retry and recovers', async ({ page }) => {
@@ -2119,8 +2138,9 @@ test.describe('staff dashboard', () => {
     await page.goto('/admin.html#moderation');
     await expect(page.locator('.page-title')).toHaveText('Overview');
     await openMenuIfPhone(page);
-    const visibleNav = page.locator('#nav [data-view]:visible');
-    await expect(visibleNav).toHaveText(['Overview', 'Insights', 'Company areas', 'System']);
+    // Pages the role may open (wide screens group some of them under tabs).
+    const allowedNav = page.locator('#nav [data-view]:not([hidden])');
+    await expect(allowedNav).toHaveText(['Overview', 'Insights', 'Company areas', 'System']);
     await expect(page.locator('#sidebarFooter .badge')).toHaveText('Analyst');
     await page.evaluate(() => { location.hash = '#staff'; });
     await expect(page.locator('.page-title')).toHaveText('Overview');
@@ -2133,7 +2153,7 @@ test.describe('staff dashboard', () => {
     await openMenuIfPhone(page);
     // The new case workstream is intentionally visible to support, without
     // exposing moderation or the restricted privacy and incident queues.
-    const visibleSections = await page.locator('#nav [data-view]:visible').evaluateAll((buttons) =>
+    const visibleSections = await page.locator('#nav [data-view]:not([hidden])').evaluateAll((buttons) =>
       buttons.map((button) => button.textContent.replace(/\s+/g, ' ').trim()));
     expect(visibleSections).toEqual(['Overview', 'Insights', 'Riders', 'Audit log', 'Company areas', 'Case desk', 'System']);
     await expect(page.locator('#nav [data-view="moderation"]')).toBeHidden();
@@ -2666,10 +2686,10 @@ test('partners: the partnerships role sees applications but not riders or modera
   await page.goto('/admin.html#overview');
   await openMenuIfPhone(page);
   const nav = page.locator('#nav');
-  await expect(nav.getByRole('button', { name: 'Partners' })).toBeVisible();
-  await expect(nav.getByRole('button', { name: 'Riders' })).toBeHidden();
-  await expect(nav.getByRole('button', { name: 'Moderation' })).toBeHidden();
-  await expect(nav.getByRole('button', { name: 'Case desk' })).toBeHidden();
+  await expect(nav.locator('[data-view="partners"]')).not.toHaveAttribute('hidden', '');
+  for (const hidden of ['riders', 'moderation', 'cases']) await expect(nav.locator(`[data-view="${hidden}"]`)).toHaveAttribute('hidden', '');
+  await page.goto('/admin.html#partners');
+  await expect(page.locator('.page-title')).toHaveText('Partners');
   await page.goto('/admin.html#riders');
   await expect(page.locator('.page-title')).not.toHaveText('Riders');
 });
