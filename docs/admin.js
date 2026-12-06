@@ -498,8 +498,12 @@
     return String(hash % 6);
   }
   function initials(name) {
-    const parts = String(name || '?').replace(/^@/, '').trim().split(/[\s._-]+/).filter(Boolean);
-    return ((parts[0]?.[0] ?? '?') + (parts.length > 1 ? parts[1][0] : parts[0]?.[1] ?? '')).toUpperCase();
+    // Letters and digits only: a name like "<b>Rex</b>" or "🏍️ Jo" still
+    // gets readable initials, never a stray symbol.
+    const parts = String(name || '').replace(/<[^>]*>/g, ' ').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (!parts.length) return '?';
+    const first = [...parts[0]];
+    return ((first[0] ?? '?') + (parts.length > 1 ? [...parts[1]][0] : first[1] ?? '')).toUpperCase();
   }
   function avatar(name, key) {
     return el('span', { class: 'avatar', dataset: { hue: hashHue(key || name) }, 'aria-hidden': 'true', text: initials(name) });
@@ -968,8 +972,11 @@
     const cards = [];
     // Each card appears only for staff whose role can act on it.
     if (allowed('moderate')) {
-      cards.push(workCard({ label: 'Reports awaiting review', value: formatNumber(safety.openReports),
-        destination: 'moderation', action: 'Review reports', attention: safety.openReports > 0 }));
+      const social = safety.openSocialPosts ?? 0;
+      const waiting = safety.openReports + social;
+      cards.push(workCard({ label: 'Reports awaiting review', value: formatNumber(waiting),
+        detail: social ? `${formatNumber(safety.openReports)} rider · ${formatNumber(social)} Social post${social === 1 ? '' : 's'}` : '',
+        destination: social && !safety.openReports ? 'inbox' : 'moderation', action: 'Review reports', attention: waiting > 0 }));
     }
     if (totals) {
       cards.push(
@@ -1917,7 +1924,8 @@
     if (!isCurrentRender(generation)) return;
     await loadNames(reports.flatMap((report) => [report.reporterId, report.reportedRiderId, report.resolvedBy, report.claimedBy, report.assignedTo]));
     if (!isCurrentRender(generation)) return;
-    if (moderationView === 'open') updateReportCount(reports.length);
+    // The badge counts Social posts waiting too; their count comes from the last stats load.
+    if (moderationView === 'open') updateReportCount(reports.length + (overviewCache?.safety?.openSocialPosts ?? 0));
     const cards = reports.map(reportCard);
     pageEl.replaceChildren(header, tabs, ...(moderationView === 'open' && reports.length > 1 ? [bulkReportBar(cards)] : []), el('div', { class: 'reports' }, reports.length
       ? cards
@@ -3006,6 +3014,13 @@
     }
     if (!isCurrentRender(generation)) return;
     const { item, events } = payload;
+    // Staff and riders show by name, falling back to their ID.
+    const staffList = me?.role === 'admin'
+      ? await api('GET', '/admin/staff').then((response) => (Array.isArray(response.staff) ? response.staff : [])).catch(() => null)
+      : null;
+    await loadNames([item.assignedTo, item.subjectRiderId, ...events.map((event) => event.actorId)].filter((id) => id && id !== 'system'));
+    if (!isCurrentRender(generation)) return;
+    const nameOf = (riderId) => riderLabel(riderId).name;
     const back = el('a', { class: 'case-back', href: '#cases', text: '← All cases' });
     const note = el('textarea', { class: 'input case-description', rows: 4, maxlength: 2000,
       'aria-label': 'Case update reason', placeholder: 'A concise internal note is required for every update.' });
@@ -3100,21 +3115,29 @@
       message,
     ]);
     if (me?.role === 'admin') {
-      const assignee = el('input', { class: 'input', 'aria-label': 'Assign to staff rider ID', maxlength: 90,
-        placeholder: 'rider_…' });
-      const transfer = el('button', { type: 'button', class: 'button', text: 'Assign staff member' });
+      // Choose from the staff list; the server still checks the person may
+      // work this kind of case. Without the list, a rider ID can be typed.
+      const members = (staffList ?? []).filter((member) => typeof member.riderId === 'string' && member.riderId !== item.assignedTo);
+      const assignee = staffList
+        ? el('select', { class: 'input select', 'aria-label': 'Assign to staff member' }, [
+          el('option', { value: '', text: 'Choose a staff member', selected: true }),
+          ...members.map((member) => el('option', { value: member.riderId,
+            text: `${member.displayName || member.handle || member.riderId} · ${ROLE_LABELS[member.role] ?? member.role}` })),
+        ])
+        : el('input', { class: 'input', 'aria-label': 'Assign to staff rider ID', maxlength: 90, placeholder: 'rider_…' });
+      const transfer = el('button', { type: 'button', class: 'button', text: 'Assign', disabled: Boolean(staffList) });
+      if (staffList) assignee.addEventListener('change', () => { transfer.disabled = !assignee.value; });
       actionButtons.push(transfer);
       transfer.addEventListener('click', () => void commit('assign', { assigneeId: assignee.value.trim() }));
       controls.append(el('div', { class: 'case-admin-assign' }, [
-        el('label', { class: 'case-field' }, [el('span', { text: 'Reassign to authorised staff rider ID' }), assignee]),
-        transfer,
+        el('label', { class: 'case-field' }, [el('span', { text: 'Reassign to' }), assignee, transfer]),
       ]));
     }
     const meta = el('div', { class: 'case-detail-meta' }, [
       caseBadge(item.kind, CASE_KIND_LABELS),
       caseBadge(item.status, CASE_STATUS_LABELS),
       caseBadge(item.priority, CASE_PRIORITY_LABELS),
-      el('span', { text: item.assignedTo ? 'Assigned to ' + item.assignedTo : 'Unassigned' }),
+      el('span', { text: item.assignedTo ? 'Assigned to ' + nameOf(item.assignedTo) : 'Unassigned' }),
       el('span', { text: 'Version ' + item.version }),
       item.dueAt ? el('span', { class: overdueInternalFollowUp(item) ? 'case-detail-overdue-target' : '',
         text: (overdueInternalFollowUp(item) ? 'Internal target overdue · ' : 'Internal target · ') +
@@ -3124,7 +3147,7 @@
       events.map((event) => el('li', { class: 'case-event' }, [
         el('div', { class: 'case-event-meta' }, [
           el('strong', { text: event.event }),
-          el('span', { text: 'by ' + event.actorId }),
+          el('span', { text: 'by ' + (event.actorId === 'system' ? 'system' : nameOf(event.actorId)) }),
           timeEl(event.createdAt),
         ]),
         el('p', { class: 'case-event-note', text: event.note }),
@@ -3141,7 +3164,10 @@
           el('section', { class: 'card case-description-card' }, [
             el('h2', { class: 'card-title', text: 'Case brief' }),
             el('p', { class: 'case-body-text', text: item.description || 'No additional description.' }),
-            item.subjectRiderId ? el('p', { class: 'case-help', text: 'Related rider: ' + item.subjectRiderId }) : null,
+            item.subjectRiderId ? el('p', { class: 'case-help' }, [
+              'Related rider: ',
+              el('a', { href: '#rider/' + encodeURIComponent(item.subjectRiderId), text: nameOf(item.subjectRiderId) }),
+            ]) : null,
           ]),
           el('section', { class: 'card case-history' }, [
             el('h2', { class: 'card-title', text: 'Activity history' }),
@@ -3808,10 +3834,10 @@
           el('thead', {}, [el('tr', {}, [el('th', { text: 'Data' }), el('th', { text: 'Kept for' }), el('th', { class: 'num', text: 'Records' }), el('th', { text: 'Oldest' }), el('th', { text: 'Status' })])]),
           el('tbody', {}, rules.map((rule) => el('tr', { dataset: { retention: rule.key } }, [
             el('td', {}, [el('div', { class: 'status-name', text: rule.data }), el('div', { class: 'status-desc', text: rule.deletedBy })]),
-            el('td', { text: rule.keptFor }),
-            el('td', { class: 'num', text: rule.records === null ? '—' : formatNumber(rule.records) }),
-            el('td', { text: oldest(rule) }),
-            el('td', {}, [state(rule)]),
+            el('td', { text: rule.keptFor, dataset: { label: 'Kept for' } }),
+            el('td', { class: 'num', text: rule.records === null ? '—' : formatNumber(rule.records), dataset: { label: 'Records' } }),
+            el('td', { text: oldest(rule), dataset: { label: 'Oldest' } }),
+            el('td', { dataset: { label: 'Status' } }, [state(rule)]),
           ]))),
         ])]),
       ]),
@@ -3969,7 +3995,7 @@
         ]);
         if (!isCurrentRender(generation)) return;
         overviewCache = overview;
-        updateReportCount(overviewCache.safety.openReports);
+        updateReportCount(overviewCache.safety.openReports + (overviewCache.safety.openSocialPosts ?? 0));
         if (view === 'insights') renderInsights(overviewCache);
         else if (view === 'company') renderCompany(overviewCache);
         else renderOverview(overviewCache, caseWorkload, partnerWorkload);
