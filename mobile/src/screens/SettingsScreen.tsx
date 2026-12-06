@@ -854,7 +854,7 @@ function EditProfilePage(): React.JSX.Element {
         <TextInput accessibilityLabel="Rider handle" style={styles.sheetInput} value={handleDraft} onChangeText={(value) => { setHandleDraft(value); setProfileDraftError(null); }} maxLength={25} autoCapitalize="none" autoCorrect={false} returnKeyType="done" placeholder="@handle" placeholderTextColor={colors.textMuted} />
         <Text style={styles.fieldLabel}>Bio</Text>
         <TextInput accessibilityLabel="Bio" style={[styles.sheetInput, styles.bioInput]} value={bioDraft} onChangeText={setBioDraft} maxLength={MAX_PROFILE_BIO_LENGTH} multiline textAlignVertical="top" placeholder="What do you ride?" placeholderTextColor={colors.textMuted} />
-        <Text style={styles.fieldHint}>Shown on your profile in Rider Comms and Rider Social.</Text>
+        <Text style={styles.fieldHint}>Shown on your Rider Comms profile.</Text>
       </PageSection>
 
       {(instagramUsername || tiktokUsername) ? (
@@ -1029,13 +1029,12 @@ function DistanceUnitsPage(): React.JSX.Element {
   );
 }
 
-// Help & Support's common questions; the PWA has the same list
-// (scripts/check-client-parity.mjs keeps them equal).
+// Help & Support shares topics with the web app, with platform-specific setup steps.
 export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['Someone is bothering me', 'Report and block them from their profile, a chat, the ride roster, a friend request or the Nearby Voice rider list. Reports are reviewed within 24 hours.'],
   ['I can’t sign in', 'Use Forgot password? on the sign-in screen. We’ll email a reset link and code to the address on your account.'],
   ['I didn’t get the verification email', 'Check your spam folder, then open Settings → Account and login → Email and send a new one.'],
-  ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings. On iPhone, add the web app to your Home Screen first.'],
+  ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings.'],
   ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
   ['My location isn’t showing', 'Location is only shared when you turn it on: Go live for Nearby, or the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
   ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account and its data straight away. Encrypted backups expire within 30 days.'],

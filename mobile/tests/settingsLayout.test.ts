@@ -116,6 +116,15 @@ describe('Settings mockup contract', () => {
     assert.match(settingsSource, /trackColor=\{\{ false: colors\.switchTrackOff/);
   });
 
+  it('gives native notification setup steps without advertising the web app or invite-only social features', () => {
+    const answer = settingsSource.split('\n').find((line) => line.includes('I’m not getting notifications'));
+    assert.match(answer ?? '', /Notifications on this device.*phone’s settings/);
+    assert.doesNotMatch(answer ?? '', /web app|Home Screen/);
+    const edit = settingsSource.slice(settingsSource.indexOf('function EditProfilePage()'), settingsSource.indexOf('function EmailPage()'));
+    assert.match(edit, /Shown on your Rider Comms profile/);
+    assert.doesNotMatch(edit, /Rider Social/);
+  });
+
   it('matches backend and PWA profile field limits', () => {
     assert.match(settingsSource, /value=\{nameDraft\}[\s\S]*?maxLength=\{50\}/);
     assert.match(settingsSource, /value=\{handleDraft\}[\s\S]*?maxLength=\{25\}/);
