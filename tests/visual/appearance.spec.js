@@ -53,11 +53,11 @@ test('login baseline matches the approved night-rider concept in day and night',
 
     const visual = await page.evaluate(() => {
       const screen = document.querySelector('#authScreen');
-      const background = getComputedStyle(document.querySelector('.auth-visual'));
+      const background = getComputedStyle(document.querySelector('#authScreen .auth-visual'));
       const username = getComputedStyle(document.querySelector('#loginUsername'));
       const button = getComputedStyle(document.querySelector('#loginSubmit'));
-      const card = getComputedStyle(document.querySelector('.auth-card'));
-      const intro = document.querySelector('.auth-intro').getBoundingClientRect();
+      const card = getComputedStyle(document.querySelector('#authScreen .auth-card'));
+      const intro = document.querySelector('#authScreen .auth-intro').getBoundingClientRect();
       // The last control on the log-in card: it must sit on screen, below the title.
       const terms = document.querySelector('#createAccountLink').getBoundingClientRect();
       return {
