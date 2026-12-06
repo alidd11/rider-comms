@@ -12,6 +12,7 @@
 
 import { createHash } from 'node:crypto';
 import { errorFields, log } from './log.ts';
+import { accountEmail } from './accountEmail.ts';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 // Signup, resend and password reset wait for the send. A hung Resend request
@@ -144,18 +145,8 @@ export async function sendVerificationEmail(
     log('error', 'email_link_invalid', { kind: 'verification', ...errorFields(error) });
     return false;
   }
-  const text = [
-    'Welcome to Rider Comms!',
-    '',
-    `Verify your email by visiting: ${verifyUrlString}`,
-    '',
-    `Or enter this verification code in the app: ${token}`,
-    '',
-    'This link/code expires in 24 hours. If you did not create this account, you can ignore this email.',
-  ].join('\n');
-  const html = `<p>Welcome to Rider Comms!</p><p>Verify your email by clicking the link below:</p><p><a href="${verifyUrlString}">${verifyUrlString}</a></p><p>Or enter this verification code in the app: <strong>${token}</strong></p><p>This link/code expires in 24 hours. If you did not create this account, you can ignore this email.</p>`;
-
-  return sendEmail(email, 'Verify your Rider Comms email', text, html, fetchImpl, 'account', timeoutMs);
+  const { subject, text, html } = accountEmail('verify', verifyUrlString, token);
+  return sendEmail(email, subject, text, html, fetchImpl, 'account', timeoutMs);
 }
 
 export async function sendPasswordResetEmail(
@@ -173,17 +164,8 @@ export async function sendPasswordResetEmail(
     log('error', 'email_link_invalid', { kind: 'password_reset', ...errorFields(error) });
     return false;
   }
-  const text = [
-    'Reset your Rider Comms password',
-    '',
-    `Open this secure link: ${resetUrlString}`,
-    '',
-    `Or enter this reset code in the app: ${token}`,
-    '',
-    'This link/code expires in one hour. If you did not request it, you can ignore this email.',
-  ].join('\n');
-  const html = `<p>Reset your Rider Comms password</p><p><a href="${resetUrlString}">Choose a new password</a></p><p>Or enter this reset code in the app: <strong>${token}</strong></p><p>This link/code expires in one hour. If you did not request it, you can ignore this email.</p>`;
-  return sendEmail(email, 'Reset your Rider Comms password', text, html, fetchImpl, 'account');
+  const { subject, text, html } = accountEmail('reset', resetUrlString, token);
+  return sendEmail(email, subject, text, html, fetchImpl, 'account');
 }
 
 function escapeHtml(value: string): string {
