@@ -696,7 +696,7 @@ test('Public legal and support pages have no automatically detectable accessibil
 test('PWA sign-in column is centred on desktop browsers', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
-  const box = await page.locator('.auth-screen').boundingBox();
+  const box = await page.locator('#authScreen').boundingBox();
   expect(box).not.toBeNull();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(Math.abs(box.x + box.width / 2 - 640)).toBeLessThanOrEqual(1);

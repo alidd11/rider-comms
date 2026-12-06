@@ -361,17 +361,10 @@ assert.match(
   /async function resendVerificationEmail\(\)[\s\S]*\/auth\/resend-verification/,
   'PWA Settings must expose a verification resend action for Nearby Voice',
 );
-// The public web app is retired (docs/app/20-startup.js): its entry point
-// only runs one of a few narrow, purpose-built screens (verify, reset, a
-// ride-invite/notification native handoff) or redirects away, and none of
-// those boot the full app. That removes the auto-rejoin risk structurally —
-// there is no reachable path left that could resume a persisted
-// public-live session on a cold launch, because there is no reachable path
-// that starts the app at all.
-assert.doesNotMatch(
-  pwaSource.slice(pwaSource.indexOf('async function init()')),
-  /startApp\(\)/,
-  'The retired PWA entry point must never boot the full app, or a persisted public-live session could auto-rejoin Nearby Voice on cold launch again',
+assert.match(
+  pwaSource,
+  /const hadPersistedPublicLive = state\.publicLive === true[\s\S]*state\.publicLive = false[\s\S]*apiFetch\('DELETE', '\/presence'\)/,
+  'PWA Nearby must clear persisted public-live state instead of auto-rejoining after reload/cold launch',
 );
 assert.match(
   pwaSource,

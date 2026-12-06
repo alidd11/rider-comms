@@ -3265,7 +3265,7 @@
     ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings. On iPhone, add the web app to your Home Screen first.'],
     ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
     ['My location isn’t showing', 'Location is only shared when you turn it on: Go live for Nearby, or the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
-      ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account and its data straight away. Encrypted backups expire within 30 days.'],
+      ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports and moderation decisions are kept for 2 years after they’re closed. Encrypted backups expire within 30 days.'],
   ];
 
   // Server-validated admin map beta entry. The standalone map reads no
@@ -3496,7 +3496,7 @@
       }),
       account: () => ({
         title: 'Account and data',
-        body: `<div class="settings-note"><strong>Reset settings</strong><p>Reset your Rider Comms profile and synced preferences to their defaults, and restore Google Maps as the device navigation provider.</p></div><button class="button secondary wide" id="resetSettingsBtn">Reset settings</button><div class="settings-note"><strong>Delete Rider Comms account</strong><p>This permanently deletes your Rider Comms account and associated data. This can’t be undone. It doesn’t cancel a Premium subscription bought in the app: cancel that in your App Store or Google Play subscription settings.</p></div><button class="button secondary wide" id="exportAccountBtn">Download my data</button><button class="button danger wide" id="deleteAccountBtn">Delete account</button><p id="deleteAccountError" class="inline-error" hidden></p>`,
+        body: `<div class="settings-note"><strong>Reset settings</strong><p>Reset your Rider Comms profile and synced preferences to their defaults, and restore Google Maps as the device navigation provider.</p></div><button class="button secondary wide" id="resetSettingsBtn">Reset settings</button><div class="settings-note"><strong>Delete Rider Comms account</strong><p>This permanently deletes your Rider Comms account and associated data, except safety reports and moderation decisions, which are kept for 2 years. This can’t be undone. It doesn’t cancel a Premium subscription bought in the app: cancel that in your App Store or Google Play subscription settings.</p></div><button class="button secondary wide" id="exportAccountBtn">Download my data</button><button class="button danger wide" id="deleteAccountBtn">Delete account</button><p id="deleteAccountError" class="inline-error" hidden></p>`,
         ready: () => {
           $('#resetSettingsBtn').addEventListener('click', () => void resetSettings());
           $('#exportAccountBtn').addEventListener('click', () => void exportCurrentAccount());
@@ -11045,7 +11045,7 @@
     location.href = deepLink;
   }
 
-  async function init() {
+  async function startRetiredEntry() {
     const params = new URLSearchParams(location.search);
     const resetToken = params.get('resetToken');
     const verifyToken = params.get('verifyToken');
@@ -11074,6 +11074,86 @@
     }
     hideLaunchSplash();
     location.replace(RIDER_COMMS_MARKETING_URL);
+  }
+
+  /** The full rider web app, as it ran before retirement. Only the test
+   * build turns it on (scripts/build-pwa.mjs --keep-rider-web-app writes
+   * riderWebApp: true into config.js), so its tests keep guarding the code
+   * until it is deleted. The deployed site's config.js never has the flag. */
+  async function startRiderWebApp() {
+    // Last resort if start-up stalls before it reaches a screen.
+    launchSplashTimer = setTimeout(hideLaunchSplash, 12000);
+    const passwordResetToken = consumePasswordResetLink();
+    if (passwordResetToken) {
+      wireAuthForms(passwordResetToken);
+      showAuthScreen();
+      return;
+    }
+    const verification = await consumeEmailVerificationLink();
+    if (!session) {
+      wireAuthForms();
+      showAuthScreen(true);
+      if (verification) {
+        const notice = $('#authNotice');
+        notice.textContent = verification.message;
+        notice.classList.toggle('error', !verification.ok);
+        notice.hidden = false;
+      }
+      return;
+    }
+    try {
+      const identity = await apiFetch('GET', '/auth/me');
+      if (identity.riderId !== session.riderId) {
+        clearSession();
+        location.reload();
+        return;
+      }
+      const rememberedSession = localStorage.getItem(SESSION_KEY) !== null;
+      saveSession({ ...session, emailVerified: Boolean(identity.emailVerified) }, rememberedSession);
+      // Accounts created before the current Terms agree once before the app
+      // opens (App Store guideline 1.2 parity with the iPhone app).
+      if (identity.termsAccepted === false) await requireTermsAgreement(identity.termsVersion);
+    } catch (error) {
+      // A 401 has already signed out and reloaded (apiFetch).
+      if (!(error instanceof ApiError) || error.status === 401) return;
+      if (!sessionCheckUnreachable(error)) {
+        wireAuthForms();
+        showAuthScreen();
+        const notice = $('#authNotice');
+        notice.textContent = 'Your saved session couldn’t be checked. Sign in again.';
+        notice.classList.add('error');
+        notice.hidden = false;
+        return;
+      }
+      // No signal at launch (a lay-by, a car park), or the server is down:
+      // a signed-in rider still gets the map and navigation. The server
+      // checks the token on every request, and a revoked one signs out
+      // through apiFetch's 401 handling. Native: AuthProvider does the same.
+      recheckSavedSession();
+    }
+    applyAuthenticatedIdentity(session.riderId, state.profile.displayName || session.riderId);
+    // Public Nearby is opt-in per running app session. Persisted UI state is
+    // never authority to restart location publication or microphone capture
+    // after a reload/cold launch; clear any prior presence lease instead.
+    const hadPersistedPublicLive = state.publicLive === true;
+    state.publicLive = false;
+    state.activeRide = null;
+    persist();
+    await refreshActiveRide();
+    if (hadPersistedPublicLive) {
+      try { await apiFetch('DELETE', '/presence'); } catch { /* Lease expires server-side. */ }
+    }
+    hideAuthScreen();
+    startApp();
+    restoreQueuedHazardReports();
+    await loadProfile();
+    await loadBillingStatus();
+    if (verification) showToast(verification.message);
+  }
+
+  async function init() {
+    if (window.RIDER_COMMS_CONFIG?.riderWebApp === true) return startRiderWebApp();
+    return startRetiredEntry();
   }
 
   void init();

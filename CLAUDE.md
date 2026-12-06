@@ -41,7 +41,8 @@ every PR push and again on `main` after each merge. Lessons from earlier PRs:
   - `npm run test:coverage` (with `DATABASE_URL` set) when you add code: CI
     fails any package under 99% line coverage, and a new component without
     tests for its gestures or error paths drops the native Jest figure below it
-  - after web changes: `npm run build:pwa-app && npm run build:web`, then
+  - after web changes: `npm run build:pwa-app && npm run build:web:test` (the
+    test build keeps the rider web app, which production now redirects), then
     `npx playwright test` for the affected spec files and a couple of projects
 - **Keep native and web work apart when it's cheap to.** A PR that touches
   only `docs/`, `backend/` or `tests/` skips the 35-minute native run.

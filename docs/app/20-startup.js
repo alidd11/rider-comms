@@ -249,7 +249,7 @@
     location.href = deepLink;
   }
 
-  async function init() {
+  async function startRetiredEntry() {
     const params = new URLSearchParams(location.search);
     const resetToken = params.get('resetToken');
     const verifyToken = params.get('verifyToken');
@@ -278,6 +278,86 @@
     }
     hideLaunchSplash();
     location.replace(RIDER_COMMS_MARKETING_URL);
+  }
+
+  /** The full rider web app, as it ran before retirement. Only the test
+   * build turns it on (scripts/build-pwa.mjs --keep-rider-web-app writes
+   * riderWebApp: true into config.js), so its tests keep guarding the code
+   * until it is deleted. The deployed site's config.js never has the flag. */
+  async function startRiderWebApp() {
+    // Last resort if start-up stalls before it reaches a screen.
+    launchSplashTimer = setTimeout(hideLaunchSplash, 12000);
+    const passwordResetToken = consumePasswordResetLink();
+    if (passwordResetToken) {
+      wireAuthForms(passwordResetToken);
+      showAuthScreen();
+      return;
+    }
+    const verification = await consumeEmailVerificationLink();
+    if (!session) {
+      wireAuthForms();
+      showAuthScreen(true);
+      if (verification) {
+        const notice = $('#authNotice');
+        notice.textContent = verification.message;
+        notice.classList.toggle('error', !verification.ok);
+        notice.hidden = false;
+      }
+      return;
+    }
+    try {
+      const identity = await apiFetch('GET', '/auth/me');
+      if (identity.riderId !== session.riderId) {
+        clearSession();
+        location.reload();
+        return;
+      }
+      const rememberedSession = localStorage.getItem(SESSION_KEY) !== null;
+      saveSession({ ...session, emailVerified: Boolean(identity.emailVerified) }, rememberedSession);
+      // Accounts created before the current Terms agree once before the app
+      // opens (App Store guideline 1.2 parity with the iPhone app).
+      if (identity.termsAccepted === false) await requireTermsAgreement(identity.termsVersion);
+    } catch (error) {
+      // A 401 has already signed out and reloaded (apiFetch).
+      if (!(error instanceof ApiError) || error.status === 401) return;
+      if (!sessionCheckUnreachable(error)) {
+        wireAuthForms();
+        showAuthScreen();
+        const notice = $('#authNotice');
+        notice.textContent = 'Your saved session couldn’t be checked. Sign in again.';
+        notice.classList.add('error');
+        notice.hidden = false;
+        return;
+      }
+      // No signal at launch (a lay-by, a car park), or the server is down:
+      // a signed-in rider still gets the map and navigation. The server
+      // checks the token on every request, and a revoked one signs out
+      // through apiFetch's 401 handling. Native: AuthProvider does the same.
+      recheckSavedSession();
+    }
+    applyAuthenticatedIdentity(session.riderId, state.profile.displayName || session.riderId);
+    // Public Nearby is opt-in per running app session. Persisted UI state is
+    // never authority to restart location publication or microphone capture
+    // after a reload/cold launch; clear any prior presence lease instead.
+    const hadPersistedPublicLive = state.publicLive === true;
+    state.publicLive = false;
+    state.activeRide = null;
+    persist();
+    await refreshActiveRide();
+    if (hadPersistedPublicLive) {
+      try { await apiFetch('DELETE', '/presence'); } catch { /* Lease expires server-side. */ }
+    }
+    hideAuthScreen();
+    startApp();
+    restoreQueuedHazardReports();
+    await loadProfile();
+    await loadBillingStatus();
+    if (verification) showToast(verification.message);
+  }
+
+  async function init() {
+    if (window.RIDER_COMMS_CONFIG?.riderWebApp === true) return startRiderWebApp();
+    return startRetiredEntry();
   }
 
   void init();
