@@ -6,8 +6,11 @@
   <meta name="theme-color" content="#080d10" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#e9eef0" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#080d10">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
+  <!-- The web app and its "Add to Home Screen" install are retired; these
+       stay "no" so an existing Home Screen shortcut stops opening standalone
+       once it re-reads this page. See docs/app/20-startup.js. -->
+  <meta name="apple-mobile-web-app-capable" content="no">
+  <meta name="mobile-web-app-capable" content="no">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" id="statusBarStyleMeta">
   <meta name="apple-mobile-web-app-title" content="Rider Comms">
   <meta name="description" content="Rider Comms — nearby riders, private group rides and rider-first navigation.">
@@ -561,6 +564,6 @@
   <script src="navigation-camera.js?v=3" defer></script>
   <script src="navigation-puck.js?v=3" defer></script>
   <script src="voice-activity.js?v=1" defer></script>
-  <script src="app.js?v=154" defer></script>
+  <script src="app.js?v=155" defer></script>
 </body>
 </html>

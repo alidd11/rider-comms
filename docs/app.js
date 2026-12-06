@@ -10934,7 +10934,48 @@
     }, socialRetryDelayMs(failures));
   }
 
+  // The public Rider Comms web app and PWA install are retired: riders use
+  // the native app, and this origin's job is now limited to the links that
+  // have nowhere else to go (an emailed verify/reset link, a ride-invite
+  // share, a chat-notification tap) and to the pages outside the app shell
+  // (legal, support, Staff Hub, admin, Rider Social, map-beta). A visit with
+  // none of those carve-outs is sent to the marketing page instead of the
+  // app shell, and this origin's own installed-app cache is cleared so an
+  // existing PWA install stops behaving like an app too.
+  const RIDER_COMMS_MARKETING_URL = 'https://btslabs.co.uk/apps/rider-comms/';
+
+  function hasRequiredWebEntryPoint() {
+    const params = new URLSearchParams(location.search);
+    if (params.has('resetToken') || params.has('verifyToken')) return true;
+    if (/^#chat:/.test(location.hash)) return true;
+    if (rideCodeFromInviteText(location.hash)) return true;
+    return false;
+  }
+
+  async function retireWebApp() {
+    clearTimeout(launchSplashTimer);
+    hideLaunchSplash();
+    try {
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((registration) => registration.unregister()));
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        // Only this origin's own app-shell cache; /staff/ keeps its own.
+        await Promise.all(keys.filter((key) => key.startsWith('rider-comms-pwa-v')).map((key) => caches.delete(key)));
+      }
+    } catch {
+      // Best effort: an unregister/cache failure must not block the redirect.
+    }
+    location.replace(RIDER_COMMS_MARKETING_URL);
+  }
+
   async function init() {
+    if (!hasRequiredWebEntryPoint()) {
+      await retireWebApp();
+      return;
+    }
     // Last resort if start-up stalls before it reaches a screen.
     launchSplashTimer = setTimeout(hideLaunchSplash, 12000);
     const passwordResetToken = consumePasswordResetLink();
