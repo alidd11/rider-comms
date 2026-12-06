@@ -10935,26 +10935,24 @@
   }
 
   // The public Rider Comms web app and PWA install are retired: riders use
-  // the native app, and this origin's job is now limited to the links that
-  // have nowhere else to go (an emailed verify/reset link, a ride-invite
-  // share, a chat-notification tap) and to the pages outside the app shell
-  // (legal, support, Staff Hub, admin, Rider Social, map-beta). A visit with
-  // none of those carve-outs is sent to the marketing page instead of the
-  // app shell, and this origin's own installed-app cache is cleared so an
-  // existing PWA install stops behaving like an app too.
+  // the native app. This origin's job is now limited to the links that have
+  // nowhere else to go — an emailed verify/reset link, a shared ride-invite,
+  // a tapped notification — each as its own small screen, never the full
+  // app (no map, no friends/chat/rides data, no sign-in, no Google Maps or
+  // LiveKit scripts). Everything else, including reopening an old installed
+  // PWA, goes to the marketing page instead. Pages outside the app shell
+  // (legal, support, Staff Hub, admin, Rider Social, map-beta) are separate
+  // documents and are not affected by any of this.
   const RIDER_COMMS_MARKETING_URL = 'https://btslabs.co.uk/apps/rider-comms/';
+  // The scheme mobile/app.json registers (mobile/src/ride/rideInvite.ts
+  // builds the same join link for the native share action).
+  const NATIVE_APP_SCHEME = 'ridercomms://';
 
-  function hasRequiredWebEntryPoint() {
-    const params = new URLSearchParams(location.search);
-    if (params.has('resetToken') || params.has('verifyToken')) return true;
-    if (/^#chat:/.test(location.hash)) return true;
-    if (rideCodeFromInviteText(location.hash)) return true;
-    return false;
-  }
-
-  async function retireWebApp() {
-    clearTimeout(launchSplashTimer);
-    hideLaunchSplash();
+  /** This origin's own installed-app artifacts only — never /staff/'s,
+   * which keeps its own service worker and cache. Every retained path
+   * clears these too, not only the redirect, since the goal is to stop
+   * behaving like an installed app however a visitor arrives. */
+  async function clearInstalledAppArtifacts() {
     try {
       if ('serviceWorker' in navigator) {
         const registrations = await navigator.serviceWorker.getRegistrations();
@@ -10962,88 +10960,120 @@
       }
       if ('caches' in window) {
         const keys = await caches.keys();
-        // Only this origin's own app-shell cache; /staff/ keeps its own.
         await Promise.all(keys.filter((key) => key.startsWith('rider-comms-pwa-v')).map((key) => caches.delete(key)));
       }
     } catch {
-      // Best effort: an unregister/cache failure must not block the redirect.
+      // Best effort: never block the screen the visitor actually came for.
     }
-    location.replace(RIDER_COMMS_MARKETING_URL);
+  }
+
+  function showEntryScreen(panelId) {
+    clearTimeout(launchSplashTimer);
+    hideLaunchSplash();
+    document.documentElement.classList.add('auth-open');
+    $('#entryScreen').hidden = false;
+    for (const id of ['entryVerify', 'entryReset', 'entryHandoff']) $(`#${id}`).hidden = id !== panelId;
+  }
+
+  /** The verify-email screen: one request, one result, no sign-in. */
+  async function runEntryVerify(token) {
+    showEntryScreen('entryVerify');
+    const message = $('#entryVerifyMessage');
+    const heading = $('#entryVerify h1');
+    try {
+      await apiFetch('POST', '/auth/verify-email', { token });
+      heading.textContent = 'Email verified';
+      message.textContent = 'Open the Rider Comms app to continue.';
+    } catch (error) {
+      heading.textContent = 'Couldn’t verify that link';
+      // Never echoes the token itself, only a known error code's fixed text.
+      message.textContent = authErrorMessage(error);
+    }
+    message.hidden = false;
+  }
+
+  /** The reset-password screen: the token travels only in this one POST
+   * body, never in a URL again after the instant it was read. */
+  function runEntryReset(token) {
+    showEntryScreen('entryReset');
+    const form = $('#entryResetForm');
+    const message = $('#entryResetMessage');
+    const button = $('#entryResetSubmit');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const password = $('#entryResetPassword').value;
+      message.hidden = true;
+      if (password.length < 8 || password.length > 128) {
+        message.classList.add('error');
+        message.textContent = AUTH_ERROR_MESSAGES.weak_password;
+        message.hidden = false;
+        return;
+      }
+      button.disabled = true;
+      try {
+        await apiFetch('POST', '/auth/password-reset/confirm', { token, password });
+        form.hidden = true;
+        message.classList.remove('error');
+        message.textContent = 'Password updated. Open the Rider Comms app and sign in.';
+        message.hidden = false;
+      } catch (error) {
+        message.classList.add('error');
+        message.textContent = authErrorMessage(error);
+        message.hidden = false;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  /** A ride-invite or notification tap: try the native app immediately; if
+   * it's not installed, the OS never switches away, so after a short wait
+   * this shows a "get the app" fallback instead of a silent dead link. */
+  function runEntryHandoff(deepLink, { title, codeLabel } = {}) {
+    showEntryScreen('entryHandoff');
+    $('#entryHandoffTitle').textContent = title;
+    const codeEl = $('#entryHandoffCode');
+    if (codeLabel) { codeEl.textContent = codeLabel; codeEl.hidden = false; }
+    $('#entryHandoffOpen').href = deepLink;
+    const revealFallback = setTimeout(() => {
+      $('#entryHandoffTitle').textContent = 'Open Rider Comms to continue';
+    }, 1500);
+    document.addEventListener('visibilitychange', () => {
+      // The app took over; don't relabel a screen the visitor has left.
+      if (document.visibilityState === 'hidden') clearTimeout(revealFallback);
+    }, { once: true });
+    location.href = deepLink;
   }
 
   async function init() {
-    if (!hasRequiredWebEntryPoint()) {
-      await retireWebApp();
+    const params = new URLSearchParams(location.search);
+    const resetToken = params.get('resetToken');
+    const verifyToken = params.get('verifyToken');
+    // Strip the token from the visible URL before anything else runs, so a
+    // reload, a copied address bar or a crash report never carries it again.
+    if (resetToken || verifyToken) {
+      params.delete('resetToken');
+      params.delete('verifyToken');
+      const remaining = params.toString();
+      history.replaceState({}, '', `${location.pathname}${remaining ? `?${remaining}` : ''}${location.hash}`);
+    }
+    await clearInstalledAppArtifacts();
+    if (resetToken) { runEntryReset(resetToken); return; }
+    if (verifyToken) { await runEntryVerify(verifyToken); return; }
+    const rideCode = rideCodeFromInviteText(location.hash);
+    if (rideCode) {
+      runEntryHandoff(`${NATIVE_APP_SCHEME}join?code=${encodeURIComponent(rideCode)}`, {
+        title: 'Opening Rider Comms…',
+        codeLabel: `Ride code: ${rideCode}`,
+      });
       return;
     }
-    // Last resort if start-up stalls before it reaches a screen.
-    launchSplashTimer = setTimeout(hideLaunchSplash, 12000);
-    const passwordResetToken = consumePasswordResetLink();
-    if (passwordResetToken) {
-      wireAuthForms(passwordResetToken);
-      showAuthScreen();
+    if (/^#chat:/.test(location.hash)) {
+      runEntryHandoff(NATIVE_APP_SCHEME, { title: 'Opening Rider Comms…' });
       return;
     }
-    const verification = await consumeEmailVerificationLink();
-    if (!session) {
-      wireAuthForms();
-      showAuthScreen(true);
-      if (verification) {
-        const notice = $('#authNotice');
-        notice.textContent = verification.message;
-        notice.classList.toggle('error', !verification.ok);
-        notice.hidden = false;
-      }
-      return;
-    }
-    try {
-      const identity = await apiFetch('GET', '/auth/me');
-      if (identity.riderId !== session.riderId) {
-        clearSession();
-        location.reload();
-        return;
-      }
-      const rememberedSession = localStorage.getItem(SESSION_KEY) !== null;
-      saveSession({ ...session, emailVerified: Boolean(identity.emailVerified) }, rememberedSession);
-      // Accounts created before the current Terms agree once before the app
-      // opens (App Store guideline 1.2 parity with the iPhone app).
-      if (identity.termsAccepted === false) await requireTermsAgreement(identity.termsVersion);
-    } catch (error) {
-      // A 401 has already signed out and reloaded (apiFetch).
-      if (!(error instanceof ApiError) || error.status === 401) return;
-      if (!sessionCheckUnreachable(error)) {
-        wireAuthForms();
-        showAuthScreen();
-        const notice = $('#authNotice');
-        notice.textContent = 'Your saved session couldn’t be checked. Sign in again.';
-        notice.classList.add('error');
-        notice.hidden = false;
-        return;
-      }
-      // No signal at launch (a lay-by, a car park), or the server is down:
-      // a signed-in rider still gets the map and navigation. The server
-      // checks the token on every request, and a revoked one signs out
-      // through apiFetch's 401 handling. Native: AuthProvider does the same.
-      recheckSavedSession();
-    }
-    applyAuthenticatedIdentity(session.riderId, state.profile.displayName || session.riderId);
-    // Public Nearby is opt-in per running app session. Persisted UI state is
-    // never authority to restart location publication or microphone capture
-    // after a reload/cold launch; clear any prior presence lease instead.
-    const hadPersistedPublicLive = state.publicLive === true;
-    state.publicLive = false;
-    state.activeRide = null;
-    persist();
-    await refreshActiveRide();
-    if (hadPersistedPublicLive) {
-      try { await apiFetch('DELETE', '/presence'); } catch { /* Lease expires server-side. */ }
-    }
-    hideAuthScreen();
-    startApp();
-    restoreQueuedHazardReports();
-    await loadProfile();
-    await loadBillingStatus();
-    if (verification) showToast(verification.message);
+    hideLaunchSplash();
+    location.replace(RIDER_COMMS_MARKETING_URL);
   }
 
   void init();
