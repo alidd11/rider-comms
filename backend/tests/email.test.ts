@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { emailDeliveryStatus, isUndeliverableAddress, resetEmailDeliveryStatus, RESEND_TIMEOUT_MS, sendPasswordResetEmail, sendVerificationEmail } from '../src/email.ts';
+import { emailDeliveryStatus, isUndeliverableAddress, resetEmailDeliveryStatus, RESEND_TIMEOUT_MS, sendOperationalEmail, sendPasswordResetEmail, sendVerificationEmail } from '../src/email.ts';
 
 // Same fake-fetch shape as mobile/tests/places.test.ts's fakeFetch: never
 // touches the network, and hands the handler the URL + init so it can
@@ -15,17 +15,20 @@ function fakeFetch(handler: (url: string, init: RequestInit) => { status: number
 describe('sendVerificationEmail', () => {
   const originalApiKey = process.env.RESEND_API_KEY;
   const originalFrom = process.env.RESEND_FROM_EMAIL;
+  const originalUserFrom = process.env.RESEND_USER_FROM_EMAIL;
   const originalPublicAppUrl = process.env.PUBLIC_APP_URL;
 
   beforeEach(() => {
     delete process.env.RESEND_API_KEY;
     delete process.env.RESEND_FROM_EMAIL;
+    delete process.env.RESEND_USER_FROM_EMAIL;
     delete process.env.PUBLIC_APP_URL;
   });
 
   afterEach(() => {
     if (originalApiKey === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = originalApiKey;
     if (originalFrom === undefined) delete process.env.RESEND_FROM_EMAIL; else process.env.RESEND_FROM_EMAIL = originalFrom;
+    if (originalUserFrom === undefined) delete process.env.RESEND_USER_FROM_EMAIL; else process.env.RESEND_USER_FROM_EMAIL = originalUserFrom;
     if (originalPublicAppUrl === undefined) delete process.env.PUBLIC_APP_URL; else process.env.PUBLIC_APP_URL = originalPublicAppUrl;
   });
 
@@ -90,6 +93,29 @@ describe('sendVerificationEmail', () => {
       }
     );
     assert.equal(sent, true);
+  });
+
+  it('uses the new sender only for verification and reset, with a safe rollback to the old sender', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    process.env.RESEND_FROM_EMAIL = 'alerts@example.com';
+    process.env.RESEND_USER_FROM_EMAIL = '  Rider Comms <no-reply@example.com>  ';
+    const senders: string[] = [];
+    const fetchImpl = fakeFetch((_url, init) => {
+      senders.push(JSON.parse(init.body as string).from);
+      return { status: 200 };
+    });
+    const to = 'rider@ridermail.co.uk';
+    assert.equal(await sendVerificationEmail(to, 'verify-token', { fetchImpl }), true);
+    assert.equal(await sendPasswordResetEmail(to, 'reset-token', { fetchImpl }), true);
+    assert.equal(await sendOperationalEmail(to, 'Ops notice', 'Test alert', fetchImpl), true);
+    process.env.RESEND_USER_FROM_EMAIL = '   ';
+    assert.equal(await sendVerificationEmail(to, 'fallback-token', { fetchImpl }), true);
+    delete process.env.RESEND_USER_FROM_EMAIL;
+    assert.equal(await sendPasswordResetEmail(to, 'fallback-reset', { fetchImpl }), true);
+    assert.deepEqual(senders, [
+      'Rider Comms <no-reply@example.com>', 'Rider Comms <no-reply@example.com>',
+      'alerts@example.com', 'alerts@example.com', 'alerts@example.com',
+    ]);
   });
 
   it('never asks Resend to mail a reserved test domain (CI test accounts)', async () => {
@@ -175,6 +201,7 @@ describe('sendVerificationEmail', () => {
 describe('emailDeliveryStatus', () => {
   const originalApiKey = process.env.RESEND_API_KEY;
   const originalFrom = process.env.RESEND_FROM_EMAIL;
+  const originalUserFrom = process.env.RESEND_USER_FROM_EMAIL;
   beforeEach(() => {
     resetEmailDeliveryStatus();
     process.env.RESEND_API_KEY = 'test-key';
@@ -184,11 +211,13 @@ describe('emailDeliveryStatus', () => {
     resetEmailDeliveryStatus();
     if (originalApiKey === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = originalApiKey;
     if (originalFrom === undefined) delete process.env.RESEND_FROM_EMAIL; else process.env.RESEND_FROM_EMAIL = originalFrom;
+    if (originalUserFrom === undefined) delete process.env.RESEND_USER_FROM_EMAIL; else process.env.RESEND_USER_FROM_EMAIL = originalUserFrom;
   });
 
   it('reports whether Resend is configured', () => {
     assert.equal(emailDeliveryStatus().configured, true);
     delete process.env.RESEND_FROM_EMAIL;
+    delete process.env.RESEND_USER_FROM_EMAIL;
     assert.equal(emailDeliveryStatus().configured, false);
   });
 
