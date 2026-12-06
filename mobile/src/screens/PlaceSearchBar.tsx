@@ -4,6 +4,7 @@
 import * as React from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -15,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { ApplePlaceResultsMap } from './ApplePlaceResultsMap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, elevation, pressedFeedback } from '../theme';
@@ -198,9 +200,14 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   }
 
   function choose(place: PlaceResult): void {
+    if (saveAs && place.id.startsWith('apple:') && (!place.appleIdentifier || place.appleIdentifier.length > 512)) {
+      Alert.alert('Can’t save this place', 'Apple Maps can’t save a shortcut for this result. You can still search for it on the map and use it for this trip.');
+      return;
+    }
     if (saveAs) onSave?.(saveAs, place);
     onSelect(place);
-    void rememberPlace(place);
+    // Do not persist automatic history of Apple-supplied results.
+    if (!place.id.startsWith('apple:')) void rememberPlace(place);
     close();
   }
 
@@ -408,19 +415,23 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               <SearchState icon="navigate-outline" title="Where do you want to go?" copy="Search by place or address, or choose a nearby category above." />
             )
           ) : (
-            <FlatList
+            <FlatList<PlaceResult | PlaceSuggestion>
               data={activeCategory ? results : suggestions}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
               ListHeaderComponent={
-                <View style={styles.resultsHeader}>
-                  <View>
-                    <Text style={styles.resultsEyebrow}>{activeCategory ? 'Nearby' : 'Search results'}</Text>
-                    <Text style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
+                <>
+                  {Platform.OS === 'ios' ?
+                    <ApplePlaceResultsMap places={activeCategory ? results : suggestions} /> : null}
+                  <View style={styles.resultsHeader}>
+                    <View>
+                      <Text style={styles.resultsEyebrow}>{activeCategory ? 'Nearby' : 'Search results'}</Text>
+                      <Text style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
+                    </View>
+                    {!loading && activeCategory && results.length ? <Text style={styles.resultsCount}>{results.length} closest</Text> : null}
                   </View>
-                  {!loading && activeCategory && results.length ? <Text style={styles.resultsCount}>{results.length} closest</Text> : null}
-                </View>
+                </>
               }
               ListEmptyComponent={
                 loading ? (
@@ -466,7 +477,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             />
           )}
 
-          <Text style={[styles.attribution, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>Place data from Google Maps</Text>
+          <Text style={[styles.attribution, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>{Platform.OS === 'ios' ? 'Place data from Apple Maps' : 'Place data from Google Maps'}</Text>
         </KeyboardAvoidingView>
       </Modal>
     </>

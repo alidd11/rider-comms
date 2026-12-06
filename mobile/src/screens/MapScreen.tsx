@@ -10,7 +10,7 @@
 // mounting a second map instance, which keeps map billing/state predictable
 // and matches the PWA's tab-owned interaction model.
 import * as React from 'react';
-import { AccessibilityInfo, ActivityIndicator, BackHandler, View, Text, Pressable, Alert, Linking, Share, useColorScheme, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, Platform, View, Text, Pressable, Alert, Linking, Share, useColorScheme, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -632,6 +632,10 @@ export function MapScreen(): React.JSX.Element {
   /** An avoid chip in the route preview: the Settings choice, and the ways
    * asked for again; put back if Google finds none that way. */
   async function toggleRoutePreviewAvoid(key: keyof RouteAvoidance): Promise<void> {
+    if (Platform.OS === 'ios' && key === 'ferries' && !routeAvoidance.ferries) {
+      Alert.alert('Ferry avoidance unavailable', 'Apple Maps routing doesn’t support avoiding ferries. The routes shown and your settings are unchanged.');
+      return;
+    }
     const previous = routeAvoidance;
     const next = { ...previous, [key]: !previous[key] };
     setRouteAvoidance(next);

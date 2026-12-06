@@ -5,6 +5,7 @@ import type { LayoutChangeEvent, StyleProp, ViewStyle } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { resolveSavedApplePlace } from '../api/nativeMapKitPlaces';
 import type { PlaceResult } from '../api/places';
 import { useAuth } from '../auth/AuthContext';
 import { parseRecentPlaces, recentPlacesStorageKey } from '../search/recentPlaces';
@@ -28,6 +29,8 @@ const CLOSE_THRESHOLD = 60;
 const OPEN_TOP_CLEARANCE = 96;
 /** Short screens still get a usable open drawer. */
 const MIN_OPEN_HEIGHT = 240;
+/** One short empty-state message should not cover the map. */
+const INITIAL_EMPTY_CONTENT_HEIGHT = 70;
 const SETTLE_MS = 220;
 
 export interface MapDrawerProps {
@@ -56,12 +59,27 @@ export function MapDrawer({
   const { riderId } = useAuth();
   const { unitSystem } = useSettings();
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
-  const { savedPlaces, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
+  const { savedPlaces, savedApplePlaces, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
   const searchRef = React.useRef<PlaceSearchHandle>(null);
 
   // Home and Work: start the route, or choose the place the first time
   // (they can also be set in Settings, Map & navigation).
-  const openSavedPlace = (slot: SavedPlaceSlot) => {
+  const lookupRef = React.useRef(0);
+  React.useEffect(() => () => { lookupRef.current += 1; }, [riderId, savedApplePlaces]);
+  const openSavedPlace = async (slot: SavedPlaceSlot) => {
+    const lookup = ++lookupRef.current;
+    const appleId = savedApplePlaces[slot];
+    if (appleId) {
+      try {
+        const place = await resolveSavedApplePlace(appleId);
+        if (lookup !== lookupRef.current) return;
+        onRouteToPlace(place);
+      } catch {
+        if (lookup !== lookupRef.current) return;
+        Alert.alert('Saved place unavailable', 'Check your connection and try again. You can press and hold the shortcut to change it.');
+      }
+      return;
+    }
     const place = savedPlaces[slot];
     if (place) onRouteToPlace(place);
     else searchRef.current?.open({ saveAs: slot });
@@ -69,11 +87,11 @@ export function MapDrawer({
   const editSavedPlace = (slot: SavedPlaceSlot) => {
     const label = SAVED_PLACE_LABELS[slot];
     const place = savedPlaces[slot];
-    if (!place) {
+    if (!place && !savedApplePlaces[slot]) {
       searchRef.current?.open({ saveAs: slot });
       return;
     }
-    Alert.alert(label, `${place.name}${place.address ? `, ${place.address}` : ''}`, [
+    Alert.alert(label, place ? `${place.name}${place.address ? `, ${place.address}` : ''}` : 'Manage this saved Apple Maps place.', [
       { text: `Change ${label}`, onPress: () => searchRef.current?.open({ saveAs: slot, current: place }) },
       { text: `Remove ${label}`, style: 'destructive', onPress: () => saveSavedPlace(slot, null) },
       { text: 'Cancel', style: 'cancel' },
@@ -90,9 +108,13 @@ export function MapDrawer({
   const badgeSize = compact ? 26 : 30;
   const insets = useSafeAreaInsets();
   const [peekHeight, setPeekHeight] = React.useState(0);
-  const fullHeight = Math.max(MIN_OPEN_HEIGHT, Math.round(windowHeight - insets.top - OPEN_TOP_CLEARANCE - peekHeight));
-  const fullHeightRef = React.useRef(fullHeight);
-  fullHeightRef.current = fullHeight;
+  const maxOpenHeight = Math.max(MIN_OPEN_HEIGHT, Math.round(windowHeight - insets.top - OPEN_TOP_CLEARANCE - peekHeight));
+  const [emptyContentHeight, setEmptyContentHeight] = React.useState(INITIAL_EMPTY_CONTENT_HEIGHT);
+  const openHeight = recentPlaces.length > 0
+    ? maxOpenHeight
+    : Math.min(maxOpenHeight, emptyContentHeight + spacing.md);
+  const openHeightRef = React.useRef(openHeight);
+  openHeightRef.current = openHeight;
   const visibleHeight = React.useRef(new Animated.Value(0)).current;
   // Open, the recent list runs on into the drawer's bottom padding, so rows
   // scroll right to the bottom edge instead of stopping above a blank band.
@@ -125,8 +147,8 @@ export function MapDrawer({
 
   // Opened or closed from outside a slide (the handle, a shortcut, a place).
   React.useEffect(() => {
-    settleTo(open ? fullHeight : 0);
-  }, [open, fullHeight, settleTo]);
+    settleTo(open ? openHeight : 0);
+  }, [open, openHeight, settleTo]);
 
   React.useEffect(() => {
     if (!riderId) return;
@@ -147,18 +169,18 @@ export function MapDrawer({
       dragStart.current = currentHeight.current;
     },
     onPanResponderMove: (_event, gesture) => {
-      visibleHeight.setValue(Math.max(0, Math.min(fullHeightRef.current, dragStart.current - gesture.dy)));
+      visibleHeight.setValue(Math.max(0, Math.min(openHeightRef.current, dragStart.current - gesture.dy)));
     },
     onPanResponderRelease: (_event, gesture) => {
       const nextOpen = openRef.current ? gesture.dy < CLOSE_THRESHOLD : gesture.dy < -SLIDE_THRESHOLD;
-      settleTo(nextOpen ? fullHeightRef.current : 0);
+      settleTo(nextOpen ? openHeightRef.current : 0);
       if (nextOpen !== openRef.current) {
         // A light tick when a slide snaps the drawer to its other rest.
         void Haptics.selectionAsync().catch(() => {});
         onOpenChange(nextOpen);
       }
     },
-    onPanResponderTerminate: () => settleTo(openRef.current ? fullHeightRef.current : 0),
+    onPanResponderTerminate: () => settleTo(openRef.current ? openHeightRef.current : 0),
   }), [onOpenChange, settleTo, visibleHeight]);
 
   const measurePeek = React.useCallback((event: LayoutChangeEvent) => {
@@ -208,16 +230,17 @@ export function MapDrawer({
           const place = savedPlaces[slot];
           // Like Google Maps: how far it is, or that it still needs setting.
           const distance = place && near ? formatPlaceDistance(distanceBetweenMeters(near, place), unitSystem) : '';
-          const detail = place ? distance || place.address : `Set ${label.toLowerCase()}`;
+          const isSaved = Boolean(place || savedApplePlaces[slot]);
+          const detail = place ? distance || place.address : isSaved ? 'Saved' : `Set ${label.toLowerCase()}`;
           return (
             <Pressable
               key={slot}
               accessibilityRole="button"
-              accessibilityLabel={place ? `${label}, ${place.name}${distance ? `, ${distance}` : ''}` : `Set ${label}`}
-              accessibilityHint={place ? `Starts the route to ${label.toLowerCase()}. Press and hold to change it.` : `Choose your ${label.toLowerCase()} address`}
-              accessibilityActions={place ? [{ name: 'longpress', label: `Change or remove ${label}` }] : undefined}
+              accessibilityLabel={place ? `${label}, ${place.name}${distance ? `, ${distance}` : ''}` : isSaved ? label : `Set ${label}`}
+              accessibilityHint={isSaved ? `Starts the route to ${label.toLowerCase()}. Press and hold to change it.` : `Choose your ${label.toLowerCase()} address`}
+              accessibilityActions={isSaved ? [{ name: 'longpress', label: `Change or remove ${label}` }] : undefined}
               onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'longpress') editSavedPlace(slot); }}
-              onPress={() => openSavedPlace(slot)}
+              onPress={() => void openSavedPlace(slot)}
               onLongPress={() => editSavedPlace(slot)}
               style={({ pressed }) => [styles.shortcut, compact && styles.shortcutCompact, pressed && styles.pressed]}
               testID={`drawer-${slot}`}
@@ -251,9 +274,14 @@ export function MapDrawer({
         importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
         pointerEvents={open ? 'auto' : 'none'}
       >
-        <View style={[styles.recent, { height: fullHeight + bottomPad }]} testID="map-drawer-recent">
+        <View style={[styles.recent, { height: openHeight + bottomPad }]} testID="map-drawer-recent">
           {recentPlaces.length === 0 ? (
-            <Text style={styles.empty}>Places you search for show up here.</Text>
+            <View style={styles.empty} testID="map-drawer-empty" onLayout={({ nativeEvent: { layout } }) => {
+              if (layout.height > 0) setEmptyContentHeight(Math.ceil(layout.height));
+            }}>
+              <Text style={styles.emptyTitle}>No recent places yet</Text>
+              <Text style={styles.emptyText}>Use Where to? to look up a destination.</Text>
+            </View>
           ) : (
             <ScrollView style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
               <Text style={styles.recentTitle} accessibilityRole="header">Recent</Text>
@@ -331,5 +359,7 @@ const styles = StyleSheet.create({
   recentCopy: { flex: 1, minWidth: 0 },
   recentName: { ...type.body, fontWeight: '600', color: colors.textPrimary },
   recentAddress: { ...type.caption, color: colors.textSecondary },
-  empty: { ...type.body, color: colors.textSecondary, paddingVertical: spacing.sm },
+  empty: { alignItems: 'flex-start', gap: spacing.xs, paddingVertical: spacing.sm },
+  emptyTitle: { ...type.body, fontWeight: '700', color: colors.textPrimary },
+  emptyText: { ...type.caption, color: colors.textSecondary },
 });

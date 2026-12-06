@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, TextInput, ScrollView, Modal, Alert, ActivityIndicator, Linking } from 'react-native';
+import { View, Text, Pressable, TextInput, ScrollView, Modal, Alert, ActivityIndicator, Linking, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -20,10 +20,11 @@ import type { RootStackParamList } from '../navigation';
 import { useAccountConfirmation } from './useAccountConfirmation';
 import { useAuth } from '../auth/AuthContext';
 import { RiderAvatar } from '../components/RiderAvatar';
+import { menuChrome } from '../components/menuChrome';
 import { ApiError, type AccountSessionSummary } from '../api/client';
-import { NAVIGATION_PROVIDER_OPTIONS, type NavigationProvider } from '../navigationPreference';
+import { NAVIGATION_PROVIDER_OPTIONS, navigationOptionsForPlatform, type NavigationProvider } from '../navigationPreference';
 import { TOLL_EXEMPTION_OPTIONS, TOLLS_EXEMPTIONS_RELEASED } from '../tollExemptionPreference';
-import { CategoryRow, CheckRow, InfoRow, PlainRow, SegmentedRow, SettingsGroup, SettingsHeader, SwitchRow, useSettingsPalette } from './SettingsListUi';
+import { CategoryRow, CheckRow, InfoRow, PlainRow, SegmentedRow, SettingsGroup, SettingsHeader, SwitchRow, usesInsetSettings, useSettingsPalette } from './SettingsListUi';
 import { RIDER_VEHICLE_GROUPS, RIDER_VEHICLE_OPTIONS, riderVehicleLabel } from '../riderPreferences';
 import { MotorbikeIcon } from '../components/MotorbikeIcon';
 import * as Location from 'expo-location';
@@ -265,7 +266,7 @@ function SettingsSection({ title, note, children }: { title: string; note?: stri
   return (
     <View style={styles.settingsSection}>
       <Text style={styles.pageSectionTitle} accessibilityRole="header">{title}</Text>
-      <View style={styles.settingsGroup}>{children}</View>
+      <View style={[styles.settingsGroup, usesInsetSettings && menuChrome.card]}>{children}</View>
       {note ? <Text style={styles.pageSectionNote}>{note}</Text> : null}
     </View>
   );
@@ -276,21 +277,20 @@ function PageSection({ title, children, note }: { title?: string; children: Reac
   return (
     <View style={styles.pageSection}>
       {title ? <Text style={styles.pageSectionTitle} accessibilityRole="header">{title}</Text> : null}
-      <View style={styles.settingsSheetSection}>{children}</View>
+      <View style={[styles.settingsSheetSection, usesInsetSettings && menuChrome.card]}>{children}</View>
       {note ? <Text style={styles.pageSectionNote}>{note}</Text> : null}
     </View>
   );
 }
 
 // Pages reached from the Settings root get one header (back, centred
-// title, X to close Settings); the category pages are full-width groups.
+// title, X to close Settings); iOS uses the same side inset as Menu.
 const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
 const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'help']);
 
 /** Full-screen settings page: a header (back, centred title, X),
  * then scrolling content. X closes back to Settings, or to the map for
- * pages opened from the avatar menu. Category pages and Profile are
- * full-width rows; the rest keep normal side margins. */
+ * pages opened from the avatar menu. iOS uses the shared card inset. */
 function SettingsPageLayout({ title, page, children }: { title: string; page: SettingsPageKey; children: React.ReactNode }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const palette = useSettingsPalette();
@@ -298,12 +298,12 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
   const fullWidth = SETTINGS_CATEGORY_PAGES.has(page) || page === 'myProfile';
   const close = MENU_PAGES.has(page) ? () => navigation.popToTop() : () => navigation.popTo('Settings');
   return (
-    <View style={[styles.container, { backgroundColor: palette.page }]}>
+    <View style={[styles.container, { backgroundColor: usesInsetSettings ? colors.background : palette.page }]}>
       <SettingsHeader title={title} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
       <ScrollView
         contentContainerStyle={fullWidth
-          ? { paddingBottom: insets.bottom + spacing.xl }
-          : [styles.scroll, styles.pageScroll, { paddingTop: spacing.lg, paddingBottom: insets.bottom + spacing.xl }]}
+          ? [usesInsetSettings && menuChrome.insetContent, { paddingBottom: insets.bottom + spacing.xl }, usesInsetSettings && page === 'myProfile' && { paddingTop: spacing.md }]
+          : [styles.scroll, styles.pageScroll, usesInsetSettings && menuChrome.insetContent, { paddingTop: spacing.lg, paddingBottom: insets.bottom + spacing.xl }]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
@@ -325,13 +325,13 @@ export function SettingsScreen(): React.JSX.Element {
   const navigationAppLabel = NAVIGATION_PROVIDER_OPTIONS.find((option) => option.id === navigationProvider)?.label ?? '';
 
   return (
-    <View style={[styles.container, { backgroundColor: palette.page }]}>
+    <View style={[styles.container, { backgroundColor: usesInsetSettings ? colors.background : palette.page }]}>
       <SettingsHeader title="Settings" topInset={insets.top} onBack={() => navigation.goBack()} />
       {/* The categories fit on a phone, so the list stays still; it only
           scrolls when it can't fit (very large text sizes). The version is
           on the About page. */}
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + spacing.md }}
+        contentContainerStyle={[usesInsetSettings && menuChrome.insetContent, { paddingBottom: insets.bottom + spacing.md }]}
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical={false}
         overScrollMode="never"
@@ -353,7 +353,7 @@ export function SettingsScreen(): React.JSX.Element {
 
         <SettingsGroup compact title="Riding">
           <CategoryRow first icon="shield-checkmark" tint="#F2802A" title="Ride Safe" value={rideSafeEnabled ? 'On' : 'Off'} onPress={() => openPage('rideSafe')} />
-          <CategoryRow customIcon={<MotorbikeIcon size={18} color="#FFFFFF" />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleLabel(riderVehicle)} onPress={() => openPage('vehicle')} />
+          <CategoryRow customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleLabel(riderVehicle)} onPress={() => openPage('vehicle')} />
         </SettingsGroup>
 
         <SettingsGroup compact title="Account">
@@ -458,7 +458,7 @@ function TollsExemptionsPage(): React.JSX.Element {
  * (PWA: the Saved places section of Map & navigation). */
 function SavedPlacesGroup(): React.JSX.Element {
   const { riderId } = useAuth();
-  const { savedPlaces, setSavedPlace } = useSavedPlaces(riderId);
+  const { savedPlaces, savedApplePlaces, setSavedPlace } = useSavedPlaces(riderId);
   const searchRef = React.useRef<PlaceSearchHandle>(null);
   const [near, setNear] = React.useState<{ lat: number; lon: number } | null>(null);
 
@@ -484,8 +484,17 @@ function SavedPlacesGroup(): React.JSX.Element {
             key={slot}
             first={index === 0}
             title={SAVED_PLACE_LABELS[slot]}
-            value={place?.name ?? 'Not set'}
-            onPress={() => searchRef.current?.open({ saveAs: slot, current: place })}
+            value={place?.name ?? (savedApplePlaces[slot] ? 'Saved' : 'Not set')}
+            onPress={() => {
+              const change = () => searchRef.current?.open({ saveAs: slot, current: place });
+              if (!savedApplePlaces[slot]) { change(); return; }
+              const label = SAVED_PLACE_LABELS[slot];
+              Alert.alert(label, 'Manage this saved Apple Maps place.', [
+                { text: `Change ${label}`, onPress: change },
+                { text: `Remove ${label}`, style: 'destructive', onPress: () => setSavedPlace(slot, null) },
+                { text: 'Cancel', style: 'cancel' },
+              ]);
+            }}
           />
         );
       })}
@@ -688,7 +697,7 @@ function AccountPage(): React.JSX.Element {
   function confirmDeleteAccount() {
     Alert.alert(
       'Delete account?',
-      'This permanently deletes your Rider Comms account and associated data. This can’t be undone.\n\nIt doesn’t cancel a Premium subscription: cancel that in your App Store or Google Play subscription settings.',
+      'This permanently deletes your Rider Comms account and associated data, except safety reports and moderation decisions, which are kept for 2 years. This can’t be undone.\n\nIt doesn’t cancel a Premium subscription: cancel that in your App Store or Google Play subscription settings.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Continue', style: 'destructive', onPress: () => {
@@ -741,7 +750,7 @@ function MyProfilePage(): React.JSX.Element {
   const socialValue = (username: string, visibility: SocialVisibility) => `@${username} · ${VISIBILITY_LABELS[visibility]}`;
   return (
     <>
-      <View style={styles.myProfileHero} accessibilityLabel="Your rider profile">
+      <View style={[styles.myProfileHero, usesInsetSettings && menuChrome.card]} accessibilityLabel="Your rider profile">
         <View style={styles.myProfileIdentity}>
           <RiderAvatar avatarId={avatarId} size={88} />
           <View style={styles.myProfileIdentityCopy}>
@@ -1011,7 +1020,7 @@ function NavigationAppPage(): React.JSX.Element {
   return (
     <View style={styles.pageSection}>
       <View accessibilityRole="radiogroup" style={styles.settingsSheetSection}>
-        {NAVIGATION_PROVIDER_OPTIONS.map((option) => <NavigationProviderRow key={option.id} provider={option.id} selected={navigationProvider === option.id} onSelect={() => setNavigationProvider(option.id)} />)}
+        {navigationOptionsForPlatform(Platform.OS).map((option) => <NavigationProviderRow key={option.id} provider={option.id} selected={navigationProvider === option.id} onSelect={() => setNavigationProvider(option.id)} />)}
       </View>
       <Text style={styles.pageSectionNote}>Rider Comms navigation stays in the app. Google Maps, Waze and Apple Maps hand the destination to that app.</Text>
     </View>
@@ -1037,7 +1046,7 @@ export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings.'],
   ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
   ['My location isn’t showing', 'Location is only shared when you turn it on: Go live for Nearby, or the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
-  ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account and its data straight away. Encrypted backups expire within 30 days.'],
+  ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports and moderation decisions are kept for 2 years after they’re closed. Encrypted backups expire within 30 days.'],
 ];
 
 function FaqItem({ question, answer, last }: { question: string; answer: string; last: boolean }): React.JSX.Element {

@@ -36,3 +36,45 @@ export function withSavedPlace(current: SavedPlaces, slot: SavedPlaceSlot, place
   else delete next[slot];
   return next;
 }
+
+
+export type SavedApplePlaces = Partial<Record<SavedPlaceSlot, string>>;
+
+export function readSavedPlaceRecords(raw: string | null): { legacy: SavedPlaces; apple: SavedApplePlaces } {
+  const legacy = parseSavedPlaces(raw);
+  const apple: SavedApplePlaces = {};
+  try {
+    const source = JSON.parse(raw ?? '{}');
+    for (const slot of SAVED_PLACE_SLOTS) {
+      const value = source?.[slot]?.applePlaceId;
+      if (typeof value === 'string' && value.length > 0 && value.length <= 512) apple[slot] = value;
+      if (apple[slot] || legacy[slot]?.id.startsWith('apple:')) delete legacy[slot];
+    }
+  } catch { /* Ignore malformed on-device records. */ }
+  return { legacy, apple };
+}
+
+export function updateSavedPlaceRecords(
+  current: ReturnType<typeof readSavedPlaceRecords>, slot: SavedPlaceSlot, place: PlaceResult | null,
+) {
+  const { legacy, apple } = { legacy: { ...current.legacy }, apple: { ...current.apple } };
+  if (place?.id.startsWith('apple:')) {
+    const id = place.appleIdentifier;
+    if (!id || id.length > 512) return current;
+    delete legacy[slot];
+    apple[slot] = id;
+  } else {
+    delete apple[slot];
+    return { legacy: withSavedPlace(legacy, slot, place), apple };
+  }
+  return { legacy, apple };
+}
+
+export function encodeSavedPlaceRecords(current: ReturnType<typeof readSavedPlaceRecords>): string {
+  const result: Partial<Record<SavedPlaceSlot, PlaceResult | { applePlaceId: string }>> = { ...current.legacy };
+  for (const slot of SAVED_PLACE_SLOTS) {
+    const id = current.apple[slot];
+    if (id) result[slot] = { applePlaceId: id };
+  }
+  return JSON.stringify(result);
+}

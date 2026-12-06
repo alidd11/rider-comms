@@ -27,6 +27,7 @@ import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
 import type { LoginSession } from '../api/client';
+import { getNativeMapKitPlaces } from '../api/nativeMapKitPlaces';
 import { pressedFeedback } from '../theme';
 import { AppleAuthButton } from './AppleAuthButton';
 import { createAppleAuthorizationFlow } from './appleAuthorizationFlow';
@@ -746,7 +747,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       expired = true;
       setSignedOutNotice(SESSION_ENDED_NOTICE);
       void clearLocalSession(session.token);
-    });
+    }, Platform.OS === 'ios' ? getNativeMapKitPlaces() : undefined);
     return {
       riderId: session.riderId,
       emailVerified: session.emailVerified,

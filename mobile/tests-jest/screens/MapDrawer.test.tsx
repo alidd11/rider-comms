@@ -1,6 +1,6 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { PlaceResult } from '../../src/api/places';
@@ -17,6 +17,8 @@ const SAFE_AREA_METRICS = {
 // One stable client: a new object per render would re-run the search bar's
 // effects forever.
 const mockAuth = { riderId: 'rider-1', client: { searchNearbyPlaces: jest.fn() } };
+jest.mock('../../src/screens/ApplePlaceResultsMap', () => ({ ApplePlaceResultsMap: () => null }));
+
 jest.mock('../../src/auth/AuthContext', () => ({
   useAuth: () => mockAuth,
 }));
@@ -114,6 +116,7 @@ it('opens to recent places, and a chosen place closes it again', async () => {
   await act(async () => {});
   expect(screen.getByLabelText('Hide recent places')).toBeTruthy();
   expect(screen.getByText('Ace Cafe London')).toBeTruthy();
+  expect(StyleSheet.flatten(screen.getByTestId('map-drawer-recent').props.style).height).toBeGreaterThan(250);
 
   await fireEvent.press(screen.getByLabelText('Recent place: Ace Cafe London, North Circular Rd'));
   expect(onSelectPlace).toHaveBeenCalledWith(expect.objectContaining({ id: 'ace' }));
@@ -124,7 +127,14 @@ it('says where recent places will appear before there are any', async () => {
   await render(<Harness />);
   await fireEvent.press(screen.getByLabelText('Show recent places'));
   await act(async () => {});
-  expect(screen.getByText('Places you search for show up here.')).toBeTruthy();
+  expect(screen.getByText('No recent places yet')).toBeTruthy();
+  const height = () => StyleSheet.flatten(screen.getByTestId('map-drawer-recent').props.style).height;
+  expect(height()).toBeLessThan(200);
+  await act(async () => {
+    screen.getByTestId('map-drawer-empty').props.onLayout({ nativeEvent: { layout: { height: 120 } } });
+  });
+  expect(height()).toBeGreaterThan(120);
+  expect(height()).toBeLessThan(600);
   expect(screen.getByLabelText('Set Home')).toBeTruthy();
   expect(screen.getByLabelText('Petrol stations nearby')).toBeTruthy();
 });

@@ -24,6 +24,8 @@ const mockClient = {
   placeDetails: jest.fn<Promise<{ place: PlaceSummary }>, [string, string]>(),
 };
 
+jest.mock('../../src/screens/ApplePlaceResultsMap', () => ({ ApplePlaceResultsMap: () => null }));
+
 jest.mock('../../src/auth/AuthContext', () => ({
   useAuth: () => ({ riderId: 'rider-1', client: mockClient }),
 }));

@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { FriendActivity, FriendRequest, FriendSummary } from '@rider-comms/shared';
 import type { RootStackParamList, TabParamList } from '../navigation';
-import { colors, spacing, elevation, pressedFeedback } from '../theme';
+import { colors, spacing, pressedFeedback } from '../theme';
 import { useSettings } from '../settings/SettingsContext';
 import { FriendInviteCard } from '../components/FriendInviteCard';
 import { styles } from './FriendsScreen.styles';
@@ -18,7 +18,7 @@ import { useAuth } from '../auth/AuthContext';
 import { DEFAULT_AVATAR_ID } from '../settings/avatars';
 import { RideBar } from '../ride/RideBar';
 import { useRide } from '../ride/RideContext';
-import { ScreenHeader } from '../components/ScreenHeader';
+import { ScreenHeader, ScreenHeaderAction } from '../components/ScreenHeader';
 import { RiderAvatar } from '../components/RiderAvatar';
 import { openRiderSafetyMenu } from '../safety/riderSafetyActions';
 import type { PublicRiderProfile, RideMemberLocation } from '../api/client';
@@ -47,7 +47,7 @@ function YourRiderIdCard(): React.JSX.Element {
   }, [riderId]);
 
   return (
-    <View style={[styles.section, elevation.raised, styles.yourIdCard]}>
+    <View style={styles.yourIdCard}>
       <View style={styles.yourIdRow}>
         <View style={styles.yourIdBadge}>
           <Ionicons name="person-circle-outline" size={20} color={colors.accent} />
@@ -69,12 +69,8 @@ function YourRiderIdCard(): React.JSX.Element {
         </Pressable>
       </View>
       {copied ? (
-        <Text style={styles.addInlineSuccess}>Copied to clipboard</Text>
-      ) : (
-        <Text style={styles.addCaption}>
-          Share this with a friend so they can add you back.
-        </Text>
-      )}
+        <Text style={styles.addInlineSuccess} accessibilityLiveRegion="polite">Copied to clipboard</Text>
+      ) : null}
     </View>
   );
 }
@@ -124,7 +120,7 @@ function AddFriendCard(): React.JSX.Element {
   }, [riderId, sendRequest]);
 
   return (
-    <View style={[styles.section, elevation.raised, styles.addCard]}>
+    <View style={styles.addCard}>
       <View style={styles.addRow}>
         <View style={styles.addInputShell}>
           <Text style={styles.addInputPrefix} accessible={false}>@</Text>
@@ -167,7 +163,7 @@ function AddFriendCard(): React.JSX.Element {
         <Text style={styles.addInlineSuccess}>Request sent</Text>
       ) : (
         <Text style={styles.addCaption}>
-          Enter an exact handle or complete Rider ID to send a private request.
+          Use their exact handle or Rider ID.
         </Text>
       )}
     </View>
@@ -590,7 +586,7 @@ export function FriendsScreen(): React.JSX.Element {
   return (
     <View style={styles.container}>
       <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg }]}
+        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.md }]}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} tintColor={colors.accent} />}
       >
         <ScreenHeader
@@ -605,14 +601,8 @@ export function FriendsScreen(): React.JSX.Element {
           }}
           backLabel={openedFromMenu ? 'Back to menu' : 'Back to map'}
           action={(
-            <Pressable
-              style={({ pressed }) => [styles.headerAdd, addOpen && styles.headerAddActive, pressed && styles.headerAddPressed]}
-              onPress={() => setAddOpen((value) => !value)}
-              accessibilityRole="button"
-              accessibilityLabel={addOpen ? 'Close add friend' : 'Add friend'}
-            >
-              <Ionicons name={addOpen ? 'close' : 'person-add-outline'} size={21} color={addOpen ? colors.accentText : colors.textPrimary} />
-            </Pressable>
+            <ScreenHeaderAction open={addOpen} onPress={() => setAddOpen((value) => !value)}
+              label="Add friend" closeLabel="Close add friend" icon="person-add-outline" />
           )}
         />
 
@@ -632,7 +622,7 @@ export function FriendsScreen(): React.JSX.Element {
         </View>
 
         {addOpen ? (
-          <View style={styles.addPanel}>
+          <View style={[styles.section, styles.addPanel]}>
             <AddFriendCard />
             <YourRiderIdCard />
           </View>

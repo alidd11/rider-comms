@@ -24,5 +24,6 @@ test('Ride stats report the truthful local recent-ride scope in both clients', (
   }
   assert.match(web, /Last 10 · this device/);
   assert.doesNotMatch(native, /Last 10 · this device|>Saved on this device</);
-  assert.match(native, /accessibilityHint="Ride summaries saved on this device"/);
+  assert.match(native, /accessibilityLabel="Recent rides, saved on this device"/);
+  assert.doesNotMatch(native, /historyExpanded|Show recent rides|Hide recent rides/);
 });

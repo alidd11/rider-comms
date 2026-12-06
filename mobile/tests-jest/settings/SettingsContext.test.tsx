@@ -195,18 +195,18 @@ test('resetAll clears local state and the server profile', async () => {
   expect(await AsyncStorage.getItem(`@rider-comms/settings/profile/${RIDER_ID}`)).toBeNull();
 });
 
-test('restores and persists the navigation provider per rider, ignoring unknown values', async () => {
+test('migrates non-Apple iOS navigation choices, preserves Apple Maps and ignores unknown values', async () => {
   await seedCache({});
   await AsyncStorage.setItem(`@rider-comms/settings/navigation-provider/${RIDER_ID}`, 'waze');
   const { result } = await renderSettings({ getProfile: jest.fn(async () => fakeProfile()) });
-  await waitFor(() => expect(result.current.navigationProvider).toBe('waze'));
+  await waitFor(() => expect(result.current.navigationProvider).toBe('in_app'));
 
-  await act(async () => { result.current.setNavigationProvider('in_app'); });
-  expect(result.current.navigationProvider).toBe('in_app');
-  expect(await AsyncStorage.getItem(`@rider-comms/settings/navigation-provider/${RIDER_ID}`)).toBe('in_app');
+  await act(async () => { result.current.setNavigationProvider('apple_maps'); });
+  expect(result.current.navigationProvider).toBe('apple_maps');
+  expect(await AsyncStorage.getItem(`@rider-comms/settings/navigation-provider/${RIDER_ID}`)).toBe('apple_maps');
 
   await act(async () => { result.current.setNavigationProvider('mapquest' as never); });
-  expect(result.current.navigationProvider).toBe('google_maps');
+  expect(result.current.navigationProvider).toBe('in_app');
 });
 
 test('Ride Safe defaults on, restores a saved choice and persists changes', async () => {

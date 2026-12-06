@@ -16,6 +16,7 @@ import type {
   SocialEventPage,
   VehicleCategory,
 } from '@rider-comms/shared';
+import type { NativeMapsProvider } from './mapkitPlaces';
 import type { InAppNavigationRoute, RouteCoordinate } from './directions';
 
 export type ScenicRouteInput = Omit<ScenicRoute, 'id' | 'createdBy' | 'createdAt'>;
@@ -35,7 +36,7 @@ export interface JoinRideResponse { rideId: string }
 export interface RideResponse { rideId: string; createdBy: string; createdAt: number; memberIds: string[]; shareRideLocation: boolean; code: string | null; regroup?: RegroupPoint | null }
 export interface RideMemberLocation { riderId: string; lat: number; lon: number; updatedAt: number; batteryLow?: boolean }
 export interface PresenceResponse { inZoneWith: string[]; transitions: Array<{ a: string; b: string; type: 'entered' | 'left' }>; radiusMiles: number }
-export interface PlaceSummary { id: string; name: string; address: string; lat: number; lon: number }
+export interface PlaceSummary { id: string; name: string; address: string; lat: number; lon: number; appleIdentifier?: string }
 /** A place along the route; travelSeconds is the time via it to the end. */
 export interface PlaceAlongRoute extends PlaceSummary { travelSeconds?: number }
 
@@ -44,6 +45,7 @@ export interface PlaceSuggestionSummary {
   name: string;
   address: string;
   distanceMeters?: number;
+  mapCoordinate?: RouteCoordinate;
 }
 export interface VoiceTokenResponse { token: string; url: string }
 export interface ProximityVoiceConnection extends VoiceTokenResponse { peerId: string }
@@ -76,14 +78,15 @@ export class RiderCommsClient {
   private readonly fetchImpl: typeof fetch;
   private readonly token?: string;
   private readonly onUnauthorized?: () => void;
+  private readonly placesProvider?: NativeMapsProvider;
   /**
    * onUnauthorized runs when the server rejects this client's session (401),
    * so a session revoked on another device, by a password reset or by account
    * deletion signs the app out, as the web app does. A wrong password at
    * reauthenticate is also a 401, but the session is still valid.
    */
-  constructor(baseUrl: string, fetchImpl: typeof fetch = fetch, token?: string, onUnauthorized?: () => void) {
-    this.baseUrl = baseUrl.replace(/\/$/, ''); this.fetchImpl = fetchImpl; this.token = token; this.onUnauthorized = onUnauthorized;
+  constructor(baseUrl: string, fetchImpl: typeof fetch = fetch, token?: string, onUnauthorized?: () => void, placesProvider?: NativeMapsProvider) {
+    this.baseUrl = baseUrl.replace(/\/$/, ''); this.fetchImpl = fetchImpl; this.token = token; this.onUnauthorized = onUnauthorized; this.placesProvider = placesProvider;
   }
   private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 10_000, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = {};
@@ -175,6 +178,7 @@ export class RiderCommsClient {
     /** The ordered stops on a curated route. An ad-hoc `via` stays first. */
     waypoints?: readonly RouteCoordinate[],
   ): Promise<InAppNavigationRoute> {
+    if (this.placesProvider) return this.placesProvider.getDrivingRoute(origin, destination, avoid, via, waypoints);
     return this.request('POST', '/directions', {
       origin: { lat: origin.lat, lon: origin.lon },
       destination: { lat: destination.lat, lon: destination.lon },
@@ -184,10 +188,12 @@ export class RiderCommsClient {
   }
   /** Petrol (or a café) along the rest of the route, with the time via each. */
   searchAlongRoute(query: string, path: readonly RouteCoordinate[]): Promise<{ places: PlaceAlongRoute[] }> {
+    if (this.placesProvider) return this.placesProvider.searchAlongRoute(query, path);
     return this.request('POST', '/places/along-route', { query, path: path.map((point) => ({ lat: point.lat, lon: point.lon })) });
   }
   /** Places by name, biased towards the rider (for kinds Google has no type for). */
   searchPlaces(query: string, near: RouteCoordinate): Promise<{ places: PlaceSummary[] }> {
+    if (this.placesProvider) return this.placesProvider.searchPlaces(query, near);
     return this.request('POST', '/places/search', { query, near: { lat: near.lat, lon: near.lon } });
   }
   /** Whether this rider may use Rider Social; rejects (403) when not. */
@@ -195,14 +201,17 @@ export class RiderCommsClient {
     return this.request('GET', '/social/bootstrap');
   }
   searchNearbyPlaces(includedTypes: readonly string[], near: RouteCoordinate): Promise<{ places: PlaceSummary[] }> {
+    if (this.placesProvider) return this.placesProvider.searchNearbyPlaces(includedTypes, near);
     return this.request('POST', '/places/nearby', { includedTypes, near: { lat: near.lat, lon: near.lon } });
   }
   /** Search as you type: suggestions within one search session. */
   suggestPlaces(input: string, near: RouteCoordinate, sessionToken: string): Promise<{ suggestions: PlaceSuggestionSummary[] }> {
+    if (this.placesProvider) return this.placesProvider.suggestPlaces(input, near, sessionToken);
     return this.request('POST', '/places/autocomplete', { input, near: { lat: near.lat, lon: near.lon }, sessionToken });
   }
   /** The place a rider picked from suggestions; this ends the session. */
   placeDetails(placeId: string, sessionToken: string): Promise<{ place: PlaceSummary }> {
+    if (this.placesProvider) return this.placesProvider.placeDetails(placeId, sessionToken);
     return this.request('POST', '/places/details', { placeId, sessionToken });
   }
   getRideVoiceToken(rideId: string): Promise<VoiceTokenResponse> { return this.request('POST', '/voice/token', { target: 'ride', rideId }); }

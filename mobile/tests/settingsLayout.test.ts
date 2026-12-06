@@ -78,6 +78,15 @@ describe('Settings mockup contract', () => {
     assert.match(settingsSource, /settingRow:\s*\{[^\n]*minHeight:\s*48/);
   });
 
+  it('uses shared iPhone card and header styles without changing screen destinations', async () => {
+    const menu = await readFile(new URL('../src/screens/MenuScreen.tsx', import.meta.url), 'utf8');
+    assert.match(menu, /menuChrome\.headerControl/);
+    assert.match(menu, /menuChrome\.card, styles\.profile/);
+    assert.match(settingsSource, /usesInsetSettings && menuChrome\.headerControl/);
+    assert.match(settingsSource, /usesInsetSettings && menuChrome\.insetContent/);
+    assert.match(settingsSource, /styles\.settingsGroup, usesInsetSettings && menuChrome\.card/);
+  });
+
   it('opens a page only for choices and lists', () => {
     for (const key of ['general', 'mapNavigation', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']) {
       assert.ok(settingsSource.includes(`page === '${key}'`), `Missing Settings page: ${key}`);
