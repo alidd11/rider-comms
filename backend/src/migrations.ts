@@ -1588,4 +1588,24 @@ export const MIGRATIONS: Migration[] = [
     name: '0085_apple_sign_in',
     sql: APPLE_ACCOUNT_SCHEMA + APPLE_SIGN_IN_CHALLENGE_SCHEMA + APPLE_REVOCATION_SCHEMA + APPLE_LIFECYCLE_SCHEMA,
   },
+  {
+    // Retention limits for messages (12 months), the security log (90 days),
+    // unused push addresses (60 days), and closed safety reports and
+    // moderation decisions (2 years). The indexes keep the sweep's deletes
+    // cheap. retention_sweep_status records the last clean-up for the Staff
+    // Hub's Data & retention page.
+    name: '0086_retention_limits',
+    sql: `
+      CREATE INDEX IF NOT EXISTS direct_messages_created_idx ON direct_messages (created_at);
+      CREATE INDEX IF NOT EXISTS push_subscriptions_updated_idx ON push_subscriptions (updated_at);
+      CREATE INDEX IF NOT EXISTS safety_reports_closed_idx ON safety_reports (resolved_at) WHERE status <> 'open';
+      CREATE INDEX IF NOT EXISTS moderation_actions_created_idx ON moderation_actions (created_at);
+      CREATE TABLE IF NOT EXISTS retention_sweep_status (
+        job TEXT PRIMARY KEY,
+        last_success_at BIGINT,
+        last_counts JSONB,
+        last_failure_at BIGINT
+      );
+    `,
+  },
 ];

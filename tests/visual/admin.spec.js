@@ -554,6 +554,17 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       const reports = groups.reduce((n, g) => n + g.reports, 0);
       return json(200, { days, groupsFull: false, groups, totals: { reports, fatal: days === 1 ? 0 : 3, byPlatform: { ios: { reports: 0, fatal: 0 }, android: { reports: days === 1 ? 0 : 14, fatal: days === 1 ? 0 : 3 }, web: { reports: days === 1 ? 0 : 2, fatal: 0 } } } });
     }
+    if (url.pathname === '/admin/retention') {
+      const hour = 3_600_000;
+      const rules = [
+        { key: 'directMessages', data: 'Direct messages', keptFor: '12 months, or until either rider deletes their account', deletedBy: '15-minute retention sweep, or account deletion', limitDays: 365, measuredAs: 'age', records: 1234, oldestAt: Date.now() - 40 * 24 * hour, overdue: false },
+        { key: 'pushSubscriptions', data: 'Push notification addresses', keptFor: 'Until notifications are turned off, or 60 days unused', deletedBy: 'Turning off, sign-out, or the 15-minute retention sweep', limitDays: 60, measuredAs: 'age', records: 12, oldestAt: Date.now() - 70 * 24 * hour, overdue: state.retentionOverdue ?? false },
+        { key: 'accounts', data: 'Accounts (username, email, password hash) and profiles', keptFor: 'Until the rider deletes their account', deletedBy: 'Account deletion', limitDays: null, measuredAs: 'age', records: 87, oldestAt: Date.now() - 90 * 24 * hour, overdue: false },
+        { key: 'voice', data: 'Voice audio', keptFor: 'Never stored: carried live only', deletedBy: 'Not applicable', limitDays: null, measuredAs: null, records: null, oldestAt: null, overdue: false },
+      ];
+      const late = state.retentionLate ?? false;
+      return json(200, { rules, graceHours: 2, sweep: { lastSuccessAt: Date.now() - (late ? 3 * hour : 5 * 60_000), lastCounts: { presence: 3, directMessages: 2 }, lastFailureAt: late ? Date.now() - hour : null, late } });
+    }
     if (url.pathname === '/admin/system') {
       return json(200, { socialMediaStorage: false, socialMediaScanning: true, socialPosting: true, contentCheck: { allowed: 7, rejected: 1, unavailable: 2 }, providers: { google_places: { lastOkAt: null, lastErrorAt: Date.now(), lastError: '403 · PERMISSION_DENIED' }, google_routes: { lastOkAt: Date.now(), lastErrorAt: null, lastError: null } }, email: { configured: true, lastSentAt: Date.now() - 60_000, lastRefusedAt: Date.now(), lastRefusal: 'validation_error: You can only send testing emails to your own email address ([email]). Please verify a domain.' } });
     }
@@ -1833,6 +1844,39 @@ test.describe('staff dashboard', () => {
     await expect(page.getByText('Nothing reported today.')).toBeVisible();
     await expect(page.getByRole('group', { name: 'Crash report period' }).getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test('System shows what is kept and for how long, with the last clean-up', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#system');
+    await expect(page.getByRole('heading', { name: 'Data & retention' })).toBeVisible();
+    const table = page.getByRole('region', { name: 'What we keep' });
+    const messages = table.locator('tr[data-retention="directMessages"]');
+    await expect(messages).toContainText('Direct messages');
+    await expect(messages).toContainText('12 months, or until either rider deletes their account');
+    await expect(messages).toContainText('1,234');
+    await expect(messages.locator('.badge')).toHaveText('Within limit');
+    await expect(table.locator('tr[data-retention="accounts"] .badge')).toHaveText('Until deletion');
+    await expect(table.locator('tr[data-retention="voice"]')).toContainText('Not stored');
+    await expect(page.locator('.kpi').filter({ hasText: 'Last clean-up' })).toContainText('5 records removed');
+    await expect(page.locator('.kpi').filter({ hasText: 'Kept too long' })).toContainText('0');
+    await expect(page.getByText('Retention needs attention')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test('System warns when data is kept too long or the clean-up stops', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    state.retentionOverdue = true;
+    state.retentionLate = true;
+    await page.goto('/admin.html#system');
+    const warning = page.locator('.system-warning').filter({ hasText: 'Retention needs attention' });
+    await expect(warning).toContainText('The retention clean-up last finished 3h ago. It should run every 15 minutes.');
+    await expect(warning).toContainText('The last retention clean-up failed 1h ago.');
+    await expect(warning).toContainText('Kept longer than allowed: Push notification addresses.');
+    await expect(page.locator('tr[data-retention="pushSubscriptions"] .badge')).toHaveText('Overdue');
+    await expect(page.locator('.kpi').filter({ hasText: 'Kept too long' })).toContainText('1');
   });
 
   test('browser Back and Forward restore sections and their headings', async ({ page }) => {

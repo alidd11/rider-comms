@@ -131,7 +131,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
         <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={navigation.goBack} style={({ pressed }) => [styles.backButton, pressed && pressedFeedback]}>
           <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
         </Pressable>
-        <Text style={styles.headerTitle} accessibilityRole="header">Your plan</Text>
+        <Text style={styles.headerTitle} accessibilityRole="header" testID="billing-screen-title">Your plan</Text>
         <View style={styles.headerSpacer} />
       </View>
 

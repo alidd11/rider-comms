@@ -11,6 +11,8 @@ import { bearerToken, consumeRateLimit, rateLimitSubject, readJsonBody, sendJson
 import { GRANTABLE_STAFF_ROLES, isGrantableStaffRole, permissionsFor, roleCan } from '../staffRoles.ts';
 import type { StaffPermission } from '../staffRoles.ts';
 import { NOT_HANDLED, refuseWithoutRecentReauth, refuseWithoutStaffCode } from './context.ts';
+import { RETENTION_GRACE_MS, RETENTION_SWEEP_LATE_MS, retentionReport } from '../retentionPolicy.ts';
+import { RetentionStore } from '../retentionStore.ts';
 import { staffMfa } from '../staffMfa.ts';
 import { getStaffAlertPrefs, setStaffAlertPrefs } from '../staffAlerts.ts';
 import { BROADCAST_COOLDOWN_MS, broadcastStore, parseBroadcast } from '../staffBroadcasts.ts';
@@ -277,6 +279,19 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     const days = parseClientErrorWindow(url.searchParams.get('days'));
     if (days === null) return sendJson(res, 400, { error: 'invalid_report_window', values: CLIENT_ERROR_WINDOWS });
     return sendJson(res, 200, await clientErrorStore.summary(days));
+  }
+  // What Rider Comms keeps and for how long, with counts and the last
+  // clean-up, for the System page. Counts and timestamps only.
+  if (req.method === 'GET' && url.pathname === '/admin/retention') {
+    if (lacks('view_system')) return refuse('view_system');
+    if (!process.env.DATABASE_URL) return sendJson(res, 503, { error: 'database_unavailable' });
+    const now = Date.now();
+    const [rules, sweep] = await Promise.all([retentionReport(getPool(), now), new RetentionStore().status()]);
+    return sendJson(res, 200, {
+      rules,
+      sweep: { ...sweep, late: sweep.lastSuccessAt === null || sweep.lastSuccessAt < now - RETENTION_SWEEP_LATE_MS },
+      graceHours: RETENTION_GRACE_MS / 3_600_000,
+    });
   }
   // Request rates, errors and response times on the replica that answers.
   if (req.method === 'GET' && url.pathname === '/admin/metrics') {

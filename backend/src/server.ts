@@ -467,7 +467,16 @@ async function startProductionServer(): Promise<void> {
     const [activity, events] = await Promise.all([productionSocialActivityStore.cleanupExpired(), productionSocialEventStore.cleanupExpired()]);
     logInfo('social_state_cleaned', { activity, events });
   };
-  const sweepRetention = async () => logInfo('retention_sweep_completed', await productionRetentionStore.sweep());
+  const sweepRetention = async () => {
+    try {
+      logInfo('retention_sweep_completed', await productionRetentionStore.sweep());
+    } catch (error) {
+      // Shown on the Staff Hub's Data & retention page; scheduleMaintenance
+      // still logs the failure itself.
+      await productionRetentionStore.recordFailure().catch(() => undefined);
+      throw error;
+    }
+  };
   // Native CI accounts a cancelled run never deleted (ciTestAccountSweep.ts).
   const sweepCiTestAccounts = async () => {
     const counts = await productionCiTestAccountSweep.sweep();

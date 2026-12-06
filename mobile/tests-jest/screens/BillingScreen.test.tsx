@@ -82,6 +82,7 @@ describe('BillingScreen', () => {
   it('shows every plan with the store’s prices, the subscription terms and legal links', async () => {
     const { store } = fakeStore();
     await renderScreen(store);
+    expect(screen.getByTestId('billing-screen-title')).toHaveTextContent('Your plan');
     expect(await screen.findByText('£4.49 / month')).toBeTruthy();
     expect(screen.getByText('£8.99 / month')).toBeTruthy();
     expect(screen.getByText('6 mi Nearby range')).toBeTruthy();
