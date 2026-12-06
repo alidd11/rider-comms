@@ -6,6 +6,7 @@ import {
   finishTransaction,
   getAvailablePurchases,
   initConnection,
+  isEligibleForIntroOfferIOS,
   isUserCancelledError,
   purchaseErrorListener,
   purchaseUpdatedListener,
@@ -35,6 +36,31 @@ function toStoreProduct(product: ProductSubscription): StoreProduct {
   return { id: product.id, displayPrice: product.displayPrice, offerToken: base?.offerTokenAndroid ?? null };
 }
 
+async function appleTerms(
+  product: ProductSubscription,
+  eligibility: Map<string, Promise<boolean>>,
+): Promise<StoreProduct['appleTerms']> {
+  if (product.platform !== 'ios' || product.subscriptionPeriodUnitIOS !== 'month'
+      || product.subscriptionPeriodNumberIOS !== '1' || !product.displayPrice.trim()) return undefined;
+
+  const groupId = product.subscriptionGroupIdIOS?.trim();
+  const trial = product.subscriptionOffers?.find((offer) => {
+    const period = offer.period;
+    const count = offer.periodCount ?? offer.numberOfPeriodsIOS ?? 0;
+    if (offer.type !== 'introductory' || offer.paymentMode !== 'free-trial' || offer.price !== 0
+        || !period || count !== 1) return false;
+    return (period.unit === 'week' && period.value === 2) || (period.unit === 'day' && period.value === 14);
+  });
+  if (!groupId || !trial) return {};
+
+  let result = eligibility.get(groupId);
+  if (!result) {
+    result = isEligibleForIntroOfferIOS(groupId).catch(() => false);
+    eligibility.set(groupId, result);
+  }
+  return await result === true ? { trialDays: 14 } : {};
+}
+
 /** App Store / Google Play through expo-iap. Null on platforms without a store. */
 export function createStoreAdapter(): StoreAdapter {
   const platform = Platform.OS === 'ios' ? 'apple' : Platform.OS === 'android' ? 'google' : null;
@@ -53,7 +79,13 @@ export function createStoreAdapter(): StoreAdapter {
     },
     async loadProducts(productIds) {
       const products = await fetchProducts({ skus: productIds, type: 'subs' });
-      return ((products ?? []) as ProductSubscription[]).map(toStoreProduct);
+      const subscriptions = (products ?? []) as ProductSubscription[];
+      if (platform !== 'apple') return subscriptions.map(toStoreProduct);
+      const eligibility = new Map<string, Promise<boolean>>();
+      return Promise.all(subscriptions.map(async (product) => {
+        const terms = await appleTerms(product, eligibility);
+        return { ...toStoreProduct(product), ...(terms && { appleTerms: terms }) };
+      }));
     },
     async purchase(product, { appAccountToken, replacing, upgrade }) {
       await requestPurchase({

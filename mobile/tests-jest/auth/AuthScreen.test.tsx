@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, StyleSheet, Text } from 'react-native';
+import { Alert, Platform, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AuthProvider } from '../../src/auth/AuthContext';
@@ -17,6 +17,19 @@ const KEY = 'rider-comms.auth-v2';
 const mockGetItemAsync = jest.fn();
 const mockSetItemAsync = jest.fn();
 const mockDeleteItemAsync = jest.fn();
+const mockAppleAuthorize = jest.fn();
+jest.mock('../../src/auth/nativeAppleAuthorization', () => ({
+  nativeAppleAuthorization: { available: async () => true, authorize: (...args: unknown[]) => mockAppleAuthorize(...args) },
+}));
+jest.mock('../../src/auth/AppleAuthButton', () => ({
+  AppleAuthButton: ({ enabled, busy, purpose, onPress }: {
+    enabled: boolean; busy: boolean; purpose: string; onPress: () => void;
+  }) => {
+    const { Pressable, Text } = jest.requireActual('react-native');
+    return enabled ? <Pressable testID="auth-apple" disabled={busy} onPress={onPress}><Text>{purpose === 'signup' ? 'Sign up with Apple' : 'Sign in with Apple'}</Text></Pressable> : null;
+  },
+}));
+
 
 jest.mock('expo-secure-store', () => ({
   getItemAsync: (...args: unknown[]) => mockGetItemAsync(...args),
@@ -31,6 +44,9 @@ interface MockClient {
   updateProfile: jest.Mock;
   requestPasswordReset: jest.Mock;
   resetPassword: jest.Mock;
+  appleAvailability: jest.Mock;
+  issueAppleChallenge: jest.Mock;
+  completeAppleSignIn: jest.Mock;
 }
 
 let mockClientImpl: MockClient;
@@ -74,6 +90,7 @@ beforeEach(() => {
   mockGetItemAsync.mockReset().mockResolvedValue(null);
   mockSetItemAsync.mockReset().mockResolvedValue(undefined);
   mockDeleteItemAsync.mockReset().mockResolvedValue(undefined);
+  mockAppleAuthorize.mockReset().mockResolvedValue({ state: 'a'.repeat(43), identityToken: 'fixture-identity', authorizationCode: 'fixture-code' });
   mockClientImpl = {
     getMe: jest.fn(),
     logIn: jest.fn(async () => ({ riderId: 'rider_me', token: 'tok', emailVerified: true })),
@@ -81,6 +98,9 @@ beforeEach(() => {
     updateProfile: jest.fn(async () => ({})),
     requestPasswordReset: jest.fn(async () => ({ accepted: true })),
     resetPassword: jest.fn(async () => ({ reset: true })),
+    appleAvailability: jest.fn(async () => ({ enabled: false })),
+    issueAppleChallenge: jest.fn(async () => ({ challengeId: 'a'.repeat(43), nonce: 'n'.repeat(43) })),
+    completeAppleSignIn: jest.fn(async () => ({ riderId: 'rider_apple', token: 'fixture-session', emailVerified: true, termsAccepted: true })),
   };
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 });
@@ -402,4 +422,64 @@ test('signs in and out even when the device can’t save the session', async () 
   expect(await screen.findByText('Signed in content')).toBeTruthy();
   expect(screen.queryByText(/could not reach the account service/i)).toBeNull();
   expect(warn).toHaveBeenCalled();
+});
+
+test('returning iOS Apple login uses the shared persisted session without touching password login', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockClientImpl.appleAvailability.mockResolvedValue({ enabled: true });
+  await renderSignedOut();
+  await press('Sign in with Apple');
+  expect(mockAppleAuthorize).toHaveBeenCalledWith({ state: 'a'.repeat(43), nonce: 'n'.repeat(43), requestEmail: false });
+  expect(mockClientImpl.completeAppleSignIn).toHaveBeenCalledWith(
+    expect.objectContaining({ purpose: 'login' }), null, expect.anything(),
+  );
+  expect(mockSetItemAsync.mock.calls.some(([key, value]) => key === KEY && String(value).includes('fixture-session'))).toBe(true);
+  expect(mockClientImpl.logIn).not.toHaveBeenCalled();
+});
+
+test('Apple signup keeps the age and policy gate without requiring a manual email or password', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockClientImpl.appleAvailability.mockResolvedValue({ enabled: true });
+  await renderSignedOut();
+  await press('Create account');
+  await press('Sign up with Apple');
+  expect(screen.getByRole('alert')).toHaveTextContent(/Choose a username/);
+  await fireEvent.changeText(screen.getByLabelText('Username'), 'new_apple_rider');
+  await press('Sign up with Apple');
+  expect(screen.getByRole('alert')).toHaveTextContent(/Confirm you’re 16 or older/);
+  await fireEvent.press(screen.getByRole('checkbox'));
+  await press('Sign up with Apple');
+  expect(mockClientImpl.completeAppleSignIn).toHaveBeenCalledWith(
+    expect.objectContaining({ purpose: 'signup' }),
+    { username: 'new_apple_rider', acceptTerms: true, ageConfirmed: true },
+    expect.anything(),
+  );
+  expect(mockAppleAuthorize).toHaveBeenCalledWith(expect.objectContaining({ requestEmail: true }));
+  expect(mockClientImpl.signUp).not.toHaveBeenCalled();
+});
+
+test('Apple cancellation does not change the current session or show an error', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockClientImpl.appleAvailability.mockResolvedValue({ enabled: true });
+  mockAppleAuthorize.mockRejectedValue({ code: 'ERR_REQUEST_CANCELED' });
+  await renderSignedOut();
+  await press('Sign in with Apple');
+  expect(mockClientImpl.completeAppleSignIn).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByTestId('auth-submit')).toBeTruthy();
+});
+
+test('switching auth modes ignores a late native Apple result', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockClientImpl.appleAvailability.mockResolvedValue({ enabled: true });
+  let resolveNative!: (proof: { state: string; identityToken: string; authorizationCode: string }) => void;
+  mockAppleAuthorize.mockReturnValue(new Promise((resolve) => { resolveNative = resolve; }));
+  await renderSignedOut();
+  await press('Sign in with Apple');
+  await press('Create account');
+  await act(async () => {
+    resolveNative({ state: 'a'.repeat(43), identityToken: 'late-fixture', authorizationCode: 'late-code' });
+  });
+  expect(mockClientImpl.completeAppleSignIn).not.toHaveBeenCalled();
+  expect(screen.getByText('Sign up with Apple')).toBeTruthy();
 });

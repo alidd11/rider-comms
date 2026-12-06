@@ -65,6 +65,21 @@ export function formatActiveSpeakerSummary(names: readonly string[]): string | n
   return `${visibleNames[0]} and ${visibleNames.length - 1} others are speaking`;
 }
 
+/** A missing voice authorization says nothing about a rider's distance. */
+export function proximityPeerVoiceStatus({
+  muted, hasVoiceAccess, peerPresent, transportConnected,
+}: {
+  muted: boolean;
+  hasVoiceAccess: boolean;
+  peerPresent: boolean;
+  transportConnected: boolean;
+}): string {
+  if (muted) return 'Muted';
+  if (!hasVoiceAccess) return 'Not on voice';
+  if (peerPresent) return 'On voice';
+  return transportConnected ? 'Waiting for rider' : 'Connecting';
+}
+
 /** Show a status banner only when it offers a control or explains a service pause. */
 export function shouldShowProximityVoiceBanner(actionable: boolean, paused: boolean): boolean {
   return actionable || paused;

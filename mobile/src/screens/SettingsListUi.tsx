@@ -34,7 +34,7 @@ export function SettingsHeader({ title, topInset, onBack, onClose }: {
       <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={onBack} hitSlop={8} style={({ pressed }) => [ui.headerButton, pressed && pressedFeedback]}>
         <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
       </Pressable>
-      <Text numberOfLines={1} style={ui.headerTitle} accessibilityRole="header">{title}</Text>
+      <Text numberOfLines={2} style={ui.headerTitle} accessibilityRole="header">{title}</Text>
       {onClose ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Close settings" onPress={onClose} hitSlop={8} style={({ pressed }) => [ui.headerButton, pressed && pressedFeedback]}>
           <Ionicons name="close" size={26} color={colors.textPrimary} />
@@ -207,8 +207,8 @@ const ui = StyleSheet.create({
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  headerButton: { width: 48, height: 40, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { flex: 1, textAlign: 'center', fontSize: 19, fontWeight: '700', color: colors.textPrimary },
+  headerButton: { width: 48, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { flex: 1, minWidth: 0, textAlign: 'center', fontSize: 19, fontWeight: '700', color: colors.textPrimary },
   groupWrap: { marginTop: 28 },
   groupWrapCompact: { marginTop: 16 },
   groupTitle: { paddingHorizontal: 16, paddingBottom: 8, fontSize: 15, color: colors.textSecondary },

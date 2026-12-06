@@ -66,11 +66,13 @@ describe('Settings mockup contract', () => {
     assert.match(settingsSource, /paddingBottom: insets\.bottom \+ spacing\.md/);
     assert.match(settingsSource, /scroll: \{[^\n]*paddingHorizontal: spacing\.md/);
     assert.match(settingsSource, /settingsGroup: \{[^\n]*backgroundColor: colors\.surfaceRaised/);
-    // The compact Profile identity keeps a visible avatar and a direct edit
-    // action; its 88dp avatar size matches the new premium profile layout.
-    assert.match(settingsSource, /<RiderAvatar avatarId=\{avatarId\} size=\{88\} \/>/);
-    assert.match(settingsSource, /function MyProfilePage\(\)[\s\S]*testID="edit-profile-action"/);
-    assert.match(settingsSource, /accessibilityLabel="Edit profile"/);
+    // View Profile is read-only; editing has a separate Account settings row.
+    const view = settingsSource.slice(settingsSource.indexOf('function MyProfilePage()'), settingsSource.indexOf('function EditProfilePage()'));
+    const account = settingsSource.slice(settingsSource.indexOf('function AccountPage()'), settingsSource.indexOf('const VISIBILITY_LABELS'));
+    assert.match(view, /<RiderAvatar avatarId=\{avatarId\} size=\{88\} \/>/);
+    assert.doesNotMatch(view, /edit-profile-action|>Edit profile<|onPress=/i);
+    assert.match(account, /<PlainRow first title="Edit profile" onPress=\{\(\) => navigation\.push\('SettingsPage', \{ page: 'editProfile' \}\)\}/);
+    assert.match(settingsSource, /const MENU_PAGES = new Set<SettingsPageKey>\(\['myProfile', 'help'\]\)/);
     assert.match(settingsSource, /<Ionicons name="chevron-forward" size=\{14\} color=\{colors\.textMuted\} \/>/);
     assert.match(settingsSource, /settingsGroup:\s*\{[^\n]*borderRadius:\s*8/);
     assert.match(settingsSource, /settingRow:\s*\{[^\n]*minHeight:\s*48/);
@@ -91,13 +93,13 @@ describe('Settings mockup contract', () => {
     // new screen (navigate() would replace the current page and break Back).
     assert.ok(settingsSource.includes("navigation.push('SettingsPage', { page: 'editProfile' })"));
     assert.ok(!settingsSource.includes("navigation.navigate('SettingsPage'"));
-    // Opened from the avatar menu instead: View profile, Edit profile, Help.
+    // View Profile and Help open from the avatar menu; Edit Profile is in Account settings.
     for (const key of ['myProfile', 'editProfile', 'help']) {
       assert.ok(settingsSource.includes(`page === '${key}'`), `Missing menu page: ${key}`);
     }
     assert.ok(!settingsSource.includes('<SettingsSheet'));
     assert.ok(!settingsSource.includes('setActiveSheet('));
-    assert.match(settingsSource, /function MyProfilePage\(\)[\s\S]*Edit profile[\s\S]*title="Connected profiles"/);
+    assert.match(settingsSource, /function MyProfilePage\(\)[\s\S]*title="Connected profiles"/);
     assert.match(settingsSource, /function EditProfilePage\(\)[\s\S]*title="Avatar"[\s\S]*title="Name"[\s\S]*title="Connected profiles"/);
     assert.match(settingsSource, /function DevicesPage\(\)[\s\S]*Refresh devices/);
     assert.match(settingsSource, /function EmailPage\(\)[\s\S]*Resend verification email/);
@@ -126,8 +128,8 @@ describe('Settings mockup contract', () => {
       assert.match(page, /\{\(instagramUsername \|\| tiktokUsername\) \? \(/);
       assert.doesNotMatch(page, /['"]Add['"]/);
     }
-    assert.match(view, /\{instagramUsername \? <PlainRow[^>]*title="Instagram"/);
-    assert.match(view, /\{tiktokUsername \? <PlainRow[^>]*title="TikTok"/);
+    assert.match(view, /\{instagramUsername \? <InfoRow[^>]*title=\{\x60Instagram/);
+    assert.match(view, /\{tiktokUsername \? <InfoRow[^>]*title=\{\x60TikTok/);
     assert.match(edit, /\{instagramUsername \? <SocialField label="Instagram"/);
     assert.match(edit, /\{tiktokUsername \? <SocialField label="TikTok"/);
     assert.match(edit, /instagramUsername && instagramDraft !== null \? normalizeSocialUsername/);

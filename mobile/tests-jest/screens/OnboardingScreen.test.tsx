@@ -73,3 +73,20 @@ it('does not advance during a location prompt that takes over ten seconds', asyn
     jest.useRealTimers();
   }
 });
+
+
+it('explains locked-screen directions and opt-in sharing before asking, and lets riders continue without permission', async () => {
+  askPermission.mockResolvedValue({ status: 'denied', granted: false });
+  const onDone = jest.fn();
+  await openLocationStep(onDone);
+  expect(screen.getByText(/active route, even with the\s+screen locked/i)).toBeTruthy();
+  expect(screen.getByText(/only if you turn sharing on.*Go Live in Nearby/i)).toBeTruthy();
+  expect(askPermission).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId('onboarding-continue'));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(askPermission).toHaveBeenCalledTimes(1);
+  expect(onDone).toHaveBeenCalledTimes(1);
+});

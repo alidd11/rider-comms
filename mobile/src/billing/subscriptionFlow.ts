@@ -10,6 +10,8 @@ export interface StoreProduct {
   id: string;
   /** Localised price from the store, e.g. "£4.99". */
   displayPrice: string;
+  /** Confirmed monthly App Store terms. Trial days are present only when eligible. */
+  appleTerms?: { trialDays?: 14 };
   /** Google Play needs the base plan's offer token to buy. */
   offerToken?: string | null;
 }

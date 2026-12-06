@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import {
   disablePush,
   enablePush,
@@ -10,6 +10,7 @@ import {
   pushPermission,
   PushNotConfiguredError,
   syncPush,
+  watchPushDeviceStatus,
 } from '../../src/notifications/pushNotifications';
 
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: null, easConfig: null } }));
@@ -152,4 +153,135 @@ test('best-effort sign-out cleanup still removes the local registration when off
   await enablePush(client, 'r1');
   await expect(disablePush(client, 'r1')).resolves.toBeUndefined();
   expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
+
+test('turning notifications off wins over a startup refresh already registering this phone', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  await enablePush(client, 'r1');
+  let releaseRegister!: (value: object) => void;
+  let markRegisterStarted!: () => void;
+  const registerStarted = new Promise<void>((resolve) => { markRegisterStarted = resolve; });
+  client.registerPushToken.mockImplementationOnce(() => {
+    markRegisterStarted();
+    return new Promise<object>((resolve) => { releaseRegister = resolve; });
+  });
+
+  const startup = syncPush(client, 'r1');
+  await registerStarted;
+  const off = disablePush(client, 'r1', { requireServerAck: true });
+  // Let Off reach storage/network before completing the background request.
+  const initialOff = await Promise.race([off.then(() => 'complete'), new Promise<string>((resolve) => setTimeout(() => resolve('waiting'), 0))]);
+  releaseRegister({});
+  await Promise.all([startup, off]);
+
+  expect(initialOff).toBe('waiting');
+  expect(client.unregisterPushToken).toHaveBeenCalledWith('ExponentPushToken[test-token-000]');
+  expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
+
+test('sign-out unregisters a token when explicit enable is still in flight', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  let releaseRegister!: (value: object) => void;
+  let markRegisterStarted!: () => void;
+  const registerStarted = new Promise<void>((resolve) => { markRegisterStarted = resolve; });
+  client.registerPushToken.mockImplementationOnce(() => {
+    markRegisterStarted();
+    return new Promise<object>((resolve) => { releaseRegister = resolve; });
+  });
+
+  const enable = enablePush(client, 'r1');
+  await registerStarted;
+  const signOut = disablePush(client, 'r1');
+  releaseRegister({});
+  await Promise.all([enable, signOut]);
+
+  expect(client.unregisterPushToken).toHaveBeenCalledWith('ExponentPushToken[test-token-000]');
+  expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
+
+test('a token lookup started before Off does not register afterwards', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  await enablePush(client, 'r1');
+  client.registerPushToken.mockClear();
+  let releaseToken!: (value: Awaited<ReturnType<typeof Notifications.getExpoPushTokenAsync>>) => void;
+  let markLookupStarted!: () => void;
+  const lookupStarted = new Promise<void>((resolve) => { markLookupStarted = resolve; });
+  mocked.getExpoPushTokenAsync.mockImplementationOnce(() => {
+    markLookupStarted();
+    return new Promise((resolve) => { releaseToken = resolve; });
+  });
+
+  const startup = syncPush(client, 'r1');
+  await lookupStarted;
+  await disablePush(client, 'r1', { requireServerAck: true });
+  releaseToken({ type: 'expo', data: 'ExponentPushToken[rotated-token-000]' });
+  await startup;
+
+  expect(client.registerPushToken).not.toHaveBeenCalled();
+  expect(await pushEnabledOnDevice('r1')).toBe(false);
+});
+
+
+test('when the OS blocked notifications, the app does not request an impossible prompt', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'denied', canAskAgain: false } as never);
+  const client = fakeClient();
+  expect(await enablePush(client, 'r1')).toBe(false);
+  expect(mocked.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(client.registerPushToken).not.toHaveBeenCalled();
+});
+
+test('notification settings follows OS changes on resume without asking again', async () => {
+  const stateMock = jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() } as ReturnType<typeof AppState.addEventListener>);
+  const publish = jest.fn();
+  const client = fakeClient();
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  await enablePush(client, 'r1');
+  const observer = watchPushDeviceStatus('r1', publish);
+  try {
+    await observer.refresh();
+    expect(publish).toHaveBeenLastCalledWith({ on: true, permission: 'granted' });
+    const handler = stateMock.mock.calls.at(-1)?.[1];
+    expect(handler).toBeDefined();
+    mocked.getPermissionsAsync.mockResolvedValue({ status: 'denied' } as never);
+    handler?.('background');
+    expect(publish).toHaveBeenLastCalledWith({ on: true, permission: 'granted' });
+    handler?.('active');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(publish).toHaveBeenLastCalledWith({ on: false, permission: 'denied' });
+    expect(mocked.requestPermissionsAsync).not.toHaveBeenCalled();
+    mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+    handler?.('active');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(publish).toHaveBeenLastCalledWith({ on: true, permission: 'granted' });
+  } finally {
+    observer.stop();
+    stateMock.mockRestore();
+  }
+});
+
+test('ignores earlier or unfocused notification permission results', async () => {
+  type Response = Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>;
+  let releaseOld!: (response: Response) => void;
+  let releaseLate!: (response: Response) => void;
+  mocked.getPermissionsAsync
+    .mockImplementationOnce(() => new Promise(resolve => { releaseOld = resolve; }))
+    .mockResolvedValueOnce({ status: 'denied' } as never)
+    .mockImplementationOnce(() => new Promise(resolve => { releaseLate = resolve; }));
+  const remove = jest.fn();
+  const stateMock = jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove } as ReturnType<typeof AppState.addEventListener>);
+  const publish = jest.fn();
+  const observer = watchPushDeviceStatus('r1', publish);
+  await observer.refresh();
+  releaseOld({ status: 'granted' } as Response);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const late = observer.refresh();
+  observer.stop();
+  releaseLate({ status: 'granted' } as Response);
+  await late;
+  expect(publish.mock.calls).toEqual([[{ on: false, permission: 'denied' }]]);
+  expect(remove).toHaveBeenCalledTimes(1);
+  stateMock.mockRestore();
 });

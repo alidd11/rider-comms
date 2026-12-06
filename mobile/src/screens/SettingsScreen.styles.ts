@@ -8,9 +8,6 @@ export const styles = StyleSheet.create({
   myProfileHero: { gap: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.lg },
   myProfileIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   myProfileIdentityCopy: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 4 },
-  myProfileEditAction: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: MIN_TOUCH_TARGET + 4, paddingTop: 12, paddingHorizontal: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  myProfileEditActionPressed: { opacity: 0.65 },
-  myProfileEditActionText: { ...type.body, flex: 1, color: colors.accentInk, fontWeight: '700', fontSize: 16 },
   scroll: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.md, paddingTop: spacing.lg },
   profileSaveStatus: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: -spacing.sm, marginBottom: spacing.sm, paddingHorizontal: spacing.xs },
   profileSavingText: { ...type.caption, color: colors.textSecondary },
@@ -218,6 +215,5 @@ export const styles = StyleSheet.create({
   myProfileName: { ...type.title, color: colors.textPrimary, fontSize: 24, lineHeight: 29, maxWidth: '100%' },
   myProfileHandle: { ...type.body, color: colors.textSecondary, maxWidth: '100%', fontSize: 14, lineHeight: 19 },
   myProfileBio: { ...type.body, color: colors.textSecondary, fontSize: 15, lineHeight: 22, maxWidth: '100%' },
-  myProfileEmptyBio: { color: colors.textMuted },
   myProfilePlan: { ...type.caption, color: colors.accentInk, fontWeight: '700', marginTop: 3, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radii.pill, backgroundColor: colors.surfaceRaised, overflow: 'hidden', alignSelf: 'flex-start' },
 });

@@ -16,6 +16,7 @@ const mockCreateLocalAudioTrack = jest.fn();
 
 jest.mock('livekit-client', () => ({
   ConnectionState: { Connected: 'connected', Disconnected: 'disconnected' },
+  Track: { Source: { Microphone: 'microphone' } },
   createLocalAudioTrack: (...args: unknown[]) => mockCreateLocalAudioTrack(...args),
 }));
 
@@ -31,9 +32,9 @@ function fakeTrack(overrides: Partial<{ mute: jest.Mock; unmute: jest.Mock; stop
   };
 }
 
-function setParticipant(microphoneTrack: { track: ReturnType<typeof fakeTrack> } | undefined, publishTrack = jest.fn(async () => undefined)) {
+function setParticipant(microphoneTrack: { track: ReturnType<typeof fakeTrack> } | undefined, publishTrack = jest.fn(async (): Promise<void> => undefined), getTrackPublication = jest.fn()) {
   mockUseLocalParticipant.mockReturnValue({
-    localParticipant: { publishTrack },
+    localParticipant: { publishTrack, getTrackPublication },
     microphoneTrack,
   });
   return publishTrack;
@@ -347,4 +348,55 @@ test('does not carry an open speech decision over to a replacement microphone', 
   expect(previousTrack.mute).toHaveBeenCalledTimes(2);
   expect(nextTrack.mute).toHaveBeenCalled();
   expect(nextTrack.unmute).not.toHaveBeenCalled();
+});
+
+test('retries microphone publication after reconnect interrupts its pending creation', async () => {
+  let finishOldTrack!: (track: ReturnType<typeof fakeTrack>) => void;
+  const oldTrack = fakeTrack();
+  const newTrack = fakeTrack();
+  mockCreateLocalAudioTrack
+    .mockImplementationOnce(() => new Promise((resolve) => { finishOldTrack = resolve; }))
+    .mockResolvedValueOnce(newTrack);
+  const publishTrack = setParticipant(undefined);
+  const { rerender } = await renderVoiceActivity({ enabled: true });
+  expect(mockCreateLocalAudioTrack).toHaveBeenCalledTimes(1);
+
+  mockUseConnectionState.mockReturnValue(DISCONNECTED);
+  await rerender({ enabled: true });
+  mockUseConnectionState.mockReturnValue(CONNECTED);
+  await rerender({ enabled: true });
+  expect(mockCreateLocalAudioTrack).toHaveBeenCalledTimes(1);
+
+  await act(async () => { finishOldTrack(oldTrack); });
+
+  expect(oldTrack.stop).toHaveBeenCalledTimes(1);
+  expect(publishTrack).toHaveBeenCalledTimes(1);
+  expect(publishTrack).toHaveBeenCalledWith(newTrack);
+  expect(newTrack.mute.mock.invocationCallOrder[0]).toBeLessThan(publishTrack.mock.invocationCallOrder[0]);
+  expect(newTrack.unmute).not.toHaveBeenCalled();
+});
+
+
+test('does not replace a muted microphone that finished publishing across reconnect', async () => {
+  let finishPublish!: () => void;
+  const track = fakeTrack();
+  mockCreateLocalAudioTrack.mockResolvedValue(track);
+  const publishTrack = jest.fn(() => new Promise<void>((resolve) => { finishPublish = resolve; }));
+  const getTrackPublication = jest.fn();
+  setParticipant(undefined, publishTrack, getTrackPublication);
+  const { rerender } = await renderVoiceActivity({ enabled: true });
+  expect(publishTrack).toHaveBeenCalledTimes(1);
+
+  mockUseConnectionState.mockReturnValue(DISCONNECTED);
+  await rerender({ enabled: true });
+  mockUseConnectionState.mockReturnValue(CONNECTED);
+  await rerender({ enabled: true });
+  await act(async () => {
+    getTrackPublication.mockReturnValue({ track });
+    finishPublish();
+  });
+
+  expect(mockCreateLocalAudioTrack).toHaveBeenCalledTimes(1);
+  expect(publishTrack).toHaveBeenCalledTimes(1);
+  expect(track.unmute).not.toHaveBeenCalled();
 });

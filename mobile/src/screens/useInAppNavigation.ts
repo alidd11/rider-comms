@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import type MapView from 'react-native-maps';
@@ -83,6 +83,7 @@ const NAV_STEP_ARRIVAL_RADIUS_M = 30;
 const CURATED_FINISH_REPLAN_COOLDOWN_MS = 30_000;
 /** Shown briefly after a successful reroute; styled as information, not a warning. */
 export const ROUTE_UPDATED_NOTICE = 'Route updated.';
+export const FOREGROUND_ONLY_NAVIGATION_NOTICE = 'Keep Rider Comms open for directions. Guidance pauses when the screen locks.';
 const ROUTE_UPDATED_NOTICE_MS = 4000;
 /** The puck and camera glide to where the rider will be when the next fix
  * is due (fixes arrive about once a second), so motion never stops. */
@@ -246,6 +247,7 @@ export function useInAppNavigation(
   const [navigationStepIndex, setNavigationStepIndex] = React.useState(0);
   const [navigationLoading, setNavigationLoading] = React.useState(false);
   const [navigationNotice, setNavigationNotice] = React.useState<string | null>(null);
+  const [foregroundOnlyRoute, setForegroundOnlyRoute] = React.useState<InAppNavigationRoute | null>(null);
   const [navigationMuted, setNavigationMuted] = React.useState(false);
   const [navigationFollowing, setNavigationFollowing] = React.useState(true);
   const [navigationSpeedMps, setNavigationSpeedMps] = React.useState<number | null>(null);
@@ -480,6 +482,7 @@ export function useInAppNavigation(
 
   const finishInAppNavigation = React.useCallback((arrived = false) => {
     setActiveRoute(null);
+    setForegroundOnlyRoute(null);
     setNavigationPuck(null);
     setRouteLineAhead(null);
     setRouteLineFromMeters(null);
@@ -1089,11 +1092,16 @@ export function useInAppNavigation(
         });
       }
     ).then((value) => {
-      if (cancelled) value.remove();
-      else subscription = value;
+      if (cancelled) {
+        value.remove();
+        return;
+      }
+      subscription = value;
+      if (Platform.OS === 'ios') setForegroundOnlyRoute(value.background ? null : activeRoute);
     }).catch(async () => {
       if (cancelled) return;
       const permission = await Location.getForegroundPermissionsAsync().catch(() => null);
+      if (cancelled) return;
       const health = navGpsTracker.current.markUnavailable(permission?.granted === false);
       navOffRouteSince.current = null;
       currentLocationAccuracyRef.current = null;
@@ -1136,7 +1144,10 @@ export function useInAppNavigation(
     navigationDestination,
     navigationStepIndex,
     navigationLoading,
-    navigationNotice,
+    // A foreground-only watcher does not change GPS freshness. Keep critical
+    // and transient route notices in charge, then show the limitation again.
+    navigationNotice: navigationNotice ?? (activeRoute && foregroundOnlyRoute === activeRoute
+      ? FOREGROUND_ONLY_NAVIGATION_NOTICE : null),
     navigationMuted,
     setNavigationMuted,
     navigationFollowing,

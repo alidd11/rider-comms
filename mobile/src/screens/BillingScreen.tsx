@@ -23,22 +23,25 @@ function PlanCard({
   option,
   disabled,
   busy,
+  trialDays,
   onChoose,
 }: {
   option: PlanOption;
   disabled: boolean;
   busy: boolean;
+  trialDays?: 14;
   onChoose: () => void;
 }) {
   const current = option.action === 'current';
-  const label = `${option.info.name}, ${option.priceLabel}${current ? ', current plan' : ''}`;
+  const terms = trialDays ? `2-week free trial, then ${option.priceLabel}` : option.priceLabel;
+  const label = `${option.info.name}, ${terms}${current ? ', current plan' : ''}`;
   return (
     <View style={[styles.planCard, current && styles.planCardCurrent]} accessibilityLabel={label}>
       <View style={styles.planHeading}>
         <View style={styles.planCopy}>
           <Text style={styles.planName}>{option.info.name}</Text>
           {/* "Free" is already the plan's name; only paid plans show a price. */}
-          {isPaidTier(option.tier) ? <Text style={styles.planPrice}>{option.priceLabel}</Text> : null}
+          {isPaidTier(option.tier) ? <Text style={styles.planPrice}>{terms}</Text> : null}
         </View>
         {current ? (
           <View style={styles.statusBadge}>
@@ -58,7 +61,7 @@ function PlanCard({
       {current ? null : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={option.action === 'manage' ? 'Return to Free: cancel in subscription settings' : `${ACTION_LABEL[option.action]} to ${option.info.name}, ${option.priceLabel}`}
+          accessibilityLabel={option.action === 'manage' ? 'Return to Free: cancel in subscription settings' : `${ACTION_LABEL[option.action]} to ${option.info.name}, ${terms}`}
           accessibilityState={{ disabled, busy }}
           disabled={disabled}
           onPress={onChoose}
@@ -96,11 +99,20 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   const storeName = Platform.OS === 'android' ? 'Google Play' : 'App Store';
   const accountName = Platform.OS === 'android' ? 'Google Play account' : 'Apple Account';
   const unavailable = !billing.storeAvailable;
-  const options = planOptions(tier, billing.prices).map((option) =>
-    unavailable && isPaidTier(option.tier) && !billing.prices[SUBSCRIPTION_PRODUCT_IDS[option.tier]]
-      ? { ...option, priceLabel: 'Price unavailable' }
-      : option,
-  );
+  const isAppleStore = billing.platform === 'apple';
+  const options = planOptions(tier, billing.prices).map((option) => {
+    if (!isPaidTier(option.tier)) return { option };
+    const productId = SUBSCRIPTION_PRODUCT_IDS[option.tier];
+    const appleTerms = billing.appleTerms[productId];
+    const priceUnavailable = isAppleStore
+      ? !appleTerms || !billing.prices[productId]
+      : unavailable && !billing.prices[productId];
+    return {
+      option: priceUnavailable ? { ...option, priceLabel: 'Price unavailable' } : option,
+      disablePurchase: isAppleStore && priceUnavailable,
+      trialDays: !priceUnavailable && !unavailable && option.action === 'subscribe' ? appleTerms?.trialDays : undefined,
+    };
+  });
   React.useEffect(() => { if (billing.busy === null) setChoosing(null); }, [billing.busy]);
 
   const choose = (option: PlanOption) => {
@@ -142,11 +154,12 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
         ) : null}
 
         <View style={styles.plans}>
-          {options.map((option) => (
+          {options.map(({ option, disablePurchase, trialDays }) => (
             <PlanCard
               key={option.tier}
               option={option}
-              disabled={billing.busy !== null || (option.action !== 'manage' && unavailable)}
+              disabled={billing.busy !== null || (option.action !== 'manage' && (unavailable || disablePurchase === true))}
+              trialDays={trialDays}
               busy={billing.busy === 'purchase' && choosing === option.tier}
               onChoose={() => choose(option)}
             />
@@ -171,7 +184,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
         </View>
 
         <Text style={styles.terms}>
-          Premium and Premium+ are monthly subscriptions. Payment is charged to your {accountName} when you confirm the purchase. A subscription renews automatically at the same price each month unless it’s cancelled at least 24 hours before the end of the current period, and your account is charged for the renewal within 24 hours before that. You can manage or cancel it any time in your {storeName} account settings; cancelling keeps your plan until the end of the period you’ve paid for. Deleting your Rider Comms account doesn’t cancel a subscription.
+          Premium and Premium+ are monthly subscriptions. {isAppleStore ? 'The App Store shows when your first payment is due.' : `Payment is charged to your ${accountName} when you confirm the purchase.`} A subscription renews automatically at the same price each month unless it’s cancelled at least 24 hours before the end of the current period, and your account is charged for the renewal within 24 hours before that. You can manage or cancel it any time in your {storeName} account settings; cancelling keeps your plan until the end of the period you’ve paid for. Deleting your Rider Comms account doesn’t cancel a subscription.
         </Text>
         <View style={styles.legalLinks}>
           <Text accessibilityRole="link" style={styles.legalLink} onPress={() => void Linking.openURL(LEGAL_LINKS.terms)}>Terms of Use</Text>

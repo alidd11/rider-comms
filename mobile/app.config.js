@@ -1,5 +1,5 @@
-// Expo reads app.json first and passes it in here. This file only adds the
-// values that must not live in the repository.
+// Expo reads app.json first and passes it in here. Keep environment-only
+// values and the iOS generated-widget override in this config.
 //
 // GOOGLE_MAPS_ANDROID_API_KEY: react-native-maps draws the map with Google
 // Maps on Android, which needs an API key (Maps SDK for Android, restricted
@@ -23,8 +23,11 @@ module.exports = ({ config }) => {
   return {
     ...config,
     extra: { ...config.extra, ...(easProjectId ? { eas: { ...config.extra?.eas, projectId: easProjectId } } : {}) },
-    plugins: config.plugins.map((plugin) =>
-      plugin === 'react-native-maps' ? ['react-native-maps', { androidGoogleMapsApiKey }] : plugin,
-    ),
+    plugins: [
+      ...config.plugins.map((plugin) =>
+        plugin === 'react-native-maps' ? ['react-native-maps', { androidGoogleMapsApiKey }] : plugin,
+      ),
+      './plugins/withCompactNavigationIsland.cjs',
+    ],
   };
 };

@@ -24,6 +24,13 @@ describe('API catalogue', () => {
     assert.deepEqual(missing, []);
   });
 
+  it('documents Apple sign-in separately from protected identity confirmation', () => {
+    const apple = API_ENDPOINTS.filter(({ path }) => path.startsWith('/auth/apple/'));
+    assert.equal(apple.length, 6);
+    const protectedPaths = apple.filter(({ access }) => access === 'rider').map(({ path }) => path);
+    assert.deepEqual(protectedPaths, ['/auth/apple/step-up/challenge', '/auth/apple/step-up/complete']);
+  });
+
   it('has no duplicates and gives staff endpoints their permission', () => {
     const keys = API_ENDPOINTS.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
     assert.equal(new Set(keys).size, keys.length);

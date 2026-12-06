@@ -298,7 +298,7 @@ appId: com.ridercomms.app
           id: close-menu
           optional: true
       - waitForAnimationToEnd
-# The profile and the plan each have one home in the menu.
+# The menu opens the read-only profile; editing lives under Account and login.
 - retry:
     maxRetries: 3
     commands:
@@ -306,10 +306,16 @@ appId: com.ridercomms.app
           id: open-menu
           optional: true
       - waitForAnimationToEnd
-      - tapOn: "View profile"
+      - runFlow:
+          when:
+            visible:
+              id: close-menu
+          commands:
+            - tapOn: "View profile"
       - extendedWaitUntil:
-          visible: "Edit profile"
+          visible: "^Profile$"
           timeout: 10000
+- assertNotVisible: "^Edit profile$"
 - takeScreenshot: authenticated-profile
 - retry:
     maxRetries: 3

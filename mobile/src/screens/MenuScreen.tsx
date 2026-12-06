@@ -48,13 +48,13 @@ function MenuRow({ icon, label, detail, onPress }: {
       style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
     >
       <View style={styles.rowIcon}>
-        <Ionicons name={icon} size={21} color={colors.accentInk} />
+        <Ionicons name={icon} size={21} color={colors.accentInk} accessible={false} />
       </View>
-      <Text style={styles.rowLabel} numberOfLines={1}>{label}</Text>
+      <Text style={styles.rowLabel} numberOfLines={2}>{label}</Text>
       {detail ? (
-        <Text style={[styles.rowDetail, label === 'Ride' && detail === 'Live' && styles.liveDetail]} numberOfLines={1}>
-          {detail}
-        </Text>
+        <View style={styles.detailChip}>
+          <Text style={[styles.rowDetail, label === 'Ride' && detail === 'Live' && styles.liveDetail]} numberOfLines={1}>{detail}</Text>
+        </View>
       ) : null}
       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} accessible={false} />
     </Pressable>
@@ -180,17 +180,21 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
         <View style={styles.navigationSections}>
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Ride &amp; explore</Text>
-            <MenuRow icon="bicycle-outline" label="Ride" detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
-            <MenuRow icon="people-outline" label="Friends" detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
-            <MenuRow icon="flag-outline" label="Routes" onPress={() => navigation.navigate('Routes')} />
-            {socialAllowed ? <MenuRow icon="camera-outline" label="Rider Social" detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} /> : null}
+            <View style={styles.rowGroup}>
+              <MenuRow icon="bicycle-outline" label="Ride" detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
+              <MenuRow icon="people-outline" label="Friends" detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
+              <MenuRow icon="flag-outline" label="Routes" onPress={() => navigation.navigate('Routes')} />
+              {socialAllowed ? <MenuRow icon="camera-outline" label="Social." detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} /> : null}
+            </View>
           </View>
 
-          <View style={styles.accountGroup}>
+          <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Account &amp; support</Text>
-            <MenuRow icon="card-outline" label="Your plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
-            <MenuRow icon="settings-outline" label="Settings" onPress={() => navigation.navigate('Settings')} />
-            <MenuRow icon="help-circle-outline" label="Help & Support" onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
+            <View style={styles.rowGroup}>
+              <MenuRow icon="card-outline" label="Your plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
+              <MenuRow icon="settings-outline" label="Settings" onPress={() => navigation.navigate('Settings')} />
+              <MenuRow icon="help-circle-outline" label="Help & Support" onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
+            </View>
           </View>
         </View>
 
@@ -203,13 +207,13 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  topBar: { width: '100%', maxWidth: 628, alignSelf: 'center', minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg },
+  topBar: { width: '100%', maxWidth: 560, alignSelf: 'center', minHeight: MIN_TOUCH_TARGET + 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg },
   pageTitle: { ...type.title, fontSize: 26, lineHeight: 32, color: colors.textPrimary },
-  close: { width: MIN_TOUCH_TARGET + 4, height: MIN_TOUCH_TARGET + 4, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth },
-  scroll: { width: '100%', maxWidth: 628, alignSelf: 'center', flexGrow: 1, paddingHorizontal: spacing.lg },
+  close: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth },
+  scroll: { width: '100%', maxWidth: 560, alignSelf: 'center', flexGrow: 1, paddingHorizontal: spacing.lg },
   profile: { marginTop: spacing.xs, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, overflow: 'hidden' },
-  profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 64, gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
-  history: { gap: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 64, gap: spacing.sm, paddingHorizontal: 12, paddingVertical: spacing.xs },
+  history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },
   historyToggle: { minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   latestRide: { ...type.body, flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: 14, lineHeight: 19 },
   pastRide: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 19, paddingVertical: spacing.xs },
@@ -223,14 +227,15 @@ const styles = StyleSheet.create({
   statsEmptyText: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
   statValue: { ...type.heading, color: colors.textPrimary, fontSize: 22, lineHeight: 26, fontWeight: '800' },
   statLabel: { ...type.caption, color: colors.textSecondary, marginTop: 4, fontSize: 12 },
-  navigationSections: { gap: 11, marginTop: 14 },
-  groupTitle: { ...type.caption, color: colors.textSecondary, fontSize: 12, letterSpacing: 0.8, textTransform: 'uppercase', fontWeight: '800', marginBottom: 3, marginHorizontal: 5 },
-  accountGroup: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: 10 },
-  row: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: radii.md, paddingHorizontal: spacing.sm, paddingVertical: 5 },
-  rowPressed: { backgroundColor: colors.surface },
-  rowIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised },
+  navigationSections: { gap: 16, marginTop: 16 },
+  groupTitle: { ...type.caption, color: colors.textSecondary, fontSize: 12, letterSpacing: 0.8, textTransform: 'uppercase', fontWeight: '800', marginBottom: 6, marginHorizontal: 3 },
+  rowGroup: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.lg, overflow: 'hidden' },
+  row: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 5 },
+  rowPressed: { backgroundColor: colors.surfaceRaised },
+  rowIcon: { width: 27, height: 32, alignItems: 'center', justifyContent: 'center' },
   rowLabel: { ...type.body, flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: '600' },
-  rowDetail: { ...type.caption, color: colors.textSecondary, fontSize: 13, maxWidth: '40%' },
+  detailChip: { borderRadius: radii.pill, backgroundColor: colors.surfaceRaised, maxWidth: '38%', paddingHorizontal: 8, paddingVertical: 4 },
+  rowDetail: { ...type.caption, color: colors.textSecondary, fontSize: 12 },
   liveDetail: { color: colors.success },
-  version: { ...type.caption, color: colors.textMuted, textAlign: 'center', marginTop: 'auto', paddingTop: spacing.sm, fontSize: 12 },
+  version: { ...type.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.md, fontSize: 12 },
 });

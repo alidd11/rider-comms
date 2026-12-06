@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 /**
  * Push notifications on this phone. The server sends through Expo's push
@@ -36,6 +36,18 @@ interface PushClient {
 
 const tokenKey = (riderId: string): string => `@rider-comms/push-token/${riderId}`;
 
+const backgroundRegistration = new Map<string, Promise<void>>();
+
+function withPushRegistration<T>(riderId: string, run: () => Promise<T>): Promise<T> {
+  const result = (backgroundRegistration.get(riderId) ?? Promise.resolve()).then(run);
+  const tail = result.then(() => undefined, () => undefined);
+  backgroundRegistration.set(riderId, tail);
+  void tail.then(() => {
+    if (backgroundRegistration.get(riderId) === tail) backgroundRegistration.delete(riderId);
+  });
+  return result;
+}
+
 function projectId(): string | undefined {
   const extra = Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined;
   return extra?.eas?.projectId ?? Constants.easConfig?.projectId ?? undefined;
@@ -50,6 +62,36 @@ export async function pushPermission(): Promise<PushPermission> {
 export async function pushEnabledOnDevice(riderId: string): Promise<boolean> {
   return (await pushPermission()) === 'granted' && Boolean(await AsyncStorage.getItem(tokenKey(riderId)));
 }
+
+type PushDeviceStatus = { on: boolean; permission: PushPermission };
+
+/** Re-read both settings after leaving iOS Settings. Never ask during a refresh. */
+export function watchPushDeviceStatus(riderId: string, publish: (value: PushDeviceStatus) => void) {
+  let generation = 0;
+  let stopped = false;
+  const refresh = async () => {
+    const request = ++generation;
+    try {
+      const permission = await pushPermission();
+      const on = permission === 'granted' && Boolean(await AsyncStorage.getItem(tokenKey(riderId)));
+      if (!stopped && generation === request) publish({ on, permission });
+    } catch {
+      // A failed read is not an Off setting. Retain the last known value.
+    }
+  };
+  const subscription = AppState.addEventListener('change', (state) => {
+    if (state === 'active') void refresh();
+  });
+  void refresh();
+  return {
+    refresh,
+    stop: () => {
+      stopped = true;
+      subscription.remove();
+    },
+  };
+}
+
 
 /**
  * The buttons on a notification, by the category the server sends
@@ -104,13 +146,16 @@ async function deviceToken(): Promise<string> {
 
 /** Asks for permission if needed, then registers this phone. False if declined. */
 export async function enablePush(client: PushClient, riderId: string): Promise<boolean> {
-  const current = await Notifications.getPermissionsAsync();
-  const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status;
-  if (status !== 'granted') return false;
-  const token = await deviceToken();
-  await client.registerPushToken(token);
-  await AsyncStorage.setItem(tokenKey(riderId), token);
-  return true;
+  return withPushRegistration(riderId, async () => {
+    const current = await Notifications.getPermissionsAsync();
+    if (current.status === 'denied' && current.canAskAgain === false) return false;
+    const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status;
+    if (status !== 'granted') return false;
+    const token = await deviceToken();
+    await client.registerPushToken(token);
+    await AsyncStorage.setItem(tokenKey(riderId), token);
+    return true;
+  });
 }
 
 /** Stops notifications on this phone. Settings requires server acknowledgement
@@ -120,20 +165,27 @@ export async function disablePush(
   riderId: string,
   { requireServerAck = false }: { requireServerAck?: boolean } = {},
 ): Promise<void> {
-  const token = await AsyncStorage.getItem(tokenKey(riderId));
-  if (!token) return;
-  const unregister = client.unregisterPushToken(token);
-  if (requireServerAck) await unregister;
-  else await unregister.catch(() => undefined);
-  await AsyncStorage.removeItem(tokenKey(riderId));
+  await withPushRegistration(riderId, async () => {
+    const token = await AsyncStorage.getItem(tokenKey(riderId));
+    if (!token) return;
+    const unregister = client.unregisterPushToken(token);
+    if (requireServerAck) await unregister;
+    else await unregister.catch(() => undefined);
+    await AsyncStorage.removeItem(tokenKey(riderId));
+  });
 }
 
 /** At startup: re-register so the server's record stays current (tokens rotate). */
 export async function syncPush(client: PushClient, riderId: string): Promise<void> {
   if (!(await pushEnabledOnDevice(riderId))) return;
   const token = await deviceToken();
-  await client.registerPushToken(token);
-  await AsyncStorage.setItem(tokenKey(riderId), token);
+  await withPushRegistration(riderId, async () => {
+    // Off may have completed while we were fetching the token. If
+    // registration has already started, Off waits, then removes it.
+    if (!(await AsyncStorage.getItem(tokenKey(riderId)))) return;
+    await client.registerPushToken(token);
+    await AsyncStorage.setItem(tokenKey(riderId), token);
+  });
 }
 
 /** The in-app route a notification opens: '#friends', '#chat:<riderId>'

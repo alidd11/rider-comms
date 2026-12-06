@@ -55,8 +55,12 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
       <View style={styles.copyBlock}>
         <Text style={styles.title}>Your location</Text>
         <Text style={styles.body}>
-          Rider Comms uses your location to show riders near you and to share your position in a group ride. Nearby
-          riders see you only while you’re live.
+          Location shows where you are on the map and keeps directions going during an active route, even with the
+          screen locked.
+        </Text>
+        <Text style={styles.body}>
+          Share your position with your group only if you turn sharing on. Go Live in Nearby finds riders without showing
+          them your exact location.
         </Text>
       </View>
       <PrimaryButton label="Continue" testID="onboarding-continue" onPress={() => { void onContinue(); }} />

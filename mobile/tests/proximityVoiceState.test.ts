@@ -7,6 +7,7 @@ import {
   PEER_RETRY_WINDOW_MS,
   formatActiveSpeakerSummary,
   eligibleVoicePeerIds,
+  proximityPeerVoiceStatus,
   proximityVoiceStatus,
   prunePeerSet,
   resolveProximityVoiceRetryDelay,
@@ -15,6 +16,16 @@ import {
 } from '../src/voice/proximityVoiceState.ts';
 
 describe('proximity voice state', () => {
+  it('does not infer a rider’s distance from missing voice access', () => {
+    const base = { muted: false, hasVoiceAccess: false, peerPresent: false, transportConnected: false };
+    assert.equal(proximityPeerVoiceStatus(base), 'Not on voice');
+    assert.equal(proximityPeerVoiceStatus({ ...base, peerPresent: true, transportConnected: true }), 'Not on voice');
+    assert.equal(proximityPeerVoiceStatus({ ...base, muted: true }), 'Muted');
+    assert.equal(proximityPeerVoiceStatus({ ...base, hasVoiceAccess: true }), 'Connecting');
+    assert.equal(proximityPeerVoiceStatus({ ...base, hasVoiceAccess: true, transportConnected: true }), 'Waiting for rider');
+    assert.equal(proximityPeerVoiceStatus({ ...base, hasVoiceAccess: true, peerPresent: true, transportConnected: true }), 'On voice');
+  });
+
   it('hides passive Nearby Voice status but preserves controls and service pauses', () => {
     assert.equal(shouldShowProximityVoiceBanner(false, false), false);
     assert.equal(shouldShowProximityVoiceBanner(true, false), true);

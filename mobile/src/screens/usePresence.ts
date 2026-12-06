@@ -38,6 +38,7 @@ export function usePresence(
     showSettingsPrompt: boolean,
     accuracy: Location.Accuracy,
     refreshMovementTracking: boolean,
+    permissionMode?: 'request' | 'check',
   ) => Promise<{ lat: number; lon: number; accuracyMeters: number; recordedAt: number } | null>,
   setError: (value: string | null) => void,
 ): Presence {
@@ -84,7 +85,7 @@ export function usePresence(
       try {
         // Nearby Voice authorisation is capped at <=100 m accuracy by the
         // backend. Ask for a high-accuracy fix while live.
-        const location = await requestCurrentLocation(false, Location.Accuracy.High, false);
+        const location = await requestCurrentLocation(false, Location.Accuracy.High, false, 'check');
         if (cancelled) return;
         if (!location) {
           setError('Waiting for a fresh location. Trying again shortly.');

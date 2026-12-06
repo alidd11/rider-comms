@@ -183,9 +183,9 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
   const route = useRoute();
   const focused = useIsFocused();
   const voiceEnabled = initiallyVoiceEnabled || activeRide?.guestVoiceEnabled === true;
-  // Map stays mounted behind the other tabs. Their bars can turn on guest
-  // voice but must not open separate rooms with the same rider identity.
-  const ownsVoice = initiallyVoiceEnabled || route.name === 'Map';
+  // Map stays mounted behind the other tabs. Other bars can expose voice
+  // controls but must not create a second connection with the same identity.
+  const ownsVoice = route.name === 'Map';
   const connectVoice = ownsVoice && voiceEnabled;
   const [voiceStarting, setVoiceStarting] = React.useState(false);
   const [voicePermissionError, setVoicePermissionError] = React.useState<string | null>(null);
@@ -282,10 +282,10 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
     setRemoteSpeakerIds(new Set());
     setRoomStatus('connecting');
     setRoomError(null);
-    setManuallyMuted(false);
+    // Retry only the connection; only the explicit Unmute control opens the mic.
     if (audioSessionError) setAudioSessionRetryVersion((version) => version + 1);
     setVoiceRetryVersion((version) => version + 1);
-  }, [audioSessionError, setManuallyMuted]);
+  }, [audioSessionError]);
 
   // A token request can fail before LiveKitRoom ever exists, so neither
   // onError nor onDisconnected can start the normal reconnect loop. Retry
@@ -440,7 +440,15 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
       serverUrl={voice.url}
       token={voice.token}
       connect={voiceConnected}
-      onConnected={() => { voiceRetryAttempts.current = 0; setRoomStatus('connected'); setRoomError(null); }}
+      onConnected={() => {
+        if (voiceRetryTimer.current) {
+          clearTimeout(voiceRetryTimer.current);
+          voiceRetryTimer.current = undefined;
+        }
+        voiceRetryAttempts.current = 0;
+        setRoomStatus('connected');
+        setRoomError(null);
+      }}
       onDisconnected={() => {
         setRoomStatus('disconnected');
         setRemoteSpeakerIds(new Set());

@@ -303,6 +303,28 @@ test('routing failure needs a deliberate audio retry; media failure cancels stal
   await app.unmount();
 });
 
+test('a recovered room cancels its pending retry without unmuting', async () => {
+  mockRide = { rideId: 'ride-one', isHost: false };
+  mockOptIn = true;
+  mockMuted = true;
+  const resumeListeners: ((state: AppStateStatus) => void)[] = [];
+  (AppState.addEventListener as jest.Mock).mockImplementation((_event, handler) => {
+    resumeListeners.push(handler);
+    return { remove: () => {} };
+  });
+
+  const app = await render(<RideBar />);
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  await roomEvent('onError', new Error('dropped'));
+  await roomEvent('onConnected');
+  await act(async () => resumeListeners.forEach((listener) => listener('active')));
+
+  expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(1);
+  expect(mockSetMuted).not.toHaveBeenCalled();
+  expect(mockVox).not.toHaveBeenCalledWith(true);
+  await app.unmount();
+});
+
 test('retryable token failure retries on reconnect to foreground; email refusal needs rider action', async () => {
   mockRide = { rideId: 'ride-one', isHost: false };
   mockOptIn = true;
@@ -418,4 +440,35 @@ test('host controls explain that ending affects everyone and retry without closi
   } finally {
     alert.mockRestore();
   }
+});
+
+test('mounting another tab must not create a second host voice owner', async () => {
+  mockRide = { rideId: 'local-host-ride', isHost: true };
+  const surfaces = (friendsFocused: boolean) => (
+    <>
+      <mockRoute.Provider value={{ name: 'Map', focused: !friendsFocused }}><RideBar /></mockRoute.Provider>
+      <mockRoute.Provider value={{ name: 'Friends', focused: friendsFocused }}>
+        {friendsFocused && <RideBar />}
+      </mockRoute.Provider>
+    </>
+  );
+  const app = await render(surfaces(false));
+  await waitFor(() => expect(mockVox).toHaveBeenCalledWith(true));
+  await app.rerender(surfaces(true));
+  expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(1);
+  expect(mockAudio).toHaveBeenCalledTimes(1);
+});
+
+test('retry voice never cancels an explicit local mute', async () => {
+  mockMuted = true;
+  mockRide = { rideId: 'local-guest-ride', isHost: false };
+  mockOptIn = true;
+  mockAudio.mockRejectedValueOnce(new Error('routing'));
+  await render(<RideBar />);
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  await fireEvent.press(screen.getByLabelText('Retry voice connection'));
+  expect(mockSetMuted).not.toHaveBeenCalledWith(false);
+  await roomEvent('onConnected');
+  expect(screen.getByLabelText('Unmute hands-free voice')).toBeTruthy();
+  expect(mockVox).not.toHaveBeenCalledWith(true);
 });
