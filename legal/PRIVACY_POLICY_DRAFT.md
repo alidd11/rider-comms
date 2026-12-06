@@ -104,13 +104,19 @@ Summary of our retention schedule:
   ends them, or 30 days after creation at the latest.
 - **Push notification addresses** are kept until you turn notifications
   off on that device, sign out on it, or the push service tells us the
-  address no longer works.
+  address no longer works. An address the app hasn't used for 60 days is
+  deleted.
 - **Sign-in sessions** last 30 days. Email-verification links last 24 hours,
-  and password-reset links last 1 hour.
-- **Messages, friendships, profile and account data**, and **subscription
-  details**, are kept until you delete your account. [Owner decision: add an age limit for messages?]
-- **Reports and moderation decisions** about a rider are kept until that
-  rider's account is deleted. [Owner decision: shorter limit?]
+  and password-reset links last 1 hour. Your **sign-in and security
+  history** (device names and sign-in times) is kept for 90 days.
+- **Messages** are deleted 12 months after they're sent, or sooner if you or
+  the other rider deletes your account.
+- **Friendships, profile and account data**, and **subscription details**,
+  are kept until you delete your account.
+- **Safety reports and moderation decisions** are kept while a report is
+  open, then for 2 years after it's closed. They're kept for those 2 years
+  even if either rider deletes their account, so we can deal with repeated
+  abuse and answer appeals and legal requests.
 - **Backups** are kept for 30 days, so deleted data can remain in a backup
   for up to 30 days after deletion.
 - **Server logs** are kept for [hosting provider log retention].
@@ -124,7 +130,8 @@ Summary of our retention schedule:
 - **Blocking and reporting** are available from profiles, chats, ride rosters,
   friend requests and Nearby Voice. You can review and undo blocks in Settings.
 - **Delete your account** in Settings. This permanently deletes your account
-  and associated data straight away (except backups, as above). If your
+  and associated data straight away, except safety reports, moderation
+  decisions and backups, as above. If your
   account is suspended and you can't sign in, contact [support email] to
   request deletion.
 - Depending on where you live, you may have rights to access, correct,

@@ -147,6 +147,15 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   remain. Because a suspended rider can't sign in, they also can't use in-app
   account deletion. Erasure requests from suspended riders go through support.
 
+## How long reports and decisions are kept
+
+Open reports stay until a moderator closes them. Closed reports, with their
+assignment history, and every audit log entry are deleted 2 years after
+closure or the decision. They're kept for those 2 years even if the reporter
+or the reported rider deletes their account; the records then show the old
+rider ID with no profile. `RETENTION.md` has the full schedule, and the Staff
+Hub's System → Data & retention shows the counts and the last clean-up.
+
 ## Service levels (set these before launch)
 
 These are proposals for the owner to confirm and publish:

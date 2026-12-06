@@ -3761,6 +3761,64 @@
     ];
   }
 
+  /** What Rider Comms keeps and for how long, from the rules the clean-up
+   * jobs enforce, with record counts and the last clean-up. Counts only. */
+  function retentionSection(retention) {
+    const header = el('h2', { class: 'section-title', text: 'Data & retention' });
+    if (!retention) {
+      return [header, el('section', { class: 'card' }, [el('p', { class: 'card-description pad', text: 'Retention details could not be loaded.' })])];
+    }
+    const { rules, sweep } = retention;
+    const overdue = rules.filter((rule) => rule.overdue);
+    const warnings = [];
+    if (sweep.late) {
+      warnings.push(sweep.lastSuccessAt
+        ? `The retention clean-up last finished ${formatRelative(sweep.lastSuccessAt)}. It should run every 15 minutes.`
+        : 'The retention clean-up hasn’t finished yet on this server.');
+    }
+    if (sweep.lastFailureAt && (!sweep.lastSuccessAt || sweep.lastFailureAt > sweep.lastSuccessAt)) {
+      warnings.push(`The last retention clean-up failed ${formatRelative(sweep.lastFailureAt)}. Check the server logs for retention_sweep_failed.`);
+    }
+    if (overdue.length) {
+      warnings.push(`Kept longer than allowed: ${overdue.map((rule) => rule.data).join(', ')}.`);
+    }
+    const removed = sweep.lastCounts ? sum(Object.values(sweep.lastCounts)) : null;
+    const oldest = (rule) => {
+      if (rule.records === null) return 'Not stored';
+      if (!rule.records || rule.oldestAt === null) return '—';
+      return rule.measuredAs === 'expires' ? `Expires ${new Date(rule.oldestAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : formatRelative(rule.oldestAt);
+    };
+    const state = (rule) => {
+      if (rule.overdue) return statusBadge('down', 'Overdue');
+      if (rule.limitDays === null) return statusBadge('ok', rule.records === null ? 'Not stored' : 'Until deletion');
+      return statusBadge('ok', 'Within limit');
+    };
+    return [
+      header,
+      el('div', { class: 'kpis retention-kpis' }, [
+        kpiCard({ label: 'Last clean-up', value: formatRelative(sweep.lastSuccessAt) ?? 'Not yet', foot: removed === null ? 'Runs every 15 minutes' : `${formatNumber(removed)} record${removed === 1 ? '' : 's'} removed` }),
+        kpiCard({ label: 'Kept too long', value: formatNumber(overdue.length), foot: `Allowing ${retention.graceHours} hours for a late clean-up` }),
+      ]),
+      ...(warnings.length ? [el('section', { class: 'card system-warning', role: 'status' }, [
+        el('div', {}, [el('div', { class: 'status-name', text: 'Retention needs attention' }),
+          ...warnings.map((text) => el('p', { class: 'card-description', text }))]),
+      ])] : []),
+      el('section', { class: 'card table-card' }, [
+        el('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'What we keep' }, [el('table', { class: 'table retention-table' }, [
+          el('thead', {}, [el('tr', {}, [el('th', { text: 'Data' }), el('th', { text: 'Kept for' }), el('th', { class: 'num', text: 'Records' }), el('th', { text: 'Oldest' }), el('th', { text: 'Status' })])]),
+          el('tbody', {}, rules.map((rule) => el('tr', { dataset: { retention: rule.key } }, [
+            el('td', {}, [el('div', { class: 'status-name', text: rule.data }), el('div', { class: 'status-desc', text: rule.deletedBy })]),
+            el('td', { text: rule.keptFor }),
+            el('td', { class: 'num', text: rule.records === null ? '—' : formatNumber(rule.records) }),
+            el('td', { text: oldest(rule) }),
+            el('td', {}, [state(rule)]),
+          ]))),
+        ])]),
+      ]),
+      el('p', { class: 'page-subtitle', text: 'Limits come from the clean-up code itself. Account deletion removes a rider’s data straight away, except safety reports and moderation decisions, which are kept for 2 years as evidence. Backups keep a copy for 30 days.' }),
+    ];
+  }
+
   async function renderSystem(generation) {
     const detail = async (path) => {
       try { return await api('GET', path); }
@@ -3770,7 +3828,7 @@
         return null;
       }
     };
-    const [health, ready, system, metrics, crashes] = await Promise.all([probe('/health'), probe('/ready'), detail('/admin/system'), detail('/admin/metrics'), detail(`/admin/client-errors?days=${crashDays}`)]);
+    const [health, ready, system, metrics, crashes, retention] = await Promise.all([probe('/health'), probe('/ready'), detail('/admin/system'), detail('/admin/metrics'), detail(`/admin/client-errors?days=${crashDays}`), detail('/admin/retention')]);
     if (!isCurrentRender(generation)) return;
     const row = (name, description, result) => el('li', { class: 'status-row' }, [
       el('div', {}, [el('div', { class: 'status-name', text: name }), el('div', { class: 'status-desc', text: description })]),
@@ -3798,6 +3856,7 @@
       ...(setup.length ? [el('h2', { class: 'section-title', text: 'Setup' }), el('section', { class: 'card' }, [el('ul', { class: 'status-list' }, setup)])] : []),
       ...trafficSection(metrics),
       ...crashSection(crashes),
+      ...retentionSection(retention),
       el('h2', { class: 'section-title', text: 'Runbooks' }),
       el('section', { class: 'card' }, [el('ul', { class: 'link-list' }, [
         runbook('MODERATION.md', 'Moderation and this dashboard'),
