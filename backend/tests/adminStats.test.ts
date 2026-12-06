@@ -39,6 +39,7 @@ async function cleanup(): Promise<void> {
   await pool.query('DELETE FROM rider_profiles WHERE rider_id = ANY($1::text[])', [SEEDED]);
   await pool.query('DELETE FROM friendships WHERE rider_id = ANY($1::text[])', [SEEDED]);
   await pool.query('DELETE FROM safety_reports WHERE reporter_id = ANY($1::text[])', [SEEDED]);
+  await pool.query('DELETE FROM social_posts WHERE author_id = ANY($1::text[])', [SEEDED]);
   await pool.query('DELETE FROM rides WHERE created_by = ANY($1::text[])', [SEEDED]);
   await pool.query('DELETE FROM users WHERE id = ANY($1::text[])', [SEEDED]);
   await pool.query('TRUNCATE daily_metrics');
@@ -82,6 +83,12 @@ describe('AdminStatsStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipp
       `INSERT INTO safety_reports (id, reporter_id, reported_rider_id, reason, details, created_at) VALUES ('stats-r1', $1, $2, 'spam', '', $3)`,
       [RIDER_A, RIDER_B, now - DAY],
     );
+    // A Social post hidden after reports waits for a moderator; a visible one doesn't.
+    await pool.query(
+      `INSERT INTO social_posts (id, author_id, kind, created_at, hidden_at) VALUES
+         ('00000000-0000-4000-8000-00000000a001', $1, 'photo', $2, $2), ('00000000-0000-4000-8000-00000000a002', $1, 'photo', $2, NULL)`,
+      [RIDER_B, now - DAY],
+    );
     const result = await store.overview(now);
 
     assert.equal(delta(result, baseline, (o) => o.riders.total), 3);
@@ -96,6 +103,7 @@ describe('AdminStatsStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipp
     assert.equal(delta(result, baseline, (o) => o.social.messages30d), 2);
     assert.equal(delta(result, baseline, (o) => o.social.friendships), 1, 'a friendship is two rows but one relationship');
     assert.equal(delta(result, baseline, (o) => o.safety.openReports), 1);
+    assert.equal(delta(result, baseline, (o) => o.safety.openSocialPosts), 1);
     assert.equal(delta(result, baseline, (o) => o.safety.reports7d), 1);
     assert.equal(delta(result, baseline, (o) => o.previous.messages7d), 1, 'the 10-day-old message is in the previous week');
     assert.equal(delta(result, baseline, (o) => o.previous.messages30d), 0);
