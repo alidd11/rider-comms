@@ -1,6 +1,6 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiError } from '../../src/api/client';
@@ -9,6 +9,7 @@ import { PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS } from '../../src/a
 import type { PlaceResult } from '../../src/api/places';
 import { recentPlacesStorageKey } from '../../src/search/recentPlaces';
 import { PlaceSearchBar } from '../../src/screens/PlaceSearchBar';
+import type { PlaceSearchHandle } from '../../src/screens/PlaceSearchBar';
 
 const RIDER_ID = 'rider-1';
 const NEAR = { lat: 51.5, lon: -0.1 };
@@ -316,4 +317,45 @@ test('Android shows its own clear button', async () => {
   } finally {
     Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'ios' });
   }
+});
+
+
+test('does not save an Apple result as Home without a reusable Apple identifier', async () => {
+  const result = place('apple:temporary', 'One-trip address');
+  mockClient.suggestPlaces.mockResolvedValue({ suggestions: [suggestion(result.id, result.name)] });
+  mockClient.placeDetails.mockResolvedValue({ place: result });
+  const ref = React.createRef<PlaceSearchHandle>();
+  const onSave = jest.fn();
+  const onSelect = jest.fn();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <PlaceSearchBar ref={ref} near={NEAR} onSave={onSave} onSelect={onSelect} onRequestLocation={async () => {}} />
+      </SafeAreaProvider>,
+    );
+    await act(async () => ref.current?.open({ saveAs: 'home' }));
+    await fireEvent.changeText(screen.getByLabelText('Search for your home address'), 'one trip address');
+    await act(async () => { jest.advanceTimersByTime(PLACE_SUGGEST_DEBOUNCE_MS); });
+    await fireEvent.press(await screen.findByLabelText('One-trip address, One-trip address address'));
+    expect(alert).toHaveBeenCalledWith('Can’t save this place', expect.any(String));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByText('Choose your Home')).toBeTruthy();
+    expect(await AsyncStorage.getItem(recentPlacesStorageKey(RIDER_ID))).toBeNull();
+  } finally {
+    alert.mockRestore();
+  }
+});
+
+test('does not store the raw Apple search result in Recents after choosing it', async () => {
+  const result = place('apple:one-trip', 'Temporary Apple place');
+  mockClient.suggestPlaces.mockResolvedValue({ suggestions: [suggestion(result.id, result.name)] });
+  mockClient.placeDetails.mockResolvedValue({ place: result });
+  const { onSelect } = await renderSearchBar();
+  await openSearch();
+  await typeQuery('temporary apple place');
+  await fireEvent.press(await screen.findByLabelText('Temporary Apple place, Temporary Apple place address'));
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: result.id }));
+  expect(await AsyncStorage.getItem(recentPlacesStorageKey(RIDER_ID))).toBeNull();
 });
