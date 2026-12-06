@@ -13,9 +13,9 @@ const leg = {
 
 function fixture() {
   return {
-    search: jest.fn<MapKitPlaceBridge['search']>().mockResolvedValue([place]),
-    drivingLeg: jest.fn<MapKitPlaceBridge['drivingLeg']>().mockResolvedValue([leg]),
-    savedPlace: jest.fn<MapKitPlaceBridge['savedPlace']>().mockResolvedValue(place),
+    search: jest.fn<ReturnType<MapKitPlaceBridge['search']>, Parameters<MapKitPlaceBridge['search']>>().mockResolvedValue([place]),
+    drivingLeg: jest.fn<ReturnType<MapKitPlaceBridge['drivingLeg']>, Parameters<MapKitPlaceBridge['drivingLeg']>>().mockResolvedValue([leg]),
+    savedPlace: jest.fn<ReturnType<MapKitPlaceBridge['savedPlace']>, Parameters<MapKitPlaceBridge['savedPlace']>>().mockResolvedValue(place),
   };
 }
 
