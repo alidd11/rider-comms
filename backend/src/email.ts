@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import { errorFields, log } from './log.ts';
 import { accountEmail } from './accountEmail.ts';
+import { brandedAccountLink } from './accountWebLinks.ts';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 // Signup, resend and password reset wait for the send. A hung Resend request
@@ -140,7 +141,7 @@ export async function sendVerificationEmail(
     const verifyUrl = new URL(process.env.PUBLIC_APP_URL ?? DEFAULT_PUBLIC_APP_URL);
     if (verifyUrl.protocol !== 'https:') throw new Error('PUBLIC_APP_URL must use HTTPS');
     verifyUrl.searchParams.set('verifyToken', token);
-    verifyUrlString = verifyUrl.toString();
+    verifyUrlString = brandedAccountLink('verify', token) ?? verifyUrl.toString();
   } catch (error) {
     log('error', 'email_link_invalid', { kind: 'verification', ...errorFields(error) });
     return false;
@@ -159,7 +160,7 @@ export async function sendPasswordResetEmail(
     const resetUrl = new URL(process.env.PUBLIC_APP_URL ?? DEFAULT_PUBLIC_APP_URL);
     if (resetUrl.protocol !== 'https:') throw new Error('PUBLIC_APP_URL must use HTTPS');
     resetUrl.searchParams.set('resetToken', token);
-    resetUrlString = resetUrl.toString();
+    resetUrlString = brandedAccountLink('reset', token) ?? resetUrl.toString();
   } catch (error) {
     log('error', 'email_link_invalid', { kind: 'password_reset', ...errorFields(error) });
     return false;
