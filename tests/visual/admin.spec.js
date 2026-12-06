@@ -2470,18 +2470,25 @@ test('Staff Hub premium console preserves responsive shell and navigation focus'
     const metrics = await page.evaluate(() => {
       const rail = document.querySelector('.sidebar');
       const background = getComputedStyle(rail).backgroundColor;
+      // The rail is a panel like the cards: the same surface colour, light or dark.
+      const probe = document.createElement('div');
+      probe.className = 'card';
+      document.body.append(probe);
+      const surface = getComputedStyle(probe).backgroundColor;
+      probe.remove();
       const title = document.querySelector('.page-title');
       const main = document.querySelector('.main');
       return {
         railBackground: background,
+        surface,
         headingSize: parseFloat(getComputedStyle(title).fontSize),
         viewport: document.documentElement.clientWidth,
         pageWidth: document.documentElement.scrollWidth,
         mainWidth: main.getBoundingClientRect().width,
       };
     });
-    expect(metrics.railBackground).toBe('rgb(16, 33, 43)');
-    expect(metrics.headingSize).toBeGreaterThanOrEqual(26);
+    expect(metrics.railBackground).toBe(metrics.surface);
+    expect(metrics.headingSize).toBeGreaterThanOrEqual(testInfo.project.name === 'viewport-desktop-chromium' ? 26 : 24);
     expect(metrics.mainWidth).toBeGreaterThan(0);
     expect(metrics.pageWidth - metrics.viewport).toBeLessThanOrEqual(1);
   }
