@@ -374,7 +374,11 @@ export class AuthStore {
     await pool.query('DELETE FROM password_resets WHERE expires_at <= now()');
     if (!isValidEmail(email)) return { accepted: true };
     const { rows } = await pool.query<{ id: string; email: string }>(
-      'SELECT id, email FROM users WHERE lower(email) = lower($1)',
+      `SELECT u.id, u.email FROM users u
+       WHERE lower(u.email) = lower($1) AND NOT (
+         lower(u.email) LIKE '%@privaterelay.appleid.com'
+         AND EXISTS (SELECT 1 FROM apple_account_identities a WHERE a.rider_id = u.id AND a.relay_enabled IS FALSE)
+       )`,
       [email]
     );
     const user = rows[0];

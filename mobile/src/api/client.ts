@@ -85,11 +85,14 @@ export class RiderCommsClient {
   constructor(baseUrl: string, fetchImpl: typeof fetch = fetch, token?: string, onUnauthorized?: () => void) {
     this.baseUrl = baseUrl.replace(/\/$/, ''); this.fetchImpl = fetchImpl; this.token = token; this.onUnauthorized = onUnauthorized;
   }
-  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 10_000): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 10_000, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const abort = () => controller.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
     try {
       const res = await this.fetchImpl(`${this.baseUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store' });
       if (res.status === 204 && res.ok) return undefined as T;
@@ -101,15 +104,39 @@ export class RiderCommsClient {
         throw new ApiError(res.status, json);
       }
       return json as T;
-    } finally { clearTimeout(timeout); }
+    } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); }
   }
   signUp(username: string, email: string, password: string, deviceName = 'Rider Comms mobile'): Promise<SignUpSession> { return this.request('POST', '/auth/signup', { username, email, password, deviceName, acceptTerms: true }); }
   logIn(username: string, password: string, deviceName = 'Rider Comms mobile'): Promise<LoginSession> { return this.request('POST', '/auth/login', { username, password, deviceName }); }
+  appleAvailability(): Promise<{ enabled: boolean }> { return this.request('GET', '/auth/apple/availability'); }
+  issueAppleChallenge(purpose: 'login' | 'signup', signal: AbortSignal): Promise<{ challengeId: string; nonce: string }> {
+    return this.request('POST', '/auth/apple/challenge', { purpose }, 10_000, signal);
+  }
+  completeAppleSignIn(
+    proof: { purpose: 'login' | 'signup'; challengeId: string; identityToken: string; authorizationCode: string },
+    signup: { username: string; acceptTerms: true; ageConfirmed: true } | null,
+    signal: AbortSignal,
+  ): Promise<LoginSession> {
+    const { purpose, challengeId, identityToken, authorizationCode } = proof;
+    return this.request('POST', '/auth/apple/complete', {
+      purpose, challengeId, identityToken, authorizationCode,
+      ...(purpose === 'signup' && signup ? { username: signup.username, acceptTerms: true, ageConfirmed: true } : {}),
+      deviceName: 'Rider Comms mobile',
+    }, 25_000, signal);
+  }
+  issueAppleStepUp(signal: AbortSignal): Promise<{ challengeId: string; nonce: string }> {
+    return this.request('POST', '/auth/apple/step-up/challenge', {}, 10_000, signal);
+  }
+  completeAppleStepUp(
+    { challengeId, identityToken, authorizationCode }: { challengeId: string; identityToken: string; authorizationCode: string }, signal: AbortSignal,
+  ): Promise<{ reauthenticated: true }> {
+    return this.request('POST', '/auth/apple/step-up/complete', { challengeId, identityToken, authorizationCode }, 25_000, signal);
+  }
   requestPasswordReset(email: string): Promise<{ accepted: true }> { return this.request('POST', '/auth/password-reset/request', { email }); }
   resetPassword(token: string, password: string): Promise<{ reset: true }> { return this.request('POST', '/auth/password-reset/confirm', { token, password }); }
   resendVerification(): Promise<{ sent: boolean }> { return this.request('POST', '/auth/resend-verification', {}); }
   logOut(): Promise<void> { return this.request('POST', '/auth/logout', {}); }
-  getMe(): Promise<{ riderId: string; username: string | null; emailVerified: boolean; termsAccepted?: boolean; termsVersion?: string }> { return this.request('GET', '/auth/me'); }
+  getMe(): Promise<{ riderId: string; username: string | null; emailVerified: boolean; termsAccepted?: boolean; termsVersion?: string; confirmationMethod?: 'apple' | 'password' | null }> { return this.request('GET', '/auth/me'); }
   getStaffAccess(): Promise<{ riderId: string; role: string; permissions: string[] }> { return this.request('GET', '/admin/me'); }
   acceptTerms(version: string): Promise<{ accepted: true }> { return this.request('POST', '/auth/accept-terms', { version }); }
   getSessions(): Promise<{ sessions: AccountSessionSummary[] }> { return this.request('GET', '/auth/sessions'); }

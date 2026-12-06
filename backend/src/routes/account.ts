@@ -1,11 +1,47 @@
 import { bearerToken, consumeRateLimit, rateLimitSubject, readJsonBody, sendEmpty, sendJson } from '../serverHttp.ts';
 import { exportRiderData } from '../accountExport.ts';
+import type { createAppleSignInService } from '../appleSignInService.ts';
+import { AppleChallengeRejectedError } from '../appleSignInChallenge.ts';
+import { AppleIdentityError } from '../appleIdentity.ts';
 import { TERMS_VERSION } from '../authStore.ts';
 import { NOT_HANDLED, STAFF_REAUTH_WINDOW_MS, ejectFromVoice, refuseWithoutRecentReauth, voiceMembershipsOf } from './context.ts';
 import type { RouteContext } from './context.ts';
 
-export async function handleAccountRoutes(ctx: RouteContext): Promise<unknown> {
+type AppleStepUp = Pick<ReturnType<typeof createAppleSignInService>, 'sessionMethod' | 'issueStepUp' | 'confirmStepUp' | 'recentlyConfirmed'>;
+
+export async function handleAccountRoutes(ctx: RouteContext, appleStepUp?: AppleStepUp): Promise<unknown> {
   const { req, res, url, actorId, authStore, accountDeletionStore, rateLimitStore } = ctx;
+  const methodAndScope = async () => {
+    if (!appleStepUp) return { method: 'password' as const };
+    const sessionId = await authStore.sessionIdForToken(bearerToken(req));
+    if (!sessionId) return { method: null };
+    const scope = { riderId: actorId, sessionId, purpose: 'step_up' as const };
+    return { method: await appleStepUp.sessionMethod(scope), scope };
+  };
+
+  if (req.method === 'POST' && (url.pathname === '/auth/apple/step-up/challenge' || url.pathname === '/auth/apple/step-up/complete')) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!appleStepUp) return sendJson(res, 404, { error: 'apple_unavailable' });
+    if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('rider', actorId), 'auth'))) return;
+    const { method, scope } = await methodAndScope();
+    if (method !== 'apple' || !scope) return sendJson(res, 403, { error: 'apple_confirmation_unavailable' });
+    try {
+      if (url.pathname.endsWith('/challenge')) return sendJson(res, 200, await appleStepUp.issueStepUp(scope));
+      const { challengeId, identityToken, authorizationCode } = await readJsonBody(req);
+      if (typeof challengeId !== 'string' || challengeId.length !== 43 ||
+          typeof identityToken !== 'string' || !identityToken || identityToken.length > 16_384 ||
+          typeof authorizationCode !== 'string' || !authorizationCode || authorizationCode.length > 2_048) {
+        return sendJson(res, 400, { error: 'invalid_apple_credential' });
+      }
+      const ok = await appleStepUp.confirmStepUp(scope, { challengeId, identityToken, authorizationCode });
+      return sendJson(res, ok ? 200 : 403, ok ? { reauthenticated: true } : { error: 'apple_confirmation_failed' });
+    } catch (error) {
+      const invalid = error instanceof AppleChallengeRejectedError ||
+        (error instanceof AppleIdentityError && error.code === 'invalid_apple_credential');
+      return sendJson(res, invalid ? 403 : 503, { error: invalid ? 'apple_confirmation_failed' : 'apple_unavailable' });
+    }
+  }
+
   if (req.method === 'GET' && url.pathname === '/auth/me') {
     const identity = await authStore.getIdentity(actorId);
     return sendJson(res, 200, {
@@ -14,6 +50,7 @@ export async function handleAccountRoutes(ctx: RouteContext): Promise<unknown> {
       emailVerified: identity?.emailVerified ?? false,
       termsAccepted: identity?.termsAccepted ?? true,
       termsVersion: TERMS_VERSION,
+      ...(appleStepUp && { confirmationMethod: (await methodAndScope()).method }),
     });
   }
   if (req.method === 'POST' && url.pathname === '/auth/accept-terms') {
@@ -43,7 +80,19 @@ export async function handleAccountRoutes(ctx: RouteContext): Promise<unknown> {
       : sendJson(res, 401, { error: 'invalid_credentials' });
   }
   // Disabled by default until password-confirming PWA and native clients ship.
-  const requiresStepUp = async () => process.env.ACCOUNT_SENSITIVE_REAUTH_ENFORCED === 'true' && await refuseWithoutRecentReauth(ctx);
+  const requiresStepUp = async () => {
+    const { method, scope } = await methodAndScope();
+    if (method === null) {
+      sendJson(res, 403, { error: 'confirmation_unavailable' });
+      return true;
+    }
+    if (method === 'apple') {
+      if (appleStepUp && scope && await appleStepUp.recentlyConfirmed(scope, STAFF_REAUTH_WINDOW_MS)) return false;
+      sendJson(res, 403, { error: 'reauth_required', windowMs: STAFF_REAUTH_WINDOW_MS });
+      return true;
+    }
+    return process.env.ACCOUNT_SENSITIVE_REAUTH_ENFORCED === 'true' && await refuseWithoutRecentReauth(ctx);
+  };
   // Download my data: everything held about this rider, as one JSON file.
   if (req.method === 'GET' && url.pathname === '/auth/export') {
     if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('rider', actorId), 'auth'))) return;

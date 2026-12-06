@@ -52,7 +52,7 @@ test('lists Rider Social for a rider the server lets in, and opens it', async ()
   mockSocialBootstrap.mockResolvedValue({ entitlement: 'beta' });
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   await renderMenu();
-  await fireEvent.press(screen.getByLabelText('Rider Social, Beta'));
+  await fireEvent.press(screen.getByLabelText('Social., Beta'));
   expect(open).toHaveBeenCalledWith(RIDER_SOCIAL_URL);
   open.mockRestore();
 });
@@ -60,7 +60,7 @@ test('lists Rider Social for a rider the server lets in, and opens it', async ()
 test('leaves Rider Social out when the server says no', async () => {
   mockSocialBootstrap.mockRejectedValue(new Error('social_beta_not_enabled'));
   await renderMenu();
-  expect(screen.queryByLabelText(/Rider Social/)).toBeNull();
+  expect(screen.queryByLabelText(/Social\./)).toBeNull();
 });
 
 test('shows the last answer at once, keeps it offline and drops it on a refusal', async () => {
@@ -71,22 +71,22 @@ test('shows the last answer at once, keeps it offline and drops it on a refusal'
   // Reopened while the check is still running: no flicker.
   mockSocialBootstrap.mockReturnValue(new Promise(() => {}));
   await renderMenu();
-  expect(screen.getByLabelText('Rider Social, Beta')).toBeTruthy();
+  expect(screen.getByLabelText('Social., Beta')).toBeTruthy();
   await act(async () => { screen.unmount(); });
 
   mockSocialBootstrap.mockRejectedValue(new TypeError('Network request failed'));
   await renderMenu();
-  expect(screen.getByLabelText('Rider Social, Beta')).toBeTruthy();
+  expect(screen.getByLabelText('Social., Beta')).toBeTruthy();
   await act(async () => { screen.unmount(); });
 
   mockSocialBootstrap.mockRejectedValue(new ApiError(403, { error: 'social_beta_not_enabled' }));
   await renderMenu();
-  expect(screen.queryByLabelText(/Rider Social/)).toBeNull();
+  expect(screen.queryByLabelText(/Social\./)).toBeNull();
   await act(async () => { screen.unmount(); });
 
   mockSocialBootstrap.mockReturnValue(new Promise(() => {}));
   await renderMenu();
-  expect(screen.queryByLabelText(/Rider Social/)).toBeNull();
+  expect(screen.queryByLabelText(/Social\./)).toBeNull();
 });
 
 test('a refusal after the menu closed is still remembered', async () => {
@@ -100,7 +100,7 @@ test('a refusal after the menu closed is still remembered', async () => {
   await act(async () => { refuse(new ApiError(403, {})); });
   mockSocialBootstrap.mockReturnValue(new Promise(() => {}));
   await renderMenu();
-  expect(screen.queryByLabelText(/Rider Social/)).toBeNull();
+  expect(screen.queryByLabelText(/Social\./)).toBeNull();
 });
 
 test('ignores an answer that arrives after the menu closed', async () => {
@@ -155,6 +155,8 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
   expect(screen.getByText('Menu')).toBeTruthy();
   expect(screen.getByText('Recent rides')).toBeTruthy();
   expect(within(screen.getByTestId('menu-profile-card')).getByTestId('menu-profile-history')).toBeTruthy();
+  expect(within(screen.getByTestId('menu-profile-card')).queryByRole('button', { name: 'Edit profile' })).toBeNull();
+
   expect(screen.getByText('Ride & explore')).toBeTruthy();
   expect(screen.getByText('Account & support')).toBeTruthy();
   const headings = screen.getAllByRole('header').map((node) => node.props.children);
@@ -163,7 +165,7 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
   // No rides on this device yet: a line saying what will show, not a row of zeros.
   expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
   expect(screen.getByText('No recent rides yet.')).toBeTruthy();
-  for (const name of ['Ride', 'Friends', 'Routes', 'Rider Social', 'Your plan', 'Settings', 'Help & Support']) {
+  for (const name of ['Ride', 'Friends', 'Routes', 'Social.', 'Your plan', 'Settings', 'Help & Support']) {
     expect(screen.getByLabelText(new RegExp(`^${name}(?:,|$)`))).toBeTruthy();
   }
 });
@@ -186,4 +188,17 @@ test('totals the rides kept on this device once there are some', async () => {
   await fireEvent.press(screen.getByLabelText('Hide recent rides'));
   expect(screen.queryByText(/^Yesterday ·/)).toBeNull();
   await AsyncStorage.clear();
+});
+
+
+test('scroll stays off when the menu fits but enables when content needs it', async () => {
+  mockSocialBootstrap.mockRejectedValue(new Error('no'));
+  await renderMenu();
+  const content = screen.getByTestId('menu-content');
+  expect(content.props.scrollEnabled).toBe(false);
+  await fireEvent(content, 'layout', { nativeEvent: { layout: { width: 320, height: 480 } } });
+  await fireEvent(content, 'contentSizeChange', 320, 640);
+  expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(true);
+  await fireEvent(content, 'contentSizeChange', 320, 450);
+  expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(false);
 });

@@ -4,13 +4,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { File } from 'expo-file-system';
-import { createTemporaryAccountExport } from '../security/accountExportFiles';
 import { MAX_PROFILE_BIO_LENGTH, type SocialVisibility } from '@rider-comms/shared';
 import { colors, spacing, pressedFeedback } from '../theme';
 import { BlockedRidersList } from './BlockedRidersList';
 import { LEGAL_LINKS } from '../legalLinks';
 import { styles } from './SettingsScreen.styles';
+import { ContactSupportButton } from './ContactSupportButton';
 import { AboutPage } from './AboutPage';
 import { useSettings } from '../settings/SettingsContext';
 import type { UnitSystem } from '../settings/SettingsContext';
@@ -18,6 +17,7 @@ import { AVATAR_FAMILIES, AVATAR_PRESETS, getAvatarFamily, getAvatarPreset, type
 import { PLAN_INFO } from '../settings/plans';
 import { RideBar } from '../ride/RideBar';
 import type { RootStackParamList } from '../navigation';
+import { useAccountConfirmation } from './useAccountConfirmation';
 import { useAuth } from '../auth/AuthContext';
 import { RiderAvatar } from '../components/RiderAvatar';
 import { ApiError, type AccountSessionSummary } from '../api/client';
@@ -31,7 +31,7 @@ import { PlaceSearchBar } from './PlaceSearchBar';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
-import { disablePush, enablePush, pushEnabledOnDevice, pushPermission, PushNotConfiguredError, type PushPermission } from '../notifications/pushNotifications';
+import { disablePush, enablePush, pushPermission, watchPushDeviceStatus, PushNotConfiguredError, type PushPermission } from '../notifications/pushNotifications';
 
 const UNIT_LABELS: Record<UnitSystem, { name: string; blurb: string }> = {
   mi: { name: 'Miles', blurb: 'Use miles and mph.' },
@@ -285,7 +285,7 @@ function PageSection({ title, children, note }: { title?: string; children: Reac
 // Pages reached from the Settings root get one header (back, centred
 // title, X to close Settings); the category pages are full-width groups.
 const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
-const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'editProfile', 'help']);
+const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'help']);
 
 /** Full-screen settings page: a header (back, centred title, X),
  * then scrolling content. X closes back to Settings, or to the map for
@@ -534,19 +534,24 @@ function NotificationsPage(): React.JSX.Element {
   const { client, riderId } = useAuth();
   const [deviceOn, setDeviceOn] = React.useState(false);
   const [permission, setPermission] = React.useState<PushPermission>('undetermined');
-  const [busy, setBusy] = React.useState(false);
+  const changingDevice = React.useRef(false);
+  const deviceStatus = React.useRef<ReturnType<typeof watchPushDeviceStatus> | null>(null);
   useFocusEffect(React.useCallback(() => {
-    let active = true;
-    void Promise.all([pushEnabledOnDevice(riderId), pushPermission()]).then(([on, status]) => {
-      if (!active) return;
+    const watcher = watchPushDeviceStatus(riderId, ({ on, permission: status }) => {
+      if (changingDevice.current) return;
       setDeviceOn(on);
       setPermission(status);
-    }).catch(() => undefined);
-    return () => { active = false; };
+    });
+    deviceStatus.current = watcher;
+    return () => {
+      watcher.stop();
+      if (deviceStatus.current === watcher) deviceStatus.current = null;
+    };
   }, [riderId]));
 
   async function changeDevice(next: boolean) {
-    setBusy(true);
+    if (changingDevice.current) return;
+    changingDevice.current = true;
     try {
       if (next) {
         const ok = await enablePush(client, riderId);
@@ -570,7 +575,8 @@ function NotificationsPage(): React.JSX.Element {
           ? 'These notifications are linked to another Rider Comms account that’s still signed in on this device. Sign out of it, then try again.'
           : 'Check your connection and try again.');
     } finally {
-      setBusy(false);
+      changingDevice.current = false;
+      void deviceStatus.current?.refresh();
     }
   }
 
@@ -580,7 +586,7 @@ function NotificationsPage(): React.JSX.Element {
   return (
     <>
       <SettingsGroup note={note}>
-        <SwitchRow first title="Notifications on this device" value={deviceOn} onValueChange={(next) => { if (!busy) void changeDevice(next); }} />
+        <SwitchRow first title="Notifications on this device" value={deviceOn} onValueChange={(next) => { void changeDevice(next); }} />
       </SettingsGroup>
       <SettingsGroup title="Notify me about" note="These apply on every device where notifications are on. Updates are occasional news from the Rider Comms team.">
         <SwitchRow first title="Friend requests" value={notifyInvites} onValueChange={setNotifyInvites} />
@@ -666,66 +672,7 @@ function AccountPage(): React.JSX.Element {
     );
   }
 
-  const [sensitiveAction, setSensitiveAction] = React.useState<'export' | 'delete' | null>(null);
-  const [sensitivePassword, setSensitivePassword] = React.useState('');
-  const [sensitiveError, setSensitiveError] = React.useState<string | null>(null);
-  const [sensitiveBusy, setSensitiveBusy] = React.useState(false);
-
-  function startSensitiveAction(action: 'export' | 'delete') {
-    if (sensitiveBusy) return;
-    setSensitivePassword('');
-    setSensitiveError(null);
-    setSensitiveAction(action);
-  }
-
-  function cancelSensitiveAction() {
-    if (sensitiveBusy) return;
-    setSensitivePassword('');
-    setSensitiveError(null);
-    setSensitiveAction(null);
-  }
-
-  async function submitSensitiveAction() {
-    if (!sensitiveAction || sensitiveBusy || !sensitivePassword || sensitivePassword.length > 128) return;
-    const action = sensitiveAction;
-    const password = sensitivePassword;
-    setSensitivePassword('');
-    setSensitiveBusy(true);
-    setSensitiveError(null);
-    let pendingFile: File | null = null;
-    try {
-      await client.reauthenticate(password);
-      if (action === 'delete') {
-        await deleteAccount();
-      } else {
-        // Write only after password confirmation. This is a local, sandboxed
-        // cache file, never a web upload or permanent app settings value.
-        const data = await client.exportAccountData();
-        const file = await createTemporaryAccountExport(data);
-        pendingFile = file;
-        // Android may not have a JSON viewer; a plain-text viewer can display
-        // the same .json contents without changing their encoding.
-        const mimeType = await file.canPreview({ mimeType: 'application/json' })
-          ? 'application/json' : 'text/plain';
-        if (!(await file.canPreview({ mimeType }))) throw new Error('file_preview_unavailable');
-        await file.preview({ title: 'Rider Comms account data', mimeType });
-        pendingFile = null; // The next app launch prunes exports older than 24h.
-      }
-      setSensitiveAction(null);
-    } catch (error) {
-      if (pendingFile) {
-        try { pendingFile.delete(); } catch { /* Best-effort cleanup after a failed export. */ }
-      }
-      const wrong = error instanceof ApiError && (error.body as { error?: string } | null)?.error === 'invalid_credentials';
-      setSensitiveError(wrong
-        ? 'Incorrect password. Try again.'
-        : action === 'export'
-          ? 'Couldn’t open your account-data file. Check your connection or file viewer and try again.'
-          : 'Couldn’t delete your account. Check your connection and try again.');
-    } finally {
-      setSensitiveBusy(false);
-    }
-  }
+  const { startSensitiveAction, renderConfirmation } = useAccountConfirmation(client, deleteAccount);
 
   function confirmExportAccount() {
     Alert.alert(
@@ -754,7 +701,7 @@ function AccountPage(): React.JSX.Element {
   function confirmLogOut() {
     Alert.alert(
       'Sign out?',
-      'You’ll need your username and password to sign in again.',
+      'You’ll need to sign in again to use your account on this device.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Sign out', style: 'destructive', onPress: () => {
@@ -768,6 +715,9 @@ function AccountPage(): React.JSX.Element {
 
   return (
     <>
+      <SettingsGroup title="Profile">
+        <PlainRow first title="Edit profile" onPress={() => navigation.push('SettingsPage', { page: 'editProfile' })} />
+      </SettingsGroup>
       <SettingsGroup title="Login info">
         <PlainRow first title="Email" value={emailVerified ? 'Verified' : 'Not verified'} onPress={() => navigation.push('SettingsPage', { page: 'email' })} />
         <PlainRow title="Signed-in devices" onPress={() => navigation.push('SettingsPage', { page: 'devices' })} />
@@ -778,46 +728,16 @@ function AccountPage(): React.JSX.Element {
         <PlainRow title="Download my data" chevron={false} onPress={confirmExportAccount} />
         <PlainRow title="Delete account" danger chevron={false} onPress={confirmDeleteAccount} />
       </SettingsGroup>
-      <Modal visible={sensitiveAction !== null} transparent animationType="fade" onRequestClose={cancelSensitiveAction}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <Text style={styles.modalTitle}>Confirm your password</Text>
-            <Text style={styles.modalSubtitle}>{sensitiveAction === 'export'
-              ? 'Enter your password before downloading a private copy of your Rider Comms data.'
-              : 'Enter your password before permanently deleting your Rider Comms account and its data.'}</Text>
-            <TextInput accessibilityLabel={sensitiveAction === 'export' ? 'Account password for data download' : 'Account password for deletion'}
-              value={sensitivePassword} onChangeText={setSensitivePassword}
-              secureTextEntry autoCapitalize="none" autoCorrect={false} textContentType="password"
-              maxLength={128} editable={!sensitiveBusy}
-              style={[styles.sheetInput, { marginHorizontal: 0, marginTop: spacing.md }]} />
-            {sensitiveError ? <Text accessibilityRole="alert" style={[styles.profileSaveError, { marginTop: spacing.sm }]}>{sensitiveError}</Text> : null}
-            <Pressable accessibilityRole="button" disabled={sensitiveBusy || !sensitivePassword}
-              style={[styles.modalDone, (sensitiveBusy || !sensitivePassword) && styles.sheetActionDisabled]}
-              onPress={() => void submitSensitiveAction()}>
-              <Text style={styles.modalDoneText}>{sensitiveBusy ? 'Confirming…' : sensitiveAction === 'export' ? 'Download my data' : 'Delete account permanently'}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" disabled={sensitiveBusy}
-              style={[styles.modalDone, { backgroundColor: colors.surfaceRaised }, sensitiveBusy && styles.sheetActionDisabled]}
-              onPress={cancelSensitiveAction}>
-              <Text style={[styles.modalDoneText, { color: colors.textPrimary }]}>Cancel</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      {renderConfirmation()}
     </>
   );
 }
 
 const VISIBILITY_LABELS: Record<SocialVisibility, string> = { public: 'Everyone', friends: 'Friends only', private: 'Only me' };
 
-/** View profile: how other riders see you, with Edit profile. */
+/** A read-only preview of your rider profile. Editing lives in Settings. */
 function MyProfilePage(): React.JSX.Element {
   const { avatarId, displayName, handle, zoneTier, instagramUsername, instagramVisibility, tiktokUsername, tiktokVisibility, bio } = useSettings();
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  // push, not navigate: Profile is already a SettingsPage, and navigate() to
-  // the same route name would replace it, so Back from Edit profile would
-  // skip past your profile.
-  const editProfile = () => navigation.push('SettingsPage', { page: 'editProfile' });
   const socialValue = (username: string, visibility: SocialVisibility) => `@${username} · ${VISIBILITY_LABELS[visibility]}`;
   return (
     <>
@@ -830,25 +750,12 @@ function MyProfilePage(): React.JSX.Element {
             <Text style={styles.myProfilePlan}>{PLAN_INFO[zoneTier].name} plan</Text>
           </View>
         </View>
-        {bio
-          ? <Text testID="my-profile-bio" style={styles.myProfileBio}>{bio}</Text>
-          : <Text style={[styles.myProfileBio, styles.myProfileEmptyBio]}>Add a bio to introduce yourself to other riders.</Text>}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Edit profile"
-          onPress={editProfile}
-          testID="edit-profile-action"
-          style={({ pressed }) => [styles.myProfileEditAction, pressed && styles.myProfileEditActionPressed]}
-        >
-          <Ionicons name="person-outline" size={20} color={colors.accentInk} />
-          <Text style={styles.myProfileEditActionText}>Edit profile</Text>
-          <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
-        </Pressable>
+        {bio ? <Text testID="my-profile-bio" style={styles.myProfileBio}>{bio}</Text> : null}
       </View>
       {(instagramUsername || tiktokUsername) ? (
         <SettingsGroup title="Connected profiles" note="Your connected profiles are shown only to the people you choose.">
-          {instagramUsername ? <PlainRow first title="Instagram" value={socialValue(instagramUsername, instagramVisibility)} onPress={editProfile} /> : null}
-          {tiktokUsername ? <PlainRow first={!instagramUsername} title="TikTok" value={socialValue(tiktokUsername, tiktokVisibility)} onPress={editProfile} /> : null}
+          {instagramUsername ? <InfoRow first title={`Instagram · ${socialValue(instagramUsername, instagramVisibility)}`} /> : null}
+          {tiktokUsername ? <InfoRow first={!instagramUsername} title={`TikTok · ${socialValue(tiktokUsername, tiktokVisibility)}`} /> : null}
         </SettingsGroup>
       ) : null}
     </>
@@ -858,7 +765,7 @@ function MyProfilePage(): React.JSX.Element {
 /**
  * Edit profile: avatar, name, handle and connected profiles. Like the PWA,
  * fields are drafts until Save (the avatar applies as soon as it's picked);
- * Save sends only what changed, then returns to your profile.
+ * Save sends only what changed, then returns to Account and login.
  */
 function EditProfilePage(): React.JSX.Element {
   const {
@@ -881,7 +788,7 @@ function EditProfilePage(): React.JSX.Element {
   const [tiktokError, setTiktokError] = React.useState<string | null>(null);
   const [submitted, setSubmitted] = React.useState(false);
 
-  // Once the queued saves finish, go back to the profile unless one failed
+  // Once the queued saves finish, go back to Account and login unless one failed
   // (the error then shows here and the rider can try again).
   React.useEffect(() => {
     if (!submitted || saving) return;
@@ -1158,10 +1065,7 @@ function HelpPage(): React.JSX.Element {
   return (
     <>
       <View style={styles.pageSection}>
-        <Pressable accessibilityRole="button" style={({ pressed }) => [styles.myProfileEdit, styles.helpContact, pressed && styles.sheetActionDisabled]} onPress={() => open(LEGAL_LINKS.support)}>
-          <Ionicons name="chatbubble-ellipses-outline" size={19} color={colors.accentText} />
-          <Text style={styles.myProfileEditText}>Contact support</Text>
-        </Pressable>
+        <ContactSupportButton label="Contact support" />
         <View style={styles.helpEmergency}><Ionicons name="warning-outline" size={18} color={colors.warning} /><Text style={styles.helpEmergencyText}>In danger or hurt? Call the emergency services first. We can’t send help to you.</Text></View>
         <Text style={styles.pageSectionNote}>For account help, use the contact details on the BTS Labs support page. Safety reports made in the app are reviewed within 24 hours.</Text>
       </View>

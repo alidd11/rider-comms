@@ -135,6 +135,8 @@ export function NavigationBanner({
       {notice ? (
         <View
           style={[styles.navigationNoticeRow, isNight && night.notice, notice === ROUTE_UPDATED_NOTICE && styles.navigationNoticeRowInfo, isNight && notice === ROUTE_UPDATED_NOTICE && night.noticeInfo]}
+          accessible
+          accessibilityRole={notice === ROUTE_UPDATED_NOTICE ? undefined : 'alert'}
           accessibilityLiveRegion="polite"
           accessibilityLabel={notice}
         >

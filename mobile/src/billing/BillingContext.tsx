@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AppState } from 'react-native';
 import type { BillingStatus, PaidZoneTier } from '@rider-comms/shared';
 import { SUBSCRIPTION_PRODUCT_IDS, compareTiers } from '@rider-comms/shared';
 import { useAuth } from '../auth/AuthContext';
@@ -21,6 +22,8 @@ interface BillingContextValue {
   status: BillingStatus | null;
   /** Localised prices by product ID, once the store has answered. */
   prices: Record<string, string>;
+  platform: StoreAdapter['platform'];
+  appleTerms: Record<string, StoreProduct['appleTerms']>;
   storeAvailable: boolean;
   busy: 'purchase' | 'restore' | null;
   message: string | null;
@@ -92,21 +95,35 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       setBusy(null);
       if (!error.cancelled) setMessage('The purchase didn’t go through. You haven’t been charged.');
     });
-    void store.connect().then(async (ok) => {
-      if (cancelled) return;
-      setConnected(ok);
-      if (!ok) return;
+    let connectedToStore = false;
+    let lookup = 0;
+    const load = async () => {
+      const request = ++lookup;
       try {
         const loaded = await store.loadProducts(PRODUCT_IDS);
-        if (!cancelled) setProducts(loaded);
+        if (!cancelled && lookup === request) setProducts(loaded);
       } catch {
-        // Prices fall back to the defaults; buying retries the lookup.
+        // An unavailable store can be queried again on the next foreground.
       }
+    };
+    const foreground = store.platform === 'apple' ? AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || !connectedToStore) return;
+      // Storefront and introductory eligibility may have changed in Settings.
+      setProducts([]);
+      void load();
+    }) : undefined;
+    if (store.platform === 'apple') setProducts([]);
+    void store.connect().then((ok) => {
+      if (cancelled) return;
+      connectedToStore = ok;
+      setConnected(ok);
+      if (ok) void load();
     });
     return () => {
       cancelled = true;
       removePurchase();
       removeError();
+      foreground?.remove();
       void store.disconnect();
     };
   }, [store, riderId, refresh]);
@@ -163,9 +180,12 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   }, [status, store]);
 
   const prices = React.useMemo(() => Object.fromEntries(products.map((product) => [product.id, product.displayPrice])), [products]);
+  const appleTerms = React.useMemo(() => Object.fromEntries(products.map((product) => [product.id, product.appleTerms])), [products]);
   const value = React.useMemo<BillingContextValue>(() => ({
     status,
     prices,
+    platform: store.platform,
+    appleTerms,
     storeAvailable: connected && status?.purchasesEnabled !== false,
     busy,
     message,
@@ -174,7 +194,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     restore,
     manage,
     refresh,
-  }), [busy, connected, manage, message, prices, refresh, restore, status, subscribe]);
+  }), [appleTerms, busy, connected, manage, message, prices, refresh, restore, status, store.platform, subscribe]);
 
   return <BillingContext.Provider value={value}>{children}</BillingContext.Provider>;
 }

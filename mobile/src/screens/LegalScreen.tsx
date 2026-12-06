@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -32,18 +32,21 @@ export function LegalScreen(props: Props): React.JSX.Element {
 
 function LegalScreenContent({ navigation }: Props): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const ios = Platform.OS === 'ios';
   return <View style={styles.container}>
-    <View style={[styles.header, { paddingTop: insets.top + spacing.md }]}>
+    <View style={[styles.header, ios && styles.iosHeader, { paddingTop: insets.top + (ios ? spacing.sm : spacing.md) }]}>
       <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => navigation.goBack()} style={({ pressed }) => [styles.back, pressed && pressedFeedback]}><Ionicons name="chevron-back" size={24} color={colors.textPrimary}/></Pressable>
-      <Text style={styles.title}>Privacy, safety & terms</Text><View style={styles.spacer}/>
+      <Text accessibilityRole={ios ? 'header' : undefined} style={styles.title}>Privacy, safety & terms</Text>
+      <View style={styles.spacer} />
     </View>
-    <ScrollView contentContainerStyle={styles.content}>
-      {sections.map((section) => <View key={section.title} style={styles.section}><Text style={styles.heading}>{section.title}</Text><Text style={styles.body}>{section.text}</Text></View>)}
+    <ScrollView contentContainerStyle={[styles.content, ios && { paddingBottom: insets.bottom + spacing.xl }]}>
+      {sections.map((section) => <View key={section.title} style={styles.section}><Text accessibilityRole={ios ? 'header' : undefined} style={styles.heading}>{section.title}</Text><Text style={styles.body}>{section.text}</Text></View>)}
       <View style={styles.linkGroup}>
         {links.map((link) => (
           <Pressable
             key={link.label}
             accessibilityRole="link"
+            accessibilityLabel={link.label}
             onPress={() => { void Linking.openURL(link.url).catch(() => undefined); }}
             style={({ pressed }) => [styles.linkRow, pressed && styles.linkRowPressed]}
           >
@@ -60,6 +63,7 @@ function LegalScreenContent({ navigation }: Props): React.JSX.Element {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.md, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
+  iosHeader: { paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   back: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   spacer: { width: MIN_TOUCH_TARGET },
   title: { ...type.heading, flex: 1, textAlign: 'center', fontSize: 19 },

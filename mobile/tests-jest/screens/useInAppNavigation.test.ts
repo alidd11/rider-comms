@@ -1,4 +1,4 @@
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { act, renderHook } from '@testing-library/react-native';
 import { ApiError } from '../../src/api/client';
@@ -11,7 +11,7 @@ import {
   NAV_GPS_STALE_NOTICE,
 } from '../../src/navigationGpsHealth';
 import { FASTER_ROUTE_CHECK_MS } from '@rider-comms/shared';
-import { NAVIGATION_KEEP_AWAKE_TAG, useInAppNavigation } from '../../src/screens/useInAppNavigation';
+import { FOREGROUND_ONLY_NAVIGATION_NOTICE, NAVIGATION_KEEP_AWAKE_TAG, useInAppNavigation } from '../../src/screens/useInAppNavigation';
 import { CURATED_ROUTES } from '../../src/routes/curatedRoutes';
 
 const mockSpeakNavigationPrompt = jest.fn();
@@ -807,6 +807,36 @@ test('flags a stale GPS signal and clears the notice when fixes resume', async (
 
   await sendFix(51.5005, -0.1);
   expect(result.current.navigationNotice).toBeNull();
+});
+
+test('warns about the iOS foreground fallback, keeps GPS-loss priority and clears on arrival', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockWatchNavigationLocation.mockResolvedValueOnce({ background: false, remove: mockRemove });
+  const { result } = await startNavigation();
+
+  expect(result.current.navigationNotice).toBe(FOREGROUND_ONLY_NAVIGATION_NOTICE);
+  await act(async () => { jest.advanceTimersByTime(NAV_GPS_STALE_AFTER_MS + 2_000); });
+  expect(result.current.navigationNotice).toBe(NAV_GPS_STALE_NOTICE);
+
+  await sendFix(51.5005, -0.1);
+  expect(result.current.navigationNotice).toBe(FOREGROUND_ONLY_NAVIGATION_NOTICE);
+
+  await act(async () => { result.current.finishInAppNavigation(true); });
+  expect(result.current.navigationNotice).toBe('You’ve arrived.');
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION, { preview: false }); });
+  expect(result.current.navigationNotice).toBeNull();
+});
+
+test('ignores a late GPS permission result from a finished route', async () => {
+  mockWatchNavigationLocation.mockRejectedValueOnce(new Error('Watch unavailable'));
+  let resolvePermission: ((permission: { granted: boolean }) => void) | undefined;
+  mockGetForegroundPermissionsAsync.mockImplementationOnce(() => new Promise((resolve) => { resolvePermission = resolve; }));
+  const { result } = await startNavigation();
+  expect(resolvePermission).toBeDefined();
+
+  await act(async () => { result.current.finishInAppNavigation(true); });
+  await act(async () => { resolvePermission!({ granted: false }); });
+  expect(result.current.navigationNotice).toBe('You’ve arrived.');
 });
 
 test('reports removed location permission when the GPS watcher fails', async () => {

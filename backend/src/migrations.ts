@@ -1,3 +1,5 @@
+import { APPLE_ACCOUNT_SCHEMA, APPLE_LIFECYCLE_SCHEMA, APPLE_REVOCATION_SCHEMA, APPLE_SIGN_IN_CHALLENGE_SCHEMA } from './appleSchema.ts';
+
 /**
  * Ordered, idempotent migrations. Each entry runs once, tracked by name in
  * schema_migrations, inside the same transaction as the tracking insert.
@@ -1581,5 +1583,9 @@ export const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX client_error_daily_day_idx ON client_error_daily(day);
     `,
+  },
+  {
+    name: '0085_apple_sign_in',
+    sql: APPLE_ACCOUNT_SCHEMA + APPLE_SIGN_IN_CHALLENGE_SCHEMA + APPLE_REVOCATION_SCHEMA + APPLE_LIFECYCLE_SCHEMA,
   },
 ];

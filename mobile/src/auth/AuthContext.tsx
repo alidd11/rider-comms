@@ -28,6 +28,9 @@ import { ApiError, RiderCommsClient } from '../api/client';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
 import type { LoginSession } from '../api/client';
 import { pressedFeedback } from '../theme';
+import { AppleAuthButton } from './AppleAuthButton';
+import { createAppleAuthorizationFlow } from './appleAuthorizationFlow';
+import { nativeAppleAuthorization } from './nativeAppleAuthorization';
 import { socialRetryDelayMs } from '../friends/socialRetry';
 
 
@@ -145,6 +148,18 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const [passwordVisible, setPasswordVisible] = React.useState(false);
   const [rememberMe, setRememberMe] = React.useState(true);
   const [agreedToTerms, setAgreedToTerms] = React.useState(false);
+  const [appleEnabled, setAppleEnabled] = React.useState(false);
+  const appleActive = React.useRef<ReturnType<typeof createAppleAuthorizationFlow<StoredSession>> | null>(null);
+  React.useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let active = true;
+    const client = new RiderCommsClient(API_BASE_URL);
+    void Promise.resolve().then(() => client.appleAvailability()).then((response) => {
+      if (active && response?.enabled === true) setAppleEnabled(true);
+    }).catch(() => { /* Older servers and unavailable Apple service leave email sign-in unchanged. */ });
+    return () => { active = false; appleActive.current?.cancel(); appleActive.current = null; };
+  }, []);
+
 
   React.useEffect(() => {
     Keyboard.dismiss();
@@ -220,7 +235,49 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
     }
   }
 
+  async function submitApple(): Promise<void> {
+    if (!appleEnabled || isRecovery || busy || appleActive.current) return;
+    const normalizedUsername = username.trim();
+    setError(null);
+    setNotice(null);
+    if (isSignup && !USERNAME_PATTERN.test(normalizedUsername)) {
+      setError('Choose a username with 3–20 letters, numbers, or underscores.');
+      return;
+    }
+    if (isSignup && !agreedToTerms) {
+      setError('Confirm you’re 16 or older and agree to the Terms of Service and Community Guidelines to create an account.');
+      return;
+    }
+    const client = new RiderCommsClient(API_BASE_URL);
+    const flow = createAppleAuthorizationFlow<StoredSession>({
+      available: nativeAppleAuthorization.available,
+      authorize: nativeAppleAuthorization.authorize,
+      issue: (purpose, signal) => client.issueAppleChallenge(purpose, signal),
+      redeem: (proof, signal) => client.completeAppleSignIn(proof, isSignup
+        ? { username: normalizedUsername, acceptTerms: true, ageConfirmed: true }
+        : null, signal),
+    });
+    appleActive.current = flow;
+    setBusy(true);
+    try {
+      const result = await flow.run(isSignup ? 'signup' : 'login');
+      if (appleActive.current !== flow) return;
+      if (result.status === 'authenticated') await onAuthenticated(result.session, isSignup || rememberMe);
+      else if (result.status !== 'cancelled') setError('Couldn’t sign in with Apple. Try again or use your Rider Comms login.');
+    } finally {
+      if (appleActive.current === flow) {
+        appleActive.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
   function switchMode(nextMode: 'login' | 'signup' | 'recover' | 'reset'): void {
+    if (appleActive.current) {
+      appleActive.current.cancel();
+      appleActive.current = null;
+      setBusy(false);
+    }
     setMode(nextMode);
     setError(null);
     setNotice(null);
@@ -390,6 +447,8 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               >
                 {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>{isSignup ? BRAND_COPY.createAccount : BRAND_COPY.signIn}</Text>}
               </Pressable>
+
+              <AppleAuthButton purpose={isSignup ? 'signup' : 'login'} enabled={appleEnabled} busy={busy} onPress={() => void submitApple()} />
 
               {isSignup ? (
                 <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>

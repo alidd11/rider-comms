@@ -39,6 +39,7 @@ import type { HazardReport } from '@rider-comms/shared';
 import { simplifyRoutePath } from '../navigationRoadEvents';
 import { HazardDetailCard } from '../components/HazardDetailCard';
 import { useTripLiveActivity } from './useNavigationLiveActivity';
+import { isNavigationGpsNotice } from '../navigationGpsHealth';
 import { buildNavigationProviderUrl, navigationTargetFromValues, openNavigationUrl } from '../navigationLinks';
 import type { NavigationTarget } from '../navigationLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
@@ -158,9 +159,13 @@ export function MapScreen(): React.JSX.Element {
     showSettingsPrompt = true,
     accuracy: Location.Accuracy = Location.Accuracy.Balanced,
     refreshMovementTracking = true,
+    permissionMode: 'request' | 'check' = 'request',
   ): Promise<{ lat: number; lon: number; accuracyMeters: number; recordedAt: number } | null> => {
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
+      // Passive refresh must not put up a system prompt if permission changed.
+      const permission = permissionMode === 'check'
+        ? await Location.getForegroundPermissionsAsync()
+        : await Location.requestForegroundPermissionsAsync();
       if (!permission.granted) {
         if (!permission.canAskAgain && showSettingsPrompt) {
           Alert.alert(
@@ -197,7 +202,7 @@ export function MapScreen(): React.JSX.Element {
   React.useEffect(() => {
     let cancelled = false;
     void Location.getForegroundPermissionsAsync().then((permission) => {
-      if (!cancelled && permission.granted) void requestCurrentLocation(false);
+      if (!cancelled && permission.granted) void requestCurrentLocation(false, Location.Accuracy.Balanced, true, 'check');
     });
     return () => { cancelled = true; };
   }, [requestCurrentLocation]);
@@ -465,6 +470,7 @@ export function MapScreen(): React.JSX.Element {
         distanceLabel: formatNavigationDistance(distanceToCurrentStepEnd, unitSystem),
         arrivalLabel: navigationArrivalLabel,
         progress: activeRoute.distanceMeters > 0 ? 1 - remainingNavigationMeters / activeRoute.distanceMeters : 0,
+        gpsUnavailable: isNavigationGpsNotice(navigationNotice),
       }
       : null,
     activeRide ? { riderCount: roster.length, regroupLabel: regroup?.label } : null,

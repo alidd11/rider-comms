@@ -83,6 +83,11 @@ test('polls presence while live and reports who is in zone', async () => {
   await waitFor(() => expect(result.current.ridersInZone).toEqual(['a', 'b']));
   expect(requestCurrentLocation).toHaveBeenCalledWith(false, Location.Accuracy.High, false);
   expect(client.updatePresence).toHaveBeenCalledWith(FIX.lat, FIX.lon, FIX.accuracyMeters, FIX.recordedAt);
+  // Only the explicit Go Live action may request permission. Later ticks
+  // must not interrupt the rider with a prompt when permission is lost.
+  await act(async () => { jest.advanceTimersByTime(8_000); });
+  expect(requestCurrentLocation).toHaveBeenNthCalledWith(2, false, Location.Accuracy.High, false, 'check');
+
 });
 
 test('leaves presence and clears the zone as soon as it stops being live', async () => {

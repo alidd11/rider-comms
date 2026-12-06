@@ -59,3 +59,20 @@ it('honours close-turn updates and ends a solo trip with its arrival state', asy
   await rerender({ nav: null, ride: null, arrived: true });
   expect(LiveActivity.stopActivity).toHaveBeenCalledWith('one-trip', expect.objectContaining({ title: 'You’ve arrived' }));
 });
+
+
+it('clears a queued turn and removes the old arrow and distance when GPS is lost', async () => {
+  const { rerender } = await mount({ nav: navigation, ride: null });
+  await rerender({ nav: { ...navigation, distanceLabel: '390 m' }, ride: null });
+  expect(LiveActivity.updateActivity).not.toHaveBeenCalled();
+  await rerender({ nav: { ...navigation, distanceLabel: '390 m', gpsUnavailable: true }, ride: null });
+  expect(LiveActivity.updateActivity).toHaveBeenLastCalledWith('one-trip', {
+    title: 'GPS unavailable', subtitle: 'Open Rider Comms to check navigation',
+  });
+  await act(async () => { jest.advanceTimersByTime(15_000); });
+  expect(LiveActivity.updateActivity).toHaveBeenCalledTimes(1);
+  await rerender({ nav: { ...navigation, distanceLabel: '340 m' }, ride: null });
+  expect(LiveActivity.updateActivity).toHaveBeenLastCalledWith('one-trip', expect.objectContaining({
+    title: '340 m · Turn left', dynamicIslandImageName: 'nav_left',
+  }));
+});

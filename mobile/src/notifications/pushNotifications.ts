@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 /**
  * Push notifications on this phone. The server sends through Expo's push
@@ -63,6 +63,36 @@ export async function pushEnabledOnDevice(riderId: string): Promise<boolean> {
   return (await pushPermission()) === 'granted' && Boolean(await AsyncStorage.getItem(tokenKey(riderId)));
 }
 
+type PushDeviceStatus = { on: boolean; permission: PushPermission };
+
+/** Re-read both settings after leaving iOS Settings. Never ask during a refresh. */
+export function watchPushDeviceStatus(riderId: string, publish: (value: PushDeviceStatus) => void) {
+  let generation = 0;
+  let stopped = false;
+  const refresh = async () => {
+    const request = ++generation;
+    try {
+      const permission = await pushPermission();
+      const on = permission === 'granted' && Boolean(await AsyncStorage.getItem(tokenKey(riderId)));
+      if (!stopped && generation === request) publish({ on, permission });
+    } catch {
+      // A failed read is not an Off setting. Retain the last known value.
+    }
+  };
+  const subscription = AppState.addEventListener('change', (state) => {
+    if (state === 'active') void refresh();
+  });
+  void refresh();
+  return {
+    refresh,
+    stop: () => {
+      stopped = true;
+      subscription.remove();
+    },
+  };
+}
+
+
 /**
  * The buttons on a notification, by the category the server sends
  * (backend/src/pushNotifier.ts PUSH_CATEGORY): Reply on a message, Accept and
@@ -118,6 +148,7 @@ async function deviceToken(): Promise<string> {
 export async function enablePush(client: PushClient, riderId: string): Promise<boolean> {
   return withPushRegistration(riderId, async () => {
     const current = await Notifications.getPermissionsAsync();
+    if (current.status === 'denied' && current.canAskAgain === false) return false;
     const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status;
     if (status !== 'granted') return false;
     const token = await deviceToken();
