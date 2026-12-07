@@ -34,12 +34,13 @@ export function menuRideStats(history: readonly RideHistoryEntry[], unit: 'mi' |
 /** The last Rider Social access answer for each signed-in client. */
 const socialAccess = new WeakMap<object, boolean>();
 
-function MenuRow({ icon, label, detail, divided = false, active = false, onPress, testID }: {
+function MenuRow({ icon, label, detail, divided = false, active = false, stackDetail = false, onPress, testID }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   detail?: string;
   divided?: boolean;
   active?: boolean;
+  stackDetail?: boolean;
   onPress: () => void;
   testID?: string;
 }): React.JSX.Element {
@@ -56,12 +57,14 @@ function MenuRow({ icon, label, detail, divided = false, active = false, onPress
       <View style={[menuChrome.iconTile, active && styles.activeIcon]}>
         <Ionicons name={icon} size={21} color={colors.accentInk} accessible={false} />
       </View>
-      <Text style={styles.rowLabel}>{label}</Text>
-      {detail ? (
-        <View style={styles.detailChip}>
-          <Text style={[styles.rowDetail, active && styles.liveDetail]} numberOfLines={1}>{detail}</Text>
-        </View>
-      ) : null}
+      <View style={[styles.rowCopy, stackDetail && styles.rowCopyStack]}>
+        <Text style={[styles.rowLabel, stackDetail && styles.rowLabelStack]}>{label}</Text>
+        {detail ? (
+          <View style={[styles.detailChip, active && styles.activeChip, stackDetail && styles.detailChipStack]}>
+            <Text style={[styles.rowDetail, active && styles.liveDetail]} numberOfLines={stackDetail ? undefined : 1}>{detail}</Text>
+          </View>
+        ) : null}
+      </View>
       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} accessible={false} />
     </Pressable>
   );
@@ -74,7 +77,7 @@ function MenuRow({ icon, label, detail, divided = false, active = false, onPress
 export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const stackRideTotals = width < 350 || fontScale >= 1.35;
+  const stackMenuContent = width < 350 || fontScale >= 1.35;
   const [menuHeight, setMenuHeight] = React.useState(0);
   const [menuContentHeight, setMenuContentHeight] = React.useState(0);
   // A normal phone should behave as a fixed menu, not a scrolling feed.
@@ -115,7 +118,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           style={({ pressed }) => [menuChrome.headerControl, pressed && styles.headerPressed]}
           testID="close-menu"
         >
-          <Ionicons name="close" size={24} color={colors.textPrimary} />
+          <Ionicons name="close" size={24} color={colors.textPrimary} accessible={false} />
         </Pressable>
       </View>
 
@@ -125,14 +128,13 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
         onContentSizeChange={(_width, height) => setMenuContentHeight(height)}
         scrollEnabled={menuNeedsScroll}
         bounces={menuNeedsScroll}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator={menuNeedsScroll}
         testID="menu-content"
       >
         <View style={[menuChrome.card, styles.profile]} testID="menu-profile-card">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="View profile"
-            accessibilityHint={`${displayName}, ${handle}`}
+            accessibilityLabel={`View profile, ${displayName}, ${handle}`}
             onPress={() => navigation.navigate('SettingsPage', { page: 'myProfile' })}
             style={({ pressed }) => [styles.profileIdentity, pressed && styles.rowPressed]}
           >
@@ -151,11 +153,11 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             ) : (
               <>
                 <Text style={styles.pastRide}>{rideHistoryLine(history[0]!, unitSystem, Date.now())}</Text>
-                <View style={[styles.stats, stackRideTotals && styles.statsStack]} accessibilityLabel="Recent ride totals on this device" testID="menu-ride-stats">
+                <View style={[styles.stats, stackMenuContent && styles.statsStack]} accessibilityLabel="Recent ride totals on this device" testID="menu-ride-stats">
                   {[[stats.rides, 'Rides'], [stats.time, 'Ride time'], [stats.distance, stats.distanceLabel]].map(([value, label], index) => (
-                    <View key={label} style={[styles.stat, stackRideTotals && styles.statStack, index > 0 && (stackRideTotals ? styles.statRowDivider : styles.statDivider)]} accessible accessibilityLabel={`${label}: ${value}`}>
-                      <Text style={styles.statValue} numberOfLines={stackRideTotals ? undefined : 1} adjustsFontSizeToFit={!stackRideTotals}>{value}</Text>
-                      <Text style={styles.statLabel} numberOfLines={stackRideTotals ? undefined : 1}>{label}</Text>
+                    <View key={label} style={[styles.stat, stackMenuContent && styles.statStack, index > 0 && (stackMenuContent ? styles.statRowDivider : styles.statDivider)]} accessible accessibilityLabel={`${label}: ${value}`}>
+                      <Text style={styles.statValue} numberOfLines={stackMenuContent ? undefined : 1} adjustsFontSizeToFit={!stackMenuContent}>{value}</Text>
+                      <Text style={styles.statLabel} numberOfLines={stackMenuContent ? undefined : 1}>{label}</Text>
                     </View>
                   ))}
                 </View>
@@ -171,17 +173,17 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Ride &amp; explore</Text>
             <View style={menuChrome.card}>
-              <MenuRow icon="bicycle-outline" label="Ride" active={Boolean(activeRide)} detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
-              <MenuRow icon="people-outline" label="Friends" divided detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
+              <MenuRow icon="bicycle-outline" label="Ride" stackDetail={stackMenuContent} active={Boolean(activeRide)} detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
+              <MenuRow icon="people-outline" label="Friends" stackDetail={stackMenuContent} divided detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
               <MenuRow icon="flag-outline" label="Routes" divided onPress={() => navigation.navigate('Routes')} />
-              {socialAllowed ? <MenuRow icon="camera-outline" label="Social." divided detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} /> : null}
+              {socialAllowed ? <MenuRow icon="camera-outline" label="Social." stackDetail={stackMenuContent} divided detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} /> : null}
             </View>
           </View>
 
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Account &amp; support</Text>
             <View style={menuChrome.card}>
-              <MenuRow icon="card-outline" label="Your plan" testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
+              <MenuRow icon="card-outline" label="Your plan" stackDetail={stackMenuContent} testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
               <MenuRow icon="settings-outline" label="Settings" divided onPress={() => navigation.navigate('Settings')} />
               <MenuRow icon="help-circle-outline" label="Help & Support" divided onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
             </View>
@@ -199,7 +201,7 @@ const styles = StyleSheet.create({
   pageTitle: { ...type.title, fontSize: 26, lineHeight: 32, color: colors.textPrimary },
   headerPressed: { opacity: 0.68 },
   scroll: { flexGrow: 1 },
-  profile: { marginTop: spacing.xs },
+  profile: { marginTop: spacing.sm },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 12, paddingHorizontal: 12, paddingVertical: spacing.xs },
   history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },
   pastRide: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 19, paddingVertical: spacing.xs },
@@ -211,7 +213,7 @@ const styles = StyleSheet.create({
   statStack: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
   statRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   statDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
-  statsEmptyText: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
+  statsEmptyText: { ...type.caption, fontWeight: '500', lineHeight: 18 },
   statValue: { ...type.heading, color: colors.textPrimary, fontSize: 22, lineHeight: 26, fontWeight: '800' },
   statLabel: { ...type.caption, color: colors.textSecondary, marginTop: 4, fontSize: 12 },
   navigationSections: { gap: 16, marginTop: 16 },
@@ -221,8 +223,13 @@ const styles = StyleSheet.create({
   activeRow: { backgroundColor: colors.accentSoft },
   activeIcon: { backgroundColor: colors.surface },
   rowPressed: { backgroundColor: colors.surfaceRaised },
+  rowCopy: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  rowCopyStack: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.xs },
   rowLabel: { ...type.body, flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: '600' },
-  detailChip: { borderRadius: radii.pill, backgroundColor: colors.surfaceRaised, maxWidth: '38%', paddingHorizontal: 8, paddingVertical: 4 },
+  rowLabelStack: { flex: 0, maxWidth: '100%' },
+  detailChip: { borderRadius: radii.pill, backgroundColor: colors.surfaceRaised, maxWidth: '50%', paddingHorizontal: 8, paddingVertical: 4 },
+  activeChip: { backgroundColor: colors.surface },
+  detailChipStack: { maxWidth: '100%' },
   rowDetail: { ...type.caption, color: colors.textSecondary, fontSize: 12 },
   liveDetail: { color: colors.success, fontWeight: '800' },
 });

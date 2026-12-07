@@ -45,6 +45,7 @@ import type { NavigationTarget } from '../navigationLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
 import { useDarkOutside } from './useDarkOutside';
+import { useMapStatusBar } from './useMapStatusBar';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { navigationProviderLabel } from '../navigationPreference';
 import { formatNavigationDistance } from '../navigationGuidance';
@@ -231,6 +232,8 @@ export function MapScreen(): React.JSX.Element {
   // (PWA: isDarkOutside at map start). Re-checked each minute so the map
   // turns dark mid-ride. Without a fix, the time zone gives the longitude.
   const darkOutside = useDarkOutside(currentLocation);
+  const mapIsDark = colorScheme === 'dark' || darkOutside;
+  useMapStatusBar(mapReady && (segment === 'public' || lockedForSafety), mapIsDark, colorScheme === 'light');
   // Riders near you, for the Go live button's spoken label (PWA: renderMapChrome).
   const nearbyCount = ridersInZone.length;
   const hudSpeed = speedMps == null ? null : Math.round(speedMps * (unitSystem === 'km' ? 3.6 : 2.23694));
@@ -753,7 +756,7 @@ export function MapScreen(): React.JSX.Element {
             loadingBackgroundColor={colors.background}
             loadingIndicatorColor={colors.accent}
             mapType="standard"
-            userInterfaceStyle={colorScheme === 'dark' || darkOutside ? 'dark' : 'light'}
+            userInterfaceStyle={mapIsDark ? 'dark' : 'light'}
             showsCompass={false}
             showsMyLocationButton={false}
             showsTraffic={Boolean(activeRoute)}

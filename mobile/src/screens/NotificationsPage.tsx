@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSettings } from '../settings/SettingsContext';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/client';
-import { SettingsGroup, SwitchRow } from './SettingsListUi';
+import { PlainRow, SettingsGroup, SwitchRow } from './SettingsListUi';
 import { disablePush, enablePush, pushPermission, watchPushDeviceStatus, PushNotConfiguredError, type PushPermission } from '../notifications/pushNotifications';
 
 /** Notifications: this phone on or off, then which kinds (PWA: the same
@@ -12,7 +12,8 @@ import { disablePush, enablePush, pushPermission, watchPushDeviceStatus, PushNot
 export function NotificationsPage(): React.JSX.Element {
   const { notifyInvites, notifyChat, notifyUpdates, setNotifyInvites, setNotifyChat, setNotifyUpdates } = useSettings();
   const { client, riderId } = useAuth();
-  const [deviceOn, setDeviceOn] = React.useState(false);
+  const [deviceOn, setDeviceOn] = React.useState<boolean | null>(null);
+  const [readFailed, setReadFailed] = React.useState(false);
   const [permission, setPermission] = React.useState<PushPermission>('undetermined');
   const changingDevice = React.useRef(false);
   const [deviceChange, setDeviceChange] = React.useState<boolean | null>(null);
@@ -22,6 +23,9 @@ export function NotificationsPage(): React.JSX.Element {
       if (changingDevice.current) return;
       setDeviceOn(on);
       setPermission(status);
+      setReadFailed(false);
+    }, () => {
+      if (!changingDevice.current) setReadFailed(true);
     });
     deviceStatus.current = watcher;
     return () => {
@@ -31,7 +35,7 @@ export function NotificationsPage(): React.JSX.Element {
   }, [riderId]));
 
   async function changeDevice(next: boolean) {
-    if (changingDevice.current) return;
+    if (deviceOn === null || changingDevice.current) return;
     changingDevice.current = true;
     setDeviceChange(next);
     try {
@@ -65,13 +69,24 @@ export function NotificationsPage(): React.JSX.Element {
 
   const note = deviceChange !== null
     ? (deviceChange ? 'Turning on notifications…' : 'Turning off notifications…')
+    : readFailed
+    ? 'Couldn’t check this phone’s notification setting.'
+    : deviceOn === null
+    ? 'Checking notifications on this device…'
     : permission === 'denied'
     ? 'Notifications are blocked for Rider Comms. Allow them in your phone’s Settings, then try again.'
     : 'Get told about friend requests and messages, even when Rider Comms is closed.';
   return (
     <>
       <SettingsGroup note={note}>
-        <SwitchRow first title="Notifications on this device" value={deviceOn} disabled={deviceChange !== null} busy={deviceChange !== null} onValueChange={(next) => { void changeDevice(next); }} />
+        {deviceOn === null && readFailed ? (
+          <PlainRow first title="Retry notification check" onPress={() => {
+            setReadFailed(false);
+            void deviceStatus.current?.refresh();
+          }} />
+        ) : (
+          <SwitchRow first title="Notifications on this device" value={deviceOn ?? false} disabled={deviceOn === null || deviceChange !== null} busy={deviceOn === null || deviceChange !== null} onValueChange={(next) => { void changeDevice(next); }} />
+        )}
       </SettingsGroup>
       <SettingsGroup title="Notify me about" note="These apply on every device where notifications are on. Updates are occasional news from the Rider Comms team.">
         <SwitchRow first title="Friend requests" value={notifyInvites} onValueChange={setNotifyInvites} />

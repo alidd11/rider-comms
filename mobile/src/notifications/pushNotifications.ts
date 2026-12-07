@@ -66,7 +66,7 @@ export async function pushEnabledOnDevice(riderId: string): Promise<boolean> {
 type PushDeviceStatus = { on: boolean; permission: PushPermission };
 
 /** Re-read both settings after leaving iOS Settings. Never ask during a refresh. */
-export function watchPushDeviceStatus(riderId: string, publish: (value: PushDeviceStatus) => void) {
+export function watchPushDeviceStatus(riderId: string, publish: (value: PushDeviceStatus) => void, onReadError?: () => void) {
   let generation = 0;
   let stopped = false;
   const refresh = async () => {
@@ -77,6 +77,7 @@ export function watchPushDeviceStatus(riderId: string, publish: (value: PushDevi
       if (!stopped && generation === request) publish({ on, permission });
     } catch {
       // A failed read is not an Off setting. Retain the last known value.
+      if (!stopped && generation === request) onReadError?.();
     }
   };
   const subscription = AppState.addEventListener('change', (state) => {

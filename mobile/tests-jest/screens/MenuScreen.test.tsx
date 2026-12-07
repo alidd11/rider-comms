@@ -131,7 +131,7 @@ test('the rows go where they say, with Live and new counts', async () => {
   expect(nav.navigate).toHaveBeenCalledWith('Billing');
   await fireEvent.press(screen.getByLabelText('Help & Support'));
   expect(nav.navigate).toHaveBeenCalledWith('SettingsPage', { page: 'help' });
-  await fireEvent.press(screen.getByLabelText('View profile'));
+  await fireEvent.press(screen.getByLabelText('View profile, Ali, @ali'));
   expect(nav.navigate).toHaveBeenCalledWith('SettingsPage', { page: 'myProfile' });
   await fireEvent.press(screen.getByLabelText('Close menu'));
   expect(nav.goBack).toHaveBeenCalled();
@@ -200,11 +200,14 @@ test('scroll stays off when the menu fits but enables when content needs it', as
   await renderMenu();
   const content = screen.getByTestId('menu-content');
   expect(content.props.scrollEnabled).toBe(false);
+  expect(content.props.showsVerticalScrollIndicator).toBe(false);
   await fireEvent(content, 'layout', { nativeEvent: { layout: { width: 320, height: 480 } } });
   await fireEvent(content, 'contentSizeChange', 320, 640);
   expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(true);
+  expect(screen.getByTestId('menu-content').props.showsVerticalScrollIndicator).toBe(true);
   await fireEvent(content, 'contentSizeChange', 320, 450);
   expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(false);
+  expect(screen.getByTestId('menu-content').props.showsVerticalScrollIndicator).toBe(false);
 });
 
 test('stacks visible ride totals at accessibility text sizes instead of shrinking them', async () => {
@@ -233,4 +236,31 @@ test('Your plan navigates on the first tap even while another menu request is pe
   await fireEvent.press(entry);
   expect(nav.navigate).toHaveBeenCalledTimes(1);
   expect(nav.navigate).toHaveBeenCalledWith('Billing');
+});
+
+test('says the rider identity without VoiceOver hints and keeps the close button full-size', async () => {
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  await renderMenu();
+  const profile = screen.getByRole('button', { name: 'View profile, Ali, @ali' });
+  expect(profile.props.accessibilityHint).toBeUndefined();
+  expect(StyleSheet.flatten(screen.getByTestId('close-menu').props.style)).toMatchObject({ width: 48, height: 48 });
+});
+
+test.each([[320, 1], [402, 1.6]])('puts detail under the destination label without clipping at width %s and scale %s', async (width, fontScale) => {
+  const original = Dimensions.get('window');
+  const size = jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ ...original, width, fontScale }));
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'beta' });
+  mockActiveRide = { id: 'ride-a' };
+  mockUnread = 100;
+  try {
+    await renderMenu();
+    const live = within(screen.getByRole('button', { name: 'Ride, Live' })).getByText('Live');
+    expect(live.props.numberOfLines).toBeUndefined();
+    expect(StyleSheet.flatten(live.parent?.parent?.props.style)).toMatchObject({ flexDirection: 'column', alignItems: 'flex-start' });
+    for (const [name, detail] of [['Friends, 99+ new', '99+ new'], ['Your plan, Free', 'Free'], ['Social., Beta', 'Beta']]) {
+      expect(within(screen.getByRole('button', { name })).getByText(detail).props.numberOfLines).toBeUndefined();
+    }
+  } finally {
+    size.mockRestore();
+  }
 });

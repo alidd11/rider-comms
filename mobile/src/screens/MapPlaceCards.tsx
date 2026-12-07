@@ -165,9 +165,8 @@ const AVOID_CHIPS: ReadonlyArray<{ key: 'tolls' | 'ferries'; label: string }> = 
 ];
 
 /**
- * The top of the route preview (PWA: #routePreviewTop), as in Google Maps:
- * where from and to, Back, and Route options: how to get there (Fastest,
- * Twisty, No motorways, as in Calimoto and Scenic) and Avoid (tolls,
+ * The top of the route preview (PWA: #routePreviewTop): origin, destination,
+ * Back, route style (Fastest, Twisty, No motorways) and Avoid (tolls,
  * ferries). Tapping the destination goes back to search for another.
  */
 export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false, onBack, onChangeDestination, onStyle, onToggleAvoid, onAddStop }: {
@@ -175,7 +174,7 @@ export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false
   preview: RoutePreview;
   /** Settings → Map & navigation's avoid choices, changeable here too. */
   avoidance: RouteAvoidance;
-  /** Asking Google again: the options wait. */
+  /** A route update is in progress: the options wait. */
   replanning?: boolean;
   onBack: () => void;
   onChangeDestination: () => void;
@@ -315,7 +314,7 @@ function RouteHazardChips({ summary }: { summary: NonNullable<ReturnType<typeof 
 
 /**
  * The chosen way as a straight line from you to the destination with each
- * report where it is on it, as in Waze's trip overview; close ones share an
+ * report where it lies; close ones share an
  * icon with a count, closures and accidents ringed red. Read out as one
  * sentence (PWA: routeHazardStripMarkup).
  */
@@ -344,8 +343,8 @@ function RouteHazardStrip({ markers, label, testID }: { markers: readonly RouteH
 type SheetSize = 'min' | 'peek' | 'list';
 
 /**
- * The card for the chosen way before Start (PWA: #routePreview), as in
- * Google Maps: big time (amber when traffic adds to it), distance, arrival,
+ * The card for the chosen way before Start (PWA: #routePreview):
+ * prominent travel time (amber for traffic delays), distance, arrival,
  * main road and a traffic note, with Start and Share; in a group ride, who's
  * in it and Share route. Three sizes, swiped between or stepped with the
  * handle: small (time and Start), the chosen way, and every way (a tap
@@ -356,7 +355,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
   bottom: number;
   preview: RoutePreview;
   unitSystem: UnitSystem;
-  /** Asking Google again after a style or avoid change. */
+  /** Recalculates after a route style or avoidance change. */
   replanning?: boolean;
   /** In a group ride: up to three riders' avatars and how many there are. */
   ride?: { count: number; avatars: React.ReactNode[] } | null;
@@ -369,7 +368,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
   onRemoveStop?: () => void;
 }): React.JSX.Element {
   const [size, setSize] = React.useState<SheetSize>('peek');
-  // The arrival time moves on while the card is open, as in Google Maps.
+  // Keep the arrival time current while the card is open.
   const [, setClock] = React.useState(0);
   React.useEffect(() => {
     const timer = setInterval(() => setClock((tick) => tick + 1), 30_000);

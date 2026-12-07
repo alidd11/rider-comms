@@ -14,6 +14,8 @@ const mockPermission = jest.fn();
 let mockInitial = { on: false, permission: 'granted' };
 let mockDeviceHandler: (next: boolean) => void;
 let mockPublish: (p: { on: boolean; permission: string }) => void;
+let mockReadError: () => void;
+let mockDelayFirstRead = false;
 
 jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (fn: Parameters<typeof React.useEffect>[0]) => jest.requireActual<typeof import('react')>('react').useEffect(fn, [fn]),
@@ -24,10 +26,13 @@ jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({
   setNotifyInvites: jest.fn(), setNotifyChat: jest.fn(), setNotifyUpdates: jest.fn(),
 }) }));
 jest.mock('../../src/screens/SettingsListUi', () => {
-  const { Switch, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
+  const { Pressable, Switch, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     SettingsGroup: ({ note, children }: {note?: string; children: React.ReactNode}) => (
       <View>{children}{note ? <Text>{note}</Text> : null}</View>
+    ),
+    PlainRow: ({ title, onPress }: { title: string; onPress: () => void }) => (
+      <Pressable accessibilityRole="button" onPress={onPress}><Text>{title}</Text></Pressable>
     ),
     SwitchRow: ({ title, busy, disabled, value, onValueChange }: {
       title: string; busy?: boolean; disabled?: boolean; value: boolean; onValueChange: (value: boolean) => void;
@@ -42,9 +47,10 @@ jest.mock('../../src/notifications/pushNotifications', () => ({
   enablePush: (...args: unknown[]) => mockEnable(...args),
   disablePush: (...args: unknown[]) => mockDisable(...args),
   pushPermission: () => mockPermission(),
-  watchPushDeviceStatus: (_id: string, publish: typeof mockPublish) => {
+  watchPushDeviceStatus: (_id: string, publish: typeof mockPublish, onReadError: () => void) => {
     mockPublish = publish;
-    publish(mockInitial);
+    mockReadError = onReadError;
+    if (!mockDelayFirstRead) publish(mockInitial);
     return { stop: mockStop, refresh: mockRefresh };
   },
 }));
@@ -55,8 +61,36 @@ beforeEach(() => {
   mockEnable.mockReset();
   mockDisable.mockReset();
   mockInitial = { on: false, permission: 'granted' };
+  mockDelayFirstRead = false;
   mockPermission.mockResolvedValue('denied');
   mockRefresh.mockResolvedValue(undefined);
+});
+
+test('device control waits for its real state and cannot start duplicate setup', async () => {
+  mockDelayFirstRead = true;
+  await render(<NotificationsPage />);
+  expect(screen.getByText('Checking notifications on this device…')).toBeTruthy();
+  expect(toggle()).toBeDisabled();
+  await act(async () => mockDeviceHandler(true));
+  expect(mockEnable).not.toHaveBeenCalled();
+  await act(async () => mockPublish({ on: true, permission: 'granted' }));
+  expect(toggle()).toBeChecked();
+  expect(toggle()).not.toBeDisabled();
+});
+
+test('the first failed status check can be retried without assuming Off', async () => {
+  mockDelayFirstRead = true;
+  await render(<NotificationsPage />);
+  await act(async () => mockReadError());
+  expect(screen.queryByLabelText('Notifications on this device')).toBeNull();
+  expect(screen.getByText(/Couldn’t check this phone/)).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry notification check' }));
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
+  expect(toggle()).toBeDisabled();
+  await act(async () => mockPublish({ on: true, permission: 'granted' }));
+  await act(async () => mockReadError());
+  expect(toggle()).toBeChecked();
+  expect(toggle()).not.toBeDisabled();
 });
 
 test('first tap shows registration is running and does not claim notifications are on', async () => {

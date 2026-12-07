@@ -212,7 +212,7 @@ const ROUTE_HAZARD_NAMES: Record<HazardType, [string, string]> = {
 export interface RouteHazardGroup { type: HazardType; count: number; serious: boolean }
 
 /**
- * What riders reported on a way, for icons as in Waze and TomTom: one group
+ * What riders reported on a way: one group
  * per kind with how many, most serious first. `label` reads the same for a
  * screen reader ("Reported on the way: road closure, 2 speed cameras");
  * `serious` when a closure or accident is among them. Null when none.
@@ -247,7 +247,7 @@ export const ROUTE_HAZARD_STRIP_GAP = 0.1;
 
 /**
  * The reports on a way as points along a straight line from start to
- * destination, as in Waze's trip overview: where each is, with reports close
+ * destination, with nearby reports
  * together merged into one icon (the most serious kind) with a count.
  */
 export function routeHazardStrip(

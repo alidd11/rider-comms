@@ -21,6 +21,25 @@
   settings. Do not put credentials, private notes, or operational approvals
   in this public repository.
 
+## Release re-review and code cleanup
+
+- Green CI is not release sign-off. Recheck the exact candidate commit against
+  the release workboard, review its diff for missed fixes or regressions, read
+  the actual native smoke evidence and run the signed iPhone acceptance checks.
+  Fix genuine blockers and repeat the applicable checks before promotion.
+- Once the signed build is verified, clean up dead paths, unused assets and
+  duplicated components in small separate changes. Verify callers, deep links,
+  build scripts and both platform adapters before deleting or moving anything.
+  Do not turn cosmetic cleanup into a new release blocker.
+- Do not introduce competitor brands into first-party code names, comments,
+  example data, mock assets, marketing or app copy. Remove unnecessary legacy
+  comparisons and references on sight during the cleanup. The only exceptions
+  are exact names required for an intentionally supported external integration,
+  dependency/API identifiers, mandated map attribution and licence notices.
+  Keep such references in their own adapters, provider choices or attribution
+  surfaces rather than spreading them through shared UI. Do not break an
+  integration or remove required attribution in the name of cleanup.
+
 ## Keep GitHub Actions runtime low
 
 Every push to a PR starts CI again. `native-builds` (iOS on macOS plus
