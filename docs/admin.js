@@ -3846,7 +3846,7 @@
       auditRider = input.value.trim();
       renderAndFocus('input[aria-label="Show actions for one rider"]');
     });
-    const exportButton = el('button', { type: 'button', class: 'button', dataset: { action: 'export' }, text: 'Export CSV', disabled: shown.length === 0 });
+    const exportButton = el('button', { type: 'button', class: 'button', dataset: { action: 'export' }, disabled: shown.length === 0 }, [icon('download'), el('span', { text: 'Export CSV' })]);
     exportButton.addEventListener('click', () => downloadAuditCsv(shown));
 
     const subtitle = `${shown.length} ${shown.length === 1 ? 'decision' : 'decisions'} in the last ${period} days${auditRider ? ` for ${auditRider}` : ''}. Based on at most 200 returned records, not all historical decisions.`;
@@ -4366,9 +4366,10 @@
       const note = makeNote();
       const result = el('p', { class: 'error-text', role: 'status' });
       const submit = el('button', { type: 'submit', class: 'button button-primary', text: create ? 'Create post' : 'Save changes' });
-      const form = el('form', { class: 'card staff-form' }, [
+      const form = el('form', { class: 'card brand-form' }, [
         el('h2', { class: 'card-title', text: title }),
-        field, ...(post ? [asset, state] : []), note, submit, result,
+        field, post ? el('div', { class: 'brand-form-row' }, [asset, state]) : null, note,
+        el('div', { class: 'brand-form-actions' }, [result, submit]),
       ]);
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -4381,6 +4382,7 @@
           await api('POST', path, payload);
           if (!isCurrentRender(generation)) return;
           await render();
+          flash(create ? 'Post created. It is in the list below.' : post ? 'Post saved.' : 'Page biography saved.');
         } catch (error) {
           result.textContent = error instanceof ApiError && error.status === 409 ? 'This content was changed by another staff member. Refresh and review before saving again.' : actionErrorMessage(error);
         } finally { submit.disabled = false; }
@@ -4392,10 +4394,10 @@
       editor({ title: 'Page biography', text: data.bio, max: 300, path: '/admin/social/brand/profile', revision: data.revision }),
       editor({ title: 'Create editorial post', text: '', max: 1000, path: '/admin/social/brand/posts', post: {}, create: true }),
       el('h2', { class: 'section-title', text: 'Published content and drafts' }),
-      ...data.posts.map(post => editor({
+      ...(data.posts.length ? data.posts.map(post => editor({
         title: post.publishedAt ? 'Published post' : 'Draft post', text: post.caption, max: 1000,
         path: '/admin/social/brand/posts/' + encodeURIComponent(post.id), revision: post.revision, post,
-      })),
+      })) : [el('div', { class: 'card' }, [emptyState('inbox', 'No posts yet', 'Posts you create appear here as drafts until you publish them.')])]),
       el('p', { class: 'page-subtitle', text: 'Images are the licensed, bundled editorial catalogue. Uploading new photos and Reels is not enabled in this editor.' }),
     );
   }

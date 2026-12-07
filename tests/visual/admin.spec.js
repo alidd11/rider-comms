@@ -98,6 +98,7 @@ async function openMenuIfPhone(page) {
 /** Minimal in-memory moderation backend. */
 async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false } = {}) {
   const state = {
+    brand: { bio: 'Rides, routes and rider safety from the Rider Comms team.', revision: 1, posts: [] },
     recordMonths: [],
     reviews: [],
     reviewSample: [
@@ -518,6 +519,17 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       const note = { id: `note_${state.notes.length + 1}`, riderId: riderNote[1], authorId: ADMIN_ID, body: body.body.trim(), createdAt: Date.now() };
       state.notes.unshift(note);
       return json(201, { note });
+    }
+    if (url.pathname === '/admin/social/brand') {
+      if (!ROLE_PERMISSIONS[role].includes('manage_social_brand')) return json(403, { error: 'permission_required', permission: 'manage_social_brand' });
+      return json(200, { bio: state.brand.bio, revision: state.brand.revision, posts: state.brand.posts });
+    }
+    if (url.pathname.startsWith('/admin/social/brand/') && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      state.posts.push({ path: url.pathname, body });
+      if (url.pathname === '/admin/social/brand/profile') { state.brand.bio = body.bio; state.brand.revision += 1; }
+      if (url.pathname === '/admin/social/brand/posts') state.brand.posts.unshift({ id: `brand-${state.brand.posts.length + 1}`, caption: body.caption, asset: body.asset, publishedAt: body.published ? Date.now() : null, revision: 1 });
+      return json(200, { ok: true });
     }
     if (url.pathname === '/admin/safety/records') {
       if (!ROLE_PERMISSIONS[role].includes('view_audit')) return json(403, { error: 'permission_required', permission: 'view_audit' });
@@ -3431,4 +3443,47 @@ test.describe('priority order, safety records and decision review', () => {
     await expect(page.locator('.page-title')).not.toHaveText('Decision review');
     await expect(page.locator('#nav [data-view="quality"]')).toHaveAttribute('hidden', '');
   });
+});
+
+test.describe('official Social page', () => {
+  test('the social media role edits the page bio and creates a draft post, each with a reason', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#social-brand');
+    await expect(page.locator('.page-title')).toHaveText('Official Social page');
+    await expect(page.getByText('No posts yet')).toBeVisible();
+    const bio = page.getByRole('textbox', { name: 'Official page bio' });
+    await expect(bio).toHaveValue('Rides, routes and rider safety from the Rider Comms team.');
+    await bio.fill('Rides and routes from the Rider Comms team.');
+    const bioForm = page.locator('form', { has: bio });
+    await bioForm.getByRole('textbox', { name: 'Reason for change' }).fill('Shorter bio');
+    await bioForm.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Page biography saved.' })).toBeVisible();
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/social/brand/profile', body: { bio: 'Rides and routes from the Rider Comms team.', revision: 1, note: 'Shorter bio' } });
+
+    const create = page.locator('form', { has: page.getByRole('button', { name: 'Create post' }) });
+    await create.getByRole('textbox', { name: 'Post caption' }).fill('Winter riding: check the hazard map before you set off.');
+    await create.getByRole('textbox', { name: 'Reason for change' }).fill('Seasonal tip');
+    await create.getByRole('button', { name: 'Create post' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Post created.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Draft post' })).toBeVisible();
+  });
+});
+
+test('case desk and partner applications export what is loaded as CSV', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  const read = async (file) => (await import('node:fs')).readFileSync(await file.path(), 'utf8').split('\r\n');
+  await page.goto('/admin.html#cases');
+  let download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  let lines = await read(await download);
+  expect(lines[0]).toBe('Case ID,Workstream,Title,Status,Priority,Owner,Created (UTC),Updated (UTC)');
+  expect(lines.length).toBeGreaterThan(1);
+  await page.goto('/admin.html#partners');
+  download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  lines = await read(await download);
+  expect(lines[0]).toBe('Reference,Business,Type,Category,Country,Status,Owner,Updated (UTC)');
+  expect(lines.some((line) => line.includes('Twisties Moto Gear'))).toBe(true);
 });
