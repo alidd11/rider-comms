@@ -60,22 +60,34 @@ anyone's with `GET /admin/security-events?riderId=…` (`staff=1` for staff only
 
 ## The staff dashboard
 
-Open **https://alidd11.github.io/rider-comms/admin.html**. Before that, sign in to the Rider Comms app in the same browser with an admin account; the dashboard reuses that sign-in. The old `moderation.html` address redirects to the dashboard's Moderation tab.
+Open **https://alidd11.github.io/rider-comms/admin.html**, or install the Staff app from `/staff/`, and sign in with a staff account.
 
-| Tab | What it shows |
+On a computer the top bar holds the sections: Overview, Action inbox, Riders, Moderation, Cases, Insights and Settings. Sections with several pages list them in a row of tabs underneath:
+
+- **Moderation:** Report queue, Map content, Audit log and Decision review.
+- **Cases:** Case desk, Company areas and Partners.
+- **Settings:** Notifications, Official Social page, Announcements, App switches, App settings, Staff and System.
+
+On a phone every page is in the menu. Press `?` for keyboard shortcuts: `g` then a letter opens a page, `/` searches, `r` refreshes.
+
+| Page | What it is for |
 | --- | --- |
-| **Overview** | Headline cards with change versus the previous period and small trend lines, four daily trend charts, the activation funnel, and community and safety totals. Switch between **7 days** and **30 days** (remembered in your browser). |
-| **Riders** | The newest riders, or a search by username, email, display name, handle or rider ID. Shows status (Active, Unverified, Suspended, Admin), join date, last activity, friends and reports against the rider. |
-| **Moderation** | The open queue (oldest first), dismissed and actioned reports, and the audit log. The sidebar badge shows how many reports are open. On each report, write a note, then choose **Dismiss** or **Suspend rider**; suspending asks for confirmation. **Unsuspend rider** appears on reports about a currently suspended rider. |
-| **System** | Live API and database health checked from your browser, with response times, plus links to the runbooks. |
+| **Overview** | Today's work: what needs a decision, this week's four headline figures, and the work queues. |
+| **Action inbox** | Rider reports and reported Social posts in one table, with owner and waiting time. New arrivals wait behind a banner instead of moving rows. |
+| **Riders** | Search, sortable columns, a ⋯ menu per rider and a CSV export (no email addresses). A rider's page has their account, **internal notes** (staff only, never shown to the rider, deleted with the account), reports, staff history, devices and sign-ins. Suspend or Unsuspend is always visible; other actions are under **More actions**. |
+| **Moderation → Report queue** | Open reports in **priority order** (see Service levels). Each shows the rider's context and the reporter's record. Reported Social photos and Reels are blurred until you choose to see them. |
+| **Moderation → Decision review** | Admins only. A random sample of other staff's decisions from the last 30 days to agree or disagree with (a disagreement needs a note), and the agreement rate. Use disagreements in team discussion; nothing changes for the rider. |
+| **Insights** | Trends, growth and **Trust & safety performance**: reports received, decisions, median and 90th-percentile time to decision, the open backlog, decisions by staff member, and the **Monthly record** CSV (counts only), kept for Online Safety Act record keeping. |
 
-The headline cards:
+The bell in the top bar lists new reports since you last opened it, cases assigned to you, urgent cases and partner applications. It checks once a minute while the page is open.
+
+On **Insights**, the headline cards (switch between 7 and 30 days; remembered in your browser):
 
 - **New riders** and **Messages sent** in the period, with the change versus the period before. Green means up.
-- **Open reports**, with the change in reports filed. Here fewer is better, so a fall shows green.
 - **Active riders** in the period, and the share of all riders that is.
 - **Rides started** in the period.
-- **Total riders** (with % verified and suspended), **Live now** (riders on Nearby and rides in progress) and **Stickiness** (daily ÷ monthly active riders, which shows whether people come back).
+- **Total riders** (with % verified and suspended) and **Stickiness** (daily ÷ monthly active riders, which shows whether people come back).
+- **Moderation decisions** in the last 7 days, and **Reports filed**, with the change versus the week before. Here fewer is better, so a fall shows green.
 
 The trend charts (per UTC day):
 - New riders and messages show totals.
@@ -119,6 +131,10 @@ explaining the decision for the audit log.
 | `POST /moderation/reports/:id/resolve` `{ "resolution": "suspend", "note": "…" }` | Suspends the reported rider: sign-in is refused, every session is revoked, and they're ejected from any private ride's voice room. Every open report against them is closed as actioned. |
 | `POST /moderation/riders/:riderId/unsuspend` `{ "note": "…" }` | Lifts a suspension, for example after an accepted appeal. |
 | `GET /moderation/actions?riderId=…&limit=100` | The audit log, newest first, optionally for one rider. |
+| `POST /admin/riders/:riderId/notes` `{ "body": "…" }` | Adds an internal note (1–2000 characters) to a rider; support and moderators. |
+| `GET /admin/safety/performance?days=7` | Volume, time to decision, backlog and (for audit readers) decisions by staff member. |
+| `GET /admin/safety/records?month=YYYY-MM` | One month's safety record, counts only (audit readers). |
+| `GET` / `POST /admin/decision-reviews` | Admins: a sample of decisions to review, and `{ "actionId", "verdict": "agree" \| "disagree", "note" }`. |
 
 Errors: `403 admin_required`, `403 forbidden_target` (the target is an admin
 or yourself), `404 not_found`, `409 already_resolved` / `not_suspended`, and
@@ -156,17 +172,18 @@ or the reported rider deletes their account; the records then show the old
 rider ID with no profile. `RETENTION.md` has the full schedule, and the Staff
 Hub's System → Data & retention shows the counts and the last clean-up.
 
-## Service levels (set these before launch)
+## Service levels
 
-These are proposals for the owner to confirm and publish:
+Confirmed by the owner on 7 December 2026. The queue is sorted by these targets, and each report shows how long is left or how far over it is.
 
-| Report | First response |
+| Report reason | Decide within |
 | --- | --- |
-| Threats of violence, sexual content involving minors, imminent danger | Same day; escalate to law enforcement where the law requires |
-| Harassment, unsafe riding behaviour, sexual content | Within 24 hours |
-| Spam, other | Within 72 hours |
+| Sexual content | 4 hours |
+| Harassment, unsafe riding or behaviour | 24 hours |
+| Other | 48 hours |
+| Spam | 72 hours |
 
-Check the queue at least daily, and watch the age of the oldest open report.
+Threats of violence, anything involving minors or imminent danger: act at once, whatever the reason chosen, and escalate to law enforcement where the law requires. Check the queue at least daily.
 
 ## Appeals
 
@@ -179,5 +196,5 @@ in place. Record appeal decisions in the audit log note.
 
 - Named moderators and cover for absences, so the queue is never unowned.
 - A monitored support address for appeals and erasure requests.
-- A decision on how long resolved reports and audit entries are kept (see
-  `RETENTION.md`).
+- Retention is decided: closed reports and decisions are kept for 2 years
+  (see `RETENTION.md`).

@@ -53,7 +53,7 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
 
   beforeEach(async () => {
     await getPool().query(
-      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, moderation_actions, retention_sweep_status',
+      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, decision_reviews, moderation_actions, retention_sweep_status',
     );
     await getPool().query("DELETE FROM security_events WHERE rider_id = 'rider_retention'");
   });

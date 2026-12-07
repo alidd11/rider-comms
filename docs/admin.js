@@ -14,9 +14,9 @@
   const PERIOD_KEY = 'rider-comms-admin-period';
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const VIEWS = ['overview', 'insights', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
-  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
-  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
+  const VIEWS = ['overview', 'insights', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
+  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
+  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
   /** Ready-made reasons staff can start a note from; they can edit before saving. */
   const NOTE_TEMPLATES = {
     dismiss: ['Checked the conversation: no rule broken.', 'Duplicate of an earlier report.', 'Not enough to act on; watching the account.'],
@@ -135,6 +135,8 @@
   let renderGeneration = 0;
   const isCurrentRender = (generation) => generation === renderGeneration;
   let displayedKey = null;
+  /** Inbox items on screen, so a background check can offer the new ones. */
+  let shownInboxIds = null;
   let focusHeadingOnNextRender = false;
   let focusReportingWindowAfterNextRender = false;
   const renderKey = () => JSON.stringify([view, detailRiderId, detailCaseId,
@@ -441,6 +443,11 @@
     wifiOff: ['M2 2l12 12', 'M8 12.5v.01', 'M5.5 10a3.5 3.5 0 0 1 5 0'],
     signOut: ['M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3', 'M10.5 11 13.5 8l-3-3', 'M13.5 8H6.5'],
     device: ['M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z', 'M7 12.5h2'],
+    keyboard: ['M2 4.5h12v7H2z', 'M4.5 7h.01M7 7h.01M9 7h.01M11.5 7h.01', 'M5 9.5h6'],
+    bell: ['M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z', 'M6.5 14a1.6 1.6 0 0 0 3 0'],
+    download: ['M8 2.5v8', 'M4.5 7 8 10.5 11.5 7', 'M2.5 13.5h11'],
+    more: ['M3 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M7 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
+    chevron: ['M4.5 6.5 8 10l3.5-3.5'],
   };
   function icon(name) {
     const node = svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
@@ -1170,7 +1177,126 @@
     );
   }
 
-  function renderInsights(data) {
+  /** One month's safety record as a CSV, for the Online Safety Act record
+   *  keeping duty: what was reported, decided and how quickly (counts only). */
+  function safetyRecordsControl() {
+    const now = new Date();
+    const months = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)));
+    const select = el('select', { class: 'input select records-month', 'aria-label': 'Month for the safety record' },
+      months.map((date) => el('option', { value: date.toISOString().slice(0, 7),
+        text: date.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) })));
+    const download = csvExportButton('Monthly record', async () => {
+      download.disabled = true;
+      try {
+        const { month, rows } = await api('GET', `/admin/safety/records?month=${select.value}`);
+        downloadCsv(`safety-record-${month}`, [['Month (UTC)', 'Section', 'Item', 'Value'], ...rows.map((row) => [month, row.section, row.item, row.value])]);
+        flash(`Safety record for ${select.selectedOptions[0].textContent} downloaded.`);
+      } catch (error) {
+        flash(actionErrorMessage(error), 'danger');
+      } finally { download.disabled = false; }
+    });
+    return el('div', { class: 'records-control' }, [select, download]);
+  }
+
+  /** Second review: admins agree or disagree with a random sample of other
+   *  staff's recent decisions, so the team sees how consistently rules apply. */
+  async function renderDecisionReview(generation) {
+    const data = await api('GET', '/admin/decision-reviews');
+    if (!isCurrentRender(generation)) return;
+    await loadNames([...data.sample, ...data.recent].flatMap((item) => [item.moderatorId, item.targetRiderId, item.reviewerId]).filter(Boolean));
+    if (!isCurrentRender(generation)) return;
+    const rate = data.reviewed ? Math.round((data.agreed / data.reviewed) * 100) : null;
+    const decisionSummary = (item) => [
+      el('div', { class: 'review-top' }, [
+        badge(ACTION_LABELS[item.action] || item.action, item.action === 'suspend' || item.action === 'social_post_remove' ? 'danger' : null),
+        item.reason ? badge(REASON_LABELS[item.reason] || item.reason, null, true) : null,
+        el('span', { class: 'review-time' }, [timeEl(item.createdAt)]),
+      ]),
+      el('div', { class: 'report-people' }, [personBlock('Decided by', item.moderatorId), personBlock('About', item.targetRiderId)]),
+      item.details ? el('p', { class: 'report-details', text: splitReportSource(item.details).details || 'No details given.' }) : null,
+      el('p', { class: 'review-note' }, [el('strong', { text: 'Their note: ' }), item.note]),
+    ];
+    const reviewCard = (item) => {
+      const card = el('article', { class: 'card report review-card', dataset: { actionId: item.actionId } }, decisionSummary(item));
+      const note = el('textarea', { class: 'note', maxlength: 1000, 'aria-label': `Review note for decision ${item.actionId}`,
+        placeholder: 'Why (required if you disagree)' });
+      const agree = el('button', { type: 'button', class: 'button', text: 'Agree' });
+      const disagree = el('button', { type: 'button', class: 'button button-danger', text: 'Disagree' });
+      const error = el('p', { class: 'error-text', role: 'alert' });
+      const send = async (verdict) => {
+        if (verdict === 'disagree' && !note.value.trim()) { error.textContent = 'Say why you disagree, so the decider can learn from it.'; note.focus(); return; }
+        agree.disabled = true; disagree.disabled = true; error.textContent = '';
+        try {
+          await api('POST', '/admin/decision-reviews', { actionId: item.actionId, verdict, note: note.value.trim() });
+          await render();
+          flash(verdict === 'agree' ? 'Marked as agreed.' : 'Disagreement recorded with your note.');
+        } catch (failure) {
+          error.textContent = actionErrorMessage(failure);
+          agree.disabled = false; disagree.disabled = false;
+        }
+      };
+      agree.addEventListener('click', () => void send('agree'));
+      disagree.addEventListener('click', () => void send('disagree'));
+      card.append(note, el('div', { class: 'actions' }, [error, agree, disagree]));
+      return card;
+    };
+    pageEl.replaceChildren(
+      pageHeader('Decision review', 'A second look at a random sample of recent decisions by other staff. Nothing changes for the rider; it shows how consistently the rules are applied.'),
+      el('div', { class: 'kpis review-kpis' }, [
+        kpiCard({ label: 'Reviewed · 30 days', value: formatNumber(data.reviewed), foot: 'Second reviews by admins' }),
+        kpiCard({ label: 'Agreement rate', value: rate === null ? '—' : `${rate}%`, foot: rate === null ? 'No reviews yet' : `${formatNumber(data.agreed)} agreed` }),
+        kpiCard({ label: 'Disagreements', value: formatNumber(data.disagreed), foot: 'Worth discussing with the team' }),
+      ]),
+      el('h2', { class: 'section-title', text: 'To review' }),
+      data.sample.length
+        ? el('div', { class: 'reports' }, data.sample.map(reviewCard))
+        : el('div', { class: 'card' }, [emptyState('inbox', 'Nothing to review', 'No unreviewed decisions by other staff in the last 30 days.')]),
+      el('h2', { class: 'section-title', text: 'Recent reviews' }),
+      data.recent.length
+        ? el('div', { class: 'card' }, [el('ul', { class: 'list' }, data.recent.map((item) => el('li', { class: 'list-row review-row' }, [
+          el('div', { class: 'review-row-main' }, [
+            el('strong', { text: `${ACTION_LABELS[item.action] || item.action} by ${riderLabel(item.moderatorId).name}` }),
+            item.reviewNote ? el('span', { class: 'muted', text: item.reviewNote }) : null,
+          ]),
+          el('div', { class: 'trail' }, [badge(item.verdict === 'agree' ? 'Agreed' : 'Disagreed', item.verdict === 'agree' ? 'success' : 'danger'),
+            el('span', { class: 'muted' }, [` ${riderLabel(item.reviewerId).name} · `, timeEl(item.reviewedAt)])]),
+        ])))])
+        : el('div', { class: 'card' }, [emptyState('inbox', 'No reviews yet', 'Reviews you and other admins make appear here.')]),
+    );
+  }
+
+  /** How quickly reports are decided, how many arrive and how the queue moves. */
+  function safetyPerformancePanel(stats) {
+    const hours = (value) => value === null ? '—' : value < 1 ? `${Math.max(1, Math.round(value * 60))} min` : value < 48 ? `${value.toFixed(value < 10 ? 1 : 0)} h` : `${Math.round(value / 24)} days`;
+    const kpis = el('div', { class: 'kpis safety-kpis' }, [
+      kpiCard({ label: 'Reports received', value: formatNumber(stats.received), foot: `Last ${stats.days} days` }),
+      kpiCard({ label: 'Decisions made', value: formatNumber(stats.decisions), foot: 'Dismissals, suspensions and post decisions' }),
+      kpiCard({ label: 'Median time to decision', value: hours(stats.medianHoursToDecision), foot: `${formatNumber(stats.resolved)} reports closed` }),
+      kpiCard({ label: '90% decided within', value: hours(stats.p90HoursToDecision), foot: `Open now: ${formatNumber(stats.openNow)}` }),
+    ]);
+    const backlog = areaChart({ title: 'Open reports', days: stats.backlog.days, values: stats.backlog.open,
+      previous: null, unit: 'Reports waiting at the end of each day', aggregate: 'average' });
+    const byStaff = Array.isArray(stats.byStaff) ? el('section', { class: 'card' }, [
+      el('div', { class: 'card-header' }, [el('div', {}, [
+        el('h3', { class: 'card-title', text: 'Decisions by staff member' }),
+        el('p', { class: 'card-description', text: `Last ${stats.days} days · from the audit log` }),
+      ])]),
+      stats.byStaff.length
+        ? el('ul', { class: 'stat-list' }, stats.byStaff.map((row) => el('li', {}, [
+          el('span', { class: 'stat-name' }, [el('a', { href: `#rider/${encodeURIComponent(row.riderId)}`, dataset: { riderLink: row.riderId }, text: row.riderId === session.riderId ? 'You' : riderLabel(row.riderId).name })]),
+          el('span', { class: 'stat-value', text: formatNumber(row.decisions) }),
+        ])))
+        : el('p', { class: 'funnel-empty', text: 'No decisions in this period.' }),
+    ]) : null;
+    const records = allowed('view_audit') ? safetyRecordsControl() : null;
+    return { nodes: [
+      el('div', { class: 'section-head' }, [el('h2', { class: 'section-title', text: 'Trust & safety performance' }), records]),
+      kpis,
+      el('div', { class: 'panels safety-panels' }, [backlog, byStaff].filter(Boolean)),
+    ], charts: [backlog] };
+  }
+
+  function renderInsights(data, safetyStats = null) {
     const days = period;
     const { riders, activity, social, content, safety, series, previous } = data;
     const slice = (values) => values.slice(-days);
@@ -1215,6 +1341,7 @@
       el('ul', { class: 'stat-list' }, rows.map(([name, value]) => el('li', {}, [el('span', { class: 'stat-name', text: name }), el('span', { class: 'stat-value', text: value })]))),
     ]);
 
+    const safetySection = safetyStats ? safetyPerformancePanel(safetyStats) : null;
     pageEl.replaceChildren(
       pageHeader('Insights', null),
       el('p', { class: 'overview-snapshot', text: snapshotTimestamp(data.generatedAt) + '. Reporting dates use UTC; each metric specifies its coverage.' }),
@@ -1238,8 +1365,9 @@
           ['Hideouts', formatNumber(content.hideouts)],
         ]),
       ]),
+      ...(safetySection ? safetySection.nodes : []),
     );
-    requestAnimationFrame(() => { for (const chart of charts) chart.redraw(); });
+    requestAnimationFrame(() => { for (const chart of [...charts, ...(safetySection?.charts ?? [])]) chart.redraw(); });
   }
 
   // ------------------------------------------------------------ Riders
@@ -1317,8 +1445,8 @@
   /** Quick account actions sit apart from the status badges, so a narrow
    *  row never squeezes the rider's name. Empty when none are permitted. */
   function riderRowActions(rider) {
-    const buttons = [verifyEmailButton(rider), exportButton(rider)].filter(Boolean);
-    return buttons.length ? el('div', { class: 'row-actions' }, buttons) : null;
+    const menu = dropdownMenu({ iconOnly: true, ariaLabel: `Actions for ${rider.username}`, items: [verifyEmailButton(rider), exportButton(rider)] });
+    return menu ? el('div', { class: 'row-actions' }, [menu]) : null;
   }
 
   const RIDER_FILTER_LABELS = {
@@ -1358,13 +1486,15 @@
           el('div', { class: 'trail' }, [riderBadges(rider), el('div', {}, [timeEl(rider.lastSeenAt, 'Inactive')])]),
           riderRowActions(rider),
         ])))]),
-        el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [el('table', { class: 'table' }, [
-          el('thead', {}, [el('tr', {}, [
-            el('th', { text: 'Rider' }), el('th', { text: 'Status' }),
-            el('th', { text: 'Joined' }), el('th', { text: 'Last active' }), el('th', { class: 'num', text: 'Friends' }), el('th', { class: 'num', text: 'Reports' }),
-            el('th', { class: 'actions-col' }, [el('span', { class: 'visually-hidden', text: 'Actions' })]),
-          ])]),
-          el('tbody', {}, riders.map((rider) => el('tr', { dataset: { riderId: rider.riderId } }, [
+        el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [sortableTable([
+          { label: 'Rider', sort: (rider) => displayName(rider).toLowerCase() },
+          { label: 'Status', sort: (rider) => (rider.suspended ? 0 : rider.emailVerified ? 2 : 1) },
+          { label: 'Joined', sort: (rider) => rider.createdAt, descendingFirst: true },
+          { label: 'Last active', sort: (rider) => rider.lastSeenAt, descendingFirst: true },
+          { label: 'Friends', className: 'num', sort: (rider) => rider.friends, descendingFirst: true },
+          { label: 'Reports', className: 'num', sort: (rider) => rider.reportsAgainst, descendingFirst: true },
+          { className: 'actions-col', hiddenLabel: 'Actions' },
+        ], riders, (rider) => el('tr', { dataset: { riderId: rider.riderId } }, [
             // Email sits under the name, as on phones, leaving room for the actions column.
             el('td', {}, [person(displayName(rider), [rider.handle, rider.email].filter(Boolean).join(' · '), rider.riderId)]),
             el('td', {}, [riderBadges(rider)]),
@@ -1373,8 +1503,8 @@
             el('td', { class: 'num', text: numberFormat.format(rider.friends) }),
             el('td', { class: 'num', text: numberFormat.format(rider.reportsAgainst) }),
             el('td', { class: 'actions-col' }, [riderRowActions(rider)]),
-          ]))),
-        ])])]),
+          ]))]),
+        ]),
       ];
     const recentlyJoined = riders.filter((rider) => inReportingWindow(rider.createdAt, 7)).length;
     const shown = `${riders.length}${nextOffset !== null ? '+' : ''}`;
@@ -1401,7 +1531,13 @@
       }
     });
     pageEl.replaceChildren(
-      pageHeader('Riders', subtitle),
+      pageHeader('Riders', subtitle, riders.length ? [csvExportButton('Export CSV', () => downloadCsv('riders', [
+        ['Rider ID', 'Name', 'Username', 'Status', 'Joined (UTC)', 'Last active (UTC)', 'Friends', 'Reports about them'],
+        // Email addresses stay out of exports; open the rider to see them.
+        ...riders.map((rider) => [rider.riderId, displayName(rider), (rider.handle ?? rider.username ?? '').replace(/^@/, ''),
+          rider.suspended ? 'Suspended' : rider.emailVerified ? 'Active' : 'Unverified',
+          iso(rider.createdAt), iso(rider.lastSeenAt), rider.friends ?? '', rider.reportsAgainst ?? '']),
+      ]))] : []),
       form,
       ...[].concat(content),
       ...(loadMore ? [el('div', { class: 'load-more-row' }, [loadMore])] : []),
@@ -1489,6 +1625,9 @@
       try {
         await run(text);
         await render();
+        const done = { dismiss: 'Report dismissed', suspend: 'Rider suspended', unsuspend: 'Suspension lifted',
+          remove: 'Post removed', restore: 'Post restored' }[button.dataset.action];
+        if (done) flash(`${done}. The decision and your note are in the audit log.`);
       } catch (error) {
         errorEl.textContent = actionErrorMessage(error);
         for (const other of card.querySelectorAll('button')) other.disabled = false;
@@ -1536,6 +1675,52 @@
     return button;
   }
 
+  // How quickly each kind of report should get a decision. Sexual content
+  // and harassment can put someone at risk now; spam can wait.
+  const REPORT_PRIORITY = {
+    sexual: { label: 'Urgent', hours: 4, rank: 0 },
+    harassment: { label: 'High', hours: 24, rank: 1 },
+    unsafe: { label: 'High', hours: 24, rank: 1 },
+    other: { label: 'Normal', hours: 48, rank: 2 },
+    spam: { label: 'Low', hours: 72, rank: 3 },
+  };
+  const priorityOf = (reason) => REPORT_PRIORITY[reason] ?? REPORT_PRIORITY.other;
+  const dueAt = (report) => report.createdAt + priorityOf(report.reason).hours * 3_600_000;
+  /** "High · due in 5 h" or "Urgent · 2 days overdue", toned by how close it is. */
+  function dueBadge(report) {
+    const priority = priorityOf(report.reason);
+    const left = dueAt(report) - Date.now();
+    const span = (ms) => (ms >= 48 * 3_600_000 ? `${Math.floor(ms / 86_400_000)} days` : ms >= 3_600_000 ? `${Math.floor(ms / 3_600_000)} h` : `${Math.max(1, Math.floor(ms / 60_000))} min`);
+    const text = left < 0 ? `${priority.label} · ${span(-left)} overdue` : `${priority.label} · due in ${span(left)}`;
+    const tone = left < 0 ? 'danger' : left < priority.hours * 3_600_000 / 4 ? 'warning' : null;
+    const node = badge(text, tone, !tone);
+    node.classList.add('due-badge');
+    node.title = `${priority.label} priority: decide within ${priority.hours} hours of the report.`;
+    return node;
+  }
+  /** Who the reported rider is and how often this reporter's reports hold up. */
+  function reportContext(report) {
+    const context = report.context;
+    if (!context) return null;
+    const joined = context.reportedRiderJoinedAt;
+    const ageDays = joined ? Math.floor((Date.now() - joined) / 86_400_000) : null;
+    const item = (label, value, tone) => el('div', { class: 'context-item', dataset: tone ? { tone } : {} }, [
+      el('dt', { text: label }), el('dd', { text: value }),
+    ]);
+    const plural = (n, word) => `${formatNumber(n)} ${word}${n === 1 ? '' : 's'}`;
+    return el('section', { class: 'report-context', 'aria-label': 'Context for this report' }, [
+      el('dl', {}, [
+        item('Account age', ageDays === null ? 'Unknown' : ageDays < 1 ? 'Joined today' : ageDays < 60 ? `${plural(ageDays, 'day')}` : `${plural(Math.floor(ageDays / 30), 'month')}`, ageDays !== null && ageDays < 7 ? 'warning' : null),
+        item('Email', context.reportedRiderVerified ? 'Verified' : 'Not verified', context.reportedRiderVerified ? null : 'warning'),
+        item('Earlier suspensions', formatNumber(context.priorSuspensions), context.priorSuspensions ? 'danger' : null),
+        item('Staff notes', formatNumber(context.staffNotes)),
+        item('Reporter’s record', context.reporterReports <= 1 ? 'First report'
+          : `${plural(context.reporterReports, 'report')}, ${formatNumber(context.reporterDismissed)} dismissed`,
+        context.reporterReports >= 3 && context.reporterDismissed / context.reporterReports >= 0.75 ? 'warning' : null),
+      ]),
+    ]);
+  }
+
   function reportCard(report) {
     const { source, details } = splitReportSource(report.details);
     const card = el('article', { class: 'card report', dataset: { reportId: report.id } }, [
@@ -1546,6 +1731,7 @@
           report.reportsAgainstRider > 1 ? badge(`${report.reportsAgainstRider} reports against this rider`, null, true) : null,
           report.reportedRiderSuspended ? badge(report.reportedRiderSuspendedUntil ? `Suspended until ${formatUntil(report.reportedRiderSuspendedUntil)}` : 'Suspended', 'danger') : null,
           report.status === 'open' ? waitingBadge(report.createdAt) : null,
+          report.status === 'open' ? dueBadge(report) : null,
           report.assignedTo
             ? badge(`Case owner: ${riderLabel(report.assignedTo).name}`, 'accent')
             : (report.status === 'open' ? badge('No permanent owner', null, true) : null),
@@ -1554,6 +1740,7 @@
       ]),
       el('div', { class: 'report-people' }, [personBlock('Reported rider', report.reportedRiderId), personBlock('Reported by', report.reporterId)]),
       el('p', { class: details ? 'report-details' : 'report-details empty', text: details || 'No details given.' }),
+      report.status === 'open' ? reportContext(report) : null,
       report.status !== 'open'
         ? el('p', { class: 'report-meta' }, [`${report.status === 'dismissed' ? 'Dismissed' : 'Actioned'} `, timeEl(report.resolvedAt), ` by ${riderLabel(report.resolvedBy).name}`])
         : null,
@@ -1732,9 +1919,15 @@
   function socialPostCard(entry) {
     const { post } = entry;
     const { name, sub } = riderLabel(post.authorId);
-    const media = el('div', { class: 'social-media' }, post.media.map((item, index) => item.kind === 'video'
+    const media = el('div', { class: 'social-media is-shielded' }, post.media.map((item, index) => item.kind === 'video'
       ? el('video', { src: `${API_BASE_URL}${item.url}`, poster: item.posterUrl ? `${API_BASE_URL}${item.posterUrl}` : null, controls: true, preload: 'metadata', 'aria-label': 'Reel' })
       : el('img', { src: `${API_BASE_URL}${item.url}`, alt: `Photo ${index + 1} of ${post.media.length}`, loading: 'lazy' })));
+    // Reviewer wellbeing: reported photos and Reels stay blurred until asked for.
+    if (post.media.length) {
+      const reveal = el('button', { type: 'button', class: 'button button-small media-reveal', text: post.media.length === 1 ? 'Show reported media' : `Show ${post.media.length} reported items` });
+      reveal.addEventListener('click', () => { media.classList.remove('is-shielded'); reveal.remove(); });
+      media.append(reveal);
+    }
     const card = el('article', { class: 'card report', dataset: { postId: post.id } }, [
       el('div', { class: 'report-head' }, [
         el('div', { class: 'badges' }, [
@@ -1840,6 +2033,7 @@
       renderAndFocus('[aria-label="Action inbox ownership"] [aria-pressed="true"]');
     }, 'Action inbox ownership');
 
+    shownInboxIds = new Set(validItems.map((item) => item.id));
     const content = visibleItems.length
       ? el('div', { class: 'inbox-items' }, [inboxHead(), ...visibleItems.map(inboxRow)])
       : el('div', { class: 'card' }, [emptyState('inbox', validItems.length
@@ -1979,6 +2173,9 @@
     if (!isCurrentRender(generation)) return;
     // The badge counts Social posts waiting too; their count comes from the last stats load.
     if (moderationView === 'open') updateReportCount(reports.length + (overviewCache?.safety?.openSocialPosts ?? 0));
+    // Open reports come in priority order: whichever is due soonest (or most
+    // overdue) first, so a fresh sexual-content report beats old spam.
+    if (moderationView === 'open') reports.sort((a, b) => dueAt(a) - dueAt(b) || a.createdAt - b.createdAt);
     const cards = reports.map(reportCard);
     pageEl.replaceChildren(header, tabs, ...(moderationView === 'open' && reports.length > 1 ? [bulkReportBar(cards)] : []), el('div', { class: 'reports' }, reports.length
       ? cards
@@ -2663,6 +2860,47 @@
 
   // ------------------------------------------------------------ Rider
 
+  /** Staff-only context about a rider, newest first, with a box to add one. */
+  function riderNotesSection(riderId, notes, canAdd) {
+    const noteItem = (note) => el('li', { class: 'note-item' }, [
+      el('div', { class: 'note-meta' }, [
+        el('strong', { text: note.authorId === session.riderId ? 'You' : riderLabel(note.authorId).name }),
+        el('span', { 'aria-hidden': 'true', text: '·' }),
+        timeEl(note.createdAt),
+      ]),
+      el('p', { class: 'note-body', text: note.body }),
+    ]);
+    const list = el('ul', { class: 'note-list' }, notes.map(noteItem));
+    const empty = emptyState('inbox', 'No notes yet', 'Notes are for staff only. The rider never sees them.');
+    const body = [notes.length ? list : empty];
+    if (canAdd) {
+      const input = el('textarea', { class: 'input note-input', rows: 3, maxlength: 2000, 'aria-label': 'New internal note',
+        placeholder: 'Context for whoever helps this rider next. Staff only; never shown to the rider.' });
+      const add = el('button', { type: 'button', class: 'button button-primary', text: 'Add note' });
+      const error = el('p', { class: 'error-text', role: 'alert' });
+      add.addEventListener('click', async () => {
+        const text = input.value.trim();
+        if (!text) { error.textContent = 'Write the note first.'; input.focus(); return; }
+        add.disabled = true;
+        error.textContent = '';
+        try {
+          const { note } = await api('POST', `/admin/riders/${encodeURIComponent(riderId)}/notes`, { body: text });
+          input.value = '';
+          if (!list.isConnected) empty.replaceWith(list);
+          list.prepend(noteItem(note));
+          flash('Note added. Other staff will see it on this rider.');
+        } catch (failure) {
+          error.textContent = actionErrorMessage(failure);
+        } finally { add.disabled = false; }
+      });
+      body.unshift(el('div', { class: 'note-compose' }, [input, el('div', { class: 'note-compose-actions' }, [error, add])]));
+    }
+    return [
+      el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-internal-notes', tabindex: '-1', text: 'Internal notes' }),
+      el('section', { class: 'card notes-card' }, body),
+    ];
+  }
+
   async function renderRiderDetail(riderId, generation) {
     const detail = await api('GET', `/admin/riders/${encodeURIComponent(riderId)}`).catch((error) => {
       if (error instanceof ApiError && error.status === 404) return null;
@@ -2678,6 +2916,7 @@
       ...(detail.reportsAgainst ?? []).flatMap((report) => [report.reporterId, report.resolvedBy]),
       ...(detail.reportsFiled ?? []).map((report) => report.reportedRiderId),
       ...(detail.actions ?? []).map((action) => action.moderatorId),
+      ...(detail.notes ?? []).map((note) => note.authorId),
     ].filter((id) => id && id !== 'system'));
     if (!isCurrentRender(generation)) return;
     const name = rider.displayName || rider.username;
@@ -2743,6 +2982,7 @@
     ];
     const availableSections = [
       ['Account details', true],
+      ['Internal notes', Array.isArray(detail.notes)],
       ['Reports about them', detail.reportsAgainst !== null],
       ['Reports they filed', detail.reportsFiled !== null],
       ['Staff history', detail.actions !== null],
@@ -2761,7 +3001,7 @@
       }));
 
     pageEl.replaceChildren(
-      el('a', { class: 'back-link', href: '#riders', text: '← Riders' }),
+      crumbs('Riders', '#riders', name, 'back-link'),
       el('div', { class: 'page-header rider-header' }, [
         el('div', { class: 'person' }, [
           avatar(name, rider.riderId),
@@ -2772,10 +3012,12 @@
         ]),
         el('div', { class: 'actions' }, [riderBadges(rider)]),
       ]),
-      el('div', { class: 'rider-actions' }, [suspend, unsuspend, verify, reset, signOut, exportData].filter(Boolean)),
+      el('div', { class: 'rider-actions' }, [suspend, unsuspend,
+        dropdownMenu({ label: 'More actions', items: [verify, reset, signOut, exportData] })].filter(Boolean)),
       recordNavigation,
       el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-account-details', tabindex: '-1', text: 'Account details' }),
       el('section', { class: 'card' }, [el('dl', { class: 'facts' }, facts.map(([label, value]) => el('div', { class: 'fact' }, [el('dt', { text: label }), el('dd', { text: value })])))]),
+      ...(Array.isArray(detail.notes) ? riderNotesSection(rider.riderId, detail.notes, detail.canAddNote === true) : []),
       ...section('Reports about them', detail.reportsAgainst && detail.reportsAgainst.map((report) => reportRow(report, `From ${riderLabel(report.reporterId).name}`)), 'No reports about this rider.'),
       ...section('Reports they filed', detail.reportsFiled && detail.reportsFiled.map((report) => reportRow(report, `About ${riderLabel(report.reportedRiderId).name}`)), 'They haven’t reported anyone.'),
       ...section('Staff history', detail.actions && detail.actions.map(actionCard), 'No staff decisions about this rider.'),
@@ -2814,6 +3056,146 @@
     // Leading = + - @ would run as a formula in spreadsheet apps.
     const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  }
+
+  /** A button that opens a short list of actions. Items stay ordinary
+   *  buttons (with their own names and handlers); the arrow keys move between
+   *  them, Escape or a click elsewhere closes the list, and only one is open. */
+  let dropdownSeq = 0;
+  let closeOpenDropdown = null;
+  document.addEventListener('click', (event) => { if (closeOpenDropdown && !event.target.closest?.('.dropdown.is-open')) closeOpenDropdown(); });
+  // An open list follows its button when the page scrolls or resizes, and
+  // closes only once the button has left the screen.
+  let placeOpenDropdown = null;
+  for (const type of ['resize', 'scroll']) window.addEventListener(type, (event) => {
+    if (closeOpenDropdown && !event.target?.closest?.('.dropdown-menu')) placeOpenDropdown?.();
+  }, { capture: true, passive: true });
+  function dropdownMenu({ label, ariaLabel, iconOnly = false, items, className = '' }) {
+    const shown = items.filter(Boolean);
+    if (!shown.length) return null;
+    const id = `dropdown${dropdownSeq += 1}`;
+    const trigger = el('button', {
+      type: 'button', class: iconOnly ? 'button menu-trigger menu-trigger-icon' : 'button menu-trigger',
+      // A disclosure: the list holds ordinary buttons, not ARIA menu items.
+      'aria-expanded': 'false', 'aria-controls': id, 'aria-label': ariaLabel,
+    }, iconOnly ? [icon('more')] : [el('span', { text: label }), icon('chevron')]);
+    const menu = el('div', { class: 'dropdown-menu', id, hidden: true }, shown);
+    const wrap = el('div', { class: `dropdown ${className}`.trim() }, [trigger, menu]);
+    const close = ({ focusTrigger = false } = {}) => {
+      menu.hidden = true;
+      wrap.classList.remove('is-open');
+      trigger.setAttribute('aria-expanded', 'false');
+      if (closeOpenDropdown === close) { closeOpenDropdown = null; placeOpenDropdown = null; }
+      if (focusTrigger) trigger.focus();
+    };
+    // Placed against the window, so a scrolling table can't clip it; it
+    // opens upwards when there isn't room below.
+    const place = () => {
+      const rect = trigger.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > innerHeight) { close(); return; }
+      const width = menu.offsetWidth;
+      const height = menu.offsetHeight;
+      const alignStart = wrap.closest('.rider-actions') !== null;
+      const left = Math.min(Math.max(8, alignStart ? rect.left : rect.right - width), innerWidth - width - 8);
+      const below = rect.bottom + 6;
+      const top = below + height > innerHeight - 8 && rect.top - 6 - height > 8 ? rect.top - 6 - height : below;
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+    };
+    const open = () => {
+      closeOpenDropdown?.();
+      menu.hidden = false;
+      place();
+      wrap.classList.add('is-open');
+      trigger.setAttribute('aria-expanded', 'true');
+      closeOpenDropdown = close;
+      placeOpenDropdown = place;
+      menu.querySelector('button:not([disabled]), a[href]')?.focus({ preventScroll: true });
+    };
+    trigger.addEventListener('click', () => (menu.hidden ? open() : close()));
+    // An item's own handler runs first; then the list closes without taking
+    // focus back, so a dialog the item opened keeps it.
+    menu.addEventListener('click', (event) => { if (event.target.closest('button, a')) close(); });
+    wrap.addEventListener('keydown', (event) => {
+      if (menu.hidden) return;
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close({ focusTrigger: true }); return; }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const options = [...menu.querySelectorAll('button:not([disabled]), a[href]')];
+      const index = options.indexOf(document.activeElement);
+      const next = event.key === 'ArrowDown' ? (index + 1) % options.length : (index - 1 + options.length) % options.length;
+      event.preventDefault();
+      options[next]?.focus();
+    });
+    return wrap;
+  }
+
+  /** "Riders / Rex": where a detail page sits, with a link back to its list. */
+  function crumbs(parentLabel, parentHash, current, linkClass) {
+    return el('nav', { class: 'breadcrumbs', 'aria-label': 'Breadcrumb' }, [el('ol', {}, [
+      el('li', {}, [el('a', { class: linkClass, href: parentHash, text: parentLabel })]),
+      el('li', {}, [el('span', { 'aria-current': 'page', text: current })]),
+    ])]);
+  }
+
+  /** Saves rows as a CSV file. Cells are guarded against spreadsheet formulas. */
+  function downloadCsv(name, rows) {
+    const blob = new Blob([rows.map((row) => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const link = el('a', { href: URL.createObjectURL(blob), download: `rider-comms-${name}-${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+  const iso = (ms) => (Number.isFinite(Number(ms)) && ms ? new Date(Number(ms)).toISOString() : '');
+  function csvExportButton(label, onExport, disabled = false) {
+    const button = el('button', { type: 'button', class: 'button', disabled }, [icon('download'), el('span', { text: label })]);
+    button.addEventListener('click', onExport);
+    return button;
+  }
+
+  /** A table whose column headers sort the rows already loaded. Columns with
+   *  a sort key get a header button; the current order is in aria-sort. */
+  function sortableTable(columns, rows, renderRow) {
+    const tbody = el('tbody');
+    let sortIndex = -1;
+    let direction = 1;
+    const rank = (value) => (value === null || value === undefined || value === '' ? null : value);
+    const compare = (a, b) => {
+      const x = rank(a); const y = rank(b);
+      if (x === y) return 0;
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return typeof x === 'string' && typeof y === 'string' ? x.localeCompare(y, undefined, { sensitivity: 'base' }) : (x < y ? -1 : 1);
+    };
+    const headers = columns.map((column, index) => {
+      const th = el('th', { class: column.className, scope: 'col' });
+      if (!column.sort) {
+        th.append(column.label ? column.label : el('span', { class: 'visually-hidden', text: column.hiddenLabel || '' }));
+        return th;
+      }
+      const button = el('button', { type: 'button', class: 'sort-button' }, [column.label, el('span', { class: 'sort-icon', 'aria-hidden': 'true' })]);
+      button.addEventListener('click', () => {
+        direction = sortIndex === index ? -direction : (column.descendingFirst ? -1 : 1);
+        sortIndex = index;
+        draw();
+      });
+      th.append(button);
+      return th;
+    });
+    function draw() {
+      const sorted = sortIndex < 0 ? rows : [...rows].sort((a, b) => {
+        const order = compare(columns[sortIndex].sort(a), columns[sortIndex].sort(b));
+        // Empty values stay last whichever way the column is sorted.
+        return rank(columns[sortIndex].sort(a)) === null || rank(columns[sortIndex].sort(b)) === null ? order : order * direction;
+      });
+      headers.forEach((th, i) => {
+        if (i === sortIndex) th.setAttribute('aria-sort', direction > 0 ? 'ascending' : 'descending');
+        else th.removeAttribute('aria-sort');
+      });
+      tbody.replaceChildren(...sorted.map(renderRow));
+    }
+    draw();
+    return el('table', { class: 'table' }, [el('thead', {}, [el('tr', {}, headers)]), tbody]);
   }
 
   function downloadAuditCsv(actions) {
@@ -3041,7 +3423,11 @@
       } finally { more.disabled = false; }
     });
     pageEl.replaceChildren(
-      pageHeader('Case desk', null, [create]),
+      pageHeader('Case desk', null, [csvExportButton('Export CSV', () => downloadCsv('cases', [
+        ['Case ID', 'Workstream', 'Title', 'Status', 'Priority', 'Owner', 'Created (UTC)', 'Updated (UTC)'],
+        ...loadedCases.map((item) => [item.id, CASE_KIND_LABELS[item.kind] || item.kind, item.title, CASE_STATUS_LABELS[item.status] || item.status,
+          CASE_PRIORITY_LABELS[item.priority] || item.priority, item.assignedTo ? riderLabel(item.assignedTo).name : 'Unassigned', iso(item.createdAt), iso(item.updatedAt)]),
+      ]), loadedCases.length === 0), create]),
       el('section', { class: 'case-workspace' }, [
         workloadPanel,
         caseActivity,
@@ -3076,7 +3462,7 @@
     await loadNames([item.assignedTo, item.subjectRiderId, ...events.map((event) => event.actorId)].filter((id) => id && id !== 'system'));
     if (!isCurrentRender(generation)) return;
     const nameOf = (riderId) => riderLabel(riderId).name;
-    const back = el('a', { class: 'case-back', href: '#cases', text: '← All cases' });
+    const back = crumbs('Case desk', '#cases', item.title, 'case-back');
     const note = el('textarea', { class: 'input case-description', rows: 4, maxlength: 2000,
       'aria-label': 'Case update reason', placeholder: 'A concise internal note is required for every update.' });
     const message = el('p', { class: 'error-text', role: 'alert' });
@@ -3295,7 +3681,11 @@
       description ? el('div', { class: 'case-workload-description', text: description }) : null,
     ]);
     pageEl.replaceChildren(
-      pageHeader('Partners', null, [formLink]),
+      pageHeader('Partners', null, [csvExportButton('Export CSV', () => downloadCsv('partners', [
+        ['Reference', 'Business', 'Type', 'Category', 'Country', 'Status', 'Owner', 'Updated (UTC)'],
+        ...items.map((item) => [item.reference, item.businessName, PARTNER_KIND_LABELS[item.kind] || item.kind, item.category, item.country,
+          PARTNER_STATUS_LABELS[item.status] || item.status, item.assignedTo ?? 'Unassigned', iso(item.updatedAt)]),
+      ]), items.length === 0), formLink]),
       el('section', { class: 'case-workload', 'aria-label': 'Partner applications' }, [
         tile('Awaiting review', summary.awaitingReview),
         tile('Info requested', summary.infoRequested),
@@ -3396,7 +3786,7 @@
       ])))
       : el('p', { class: 'case-empty-history', text: 'No history yet.' });
     pageEl.replaceChildren(
-      el('a', { class: 'case-back', href: '#partners', text: '← All applications' }),
+      crumbs('Partners', '#partners', item.businessName, 'case-back'),
       pageHeader(item.businessName, `${PARTNER_KIND_LABELS[item.kind]} application · ${item.reference}`),
       el('div', { class: 'case-detail-meta' }, [
         caseBadge(item.kind, PARTNER_KIND_LABELS),
@@ -3457,7 +3847,7 @@
       auditRider = input.value.trim();
       renderAndFocus('input[aria-label="Show actions for one rider"]');
     });
-    const exportButton = el('button', { type: 'button', class: 'button', dataset: { action: 'export' }, text: 'Export CSV', disabled: shown.length === 0 });
+    const exportButton = el('button', { type: 'button', class: 'button', dataset: { action: 'export' }, disabled: shown.length === 0 }, [icon('download'), el('span', { text: 'Export CSV' })]);
     exportButton.addEventListener('click', () => downloadAuditCsv(shown));
 
     const subtitle = `${shown.length} ${shown.length === 1 ? 'decision' : 'decisions'} in the last ${period} days${auditRider ? ` for ${auditRider}` : ''}. Based on at most 200 returned records, not all historical decisions.`;
@@ -3665,21 +4055,30 @@
         el('summary', { text: 'Add a staff member' }),
         addStaffForm(),
       ]),
-      el('h2', { class: 'section-title', text: 'Team' }),
+      el('div', { class: 'section-head' }, [
+        el('h2', { class: 'section-title', text: 'Team' }),
+        csvExportButton('Export CSV', () => downloadCsv('staff', [
+          ['Rider ID', 'Name', 'Role', 'Last active (UTC)'],
+          ...staff.map((member) => [member.riderId, name(member), ROLE_LABELS[member.role] || member.role, iso(member.lastSeenAt)]),
+        ])),
+      ]),
       el('div', { class: 'card only-mobile' }, [el('ul', { class: 'list' }, staff.map((member) => el('li', { class: 'list-row staff-row', dataset: { riderId: member.riderId } }, [
         person(name(member), sub(member), member.riderId),
         el('div', { class: 'trail' }, [roleBadge(member.role), staffActions(member)]),
       ])))]),
-      el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [el('table', { class: 'table' }, [
-        el('thead', {}, [el('tr', {}, [el('th', { text: 'Member' }), el('th', { text: 'Role' }), el('th', { text: 'Added' }), el('th', { text: 'Last active' }), el('th', { text: 'Manage' })])]),
-        el('tbody', {}, staff.map((member) => el('tr', { dataset: { riderId: member.riderId } }, [
-          el('td', {}, [person(name(member), sub(member), member.riderId)]),
-          el('td', {}, [roleBadge(member.role)]),
-          el('td', { class: 'muted' }, [granted(member)]),
-          el('td', { class: 'muted' }, [timeEl(member.lastSeenAt, 'Over 30 days')]),
-          el('td', {}, [staffActions(member)]),
-        ]))),
-      ])])]),
+      el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [sortableTable([
+        { label: 'Member', sort: (member) => name(member).toLowerCase() },
+        { label: 'Role', sort: (member) => ROLE_LABELS[member.role] || member.role },
+        { label: 'Added', sort: (member) => member.grantedAt ?? null, descendingFirst: true },
+        { label: 'Last active', sort: (member) => member.lastSeenAt, descendingFirst: true },
+        { label: 'Manage' },
+      ], staff, (member) => el('tr', { dataset: { riderId: member.riderId } }, [
+        el('td', {}, [person(name(member), sub(member), member.riderId)]),
+        el('td', {}, [roleBadge(member.role)]),
+        el('td', { class: 'muted' }, [granted(member)]),
+        el('td', { class: 'muted' }, [timeEl(member.lastSeenAt, 'Over 30 days')]),
+        el('td', {}, [staffActions(member)]),
+      ]))])]),
       ...signInHistory(events),
       el('details', { class: 'workspace-disclosure staff-roles-details' }, [
         el('summary', { text: 'Role permissions' }),
@@ -3968,9 +4367,10 @@
       const note = makeNote();
       const result = el('p', { class: 'error-text', role: 'status' });
       const submit = el('button', { type: 'submit', class: 'button button-primary', text: create ? 'Create post' : 'Save changes' });
-      const form = el('form', { class: 'card staff-form' }, [
+      const form = el('form', { class: 'card brand-form' }, [
         el('h2', { class: 'card-title', text: title }),
-        field, ...(post ? [asset, state] : []), note, submit, result,
+        field, post ? el('div', { class: 'brand-form-row' }, [asset, state]) : null, note,
+        el('div', { class: 'brand-form-actions' }, [result, submit]),
       ]);
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -3983,6 +4383,7 @@
           await api('POST', path, payload);
           if (!isCurrentRender(generation)) return;
           await render();
+          flash(create ? 'Post created. It is in the list below.' : post ? 'Post saved.' : 'Page biography saved.');
         } catch (error) {
           result.textContent = error instanceof ApiError && error.status === 409 ? 'This content was changed by another staff member. Refresh and review before saving again.' : actionErrorMessage(error);
         } finally { submit.disabled = false; }
@@ -3994,10 +4395,10 @@
       editor({ title: 'Page biography', text: data.bio, max: 300, path: '/admin/social/brand/profile', revision: data.revision }),
       editor({ title: 'Create editorial post', text: '', max: 1000, path: '/admin/social/brand/posts', post: {}, create: true }),
       el('h2', { class: 'section-title', text: 'Published content and drafts' }),
-      ...data.posts.map(post => editor({
+      ...(data.posts.length ? data.posts.map(post => editor({
         title: post.publishedAt ? 'Published post' : 'Draft post', text: post.caption, max: 1000,
         path: '/admin/social/brand/posts/' + encodeURIComponent(post.id), revision: post.revision, post,
-      })),
+      })) : [el('div', { class: 'card' }, [emptyState('inbox', 'No posts yet', 'Posts you create appear here as drafts until you publish them.')])]),
       el('p', { class: 'page-subtitle', text: 'Images are the licensed, bundled editorial catalogue. Uploading new photos and Reels is not enabled in this editor.' }),
     );
   }
@@ -4063,7 +4464,7 @@
     setBusy(true);
     try {
       if (['overview', 'insights', 'company'].includes(view)) {
-        const [overview, caseWorkload, partnerWorkload, decisionInbox] = await Promise.all([
+        const [overview, caseWorkload, partnerWorkload, decisionInbox, safetyStats] = await Promise.all([
           api('GET', '/admin/overview'),
           // The Overview is a work queue: it also needs the case workload.
           view === 'overview' && allowed('view_cases')
@@ -4084,6 +4485,12 @@
               return null;
             })
             : null,
+          view === 'insights'
+            ? api('GET', `/admin/safety/performance?days=${period}`).catch((error) => {
+              if (error instanceof ApiError && error.status === 401) throw error;
+              return null;
+            })
+            : null,
         ]);
         if (!isCurrentRender(generation)) return;
         const decisions = Array.isArray(decisionInbox?.items)
@@ -4096,7 +4503,11 @@
         }
         overviewCache = overview;
         updateReportCount(overviewCache.safety.openReports + (overviewCache.safety.openSocialPosts ?? 0));
-        if (view === 'insights') renderInsights(overviewCache);
+        if (view === 'insights' && safetyStats?.byStaff?.length) {
+          await loadNames(safetyStats.byStaff.map((row) => row.riderId));
+          if (!isCurrentRender(generation)) return;
+        }
+        if (view === 'insights') renderInsights(overviewCache, safetyStats);
         else if (view === 'company') renderCompany(overviewCache);
         else renderOverview(overviewCache, caseWorkload, partnerWorkload, decisions);
       } else if (view === 'inbox') {
@@ -4129,6 +4540,8 @@
         await renderPartnerDetail(generation);
       } else if (view === 'audit') {
         await renderAudit(generation);
+      } else if (view === 'quality') {
+        await renderDecisionReview(generation);
       } else if (view === 'staff') {
         await renderStaff(generation);
       } else if (view === 'rider') {
@@ -4403,6 +4816,51 @@
       event.preventDefault();
       openCommandSearch(innerWidth < 900 ? mobileSearchTrigger : desktopSearchTrigger);
     }
+  });
+
+  // Keyboard shortcuts: "g" then a letter opens a page; r refreshes; ? lists them.
+  const GO_KEYS = { o: 'overview', i: 'inbox', r: 'riders', m: 'moderation', c: 'cases', n: 'insights', a: 'audit', d: 'quality', p: 'partners', s: 'staff', y: 'system' };
+  function openShortcuts() {
+    const rows = [
+      ...Object.entries(GO_KEYS).filter(([, target]) => allowed(VIEW_PERMISSIONS[target]))
+        .map(([key, target]) => [['g', key], `Open ${VIEW_TITLES[target]}`]),
+      [['/'], 'Search pages and riders'],
+      [['Ctrl', 'K'], 'Search, from anywhere'],
+      [['r'], 'Refresh this page'],
+      [['?'], 'Show these shortcuts'],
+    ];
+    const dialog = el('dialog', { class: 'dialog shortcuts-dialog', 'aria-labelledby': 'shortcutsTitle' });
+    const close = el('button', { type: 'button', class: 'button', text: 'Close' });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.append(el('div', { class: 'dialog-body' }, [
+      el('h2', { id: 'shortcutsTitle', class: 'card-title', text: 'Keyboard shortcuts' }),
+      el('dl', { class: 'shortcut-list' }, rows.flatMap(([keys, label]) => [
+        el('dt', {}, keys.flatMap((key, i) => [i ? el('span', { class: 'shortcut-then', text: key === 'K' ? '+' : 'then' }) : null, el('kbd', { text: key })]).filter(Boolean)),
+        el('dd', { text: label }),
+      ])),
+      el('div', { class: 'actions' }, [close]),
+    ]));
+    document.body.append(dialog);
+    dialog.showModal();
+    close.focus();
+  }
+  let goPressedAt = 0;
+  document.addEventListener('keydown', (event) => {
+    if (!me || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+    if (document.querySelector('dialog[open]') || appEl.classList.contains('menu-open')) return;
+    if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    const key = event.key.toLowerCase();
+    if (goPressedAt && Date.now() - goPressedAt < 1500) {
+      goPressedAt = 0;
+      const target = GO_KEYS[key];
+      if (target && allowed(VIEW_PERMISSIONS[target])) { event.preventDefault(); selectView(target); }
+      return;
+    }
+    goPressedAt = 0;
+    if (key === 'g') goPressedAt = Date.now();
+    else if (event.key === '?') { event.preventDefault(); openShortcuts(); }
+    else if (key === 'r' && !event.shiftKey) { event.preventDefault(); void render(); }
   });
 
   refreshMobile.addEventListener('click', () => void render());
@@ -4736,14 +5194,41 @@
   const footerInstall = installButton();
   // Account row: who is signed in and their role, then compact icon actions
   // in DOM (and tab) order: open the installable app, then sign out.
+  // Icon actions carry a visible label too; it shows only in the wide-screen account menu.
+  const actionLabel = (text) => el('span', { class: 'action-label', 'aria-hidden': 'true', text });
   const legacyInstallLink = el('a', { class: 'staff-footer-icon-action staff-footer-install-link', href: './staff/',
-    'aria-label': 'Open installable Staff app', title: 'Open installable Staff app' }, [icon('device')]);
+    'aria-label': 'Open installable Staff app', title: 'Open installable Staff app' }, [icon('device'), actionLabel('Open the Staff app')]);
   const securityButton = el('button', { type: 'button', class: 'staff-footer-icon-action',
-    'aria-label': 'Account security', title: 'Account security' }, [icon('lock')]);
-  securityButton.addEventListener('click', () => void openSecurityDialog());
+    'aria-label': 'Account security', title: 'Account security' }, [icon('lock'), actionLabel('Account security')]);
+  securityButton.addEventListener('click', () => { setAccountMenu(false); void openSecurityDialog(); });
+  const shortcutsButton = el('button', { type: 'button', class: 'staff-footer-icon-action account-shortcuts',
+    'aria-label': 'Keyboard shortcuts', title: 'Keyboard shortcuts' }, [icon('keyboard'), actionLabel('Keyboard shortcuts')]);
+  shortcutsButton.addEventListener('click', () => { setAccountMenu(false); openShortcuts(); });
   const signOutButton = el('button', { type: 'button', class: 'staff-footer-icon-action staff-signout',
-    'aria-label': 'Sign out of Staff', title: 'Sign out of Staff' }, [icon('signOut')]);
+    'aria-label': 'Sign out of Staff', title: 'Sign out of Staff' }, [icon('signOut'), actionLabel('Sign out')]);
+  // Wide screens: the account row and its actions sit in a menu under the
+  // avatar. Phones show them as the drawer's footer row, as before.
+  const accountToggle = el('button', { type: 'button', class: 'account-toggle', id: 'accountMenuButton',
+    'aria-label': 'Account menu', 'aria-expanded': 'false', 'aria-controls': 'accountPanel' });
+  function setAccountMenu(open, { restoreFocus = false } = {}) {
+    footerEl.classList.toggle('is-open', open);
+    accountToggle.setAttribute('aria-expanded', String(open));
+    if (open) footerEl.querySelector('.account-panel :is(button, a[href]):not([hidden])')?.focus();
+    else if (restoreFocus) accountToggle.focus();
+  }
+  accountToggle.addEventListener('click', () => setAccountMenu(!footerEl.classList.contains('is-open')));
+  document.addEventListener('click', (event) => {
+    if (footerEl.classList.contains('is-open') && !footerEl.contains(event.target)) setAccountMenu(false);
+  });
+  footerEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && footerEl.classList.contains('is-open')) {
+      event.stopPropagation();
+      setAccountMenu(false, { restoreFocus: true });
+    }
+  });
   const footerIdentity = (name, handle = '') => footerEl.replaceChildren(
+    (accountToggle.replaceChildren(el('span', { class: 'staff-footer-avatar', 'aria-hidden': 'true', text: initials(name) })), accountToggle),
+    el('div', { class: 'account-panel', id: 'accountPanel' }, [
     el('div', { class: 'staff-footer-account' }, [
       el('span', { class: 'staff-footer-avatar', 'aria-hidden': 'true', text: initials(name) }),
       el('div', { class: 'staff-footer-who' }, [
@@ -4756,7 +5241,8 @@
         el('span', { class: 'staff-footer-meta' }, [footerRole]),
       ]),
     ]),
-    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, signOutButton]),
+    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, shortcutsButton, signOutButton]),
+    ]),
   );
   signOutButton.addEventListener('click', async () => {
     signOutButton.disabled = true;
@@ -4844,6 +5330,104 @@
     }
     navEl.hidden = false;
     void render();
+    startNotifications();
+  }
+
+  // ------------------------------------------------------------ Notifications
+  // A background check every minute while the page is visible. It reads only
+  // queue summaries this role may already see; nothing is stored but the time
+  // the panel was last opened, on this device.
+  const notifyEl = document.getElementById('notify');
+  const notifyButton = document.getElementById('notifyButton');
+  const notifyPanel = document.getElementById('notifyPanel');
+  const notifyCount = document.getElementById('notifyCount');
+  const seenKey = () => `rider-comms-staff-notify-seen-${session?.riderId ?? ''}`;
+  const readSeen = () => { try { return Number(localStorage.getItem(seenKey())) || 0; } catch { return 0; } };
+  let notifyItems = [];
+  let notifyTimer = null;
+  function setNotifyPanel(open, { restoreFocus = false } = {}) {
+    notifyPanel.hidden = !open;
+    notifyButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      try { localStorage.setItem(seenKey(), String(Date.now())); } catch { /* Per-device only. */ }
+      notifyCount.hidden = true;
+      notifyPanel.querySelector('button')?.focus();
+    } else if (restoreFocus) notifyButton.focus();
+  }
+  notifyButton.addEventListener('click', () => setNotifyPanel(notifyPanel.hidden));
+  document.addEventListener('click', (event) => { if (!notifyPanel.hidden && !notifyEl.contains(event.target)) setNotifyPanel(false); });
+  notifyEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !notifyPanel.hidden) { event.stopPropagation(); setNotifyPanel(false, { restoreFocus: true }); }
+  });
+  function drawNotifications(newCount) {
+    const entry = ({ title, detail, tone, target, prepare }) => {
+      const button = el('button', { type: 'button', class: 'notify-item', dataset: { tone } }, [
+        el('span', { class: 'notify-item-title', text: title }),
+        detail ? el('span', { class: 'notify-item-detail', text: detail }) : null,
+      ]);
+      button.addEventListener('click', () => { setNotifyPanel(false); prepare?.(); selectView(target); });
+      return button;
+    };
+    notifyPanel.replaceChildren(
+      el('div', { class: 'notify-head' }, [el('strong', { text: 'Notifications' }), el('span', { class: 'notify-updated', text: 'Checked ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })]),
+      ...(notifyItems.length ? notifyItems.map(entry) : [el('p', { class: 'notify-empty', text: 'You’re all caught up.' })]),
+    );
+    notifyCount.hidden = !newCount;
+    notifyCount.textContent = newCount > 9 ? '9+' : String(newCount);
+    notifyButton.setAttribute('aria-label', newCount ? `Notifications, ${newCount} new` : 'Notifications');
+  }
+  async function checkNotifications() {
+    if (!me || document.visibilityState !== 'visible') return;
+    const quiet = (promise) => promise.catch((error) => {
+      if (error instanceof ApiError && error.status === 401) throw error;
+      return null;
+    });
+    let inbox, cases, partners;
+    try {
+      [inbox, cases, partners] = await Promise.all([
+        allowed('moderate') ? quiet(api('GET', '/admin/action-inbox?type=all&limit=50')) : null,
+        allowed('view_cases') ? quiet(api('GET', '/admin/cases/summary')) : null,
+        allowed('review_partners') ? quiet(api('GET', '/admin/partners/summary')) : null,
+      ]);
+    } catch { return; }
+    const seen = readSeen();
+    const items = Array.isArray(inbox?.items) ? inbox.items : [];
+    const fresh = items.filter((item) => Number(item.eventAt) > seen);
+    // Only arrivals the current inbox filter would show count as new on screen.
+    const unseenOnScreen = shownInboxIds && view === 'inbox'
+      ? items.filter((item) => (inboxFilter === 'all' || item.type === inboxFilter) && !shownInboxIds.has(item.id)) : [];
+    notifyItems = [
+      fresh.length ? { title: `${formatNumber(fresh.length)} new ${fresh.length === 1 ? 'report' : 'reports'} to review`,
+        detail: 'Rider reports and Social posts since you last looked', tone: 'danger', target: 'inbox',
+        prepare: () => { inboxFilter = 'all'; inboxOwnerFilter = 'all'; } } : null,
+      items.length && !fresh.length ? { title: `${formatNumber(items.length)} ${items.length === 1 ? 'item' : 'items'} waiting in the action inbox`, tone: 'neutral', target: 'inbox' } : null,
+      cases?.totals?.mine ? { title: `${formatNumber(cases.totals.mine)} ${cases.totals.mine === 1 ? 'case is' : 'cases are'} assigned to you`, tone: 'accent', target: 'cases',
+        prepare: () => { caseOwner = 'mine'; } } : null,
+      cases?.totals?.urgent ? { title: `${formatNumber(cases.totals.urgent)} urgent ${cases.totals.urgent === 1 ? 'case' : 'cases'}`, tone: 'warning', target: 'cases' } : null,
+      partners?.awaitingReview ? { title: `${formatNumber(partners.awaitingReview)} partner ${partners.awaitingReview === 1 ? 'application' : 'applications'} to review`, tone: 'neutral', target: 'partners',
+        prepare: () => { partnerStatus = 'open'; } } : null,
+    ].filter(Boolean);
+    drawNotifications(fresh.length);
+    showNewItemsBanner(unseenOnScreen.length);
+  }
+  /** On the inbox, offer new arrivals instead of moving rows under the cursor. */
+  function showNewItemsBanner(count) {
+    document.querySelector('.new-items-banner')?.remove();
+    if (!count || view !== 'inbox') return;
+    const show = el('button', { type: 'button', class: 'button button-small', text: 'Show them' });
+    show.addEventListener('click', () => void render());
+    pageEl.querySelector('.inbox-triage-toolbar, .page-header')?.after(el('div', { class: 'new-items-banner', role: 'status' }, [
+      el('span', { text: `${formatNumber(count)} new ${count === 1 ? 'item has' : 'items have'} arrived` }), show,
+    ]));
+  }
+  function startNotifications() {
+    if (!['moderate', 'view_cases', 'review_partners'].some(allowed)) return;
+    notifyEl.hidden = false;
+    drawNotifications(0);
+    void checkNotifications();
+    clearInterval(notifyTimer);
+    notifyTimer = setInterval(() => void checkNotifications(), 60_000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void checkNotifications(); });
   }
   void start();
 })();
