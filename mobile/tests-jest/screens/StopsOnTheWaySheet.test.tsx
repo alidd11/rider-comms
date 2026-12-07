@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StopsOnTheWaySheet } from '../../src/screens/StopsOnTheWaySheet';
 
@@ -25,9 +26,11 @@ test('lists petrol on the way with what each adds, and a tap chooses it', async 
   const view = await render(sheet(findStops, onChoose));
   expect(findStops).toHaveBeenCalledWith('petrol station');
   expect(await view.findByText('+3 min')).toBeTruthy();
-  expect(view.getByLabelText('Shell, A3, Guildford, +3 min')).toBeTruthy();
-  expect(view.getByLabelText('BP')).toBeTruthy();
-  await fireEvent.press(view.getByText('Shell'));
+  const shellAction = view.getByRole('button', { name: 'Add stop, Shell, A3, Guildford, +3 min' });
+  const bpAction = view.getByRole('button', { name: 'Add stop, BP, Detour estimate unavailable' });
+  expect(within(shellAction).getByText('Add stop')).toBeTruthy();
+  expect(within(bpAction).getByText('Detour estimate unavailable')).toBeTruthy();
+  await fireEvent.press(shellAction);
   expect(onChoose).toHaveBeenCalledWith(shell);
 });
 
@@ -43,8 +46,11 @@ test('switches to cafés, says when nothing is found or the search fails, and cl
   expect(findStops).toHaveBeenLastCalledWith('cafe');
   expect(await view.findByText('No cafés found along the rest of the route.')).toBeTruthy();
   expect(view.getByRole('radio', { name: 'Cafés' }).props.accessibilityState).toEqual({ selected: true });
-  await fireEvent.press(view.getByLabelText('Close'));
-  expect(onClose).toHaveBeenCalled();
+  const close = view.getByRole('button', { name: 'Close' });
+  expect(within(close).getByText('Close')).toBeTruthy();
+  expect(StyleSheet.flatten(close.props.style)).toMatchObject({ minHeight: 48, minWidth: 48 });
+  await fireEvent.press(close);
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test('a closed sheet doesn\'t search, and a late answer after closing is ignored', async () => {
@@ -56,4 +62,20 @@ test('a closed sheet doesn\'t search, and a late answer after closing is ignored
   await view.rerender(sheet(findStops, jest.fn(), jest.fn(), false));
   await act(async () => { answer([]); });
   expect(view.queryByText(/No petrol/)).toBeNull();
+});
+
+test('keeps the stop list bounded and scrollable, while preserving an actual zero-detour label', async () => {
+  const findStops = jest.fn(async () => Array.from({ length: 12 }, (_, index) => ({
+    place: { ...bp, id: String(index), name: `Station ${index + 1}` },
+    text: 'On the way',
+    detourSeconds: 0,
+  })));
+  const view = await render(sheet(findStops));
+  const panel = view.getByTestId('stops-on-the-way');
+  expect(StyleSheet.flatten(panel.props.style)?.maxHeight).toBe('70%');
+  const list = await view.findByTestId('stops-results');
+  expect(StyleSheet.flatten(list.props.style)?.flexShrink).toBe(1);
+  expect(within(list).getAllByRole('button', { name: /^Add stop/ })).toHaveLength(12);
+  expect(view.getByRole('button', { name: 'Add stop, Station 1, On the way' })).toBeTruthy();
+  expect(view.queryByText('Detour estimate unavailable')).toBeNull();
 });

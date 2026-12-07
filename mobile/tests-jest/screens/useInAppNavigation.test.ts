@@ -776,6 +776,30 @@ test('reroutes only after staying off route for the grace period', async () => {
   expect(mockAcquireNavigationAudioSession).toHaveBeenCalledTimes(1);
 });
 
+test.each(['ios', 'android'] as const)('%s handles a reliable parallel-street miss in the iOS corridor only', async (platform) => {
+  jest.replaceProperty(Platform, 'OS', platform);
+  const { props } = await startNavigation();
+
+  // About 42 m east of the route: outside the iOS corridor on a 5 m fix,
+  // but inside the old 60 m corridor.
+  await sendFix(51.5005, -0.0994, 5, 0, 5);
+  await act(async () => { jest.advanceTimersByTime(5_000); });
+  await sendFix(51.5006, -0.0994, 5, 0, 5);
+  expect(props.client.getDrivingRoute).toHaveBeenCalledTimes(1);
+  await act(async () => { jest.advanceTimersByTime(1_000); });
+  await sendFix(51.5007, -0.0994, 5, 0, 5);
+  expect(props.client.getDrivingRoute).toHaveBeenCalledTimes(platform === 'ios' ? 2 : 1);
+});
+
+test.each([[5, 20], [0, 5]])('iOS keeps the wider corridor at speed %s or with accuracy %s', async (speed, accuracy) => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { props } = await startNavigation();
+  await sendFix(51.5005, -0.0994, speed, 0, accuracy);
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  await sendFix(51.5005, -0.0994, speed, 0, accuracy);
+  expect(props.client.getDrivingRoute).toHaveBeenCalledTimes(1);
+});
+
 test('a fix too uncertain to judge (tunnel, tall buildings) never reroutes', async () => {
   const { props, result } = await startNavigation();
 
@@ -935,6 +959,43 @@ test('uses setCamera instead of animating when reduce motion is on', async () =>
   expect(map.animateCamera).not.toHaveBeenCalled();
 });
 
+test('iOS recentre holds one animation while GPS and the rider marker continue updating', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await startNavigation();
+  const map = props.mapRef.current!;
+  await act(async () => { result.current.stopFollowingRoute(); });
+  await sendFix(51.5004, -0.1, 1.3);
+  map.animateCamera.mockClear();
+  await act(async () => {
+    const nav = result.current;
+    nav.resumeFollowingRoute();
+    const here = nav.navigationPuck!.now;
+    nav.focusNavigationCamera(here, ROUTE, 0, null, nav.navigationSpeedMps, 0, 'recentre');
+    nav.focusNavigationCamera(here, ROUTE, 0, null, nav.navigationSpeedMps, 0, 'recentre');
+  });
+  expect(map.animateCamera).toHaveBeenCalledTimes(1);
+  expect(map.animateCamera).toHaveBeenLastCalledWith(expect.objectContaining({ pitch: 38 }), { duration: 650 });
+  expect(map.animateCamera.mock.lastCall?.[0].zoom).toBeCloseTo(18.8, 1);
+  const previousPuck = result.current.navigationPuck;
+  await sendFix(51.5005, -0.1, 1.3);
+  expect(map.animateCamera).toHaveBeenCalledTimes(1);
+  expect(result.current.navigationPuck?.now.lat).not.toBe(previousPuck?.now.lat);
+  await act(async () => { jest.advanceTimersByTime(701); });
+  await sendFix(51.5006, -0.1, 1.3);
+  expect(map.animateCamera).toHaveBeenCalledTimes(2);
+});
+
+test('reduce motion recentres on iOS without delaying the following GPS camera update', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await startNavigation({ reduceMotionEnabled: true });
+  const map = props.mapRef.current!;
+  map.setCamera.mockClear();
+  await act(async () => { result.current.focusNavigationCamera(ROUTE.coordinates[0]!, ROUTE, 0, null, null, 0, 'recentre'); });
+  await sendFix(51.5005, -0.1);
+  expect(map.setCamera).toHaveBeenCalledTimes(2);
+  expect(map.animateCamera).not.toHaveBeenCalled();
+});
+
 test('leaves the camera alone until the map is ready', async () => {
   const { props } = await startNavigation({ mapReady: false });
   const map = props.mapRef.current!;
@@ -969,18 +1030,18 @@ test('fitRoute ignores degenerate routes', async () => {
   expect(result.current.navigationFollowing).toBe(true);
 });
 
-test('measures where the map drew the rider once the camera settles', async () => {
+test.each([['ios', 0], ['android', 8]] as const)('measures the %s camera anchor once the camera settles', async (platform, advanceMetres) => {
+  jest.replaceProperty(Platform, 'OS', platform);
   const { props } = await startNavigation();
   const map = props.mapRef.current! as ReturnType<typeof fakeMap> & { pointForCoordinate?: jest.Mock };
   map.pointForCoordinate = jest.fn(async () => ({ x: 160, y: 520 }));
 
   await sendFix(51.5005, -0.1);
-  // The camera glides for a second with the puck, then checks where the
-  // map drew it: on the route, 8 m on at 8 m/s.
+  // Calibrate against the same anchor each platform used for the camera.
   await act(async () => { jest.advanceTimersByTime(1_100); });
 
   expect(map.pointForCoordinate).toHaveBeenCalledWith({
-    latitude: expect.closeTo(51.5005 + 8 / 111_195, 6),
+    latitude: expect.closeTo(51.5005 + advanceMetres / 111_195, 6),
     longitude: expect.closeTo(-0.1, 6),
   });
   map.animateCamera.mockClear();

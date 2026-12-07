@@ -2,7 +2,7 @@
 // #navSummary and the navigation control dock). MapScreen owns the state;
 // these only draw it.
 import * as React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { InAppNavigationRoute } from '../api/directions';
 import type { NavigationRouteHazard } from '../navigationRoadEvents';
@@ -17,6 +17,7 @@ import type { UnitSystem } from '../settings/SettingsContext';
 import { colors, darkColors, lightColors, pressedFeedback } from '../theme';
 import { GLANCE_TEXT_MAX_SCALE, useNavigationPalette } from '../navigationTone';
 import { NavigationManeuverGlyph } from '../components/NavigationManeuverGlyph';
+import { hasStructuredNavigationManeuver } from '../navigationLiveActivity';
 import { NavigationRoadAhead } from '../components/NavigationRoadAhead';
 import { styles } from './MapScreen.styles';
 import { ROUTE_UPDATED_NOTICE } from './useInAppNavigation';
@@ -86,31 +87,39 @@ export function NavigationBanner({
   onHeight: React.Dispatch<React.SetStateAction<number>>;
 }): React.JSX.Element {
   const { night: isNight, palette } = useNavigationPalette();
+  // Apple route steps may contain only the provider's instruction. A road
+  // name paired with a guessed arrow can tell a rider to turn the wrong way.
+  const upcomingTextOnly = Platform.OS === 'ios' && upcomingStep !== null
+    && !hasStructuredNavigationManeuver(upcomingStep.maneuver);
+  const followingTextOnly = Platform.OS === 'ios' && followingStep !== null
+    && !hasStructuredNavigationManeuver(followingStep.maneuver);
   return (
     <View testID="navigation-banner" style={[styles.navigationBanner, guidance.banner, isNight && guidance.bannerNight, { top }]} onLayout={measured(onHeight)}>
       <View style={styles.navigationBannerMain}>
-        <View style={styles.navigationManeuver}>
-          <NavigationManeuverGlyph
-            maneuver={upcomingStep?.maneuver ?? 'arrive'}
-            size={66}
-            color="#FFFFFF"
-            secondaryColor="rgba(255,255,255,0.55)"
-          />
-        </View>
+        {upcomingTextOnly ? null : (
+          <View style={styles.navigationManeuver} testID="navigation-current-maneuver">
+            <NavigationManeuverGlyph
+              maneuver={upcomingStep?.maneuver ?? 'arrive'}
+              size={66}
+              color="#FFFFFF"
+              secondaryColor="rgba(255,255,255,0.55)"
+            />
+          </View>
+        )}
         <View style={styles.navigationBannerCopy}>
           <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationDistance, guidance.text]}>{formatNavigationDistance(distanceToStepEnd, unitSystem)}</Text>
           {/* As in Google and Apple Maps: the distance, then the road the
               turn leads onto in large type (the arrow shows the turn).
               Without a named road, the action and full instruction show. */}
           <Text
-            numberOfLines={roadName ? 2 : 1}
-            style={[styles.navigationInstruction, roadName ? styles.navigationRoad : null, guidance.text]}
+            numberOfLines={upcomingTextOnly ? undefined : roadName ? 2 : 1}
+            style={[styles.navigationInstruction, roadName && !upcomingTextOnly ? styles.navigationRoad : null, guidance.text]}
             accessibilityLiveRegion="polite"
             accessibilityLabel={guidanceInstruction}
           >
-            {roadName ?? glanceAction}
+            {upcomingTextOnly ? guidanceInstruction : roadName ?? glanceAction}
           </Text>
-          {roadName ? null : (
+          {roadName || upcomingTextOnly ? null : (
             <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={2} accessible={false} style={[styles.navigationProviderInstruction, guidance.softText]}>
               {guidanceInstruction}
             </Text>
@@ -119,16 +128,18 @@ export function NavigationBanner({
       </View>
       {followingStep ? (
         <View style={[styles.navigationNextPreview, guidance.strip, isNight && guidance.stripNight]}>
-          <View style={styles.navigationNextGlyph}>
-            <NavigationManeuverGlyph
-              maneuver={followingStep.maneuver}
-              size={30}
-              color="#FFFFFF"
-              secondaryColor="rgba(255,255,255,0.55)"
-            />
-          </View>
+          {followingTextOnly ? null : (
+            <View style={styles.navigationNextGlyph} testID="navigation-following-maneuver">
+              <NavigationManeuverGlyph
+                maneuver={followingStep.maneuver}
+                size={30}
+                color="#FFFFFF"
+                secondaryColor="rgba(255,255,255,0.55)"
+              />
+            </View>
+          )}
           <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNextLabel, guidance.softText]}>Then</Text>
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={1} style={[styles.navigationNextInstruction, guidance.text]} accessibilityLabel={followingStep.instruction}>{navigationInstructionRoad(followingStep.instruction) ?? followingStep.instruction}</Text>
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={followingTextOnly ? undefined : 1} style={[styles.navigationNextInstruction, guidance.text]} accessibilityLabel={followingStep.instruction}>{followingTextOnly ? followingStep.instruction : navigationInstructionRoad(followingStep.instruction) ?? followingStep.instruction}</Text>
         </View>
       ) : null}
       <NavigationRoadAhead alerts={roadAlerts} unit={unitSystem} />

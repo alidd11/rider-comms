@@ -59,7 +59,7 @@ export function MapDrawer({
   const { riderId } = useAuth();
   const { unitSystem } = useSettings();
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
-  const { savedPlaces, savedApplePlaces, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
+  const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
   const searchRef = React.useRef<PlaceSearchHandle>(null);
 
   // Home and Work: start the route, or choose the place the first time
@@ -68,6 +68,11 @@ export function MapDrawer({
   React.useEffect(() => () => { lookupRef.current += 1; }, [riderId, savedApplePlaces]);
   const openSavedPlace = async (slot: SavedPlaceSlot) => {
     const lookup = ++lookupRef.current;
+    const postcode = savedPostcodes[slot];
+    if (postcode) {
+      searchRef.current?.open({ initialQuery: postcode });
+      return;
+    }
     const appleId = savedApplePlaces[slot];
     if (appleId) {
       try {
@@ -87,12 +92,13 @@ export function MapDrawer({
   const editSavedPlace = (slot: SavedPlaceSlot) => {
     const label = SAVED_PLACE_LABELS[slot];
     const place = savedPlaces[slot];
-    if (!place && !savedApplePlaces[slot]) {
+    const postcode = savedPostcodes[slot];
+    if (!place && !savedApplePlaces[slot] && !postcode) {
       searchRef.current?.open({ saveAs: slot });
       return;
     }
-    Alert.alert(label, place ? `${place.name}${place.address ? `, ${place.address}` : ''}` : 'Manage this saved Apple Maps place.', [
-      { text: `Change ${label}`, onPress: () => searchRef.current?.open({ saveAs: slot, current: place }) },
+    Alert.alert(label, postcode ?? (place ? `${place.name}${place.address ? `, ${place.address}` : ''}` : 'Manage this saved Apple Maps place.'), [
+      { text: `Change ${label}`, onPress: () => searchRef.current?.open({ saveAs: slot, current: place, initialQuery: postcode }) },
       { text: `Remove ${label}`, style: 'destructive', onPress: () => saveSavedPlace(slot, null) },
       { text: 'Cancel', style: 'cancel' },
     ]);
@@ -228,16 +234,17 @@ export function MapDrawer({
         {SAVED_PLACE_SLOTS.map((slot) => {
           const label = SAVED_PLACE_LABELS[slot];
           const place = savedPlaces[slot];
+          const postcode = savedPostcodes[slot];
           // Like Google Maps: how far it is, or that it still needs setting.
           const distance = place && near ? formatPlaceDistance(distanceBetweenMeters(near, place), unitSystem) : '';
-          const isSaved = Boolean(place || savedApplePlaces[slot]);
-          const detail = place ? distance || place.address : isSaved ? 'Saved' : `Set ${label.toLowerCase()}`;
+          const isSaved = Boolean(place || savedApplePlaces[slot] || postcode);
+          const detail = postcode ?? (place ? distance || place.address : isSaved ? 'Saved' : `Set ${label.toLowerCase()}`);
           return (
             <Pressable
               key={slot}
               accessibilityRole="button"
-              accessibilityLabel={place ? `${label}, ${place.name}${distance ? `, ${distance}` : ''}` : isSaved ? label : `Set ${label}`}
-              accessibilityHint={isSaved ? `Starts the route to ${label.toLowerCase()}. Press and hold to change it.` : `Choose your ${label.toLowerCase()} address`}
+              accessibilityLabel={postcode ? `${label}, ${postcode}` : place ? `${label}, ${place.name}${distance ? `, ${distance}` : ''}` : isSaved ? label : `Set ${label}`}
+              accessibilityHint={postcode ? 'Searches your saved postcode. Press and hold to change it.' : isSaved ? `Starts the route to ${label.toLowerCase()}. Press and hold to change it.` : `Choose your ${label.toLowerCase()} address`}
               accessibilityActions={isSaved ? [{ name: 'longpress', label: `Change or remove ${label}` }] : undefined}
               onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'longpress') editSavedPlace(slot); }}
               onPress={() => void openSavedPlace(slot)}

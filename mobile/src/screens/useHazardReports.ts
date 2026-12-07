@@ -95,6 +95,10 @@ export function useHazardReports(
   const [reportNotice, setReportNotice] = React.useState<{ hazardId: string; text: string } | null>(null);
   const hazardsRef = React.useRef(hazards);
   hazardsRef.current = hazards;
+  // A refresh that started before a successful report (or a fresher refresh)
+  // must not replace the map with an older snapshot.
+  const hazardVersion = React.useRef(0);
+  const appliedHazardVersion = React.useRef(0);
   const [queuedReports, setQueuedReports] = React.useState<QueuedReport[]>([]);
   const queuedReportsRef = React.useRef(queuedReports);
   queuedReportsRef.current = queuedReports;
@@ -130,10 +134,14 @@ export function useHazardReports(
     async function fetchHazards() {
       const location = currentLocationRef.current;
       if (!location) return;
+      const version = ++hazardVersion.current;
       try {
         const { hazards: fetched } = await client.getNearbyHazards(location.lat, location.lon);
         // A reply without a list keeps the last one (web: loadNearbyHazards).
-        if (!cancelled && Array.isArray(fetched)) setHazards(fetched);
+        if (!cancelled && version > appliedHazardVersion.current && Array.isArray(fetched)) {
+          appliedHazardVersion.current = version;
+          setHazards(fetched);
+        }
       } catch {
         // Nearby hazards are a secondary layer on top of the core map.
       }
@@ -185,6 +193,7 @@ export function useHazardReports(
       const text = alreadyReported ? `${label} already reported here. Thanks for confirming it.` : `${label} reported.`;
       setReportNotice({ hazardId: created.id, text });
       announceRef.current(text);
+      appliedHazardVersion.current = ++hazardVersion.current;
       setHazards((current) => [created, ...current.filter((hazard) => hazard.id !== created.id)]);
       setSelectedHazardId(created.id);
     } catch (error) {
@@ -223,6 +232,7 @@ export function useHazardReports(
             } else {
               try {
                 const created = await client.createHazard(report.hazardType, report.lat, report.lon);
+                appliedHazardVersion.current = ++hazardVersion.current;
                 setHazards((current) => [created, ...current.filter((hazard) => hazard.id !== created.id)]);
                 announceRef.current(`${label} report sent.`);
               } catch (error) {
@@ -244,6 +254,7 @@ export function useHazardReports(
     try {
       if (direction === 'confirm') await client.confirmHazard(hazardId);
       else await client.denyHazard(hazardId);
+      appliedHazardVersion.current = ++hazardVersion.current;
       setHazards((current) =>
         current.map((h) =>
           h.id === hazardId

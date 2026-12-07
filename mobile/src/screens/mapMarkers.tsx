@@ -123,6 +123,7 @@ export function NavigationPuckMarker({
   avatarId,
   displayName,
   description,
+  reduceMotion = false,
 }: {
   now: { lat: number; lon: number };
   target: { lat: number; lon: number };
@@ -131,9 +132,12 @@ export function NavigationPuckMarker({
   avatarId: string;
   displayName: string;
   description: string;
+  reduceMotion?: boolean;
 }): React.JSX.Element {
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
   const [initialCoordinate] = React.useState(() => ({ latitude: now.lat, longitude: now.lon }));
+  const isAppleMap = Platform.OS === 'ios';
+  const [glideFrame, setGlideFrame] = React.useState<{ sample: typeof now; latitude: number; longitude: number } | null>(null);
   // Markers are drawn once as a bitmap; redraw briefly when the cone turns
   // (it moves in 5 degree steps, so this is rare while riding straight).
   const [redrawing, setRedrawing] = React.useState(true);
@@ -144,16 +148,42 @@ export function NavigationPuckMarker({
   }, [coneDegrees]);
 
   React.useEffect(() => {
+    if (isAppleMap) return;
     markerRef.current?.animateMarkerToCoordinate(
       { latitude: target.lat, longitude: target.lon },
       glideMs,
     );
-  }, [glideMs, target.lat, target.lon]);
+  }, [glideMs, isAppleMap, target.lat, target.lon]);
+
+  React.useEffect(() => {
+    if (!isAppleMap || reduceMotion || glideMs <= 0 || (now.lat === target.lat && now.lon === target.lon)) return;
+    // The iOS native marker animation refuses additional commands until its
+    // current animation finishes. Use a bounded coordinate glide that always
+    // gives the newest matched fix priority, without redrawing the avatar.
+    const start = performance.now();
+    const deltaLongitude = ((target.lon - now.lon + 540) % 360) - 180;
+    const timer = setInterval(() => {
+      const progress = Math.min(1, Math.max(0, (performance.now() - start) / glideMs));
+      setGlideFrame({
+        sample: now,
+        latitude: now.lat + (target.lat - now.lat) * progress,
+        longitude: ((now.lon + deltaLongitude * progress + 540) % 360) - 180,
+      });
+      if (progress === 1) clearInterval(timer);
+    }, 50);
+    return () => clearInterval(timer);
+  }, [glideMs, isAppleMap, now, reduceMotion, target]);
+
+  const coordinate = isAppleMap
+    ? (!reduceMotion && glideFrame?.sample === now
+      ? { latitude: glideFrame.latitude, longitude: glideFrame.longitude }
+      : { latitude: now.lat, longitude: now.lon })
+    : initialCoordinate;
 
   return (
     <Marker
       ref={markerRef}
-      coordinate={initialCoordinate}
+      coordinate={coordinate}
       title={displayName || 'Your location'}
       description={description}
       anchor={{ x: 0.5, y: 0.5 }}

@@ -88,6 +88,7 @@ const ROUTE_UPDATED_NOTICE_MS = 4000;
 /** The puck and camera glide to where the rider will be when the next fix
  * is due (fixes arrive about once a second), so motion never stops. */
 export const NAV_PUCK_GLIDE_MS = 1000;
+const IOS_RECENTRE_SETTLE_MS = 700;
 
 /** Where to draw the navigation puck: now, and at the end of its glide. */
 export interface NavigationPuckPlacement {
@@ -153,6 +154,7 @@ export interface InAppNavigation {
     gpsHeading?: number | null,
     speedMps?: number | null,
     glideMs?: number,
+    transition?: 'recentre',
   ) => void;
   finishInAppNavigation: (arrived?: boolean) => void;
   /** Set on arrival until the rider dismisses it or starts another route. */
@@ -317,6 +319,8 @@ export function useInAppNavigation(
   // shared camera model (Apple Maps and Google Maps differ).
   const navigationCameraCorrection = React.useRef(1);
   const navigationCameraFitTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const iosRecentreUntil = React.useRef(0);
+  const cameraFitGeneration = React.useRef(0);
   const navGpsTracker = React.useRef(new NavigationGpsTracker());
   const announcedNavigationStep = React.useRef<{ route: InAppNavigationRoute; index: number } | null>(null);
   const navigationPromptProgress = React.useRef<{ route: InAppNavigationRoute; targetIndex: number; stage: number } | null>(null);
@@ -327,6 +331,8 @@ export function useInAppNavigation(
   const fitRoute = React.useCallback((nextRoute: Pick<InAppNavigationRoute, 'coordinates'>, bottomPadding?: number, topPadding?: number) => {
     if (!mapReady || nextRoute.coordinates.length < 2) return;
     navigationFollowingRef.current = false;
+    iosRecentreUntil.current = 0;
+    cameraFitGeneration.current += 1;
     setNavigationFollowing(false);
     navigationCameraHeading.current = null;
     mapHeadingRef.current = 0;
@@ -354,7 +360,13 @@ export function useInAppNavigation(
     gpsHeading?: number | null,
     speedMps?: number | null,
     glideMs = 0,
+    transition?: 'recentre',
   ) => {
+    const recentre = transition === 'recentre' && Platform.OS === 'ios';
+    const now = Date.now();
+    // MapKit owns the one-shot animation; a GPS tick must not restart it.
+    // The caller can still update the puck and route progress on every fix.
+    if (Platform.OS === 'ios' && now < iosRecentreUntil.current) return;
     const step = routeForCamera.steps[stepIndex];
     if (!step || step.coordinates.length === 0) return;
 
@@ -368,11 +380,14 @@ export function useInAppNavigation(
     if (cameraPath.length === 0) return;
 
     const maneuverDistance = remainingDistanceOnPathMeters(here, step.coordinates);
-    const profile = navigationCameraProfile({
+    const defaultProfile = navigationCameraProfile({
       speedMps,
       maneuverDistanceMeters: maneuverDistance,
       maneuver: upcomingStep?.maneuver,
     });
+    const profile = Platform.OS === 'ios' && typeof speedMps === 'number' && speedMps >= 0 && speedMps < 7
+      ? { ...defaultProfile, pitch: Math.min(38, defaultProfile.pitch) }
+      : defaultProfile;
 
     const headingTarget = lookAheadCoordinateOnPath(
       here,
@@ -381,7 +396,7 @@ export function useInAppNavigation(
     );
     const routeHeading = bearingDegrees(here, headingTarget);
     const movingSpeed = Number.isFinite(speedMps) ? Number(speedMps) : null;
-    const candidateHeading = movingSpeed !== null
+    const candidateHeading = recentre && navigationCameraHeading.current !== null ? navigationCameraHeading.current : movingSpeed !== null
       && movingSpeed > 2.5
       && Number.isFinite(gpsHeading)
       && (gpsHeading ?? -1) >= 0
@@ -425,6 +440,9 @@ export function useInAppNavigation(
     // While moving, glide with the puck to its next predicted position.
     const gliding = glideMs > 0 && movingSpeed !== null && movingSpeed > 1.5;
     const transitionDuration = gliding ? glideMs : movingSpeed !== null && movingSpeed <= 1.5 ? 650 : 500;
+    const settleDuration = recentre ? IOS_RECENTRE_SETTLE_MS : transitionDuration;
+    if (recentre) iosRecentreUntil.current = reduceMotionEnabled ? 0 : now + settleDuration;
+    const generation = ++cameraFitGeneration.current;
     mapHeadingRef.current = heading;
     if (reduceMotionEnabled) {
       mapRef.current?.setCamera(camera);
@@ -440,7 +458,7 @@ export function useInAppNavigation(
       const pointForCoordinate = mapRef.current?.pointForCoordinate;
       if (typeof pointForCoordinate !== 'function') return;
       void pointForCoordinate.call(mapRef.current, { latitude: here.lat, longitude: here.lon }).then((point) => {
-        if (!navigationFollowingRef.current || !Number.isFinite(point?.y)) return;
+        if (generation !== cameraFitGeneration.current || !navigationFollowingRef.current || !Number.isFinite(point?.y)) return;
         const metresPerPoint = navigationMetresPerPoint(profile.zoom, here.lat);
         navigationCameraCorrection.current = nextNavigationCameraCorrection(navigationCameraCorrection.current, {
           targetOffset: navigationRiderScreenOffset(viewportHeight, topOcclusion, navigationSummaryHeight),
@@ -449,7 +467,7 @@ export function useInAppNavigation(
           pitch: profile.pitch,
         });
       }).catch(() => {});
-    }, (reduceMotionEnabled ? 0 : transitionDuration) + 80);
+    }, (reduceMotionEnabled ? 0 : settleDuration) + 80);
   }, [insets.top, mapRef, mapReady, navigationBannerHeight, navigationSummaryHeight, reduceMotionEnabled, spacing.sm, viewportHeight]);
 
   React.useEffect(() => {
@@ -457,6 +475,7 @@ export function useInAppNavigation(
   }, [navigationFollowing]);
 
   React.useEffect(() => () => {
+    cameraFitGeneration.current += 1;
     if (navigationCameraFitTimer.current) clearTimeout(navigationCameraFitTimer.current);
   }, []);
 
@@ -496,6 +515,8 @@ export function useInAppNavigation(
     navRerouting.current = false;
     navGpsTracker.current.reset();
     navigationCameraHeading.current = null;
+    iosRecentreUntil.current = 0;
+    cameraFitGeneration.current += 1;
     if (navigationCameraFitTimer.current) clearTimeout(navigationCameraFitTimer.current);
     navigationCameraFitTimer.current = null;
     navigationFollowingRef.current = true;
@@ -538,6 +559,7 @@ export function useInAppNavigation(
     }
     navigationFollowingRef.current = true;
     setNavigationFollowing(true);
+    iosRecentreUntil.current = 0;
     if (chosen.steps[0]) focusNavigationCamera(origin, chosen, 0);
   }, [focusNavigationCamera]);
 
@@ -1037,7 +1059,10 @@ export function useInAppNavigation(
           if (!navigationMutedRef.current) speakNavigationPrompt(reached);
         }
         focusNavigationCamera(
-          target,
+          // Apple Maps completes its camera move at its own pace. Follow
+          // the current matched position instead of moving a full fix ahead
+          // of the independently rendered puck. Keep Android's timed glide.
+          Platform.OS === 'ios' ? here : target,
           activeRoute,
           effectiveIndex,
           cameraHeading,
@@ -1067,26 +1092,34 @@ export function useInAppNavigation(
           }
         }
 
-        // A fix too uncertain to judge (tunnel, urban canyon) leaves the
-        // off-route timer as it is; a rider who has turned is on the next step.
+        // Compare the raw fix to both relevant steps, never the displayed puck.
         const nextRouteStep = activeRoute.steps[effectiveIndex + 1];
-        const routeStatus = navigationRouteStatus(
-          distanceToPathMeters(raw, effectiveStep.coordinates),
-          nextRouteStep ? distanceToPathMeters(raw, nextRouteStep.coordinates) : null,
-          position.coords.accuracy,
-        );
-        if (routeStatus === 'unknown') return;
-        if (routeStatus === 'on') {
+        const currentDistance = distanceToPathMeters(raw, effectiveStep.coordinates);
+        const nextDistance = nextRouteStep ? distanceToPathMeters(raw, nextRouteStep.coordinates) : null;
+        const accuracy = position.coords.accuracy;
+        const routeStatus = navigationRouteStatus(currentDistance, nextDistance, accuracy);
+        // A fixed 60 m corridor can mistake a parallel side street for the
+        // route. On iOS narrow it only while moving on a reliable fix, and
+        // allow for the reported error before classifying a departure.
+        const clearIosDeparture = Platform.OS === 'ios' && speed !== null && speed >= 4
+          && accuracy != null && Number.isFinite(accuracy) && accuracy >= 0 && accuracy <= 15
+          && currentDistance > 25 + accuracy && (nextDistance === null || nextDistance > 25 + accuracy);
+        if (routeStatus === 'unknown') {
+          if (Platform.OS === 'ios') navOffRouteSince.current = null;
+          return;
+        }
+        if (routeStatus === 'on' && !clearIosDeparture) {
           navOffRouteSince.current = null;
           return;
         }
 
-        if (!navOffRouteSince.current) {
-          navOffRouteSince.current = Date.now();
+        if (navOffRouteSince.current === null) {
+          navOffRouteSince.current = nowMs;
           return;
         }
-        // Shorter at speed (shared navigationOffRouteGraceMs).
-        if (Date.now() - navOffRouteSince.current < navigationOffRouteGraceMs(speed) || navRerouting.current) return;
+        const normalGrace = navigationOffRouteGraceMs(speed);
+        const grace = clearIosDeparture ? Math.min(normalGrace, 6_000) : normalGrace;
+        if (nowMs - navOffRouteSince.current < grace || navRerouting.current) return;
 
         navOffRouteSince.current = null;
         setNavigationNotice('Rerouting…');
@@ -1130,6 +1163,8 @@ export function useInAppNavigation(
 
   const stopFollowingRoute = React.useCallback(() => {
     navigationFollowingRef.current = false;
+    iosRecentreUntil.current = 0;
+    cameraFitGeneration.current += 1;
     setNavigationFollowing(false);
   }, []);
 

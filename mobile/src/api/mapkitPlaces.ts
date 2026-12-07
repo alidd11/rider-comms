@@ -112,6 +112,17 @@ export function createMapKitPlaces(bridge: MapKitPlaceBridge | null): NativeMaps
 }
 
 
+/** MapKit gives us instruction text but no structured turn field. Only
+ * display a directional glyph for these explicit, unambiguous commands. */
+export function appleInstructionManeuver(instruction: string): 'turn-left' | 'turn-right' | 'straight' | undefined {
+  const text = instruction.trim();
+  const turn = /^turn (left|right)(?:[.!]?$|\s+(?:onto|on|at|into)\s)/i.exec(text)?.[1]?.toLowerCase();
+  if (turn === 'left') return 'turn-left';
+  if (turn === 'right') return 'turn-right';
+  if (/^continue straight(?:[.!]?$|\s+(?:onto|on|at|into)\s)/i.test(text)) return 'straight';
+  return undefined;
+}
+
 function appleRoute(leg: AppleRouteLeg): InAppNavigationRoute {
   const stepMeters = leg.steps.reduce((total, step) => total + step.distanceMeters, 0);
   return {
@@ -119,6 +130,7 @@ function appleRoute(leg: AppleRouteLeg): InAppNavigationRoute {
     summary: leg.name,
     steps: leg.steps.map((step) => ({
       ...step,
+      maneuver: step.maneuver ?? appleInstructionManeuver(step.instruction),
       // MapKit supplies a whole-route ETA, not per-step travel times.
       durationSeconds: stepMeters > 0 ? leg.expectedTravelTime * step.distanceMeters / stepMeters : 0,
     })),

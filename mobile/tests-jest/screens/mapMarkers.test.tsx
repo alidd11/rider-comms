@@ -58,6 +58,7 @@ afterEach(() => {
 });
 
 test('the navigation puck glides ahead and points its cone the way the rider travels', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   const view = await render(puck(40));
   expect(mockAnimateMarkerToCoordinate).toHaveBeenCalledWith({ latitude: AHEAD.lat, longitude: AHEAD.lon }, 1000);
   expect(drawing(view)).toContain('navigation-puck-cone');
@@ -67,6 +68,29 @@ test('the navigation puck glides ahead and points its cone the way the rider tra
   expect(view.getByTestId('marker').props.tracksViewChanges).toBe(false);
   await view.rerender(puck(90));
   expect(view.getByTestId('marker').props.tracksViewChanges).toBe(true);
+});
+
+test('iOS immediately retargets the puck on a new fix without a queued native glide', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const draw = (now: typeof HERE, target: typeof HERE, reduceMotion = false) => (
+    <NavigationPuckMarker now={now} target={target} glideMs={1000} coneDegrees={null}
+      avatarId="ember" displayName="Sam" description="Your location" reduceMotion={reduceMotion} />
+  );
+  const next = { lat: 51.5003, lon: -0.1 };
+  const later = { lat: 51.5005, lon: -0.1 };
+  const view = await render(draw(HERE, AHEAD));
+  const coordinate = () => view.getByTestId('marker').props.coordinate;
+  expect(coordinate()).toEqual({ latitude: HERE.lat, longitude: HERE.lon });
+  await act(async () => { jest.advanceTimersByTime(500); });
+  expect(coordinate().latitude).toBeCloseTo(51.5001, 6);
+  await view.rerender(draw(next, later));
+  expect(coordinate()).toEqual({ latitude: next.lat, longitude: next.lon });
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  expect(coordinate().latitude).toBeCloseTo(later.lat, 7);
+  await view.rerender(draw(later, next, true));
+  await act(async () => { jest.advanceTimersByTime(1500); });
+  expect(coordinate()).toEqual({ latitude: later.lat, longitude: later.lon });
+  expect(mockAnimateMarkerToCoordinate).not.toHaveBeenCalled();
 });
 
 test('the navigation puck hides its cone when the direction is unknown', async () => {

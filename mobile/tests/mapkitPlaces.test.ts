@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RiderCommsClient } from '../src/api/client.ts';
-import { createMapKitPlaces } from '../src/api/mapkitPlaces.ts';
+import { appleInstructionManeuver, createMapKitPlaces } from '../src/api/mapkitPlaces.ts';
 import type { MapKitPlaceBridge } from '../src/api/mapkitPlaces.ts';
 import { navigationOptionsForPlatform, navigationProviderForPlatform } from '../src/navigationPreference.ts';
 
@@ -85,4 +85,36 @@ test('Apple shortcuts persist only the Apple reference, not the result or coordi
   assert.deepEqual(unavailable, initial);
   assert.deepEqual(updateSavedPlaceRecords(updated, 'work', null), initial);
   assert.deepEqual(readSavedPlaceRecords(JSON.stringify({ home: apple })), readSavedPlaceRecords(null));
+});
+
+test('Apple maneuvers only assign an arrow for explicit directions and preserve the instruction', async () => {
+  assert.equal(appleInstructionManeuver('Turn left onto Example Road'), 'turn-left');
+  assert.equal(appleInstructionManeuver(' TURN RIGHT. '), 'turn-right');
+  assert.equal(appleInstructionManeuver('Continue straight on Example Road'), 'straight');
+  for (const text of ['Head toward West Lane', 'Turn right or left', 'At the roundabout, take the second exit', 'Destination on your left', 'Tournez à gauche']) {
+    assert.equal(appleInstructionManeuver(text), undefined);
+  }
+  const bridge = fakeNative();
+  const leg = (await bridge.drivingLeg([a.lat, a.lon], [b.lat, b.lon], false, false, false))[0]!;
+  const instruction = 'Turn right onto Example Road';
+  bridge.drivingLeg = async () => [{ ...leg, steps: [{ ...leg.steps[0]!, instruction }] }];
+  const route = await createMapKitPlaces(bridge).getDrivingRoute(a, b);
+  assert.equal(route.steps[0]?.maneuver, 'turn-right');
+  assert.equal(route.steps[0]?.instruction, instruction);
+});
+
+test('a matching UK postcode without an Apple ID saves only the rider’s typed query', async () => {
+  const { encodeSavedPlaceRecords, normalizeSavedPostcode, readSavedPlaceRecords, updateSavedPlaceRecords } = await import('../src/search/savedPlaces.ts');
+  const place = { ...sample, name: 'SW1A 1AA', id: 'apple:transient', distanceMeters: 0 };
+  const initial = readSavedPlaceRecords(null);
+  assert.equal(normalizeSavedPostcode(' gir0aa '), 'GIR 0AA');
+  assert.equal(normalizeSavedPostcode('London'), null);
+  assert.strictEqual(updateSavedPlaceRecords(initial, 'home', place, 'EC1A 1BB'), initial);
+  const saved = updateSavedPlaceRecords(initial, 'home', place, '  sw1a1aa  ');
+  const storage = encodeSavedPlaceRecords(saved);
+  assert.deepEqual(JSON.parse(storage), { home: { postcodeQuery: 'SW1A 1AA' } });
+  assert.deepEqual(readSavedPlaceRecords(storage), saved);
+  assert.deepEqual(updateSavedPlaceRecords(saved, 'home', null), initial);
+  assert.deepEqual(readSavedPlaceRecords(JSON.stringify({ home: { postcodeQuery: 'London' } })), initial);
+  assert.deepEqual(JSON.parse(encodeSavedPlaceRecords(updateSavedPlaceRecords(saved, 'home', { ...place, appleIdentifier: 'official-id' }))), { home: { applePlaceId: 'official-id' } });
 });

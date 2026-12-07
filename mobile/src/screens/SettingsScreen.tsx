@@ -25,7 +25,7 @@ import type { AccountSessionSummary } from '../api/client';
 import { NAVIGATION_PROVIDER_OPTIONS, navigationOptionsForPlatform, type NavigationProvider } from '../navigationPreference';
 import { TOLL_EXEMPTION_OPTIONS, TOLLS_EXEMPTIONS_RELEASED } from '../tollExemptionPreference';
 import { CategoryRow, CheckRow, InfoRow, PlainRow, SegmentedRow, SettingsGroup, SettingsHeader, SwitchRow, usesInsetSettings, useSettingsPalette } from './SettingsListUi';
-import { RIDER_VEHICLE_GROUPS, RIDER_VEHICLE_OPTIONS, riderVehicleLabel } from '../riderPreferences';
+import { RIDER_VEHICLE_GROUPS, RIDER_VEHICLE_OPTIONS, riderVehicleLabel, riderVehicleSummary } from '../riderPreferences';
 import { MotorbikeIcon } from '../components/MotorbikeIcon';
 import * as Location from 'expo-location';
 import { PlaceSearchBar } from './PlaceSearchBar';
@@ -354,7 +354,7 @@ export function SettingsScreen(): React.JSX.Element {
 
         <SettingsGroup compact title="Riding">
           <CategoryRow first icon="shield-checkmark" tint="#F2802A" title="Ride Safe" value={rideSafeEnabled ? 'On' : 'Off'} onPress={() => openPage('rideSafe')} />
-          <CategoryRow customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
+          <CategoryRow customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleSummary(riderVehicle, Platform.OS)} spokenValue={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
         </SettingsGroup>
 
         <SettingsGroup compact title="Account">
@@ -459,7 +459,7 @@ function TollsExemptionsPage(): React.JSX.Element {
  * (PWA: the Saved places section of Map & navigation). */
 function SavedPlacesGroup(): React.JSX.Element {
   const { riderId } = useAuth();
-  const { savedPlaces, savedApplePlaces, setSavedPlace } = useSavedPlaces(riderId);
+  const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace } = useSavedPlaces(riderId);
   const searchRef = React.useRef<PlaceSearchHandle>(null);
   const [near, setNear] = React.useState<{ lat: number; lon: number } | null>(null);
 
@@ -477,20 +477,21 @@ function SavedPlacesGroup(): React.JSX.Element {
   React.useEffect(() => { void locate(false); }, [locate]);
 
   return (
-    <SettingsGroup title="Saved places" note="Tap Home or Work in Where to on the map and the route starts straight away.">
+    <SettingsGroup title="Saved places" note={Platform.OS === 'ios' ? 'Tap Home or Work in Where to on the map. A saved postcode opens search so you can confirm the destination.' : 'Tap Home or Work in Where to on the map and the route starts straight away.'}>
       {SAVED_PLACE_SLOTS.map((slot, index) => {
         const place = savedPlaces[slot];
+        const postcode = savedPostcodes[slot];
         return (
           <PlainRow
             key={slot}
             first={index === 0}
             title={SAVED_PLACE_LABELS[slot]}
-            value={place?.name ?? (savedApplePlaces[slot] ? 'Saved' : 'Not set')}
+            value={postcode ?? place?.name ?? (savedApplePlaces[slot] ? 'Saved' : 'Not set')}
             onPress={() => {
-              const change = () => searchRef.current?.open({ saveAs: slot, current: place });
-              if (!savedApplePlaces[slot]) { change(); return; }
+              const change = () => searchRef.current?.open({ saveAs: slot, current: place, initialQuery: postcode });
+              if (!savedApplePlaces[slot] && !postcode) { change(); return; }
               const label = SAVED_PLACE_LABELS[slot];
-              Alert.alert(label, 'Manage this saved Apple Maps place.', [
+              Alert.alert(label, postcode ?? 'Manage this saved Apple Maps place.', [
                 { text: `Change ${label}`, onPress: change },
                 { text: `Remove ${label}`, style: 'destructive', onPress: () => setSavedPlace(slot, null) },
                 { text: 'Cancel', style: 'cancel' },

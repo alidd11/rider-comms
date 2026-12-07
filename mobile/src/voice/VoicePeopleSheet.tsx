@@ -29,21 +29,33 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
       <Pressable accessible={false} style={styles.backdrop} onPress={onClose}>
         <Pressable accessible={false} style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} onPress={(event) => event.stopPropagation()}>
           <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>Nearby riders</Text>
+            <View style={styles.titleGroup}>
+              <Text accessibilityRole="header" style={styles.sheetTitle}>Nearby riders</Text>
+              <Text style={styles.headerSubtitle}>Voice and rider controls</Text>
+            </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={({ pressed }) => [styles.iconButton, pressed && pressedFeedback]}>
               <Ionicons name="close" size={22} color={colors.textPrimary} />
             </Pressable>
           </View>
-          <ScrollView>
+          <ScrollView contentContainerStyle={styles.sheetContent}>
             {voiceStatus}
             {speakerStatus}
             {nearbySummary}
             {peers.size === 0 ? (
-              <Text style={styles.sheetCaption}>No riders on voice yet.</Text>
+              <View style={styles.emptyCard}>
+                <View style={styles.emptyIcon} accessible={false} importantForAccessibility="no">
+                  <Ionicons name="people-outline" size={22} color={colors.accentInk} />
+                </View>
+                <View style={styles.peerIdentity}>
+                  <Text style={styles.emptyTitle}>No riders on voice yet.</Text>
+                  <Text style={styles.emptyDescription}>Riders appear here after you connect on Nearby Voice.</Text>
+                </View>
+              </View>
             ) : (
-              <Text style={styles.sheetCaption}>
-                Recent voice riders. Muting stops you hearing each other for this session. Blocking also hides you from each other in Nearby.
-              </Text>
+              <View style={styles.sectionHeading}>
+                <Text accessibilityRole="header" style={styles.sectionTitle}>Recent on voice</Text>
+                <Text style={styles.headerSubtitle}>Mute for this session, or block to hide from each other in Nearby.</Text>
+              </View>
             )}
             {[...peers].reverse().map(([peerId, name]) => {
               const muted = mutedPeers.has(peerId);
@@ -51,7 +63,7 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
               return (
                 <View key={peerId} style={styles.peerRow}>
                   <View style={styles.peerIdentity}>
-                    <Text style={styles.peerName} numberOfLines={1}>{name}</Text>
+                    <Text style={styles.peerName} numberOfLines={2}>{name}</Text>
                     <Text style={styles.peerStatus}>{statusOf(peerId)}</Text>
                   </View>
                   <Pressable
@@ -86,9 +98,17 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: { maxHeight: '70%', backgroundColor: colors.surface, borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sheetTitle: { ...type.subheading, color: colors.textPrimary },
-  sheetCaption: { ...type.caption, color: colors.textSecondary, marginBottom: spacing.sm },
+  sheetHeader: { gap: spacing.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  titleGroup: { flex: 1, minWidth: 0, paddingVertical: spacing.xs },
+  sheetTitle: { ...type.heading, color: colors.textPrimary },
+  headerSubtitle: { ...type.caption, color: colors.textSecondary, marginTop: spacing.xs },
+  sheetContent: { paddingTop: spacing.sm, paddingBottom: spacing.xs },
+  emptyCard: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, marginTop: spacing.xs, padding: spacing.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.md },
+  emptyIcon: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  emptyTitle: { ...type.subheading, color: colors.textPrimary },
+  emptyDescription: { ...type.caption, color: colors.textSecondary, marginTop: spacing.xs },
+  sectionHeading: { paddingTop: spacing.sm, paddingBottom: spacing.md },
+  sectionTitle: { ...type.subheading, color: colors.textPrimary },
   iconButton: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   peerRow: { flexDirection: 'row', alignItems: 'center', minHeight: 56, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   peerIdentity: { flex: 1, minWidth: 0 },

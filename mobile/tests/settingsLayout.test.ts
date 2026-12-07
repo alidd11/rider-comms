@@ -22,7 +22,7 @@ describe('Settings mockup contract', () => {
     }
     assert.equal((root.match(/<CategoryRow /g) ?? []).length, 10);
     // The root shows the current choice where there is one.
-    assert.match(root, /title="Vehicle details" value=\{riderVehicleLabel\(riderVehicle, Platform\.OS\)\}/);
+    assert.match(root, /title="Vehicle details" value=\{riderVehicleSummary\(riderVehicle, Platform\.OS\)\} spokenValue=\{riderVehicleLabel\(riderVehicle, Platform\.OS\)\}/);
     assert.match(root, /title="Your plan" value=\{PLAN_INFO\[zoneTier\]\.name\} onPress=\{\(\) => navigation\.push\('Billing'\)\}/);
     // The version is on the About page, not under the list.
     assert.doesNotMatch(root, /Version \{appVersion\}/);

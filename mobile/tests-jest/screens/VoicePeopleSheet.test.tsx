@@ -40,6 +40,7 @@ test('lists the most recent rider first with their voice status', async () => {
   await renderSheet();
   const names = screen.getAllByText(/^(Maya|Jay)$/).map((node) => node.props.children);
   expect(names).toEqual(['Jay', 'Maya']);
+  expect(screen.getByRole('header', { name: 'Recent on voice' })).toBeTruthy();
   expect(screen.getByText('Muted')).toBeTruthy();
   expect(screen.getByText('On voice')).toBeTruthy();
 });
@@ -51,6 +52,7 @@ test('shows the nearby count and privacy note even before anyone is on voice', a
   });
   expect(screen.getByText('1 rider nearby · exact locations private')).toBeTruthy();
   expect(screen.getByText('No riders on voice yet.')).toBeTruthy();
+  expect(screen.getByText('Riders appear here after you connect on Nearby Voice.')).toBeTruthy();
   expect(screen.queryByLabelText(/Report /)).toBeNull();
 });
 

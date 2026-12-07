@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StopOnTheWay } from '@rider-comms/shared';
@@ -53,9 +53,19 @@ export function StopsOnTheWaySheet({
   const label = STOP_KINDS.find((entry) => entry.key === kind)!.label.toLowerCase();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button" />
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} testID="stops-on-the-way">
-        <Text style={styles.title} accessibilityRole="header">On the way</Text>
+      <Pressable style={styles.backdrop} onPress={onClose} accessible={false} importantForAccessibility="no" />
+      <View accessibilityViewIsModal style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} testID="stops-on-the-way">
+        <View style={styles.header}>
+          <Text style={styles.title} accessibilityRole="header">On the way</Text>
+          <Pressable
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            style={({ pressed }) => [styles.close, pressed && styles.rowPressed]}
+          >
+            <Text style={styles.closeLabel}>Close</Text>
+          </Pressable>
+        </View>
         <View style={styles.kinds} accessibilityRole="radiogroup">
           {STOP_KINDS.map((entry) => {
             const selected = entry.key === kind;
@@ -77,41 +87,59 @@ export function StopsOnTheWaySheet({
         {status === 'loading' ? <ActivityIndicator style={styles.state} color={colors.accent} accessibilityLabel="Searching along the route" /> : null}
         {status === 'error' ? <Text style={styles.state}>Couldn’t search along the route. Try again.</Text> : null}
         {status === 'ready' && stops.length === 0 ? <Text style={styles.state}>No {label} found along the rest of the route.</Text> : null}
-        {status === 'ready' ? stops.map(({ place, text }) => (
-          <Pressable
-            key={place.id}
-            onPress={() => onChoose(place)}
-            accessibilityRole="button"
-            accessibilityLabel={[place.name, place.address, text].filter(Boolean).join(', ')}
-            accessibilityHint="Adds this stop to your route"
-            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-          >
-            <View style={styles.rowText}>
-              <Text style={styles.rowName} numberOfLines={1}>{place.name}</Text>
-              {place.address ? <Text style={styles.rowAddress} numberOfLines={1}>{place.address}</Text> : null}
-            </View>
-            {text ? <Text style={styles.rowDetour}>{text}</Text> : null}
-          </Pressable>
-        )) : null}
+        {status === 'ready' && stops.length > 0 ? (
+          <ScrollView style={styles.results} testID="stops-results" keyboardShouldPersistTaps="handled">
+            {stops.map(({ place, text, detourSeconds }) => {
+              const detour = detourSeconds === null || !text ? 'Detour estimate unavailable' : text;
+              return (
+                <Pressable
+                  key={place.id}
+                  onPress={() => onChoose(place)}
+                  accessibilityRole="button"
+                  accessibilityLabel={['Add stop', place.name, place.address, detour].filter(Boolean).join(', ')}
+                  accessibilityHint="Keeps your destination"
+                  style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                >
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowName} numberOfLines={2}>{place.name}</Text>
+                    {place.address ? <Text style={styles.rowAddress} numberOfLines={2}>{place.address}</Text> : null}
+                    <Text style={[styles.rowDetour, detourSeconds === null && styles.rowDetourUnknown]}>{detour}</Text>
+                  </View>
+                  <View style={styles.add}>
+                    <Text style={styles.addLabel}>Add stop</Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },
-  sheet: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.md, borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg, backgroundColor: colors.surface },
-  title: { ...type.subheading, color: colors.textPrimary, fontSize: 18, fontWeight: '800' },
+  // The modal blocks map interaction; a light scrim keeps guidance visible.
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.22)' },
+  sheet: { maxHeight: '70%', gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.md, borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg, backgroundColor: colors.surface },
+  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  close: { minWidth: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.sm, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
+  closeLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '800' },
+  title: { ...type.subheading, flex: 1, color: colors.textPrimary, fontSize: 18, fontWeight: '800' },
   kinds: { flexDirection: 'row', gap: spacing.sm },
   kind: { flex: 1, minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceRaised },
   kindSelected: { backgroundColor: colors.accent, borderColor: colors.accent },
   kindText: { ...type.caption, color: colors.textSecondary, fontWeight: '800' },
   kindTextSelected: { color: colors.accentText },
   state: { ...type.body, color: colors.textSecondary, paddingVertical: spacing.md, textAlign: 'center' },
+  results: { flexGrow: 0, flexShrink: 1 },
   row: { minHeight: MIN_TOUCH_TARGET + 8, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   rowPressed: { opacity: 0.7 },
-  rowText: { flex: 1, minWidth: 0 },
+  rowText: { flex: 1, minWidth: 0, gap: 2 },
+  add: { maxWidth: '40%', paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radii.md, backgroundColor: colors.accentSoft },
+  addLabel: { ...type.caption, color: colors.accentInk, fontWeight: '800', textAlign: 'center' },
   rowName: { ...type.body, color: colors.textPrimary, fontWeight: '700' },
   rowAddress: { ...type.caption, color: colors.textMuted },
   rowDetour: { ...type.caption, color: colors.accentInk, fontWeight: '800' },
+  rowDetourUnknown: { color: colors.textSecondary, fontWeight: '600' },
 });

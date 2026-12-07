@@ -367,7 +367,8 @@ appId: com.ridercomms.app
             visible:
               id: close-menu
           commands:
-            - tapOn: "View profile"
+            - tapOn:
+                id: menu-profile-card
       - extendedWaitUntil:
           visible: "^Profile$"
           timeout: 10000

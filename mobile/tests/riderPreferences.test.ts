@@ -7,6 +7,7 @@ import {
   RIDER_VEHICLE_OPTIONS,
   parseRiderVehicle,
   riderVehicleLabel,
+  riderVehicleSummary,
   parseSpokenDirections,
   riderVehicleStorageKey,
   spokenDirectionsStorageKey,
@@ -46,6 +47,13 @@ test('routes suit only the vehicles they were reviewed for', () => {
   assert.ok(count('scooter') < CURATED_ROUTES.length);
   // No route has been checked for vans or motorhomes yet; Routes says so.
   assert.equal(count('van'), 0);
+});
+
+test('iOS Settings summaries distinguish the sizes without changing Android labels', () => {
+  assert.deepEqual(RIDER_VEHICLE_OPTIONS.map(([vehicle]) => riderVehicleSummary(vehicle, 'ios')),
+    ['Over 125 cc', 'Up to 125 cc', 'Scooter / moped', 'Car', 'Van / motorhome']);
+  assert.ok(RIDER_VEHICLE_OPTIONS.every(([vehicle]) => riderVehicleSummary(vehicle, 'android') === riderVehicleLabel(vehicle, 'android')));
+  assert.equal(riderVehicleSummary('nope' as never, 'ios'), '');
 });
 
 test('route types come from each route\'s road type and difficulty', () => {

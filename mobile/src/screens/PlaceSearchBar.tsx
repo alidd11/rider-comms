@@ -26,7 +26,7 @@ import type { PlaceResult, PlaceSearchFailure, PlaceSuggestion } from '../api/pl
 import { nearbySearchCacheKey, PlacesCache, wrapPlacesSearchWithCache } from '../api/placesCache';
 import { useAuth } from '../auth/AuthContext';
 import { addRecentPlace, parseRecentPlaces, recentPlacesStorageKey } from '../search/recentPlaces';
-import { SAVED_PLACE_LABELS } from '../search/savedPlaces';
+import { normalizeSavedPostcode, SAVED_PLACE_LABELS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
 import { useSettings } from '../settings/SettingsContext';
 import { PLACE_BADGES, PlaceBadge } from '../components/PlaceBadge';
@@ -57,7 +57,7 @@ const CATEGORIES: readonly { label: SearchCategoryLabel; types: readonly string[
 
 /** Opens search from elsewhere: on a category, or to choose Home or Work. */
 export interface PlaceSearchHandle {
-  open: (options?: { category?: SearchCategoryLabel; saveAs?: SavedPlaceSlot; current?: PlaceResult }) => void;
+  open: (options?: { category?: SearchCategoryLabel; saveAs?: SavedPlaceSlot; current?: PlaceResult; initialQuery?: string }) => void;
 }
 
 export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
@@ -65,7 +65,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   onSelect: (place: PlaceResult) => void;
   onRequestLocation: () => Promise<void>;
   /** A place chosen (or null: removed) while search was choosing Home or Work. */
-  onSave?: (slot: SavedPlaceSlot, place: PlaceResult | null) => void;
+  onSave?: (slot: SavedPlaceSlot, place: PlaceResult | null, riderQuery?: string) => void;
   /** False hides the Where to? bar, for search opened only from code (Settings). */
   showBar?: boolean;
 }>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true }, ref): React.JSX.Element {
@@ -186,6 +186,10 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         if (activeCategory !== options.category) invalidateSearch();
         setActiveCategory(options.category);
         setQuery(options.category);
+      } else if (options?.initialQuery) {
+        invalidateSearch();
+        setActiveCategory(null);
+        setQuery(options.initialQuery);
       }
       setOpen(true);
       if (!near) void onRequestLocation();
@@ -213,10 +217,13 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   function choose(place: PlaceResult): void {
     if (saveAs && place.id.startsWith('apple:') && (!place.appleIdentifier || place.appleIdentifier.length > 512)) {
-      Alert.alert('Can’t save this place', 'Apple Maps can’t save a shortcut for this result. You can still search for it on the map and use it for this trip.');
-      return;
-    }
-    if (saveAs) onSave?.(saveAs, place);
+      const postcode = normalizeSavedPostcode(query);
+      if (!postcode || normalizeSavedPostcode(place.name) !== postcode) {
+        Alert.alert('Can’t save this place', 'Try searching for a full UK postcode or choose a different address. You can still use this result for a trip.');
+        return;
+      }
+      onSave?.(saveAs, place, postcode);
+    } else if (saveAs) onSave?.(saveAs, place);
     onSelect(place);
     // Do not persist automatic history of Apple-supplied results.
     if (!place.id.startsWith('apple:')) void rememberPlace(place);

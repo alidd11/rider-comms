@@ -17,7 +17,7 @@ const SAFE_AREA_METRICS = {
 
 // One stable client: a new object per render would re-run the search bar's
 // effects forever.
-const mockAuth = { riderId: 'rider-1', client: { searchNearbyPlaces: jest.fn() } };
+const mockAuth = { riderId: 'rider-1', client: { searchNearbyPlaces: jest.fn(), suggestPlaces: jest.fn(), placeDetails: jest.fn() } };
 jest.mock('../../src/api/nativeMapKitPlaces', () => ({ resolveSavedApplePlace: jest.fn() }));
 jest.mock('../../src/screens/ApplePlaceResultsMap', () => ({ ApplePlaceResultsMap: () => null }));
 
@@ -53,6 +53,29 @@ function Harness(overrides: Partial<MapDrawerProps>): React.JSX.Element {
 
 beforeEach(async () => {
   await AsyncStorage.clear();
+  mockAuth.client.suggestPlaces.mockReset();
+  mockAuth.client.placeDetails.mockReset();
+});
+
+it('saves a selected postcode without an Apple identifier and asks the rider to confirm a fresh result', async () => {
+  const place = { ...ACE, id: 'apple:postcode-fixture', name: 'SW1A 1AA', address: 'London, England' };
+  mockAuth.client.suggestPlaces.mockResolvedValue({ suggestions: [place] });
+  mockAuth.client.placeDetails.mockResolvedValue({ place });
+  const onSelectPlace = jest.fn();
+  const onRouteToPlace = jest.fn();
+  const key = savedPlacesStorageKey('rider-1');
+  await render(<Harness onSelectPlace={onSelectPlace} onRouteToPlace={onRouteToPlace} />);
+  await fireEvent.press(screen.getByLabelText('Set Home'));
+  await fireEvent.changeText(screen.getByPlaceholderText('Your home address'), 'sw1a 1aa');
+  await fireEvent.press(await screen.findByLabelText('SW1A 1AA, London, England'));
+  expect(onSelectPlace).toHaveBeenCalledTimes(1);
+  expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({ home: { postcodeQuery: 'SW1A 1AA' } });
+  expect(await AsyncStorage.getItem(recentPlacesStorageKey('rider-1'))).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Home, SW1A 1AA'));
+  expect(screen.getByDisplayValue('SW1A 1AA')).toBeTruthy();
+  expect(onRouteToPlace).not.toHaveBeenCalled();
+  await fireEvent.press(await screen.findByLabelText('SW1A 1AA, London, England'));
+  expect(onSelectPlace).toHaveBeenCalledTimes(2);
 });
 
 it('opens Group Ride and keeps the Home, Work and Petrol shortcuts', async () => {

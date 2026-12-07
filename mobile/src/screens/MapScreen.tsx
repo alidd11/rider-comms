@@ -468,7 +468,7 @@ export function MapScreen(): React.JSX.Element {
   useTripLiveActivity(
     activeRoute && currentNavigationStep
       ? {
-        maneuver: upcomingNavigationStep?.maneuver ?? 'arrive',
+        maneuver: upcomingNavigationStep ? upcomingNavigationStep.maneuver : 'arrive',
         instruction: navigationGuidanceInstruction,
         distanceLabel: formatNavigationDistance(distanceToCurrentStepEnd, unitSystem),
         arrivalLabel: navigationArrivalLabel,
@@ -492,7 +492,11 @@ export function MapScreen(): React.JSX.Element {
     if (!location) return;
     if (activeRoute && currentNavigationStep) {
       resumeFollowingRoute();
-      focusNavigationCamera(location, activeRoute, navigationStepIndex);
+      if (Platform.OS === 'ios') {
+        focusNavigationCamera(navigationPuck?.now ?? location, activeRoute, navigationStepIndex, null, navigationSpeedMps, 0, 'recentre');
+      } else {
+        focusNavigationCamera(location, activeRoute, navigationStepIndex);
+      }
       return;
     }
     focusCoordinate(location);
@@ -760,6 +764,8 @@ export function MapScreen(): React.JSX.Element {
             showsCompass={false}
             showsMyLocationButton={false}
             showsTraffic={Boolean(activeRoute)}
+            showsBuildings={Platform.OS !== 'ios' || !activeRoute}
+            showsPointsOfInterests={Platform.OS !== 'ios' || !activeRoute}
             toolbarEnabled={false}
             rotateEnabled={Boolean(activeRoute)}
             pitchEnabled={Boolean(activeRoute)}
@@ -780,6 +786,7 @@ export function MapScreen(): React.JSX.Element {
                 avatarId={avatarId}
                 displayName={displayName}
                 description={shareRideLocation ? 'Your live group-ride location' : 'Your location'}
+                reduceMotion={reduceMotionEnabled}
               />
             ) : (
               // Turn-by-turn navigation already drives the marker above via

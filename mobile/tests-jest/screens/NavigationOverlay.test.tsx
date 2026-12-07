@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import { NavigationRoadAhead } from '../../src/components/NavigationRoadAhead';
 import { NavigationNightContext } from '../../src/navigationTone';
@@ -55,6 +55,38 @@ test('exposes the visible foreground-only warning as an accessibility alert', as
   const view = await render(screen(false, warning));
   expect(view.getByText(warning)).toBeTruthy();
   expect(view.getByRole('alert', { name: warning }).props.accessibilityLiveRegion).toBe('polite');
+});
+
+test('iOS text-only route cues display the provider instruction without inventing an arrow', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const view = await render(
+      <NavigationBanner
+        top={0}
+        upcomingStep={step('Turn right at the lights onto Camden Rd')}
+        followingStep={step('At the junction, keep left towards Caledonian Rd', 'unrecognised')}
+        distanceToStepEnd={965}
+        unitSystem="mi"
+        roadName="Camden Rd"
+        glanceAction="Arrive"
+        guidanceInstruction="Turn right at the lights onto Camden Rd"
+        roadAlerts={[]}
+        notice={null}
+        onHeight={() => {}}
+      />,
+    );
+    expect(view.getByText('Turn right at the lights onto Camden Rd')).toBeTruthy();
+    expect(view.getByText('At the junction, keep left towards Caledonian Rd')).toBeTruthy();
+    expect(view.queryByText('Arrive')).toBeNull();
+    expect(view.queryByTestId('navigation-current-maneuver')).toBeNull();
+    expect(view.queryByTestId('navigation-following-maneuver')).toBeNull();
+
+    await view.rerender(screen(false, null));
+    expect(view.getByTestId('navigation-current-maneuver')).toBeTruthy();
+    expect(view.getByTestId('navigation-following-maneuver')).toBeTruthy();
+  } finally {
+    jest.restoreAllMocks();
+  }
 });
 
 test('by day the cards keep the theme colours', async () => {

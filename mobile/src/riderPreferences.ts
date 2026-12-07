@@ -33,6 +33,17 @@ export function riderVehicleLabel(vehicle: RiderVehicle, platform?: string): str
   }
   return RIDER_VEHICLE_OPTIONS.find(([option]) => option === vehicle)?.[1] ?? '';
 }
+/** Compact iOS Settings summary; the picker still shows the full labels. */
+export function riderVehicleSummary(vehicle: RiderVehicle, platform?: string): string {
+  if (platform !== 'ios') return riderVehicleLabel(vehicle, platform);
+  switch (vehicle) {
+    case 'motorcycle_large': return 'Over 125 cc';
+    case 'motorcycle_small': return 'Up to 125 cc';
+    case 'scooter': return 'Scooter / moped';
+    case 'van': return 'Van / motorhome';
+    default: return riderVehicleLabel(vehicle, platform);
+  }
+}
 export function riderVehicleStorageKey(riderId: string): string {
   return `@rider-comms/settings/vehicle/${riderId}`;
 }

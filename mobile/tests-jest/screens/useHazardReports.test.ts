@@ -84,6 +84,36 @@ test('a reply without a hazard list keeps the hazards already shown', async () =
   expect(result.current.hazards).toEqual([fakeHazard('h1')]);
 });
 
+test('a delayed refresh cannot wipe a just-reported marker or its detail card', async () => {
+  let resolveOld!: (value: { hazards: HazardReport[] }) => void;
+  const client = {
+    getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('new')] }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; })),
+  };
+  const { result } = await renderHazards({ client });
+  await act(async () => { await result.current.openReportSheet(); });
+  await act(async () => { await result.current.handleReport('police'); });
+  await act(async () => { resolveOld({ hazards: [] }); });
+  expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['new']);
+  expect(result.current.selectedHazard?.id).toBe('new');
+  await act(async () => { jest.advanceTimersByTime(60_000); });
+  expect(client.getNearbyHazards).toHaveBeenCalledTimes(2);
+  expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['new']);
+});
+
+test('an older refresh cannot restore an obsolete road report over a newer list', async () => {
+  let resolveOld!: (value: { hazards: HazardReport[] }) => void;
+  const client = {
+    getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('latest')] }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; })),
+  };
+  const { result } = await renderHazards({ client });
+  await act(async () => { jest.advanceTimersByTime(60_000); });
+  expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['latest']);
+  await act(async () => { resolveOld({ hazards: [fakeHazard('obsolete')] }); });
+  expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['latest']);
+});
+
 test('clears hazards and skips fetching without a current location', async () => {
   const client = { getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('h1')] })) };
   const { result } = await renderHazards({ client, hasCurrentLocation: false });
