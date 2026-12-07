@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Text } from 'react-native';
+import { Linking, Text } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, forgetRiderOnDevice, SESSION_ENDED_NOTICE, useAuth } from '../../src/auth/AuthContext';
@@ -470,4 +470,38 @@ test('a late session-ended response from before logout leaves the newly signed-i
   expect(result.current?.riderId).toBe('other_rider');
   expect(mockDeleteItemAsync).not.toHaveBeenCalled();
   expect(screen.queryByText(SESSION_ENDED_NOTICE)).toBeNull();
+});
+
+test('opening the reset return link checks a running session and shows sign-in only after 401', async () => {
+  let onUrl: ((event: { url: string }) => void) | undefined;
+  const remove = jest.fn();
+  const listener = jest.spyOn(Linking, 'addEventListener').mockImplementation((_event, handler) => {
+    onUrl = handler;
+    return { remove } as ReturnType<typeof Linking.addEventListener>;
+  });
+  try {
+    mockGetItemAsync.mockResolvedValue(cachedSession());
+    const { result } = await renderAuth();
+    await flushSplashDelay();
+    await waitFor(() => expect(result.current.riderId).toBe('me'));
+    mockClientImpl.getMe.mockClear();
+    mockDeleteItemAsync.mockClear();
+    const calls = (RiderCommsClient as unknown as jest.Mock).mock.calls;
+    const onUnauthorized = calls[calls.length - 1][3] as () => void;
+    await act(async () => { onUrl?.({ url: 'ridercomms://join?code=ABC234' }); });
+    expect(mockClientImpl.getMe).not.toHaveBeenCalled();
+    await act(async () => { onUrl?.({ url: 'ridercomms://signin' }); });
+    expect(mockClientImpl.getMe).toHaveBeenCalledTimes(1);
+    expect(mockDeleteItemAsync).not.toHaveBeenCalled();
+    mockClientImpl.getMe.mockImplementationOnce(async () => {
+      onUnauthorized();
+      throw new Error('Server rejected expired session');
+    });
+    await act(async () => { onUrl?.({ url: 'ridercomms://signin' }); });
+    expect(mockDeleteItemAsync).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(SESSION_ENDED_NOTICE)).toBeTruthy();
+    expect(remove).toHaveBeenCalled();
+  } finally {
+    listener.mockRestore();
+  }
 });

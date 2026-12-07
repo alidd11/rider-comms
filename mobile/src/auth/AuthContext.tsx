@@ -33,6 +33,7 @@ import { AppleAuthButton } from './AppleAuthButton';
 import { createAppleAuthorizationFlow } from './appleAuthorizationFlow';
 import { nativeAppleAuthorization } from './nativeAppleAuthorization';
 import { socialRetryDelayMs } from '../friends/socialRetry';
+import { createSignInReturnCheck } from './returnToSignIn';
 
 
 // Expo SecureStore allows only letters, digits, periods, hyphens and underscores.
@@ -769,6 +770,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       },
     };
   }, [session, clearLocalSession]);
+
+  // Cold launches validate saved credentials above. A password reset can also
+  // return to an app that is still running; explicitly check that same session.
+  React.useEffect(() => {
+    if (!value) return;
+    const checkReturnLink = createSignInReturnCheck(() => value.client.getMe());
+    const subscription = Linking.addEventListener('url', ({ url }) => void checkReturnLink(url));
+    return () => subscription.remove();
+  }, [value]);
 
   // After an offline launch, keep asking the server about the saved session,
   // backing off like the friends feed, until it answers. A 401 signs out via
