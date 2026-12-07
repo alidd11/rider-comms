@@ -167,18 +167,30 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     };
   }, [query, activeCategory, near, client, retryToken]);
 
+  const invalidateSearch = React.useCallback(() => {
+    // Invalidate work synchronously, before React runs the next search effect.
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    requestRef.current += 1;
+    pickRef.current += 1;
+    setPickingId(null);
+    setResults([]);
+    setSuggestions([]);
+    setSearchError(null);
+  }, []);
+
   React.useImperativeHandle(ref, () => ({
     open: (options) => {
       setSaveAs(options?.saveAs ?? null);
       setSavedCurrent(options?.saveAs ? options.current ?? null : null);
       if (options?.category) {
+        if (activeCategory !== options.category) invalidateSearch();
         setActiveCategory(options.category);
         setQuery(options.category);
       }
       setOpen(true);
       if (!near) void onRequestLocation();
     },
-  }), [near, onRequestLocation]);
+  }), [activeCategory, invalidateSearch, near, onRequestLocation]);
 
   async function chooseSuggestion(suggestion: PlaceSuggestion): Promise<void> {
     if (pickingId) return;
@@ -228,6 +240,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   }
 
   function chooseCategory(category: (typeof CATEGORIES)[number]): void {
+    invalidateSearch();
     if (activeCategory === category.label) {
       setActiveCategory(null);
       setQuery('');
@@ -237,15 +250,17 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     setQuery(category.label);
   }
 
-  function updateQuery(value: string): void {
+  const updateQuery = React.useCallback((value: string) => {
+    if (!activeCategory && value === query) return;
+    invalidateSearch();
     setActiveCategory(null);
     setQuery(value);
-  }
+  }, [activeCategory, invalidateSearch, query]);
 
   const { voiceConnected } = useVoiceMute();
   const [voiceProblem, setVoiceProblem] = React.useState<string | null>(null);
   const voice = useVoiceSearch(
-    React.useCallback((words: string) => { setVoiceProblem(null); setActiveCategory(null); setQuery(words); }, []),
+    React.useCallback((words: string) => { setVoiceProblem(null); updateQuery(words); }, [updateQuery]),
     setVoiceProblem,
   );
   // Hidden while a voice room is connected: the room keeps the microphone.

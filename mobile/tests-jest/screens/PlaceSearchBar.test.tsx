@@ -359,3 +359,27 @@ test('does not store the raw Apple search result in Recents after choosing it', 
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: result.id }));
   expect(await AsyncStorage.getItem(recentPlacesStorageKey(RIDER_ID))).toBeNull();
 });
+
+test('editing the query while place details load cannot select the old destination', async () => {
+  mockClient.suggestPlaces
+    .mockResolvedValueOnce({ suggestions: [suggestion('old', 'Old Destination')] })
+    .mockResolvedValueOnce({ suggestions: [suggestion('new', 'New Destination')] });
+  let answer!: (value: { place: PlaceSummary }) => void;
+  mockClient.placeDetails
+    .mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }))
+    .mockResolvedValueOnce({ place: place('new', 'New Destination') });
+  const props = await renderSearchBar();
+  await openSearch();
+  await typeQuery('old destination');
+  await fireEvent.press(await screen.findByLabelText('Old Destination, Old Destination address'));
+
+  await fireEvent.changeText(screen.getByPlaceholderText('Search for a place'), 'new destination');
+  expect(screen.queryByText('Old Destination')).toBeNull();
+  await act(async () => { answer({ place: place('old', 'Old Destination') }); });
+  expect(props.onSelect).not.toHaveBeenCalled();
+
+  await act(async () => { jest.advanceTimersByTime(PLACE_SUGGEST_DEBOUNCE_MS); });
+  await fireEvent.press(await screen.findByLabelText('New Destination, New Destination address'));
+  expect(props.onSelect).toHaveBeenCalledTimes(1);
+  expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }));
+});
