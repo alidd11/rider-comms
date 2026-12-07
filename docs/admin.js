@@ -521,6 +521,10 @@
       const next = formatRelative(Number(node.dataset.relative));
       if (next && node.textContent !== next) node.textContent = next;
     }
+    for (const node of document.querySelectorAll('.due-badge[data-due-created]')) {
+      const next = dueBadge({ createdAt: Number(node.dataset.dueCreated), reason: node.dataset.dueReason });
+      if (next.textContent !== node.textContent || next.dataset.tone !== node.dataset.tone) node.replaceWith(next);
+    }
   }, 30_000);
   function sum(values) {
     return values.reduce((total, value) => total + (value ?? 0), 0);
@@ -1294,7 +1298,7 @@
     const kpis = el('section', { class: 'kpis', 'aria-label': 'Subscriptions' }, [
       kpiCard({ label: 'Active subscriptions', value: formatNumber(data.active),
         foot: data.cancelling ? `${formatNumber(data.cancelling)} set to end at renewal` : 'None set to end' }),
-      kpiCard({ label: 'Est. monthly revenue', value: gbp.format(data.estimatedMonthlyPence / 100), foot: 'At list price, before store fees' }),
+      kpiCard({ label: 'Estimated revenue', value: gbp.format(data.estimatedMonthlyPence / 100), foot: 'Per month at list price, before store fees' }),
       kpiCard({ label: `New · ${data.days} days`, value: formatNumber(data.started), foot: 'Subscriptions started' }),
       kpiCard({ label: `Ended · ${data.days} days`, value: formatNumber(data.lapsed), foot: data.lapsed ? churn : 'No subscriptions ended' }),
     ]);
@@ -1310,7 +1314,7 @@
     ]), data.byProduct.length === 0);
     const plans = data.byProduct.length
       ? el('div', { class: 'card table-card' }, [el('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Subscriptions by plan and store' }, [el('table', { class: 'table revenue-plans' }, [
-        el('thead', {}, [el('tr', {}, ['Plan', 'Store', 'Active', 'Set to end', 'Each per month', 'Per month'].map((label, index) =>
+        el('thead', {}, [el('tr', {}, ['Plan', 'Store', 'Active', 'Set to end', 'List price per month', 'Estimated per month'].map((label, index) =>
           el('th', { scope: 'col', class: index > 1 ? 'num' : null, text: label })))]),
         el('tbody', {}, data.byProduct.map((row) => el('tr', {}, [
           el('td', { text: productLabel(row) }),
@@ -1838,6 +1842,8 @@
     const node = badge(text, tone, !tone);
     node.classList.add('due-badge');
     node.title = `${priority.label} priority: decide within ${priority.hours} hours of the report.`;
+    // Kept current while the page stays open (see the 30-second refresh).
+    Object.assign(node.dataset, { dueCreated: String(report.createdAt), dueReason: String(report.reason) });
     return node;
   }
   /** Who the reported rider is and how often this reporter's reports hold up. */

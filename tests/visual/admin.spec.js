@@ -3370,6 +3370,17 @@ test.describe('staff workspace tools', () => {
     await expect(kpis.locator('.kpi').nth(0)).toContainText('48');
     await expect(kpis.locator('.kpi').nth(0)).toContainText('5 set to end at renewal');
     await expect(kpis.locator('.kpi').nth(1)).toContainText('£314.02');
+    // Money is always labelled as an estimate until store payouts are imported.
+    await expect(kpis.locator('.kpi').nth(1)).toContainText('Estimated revenue');
+    await expect(page.locator('.revenue-plans thead')).toContainText('Estimated per month');
+    // The CSV export carries the same figures, labelled the same way.
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^rider-comms-revenue-by-plan-\d{4}-\d{2}-\d{2}\.csv$/);
+    const csv = await (await import('node:fs/promises')).readFile(await file.path(), 'utf8');
+    expect(csv).toContain('Estimated monthly revenue (GBP)');
+    expect(csv).toContain('Premium+ annual,App Store,3,0,3.33,9.99');
     await expect(kpis.locator('.kpi').nth(3)).toContainText('5.0% churn');
     // The trend charts draw once on the page.
     await expect(page.locator('.chart-card').first().locator('path').first()).toBeAttached();
@@ -3404,6 +3415,12 @@ test.describe('staff workspace tools', () => {
     await expect(lastActive).toHaveText('1h ago');
     await page.clock.runFor(2 * 3_600_000);
     await expect(lastActive).toHaveText('3h ago');
+    // Response-target badges count down too.
+    await page.goto('/admin.html#inbox');
+    const due = page.locator('.inbox-item').filter({ hasText: 'Photo post' }).locator('.due-badge');
+    const before = await due.textContent();
+    await page.clock.runFor(30 * 3_600_000);
+    await expect(due).not.toHaveText(before);
   });
 
   test('the page and the bell share one request for the same summary', async ({ page }) => {
