@@ -161,16 +161,38 @@ describe('restore purchases', () => {
     assert.equal(restoreMessage(result), 'Your subscription is restored.');
   });
 
+  it('syncs before reading transactions and stays quiet on cancellation', async () => {
+    const actions: string[] = [];
+    const store = fakeStore();
+    const api = fakeApi(() => PREMIUM);
+    const base: StoreAdapter = { ...store, availablePurchases: async () => { actions.push('lookup'); return [purchase()]; } };
+    const ok = await restorePurchases({ ...base, syncForRestore: async () => { actions.push('sync'); return 'synced'; } }, api);
+    assert.deepEqual(actions, ['sync', 'lookup']);
+    assert.equal(ok.restored, 1);
+    const cancelled = await restorePurchases({ ...base, syncForRestore: async () => 'cancelled' }, api);
+    assert.equal(restoreMessage(cancelled), null);
+    assert.deepEqual(actions, ['sync', 'lookup']);
+  });
+
+  it('distinguishes store lookup from Rider Comms account refresh failure', async () => {
+    const api = { ...fakeApi(() => PREMIUM), getBilling: async () => { throw new Error('offline'); } };
+    const store = fakeStore();
+    const unavailable = await restorePurchases({ ...store, availablePurchases: async () => { throw new Error('store unreachable'); } }, api);
+    assert.match(restoreMessage(unavailable) ?? '', /couldn’t reach the store/);
+    const account = await restorePurchases(store, api);
+    assert.match(restoreMessage(account) ?? '', /couldn’t refresh your Rider Comms plan/);
+  });
+
   it('explains when nothing was restored', async () => {
     const none = await restorePurchases(fakeStore(), fakeApi(() => PREMIUM));
     assert.deepEqual(none, { status: FREE, restored: 0, linkedElsewhere: 0, failed: 0 });
-    assert.match(restoreMessage(none), /No subscription was found/);
+    assert.match(restoreMessage(none) ?? '', /No subscription was found/);
     const elsewhere = await restorePurchases(fakeStore([purchase()]), fakeApi(() => apiError(409, 'subscription_linked_to_another_account')));
     assert.equal(elsewhere.linkedElsewhere, 1);
-    assert.match(restoreMessage(elsewhere), /belongs to another Rider Comms account/);
+    assert.match(restoreMessage(elsewhere) ?? '', /belongs to another Rider Comms account/);
     const failed = await restorePurchases(fakeStore([purchase()]), fakeApi(() => new Error('offline')));
     assert.equal(failed.failed, 1);
-    assert.match(restoreMessage(failed), /couldn’t reach the store/);
+    assert.match(restoreMessage(failed) ?? '', /found a purchase.*Couldn’t verify/);
   });
 });
 

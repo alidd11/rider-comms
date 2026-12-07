@@ -194,6 +194,10 @@ jobs:
             transport=false
             if grep -Eq 'DeviceUnreachableException|Transport unreachable|Unreachable while processing deviceInfo' "$report" "$output" 2>/dev/null; then
               transport=true
+            # A startup timeout is reported before Maestro can create JUnit.
+            # Recover the simulator once, but never match a recorded assertion.
+            elif [ ! -s "$report" ] && grep -Eq 'IOSDriverTimeoutException: iOS driver not ready in time|^iOS driver not ready in time' "$output"; then
+              transport=true
             elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null && [ -n "$flow_log" ] \
               && grep -Eq 'xcTestDriverStatusCheck: \[Failed\]|Failed to connect to /127\.0\.0\.1' "$flow_log"; then
               transport=true

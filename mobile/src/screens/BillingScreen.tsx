@@ -97,6 +97,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   const { zoneTier } = useSettings();
   const billing = useBilling();
   const insets = useSafeAreaInsets();
+  const [periodChoice, setPeriodChoice] = React.useState<SubscriptionPeriod | null>(null);
   const [choosing, setChoosing] = React.useState<string | null>(null);
   // The server's answer is the truth; the profile copy covers the moment
   // before it arrives.
@@ -141,6 +142,27 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
       disablePurchase: !annualIsAvailable(annualId),
     }];
   });
+  const hasAnnual = options.some(({ period }) => period === 'year');
+  const showPeriodPicker = Platform.OS === 'ios' && isAppleStore && hasAnnual && !unavailable;
+  const currentOption = options.find(({ option }) => option.action === 'current');
+  const selectedPeriod = periodChoice ?? currentOption?.period ?? 'month';
+  const displayedOptions = showPeriodPicker
+    ? options.filter(({ option, period }) => option.action !== 'current' && (!isPaidTier(option.tier) || period === selectedPeriod))
+    : options;
+  const renderOption = ({ option, period, disablePurchase, trialDays }: (typeof options)[number]) => (
+    <PlanCard
+      key={`${option.tier}:${period}`}
+      option={option}
+      disabled={billing.busy !== null}
+      unavailable={option.action !== 'manage' && (unavailable || disablePurchase === true)}
+      renewal={option.action === 'current' ? renewal : null}
+      showPrice={!unavailable}
+      trialDays={trialDays}
+      busy={billing.busy === 'purchase' && choosing === `${option.tier}:${period}`}
+      onChoose={() => choose(option, period)}
+    />
+  );
+
   React.useEffect(() => { if (billing.busy === null) setChoosing(null); }, [billing.busy]);
 
   const choose = (option: PlanOption, period: SubscriptionPeriod) => {
@@ -169,7 +191,14 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
       )}
 
       <ScrollView contentContainerStyle={[styles.scroll, Platform.OS === 'ios' && menuChrome.insetContent, { paddingBottom: insets.bottom + spacing.xl }]} showsVerticalScrollIndicator={false}>
-        <Text style={styles.intro}>Every plan includes group rides at any distance with a host code, voice chat, navigation and road alerts. Upgrading extends your Nearby voice range.</Text>
+        {Platform.OS === 'ios' ? (
+          <View style={styles.introBlock}>
+            <Text accessibilityRole="header" style={styles.introTitle}>Ride together. Talk farther.</Text>
+            <Text style={styles.introCopy}>Navigation, road alerts and voice chat in group rides are included. Paid plans extend your Nearby voice range.</Text>
+          </View>
+        ) : (
+          <Text style={styles.intro}>Every plan includes group rides at any distance with a host code, voice chat, navigation and road alerts. Upgrading extends your Nearby voice range.</Text>
+        )}
 
         {billing.message ? (
           <Pressable accessibilityRole="alert" accessibilityHint="Dismisses the message" onPress={billing.clearMessage} style={styles.message}>
@@ -184,21 +213,29 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
           </View>
         ) : null}
 
-        <View style={styles.plans}>
-          {options.map(({ option, period, disablePurchase, trialDays }) => (
-            <PlanCard
-              key={`${option.tier}:${period}`}
-              option={option}
-              disabled={billing.busy !== null}
-              unavailable={option.action !== 'manage' && (unavailable || disablePurchase === true)}
-              renewal={option.action === 'current' ? renewal : null}
-              showPrice={!unavailable}
-              trialDays={trialDays}
-              busy={billing.busy === 'purchase' && choosing === `${option.tier}:${period}`}
-              onChoose={() => choose(option, period)}
-            />
-          ))}
-        </View>
+        {showPeriodPicker ? (
+          <View style={styles.planChooser}>
+            {currentOption ? renderOption(currentOption) : null}
+            <Text accessibilityRole="header" style={styles.sectionTitle}>Billing period</Text>
+            <View style={styles.periodPicker}>
+              {(['month', 'year'] as const).map((period) => {
+                const selected = selectedPeriod === period;
+                return (
+                  <Pressable
+                    key={period}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => setPeriodChoice(period)}
+                    style={({ pressed }) => [styles.periodButton, selected && styles.periodSelected, pressed && pressedFeedback]}
+                  >
+                    <Text style={[styles.periodText, selected && styles.periodSelectedText]}>{period === 'month' ? 'Monthly' : 'Annual'}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+        <View style={styles.plans}>{displayedOptions.map(renderOption)}</View>
 
         <View style={styles.actions}>
           <Pressable
@@ -246,6 +283,16 @@ const styles = StyleSheet.create({
   headerSpacer: { width: MIN_TOUCH_TARGET },
   scroll: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.lg },
   intro: { ...type.body, color: colors.textSecondary, marginBottom: spacing.lg },
+  introBlock: { gap: spacing.xs, marginBottom: spacing.lg },
+  introTitle: { ...type.heading, color: colors.textPrimary },
+  introCopy: { ...type.body, color: colors.textSecondary },
+  planChooser: { gap: spacing.sm, marginBottom: spacing.md },
+  sectionTitle: { ...type.subheading, color: colors.textPrimary, marginTop: spacing.xs },
+  periodPicker: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, padding: spacing.xs, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
+  periodButton: { flexGrow: 1, flexBasis: '44%', minHeight: MIN_TOUCH_TARGET, paddingHorizontal: spacing.xs, paddingVertical: spacing.sm, justifyContent: 'center', alignItems: 'center', borderRadius: radii.md, borderWidth: 1, borderColor: colors.surfaceRaised },
+  periodSelected: { backgroundColor: colors.surface, borderColor: colors.accent },
+  periodText: { ...type.button, textAlign: 'center', color: colors.textPrimary },
+  periodSelectedText: { color: colors.accentInk },
   message: {
     flexDirection: 'row',
     gap: spacing.sm,
@@ -298,7 +345,7 @@ const styles = StyleSheet.create({
   actions: { marginTop: spacing.lg, gap: spacing.xs },
   linkButton: { minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   linkButtonText: { ...type.button, color: colors.textPrimary },
-  terms: { ...type.caption, color: colors.textMuted, marginTop: spacing.lg },
+  terms: { ...type.caption, color: colors.textSecondary, marginTop: spacing.lg },
   legalLinks: { flexWrap: 'wrap', flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
   legalLink: { ...type.caption, color: colors.textPrimary, textDecorationLine: 'underline', paddingVertical: spacing.sm },
   legalDot: { ...type.caption, color: colors.textMuted, paddingVertical: spacing.sm },

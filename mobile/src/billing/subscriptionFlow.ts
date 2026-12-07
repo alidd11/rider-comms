@@ -38,6 +38,8 @@ export interface StoreAdapter {
   disconnect(): Promise<void>;
   loadProducts(productIds: string[]): Promise<StoreProduct[]>;
   purchase(product: StoreProduct, options: { appAccountToken: string; replacing: StorePurchase | null; upgrade: boolean }): Promise<void>;
+  /** iOS only: refresh the App Store account after an explicit Restore tap. */
+  syncForRestore?(): Promise<'synced' | 'cancelled'>;
   availablePurchases(): Promise<StorePurchase[]>;
   finish(purchase: StorePurchase): Promise<void>;
   manageSubscriptions(productId?: string): Promise<void>;
@@ -137,12 +139,19 @@ export interface RestoreResult {
   restored: number;
   linkedElsewhere: number;
   failed: number;
+  issue?: 'store' | 'account' | 'cancelled';
 }
 
 /** "Restore purchases": re-link every subscription the store account owns. */
 export async function restorePurchases(store: StoreAdapter, api: BillingApi): Promise<RestoreResult> {
-  const purchases = (await store.availablePurchases()).filter((purchase) => tierForProductId(purchase.productId, purchase.platform));
   const result: RestoreResult = { status: null, restored: 0, linkedElsewhere: 0, failed: 0 };
+  let purchases: StorePurchase[];
+  try {
+    if (await store.syncForRestore?.() === 'cancelled') return { ...result, issue: 'cancelled' };
+    purchases = (await store.availablePurchases()).filter((purchase) => tierForProductId(purchase.productId, purchase.platform));
+  } catch {
+    return { ...result, issue: 'store' };
+  }
   for (const purchase of purchases) {
     const outcome = await verifyAndFinish(store, api, purchase);
     if (outcome.kind === 'verified') {
@@ -154,14 +163,23 @@ export async function restorePurchases(store: StoreAdapter, api: BillingApi): Pr
       result.failed += 1;
     }
   }
-  result.status ??= await api.getBilling();
+  if (!result.status) {
+    try {
+      result.status = await api.getBilling();
+    } catch {
+      result.issue = 'account';
+    }
+  }
   return result;
 }
 
-export function restoreMessage(result: RestoreResult): string {
+export function restoreMessage(result: RestoreResult): string | null {
+  if (result.issue === 'cancelled') return null;
+  if (result.issue === 'store') return 'We couldn’t reach the store to restore your purchase. Try again in a moment.';
   if (result.restored > 0) return 'Your subscription is restored.';
   if (result.linkedElsewhere > 0) return 'This store account’s subscription belongs to another Rider Comms account. Sign in to that account to use it.';
-  if (result.failed > 0) return 'We couldn’t reach the store to restore your purchase. Try again in a moment.';
+  if (result.failed > 0) return 'The store found a purchase. Couldn’t verify it with your Rider Comms account yet. Try Restore purchases again later.';
+  if (result.issue === 'account') return 'We couldn’t refresh your Rider Comms plan. Check your connection and try Restore purchases again.';
   return 'No subscription was found for this store account.';
 }
 

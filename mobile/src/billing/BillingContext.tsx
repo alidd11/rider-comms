@@ -54,6 +54,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   const [status, setStatus] = React.useState<BillingStatus | null>(null);
   const [products, setProducts] = React.useState<StoreProduct[]>([]);
   const [connected, setConnected] = React.useState(false);
+  const restoreInFlight = React.useRef(false);
   const [busy, setBusy] = React.useState<BillingContextValue['busy']>(null);
   const [message, setMessage] = React.useState<string | null>(null);
 
@@ -162,15 +163,16 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   }, [api, products, status, store]);
 
   const restore = React.useCallback(async () => {
+    if (restoreInFlight.current) return;
+    restoreInFlight.current = true;
     setMessage(null);
     setBusy('restore');
     try {
       const result = await restorePurchases(store, api);
       if (result.status) applyStatus(result.status);
       setMessage(restoreMessage(result));
-    } catch {
-      setMessage('We couldn’t reach the store to restore your purchase. Try again in a moment.');
     } finally {
+      restoreInFlight.current = false;
       setBusy(null);
     }
   }, [api, applyStatus, store]);

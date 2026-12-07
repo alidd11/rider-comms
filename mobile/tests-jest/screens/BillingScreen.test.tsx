@@ -108,6 +108,13 @@ describe('BillingScreen', () => {
       ]),
     });
     await renderScreen(store);
+    const annual = await screen.findByRole('button', { name: 'Annual' });
+    expect(screen.getByRole('button', { name: 'Monthly', selected: true })).toBeTruthy();
+    expect(screen.queryByText('£29.99 / year')).toBeNull();
+    expect(store.purchase).not.toHaveBeenCalled();
+    await fireEvent.press(annual);
+    expect(screen.getByRole('button', { name: 'Annual', selected: true })).toBeTruthy();
+    expect(store.purchase).not.toHaveBeenCalled();
     const change = await screen.findByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' });
     expect(screen.queryByText('£39.99 / year')).toBeNull();
     expect(screen.getByText('Current')).toBeTruthy();
