@@ -1879,9 +1879,13 @@
         : null,
     ]);
     if (report.status === 'open') card.querySelector('.report-head .badges').append(claimControl(report));
+    // Ownership tools share one menu beside the decision buttons.
+    const ownershipItems = [];
+    let actionsRow = null;
     if (report.status === 'open' || report.reportedRiderSuspended) {
       const note = el('textarea', { class: 'note', maxlength: MAX_NOTE_LENGTH, 'aria-label': `Note for report ${report.id}`, placeholder: 'Note for the audit log (required)' });
       const actions = el('div', { class: 'actions' });
+      actionsRow = actions;
       if (report.status === 'open') {
         const dismiss = el('button', { type: 'button', class: 'button', dataset: { action: 'dismiss' }, text: 'Dismiss' });
         const suspend = el('button', { type: 'button', class: 'button button-danger', dataset: { action: 'suspend' }, text: 'Suspend rider' });
@@ -1916,7 +1920,7 @@
             text: mine ? 'Release permanent ownership'
               : report.assignedTo ? 'Take ownership (admin)' : 'Assign permanently to me',
           });
-          actions.prepend(assign);
+          ownershipItems.push(assign);
           wireAction(card, assign, note, (text) => api('POST',
             `/moderation/reports/${encodeURIComponent(report.id)}/assign`,
             { assigneeId: mine ? null : session.riderId, note: text }));
@@ -1927,13 +1931,18 @@
         // The backend rechecks both permissions and eligibility at submission.
         const transfer = el('button', { type: 'button', class: 'button button-small',
           'aria-expanded': 'false', dataset: { action: 'handover-owner' }, text: 'Assign to team member' });
-        actions.prepend(transfer);
+        ownershipItems.push(transfer);
+        // The button lives in the closed Ownership menu: focus returns to the menu's trigger.
+        const focusOwnership = () => {
+          const trigger = transfer.closest('.dropdown')?.querySelector('.menu-trigger');
+          (transfer.getClientRects().length || !trigger ? transfer : trigger).focus();
+        };
         transfer.addEventListener('click', async () => {
           const existing = card.querySelector('[data-handover-panel]');
           if (existing) {
             existing.remove();
             transfer.setAttribute('aria-expanded', 'false');
-            transfer.focus();
+            focusOwnership();
             return;
           }
           transfer.disabled = true;
@@ -1972,7 +1981,7 @@
             cancel.addEventListener('click', () => {
               panel.remove();
               transfer.setAttribute('aria-expanded', 'false');
-              transfer.focus();
+              focusOwnership();
             });
             if (eligible.length) selector.focus();
             else cancel.focus();
@@ -2031,7 +2040,12 @@
         historyButton.disabled = false;
       }
     });
-    card.append(historyButton);
+    ownershipItems.push(historyButton);
+    if (actionsRow && ownershipItems.length > 1) {
+      actionsRow.prepend(dropdownMenu({ label: 'Ownership', ariaLabel: `Ownership of report ${report.id}`, items: ownershipItems, className: 'ownership-menu' }));
+    } else {
+      card.append(historyButton);
+    }
     card.append(el('p', { class: 'error-text', role: 'alert' }));
     return card;
   }
@@ -4063,10 +4077,15 @@
   }
 
   /** Two-step status for a colleague, with an admin reset for a lost phone. */
-  function twoStepControl(member) {
-    if (!member.twoStep) return el('span', { class: 'muted', text: 'Two-step off' });
-    if (member.riderId === session.riderId) return badge('Two-step on', 'success');
-    const reset = el('button', { type: 'button', class: 'button button-small', text: 'Reset two-step' });
+  /** Whether a staff member has two-step sign-in on, as a badge. */
+  function twoStepBadge(member) {
+    return member.twoStep ? badge('Two-step on', 'success') : badge('Two-step off', null, true);
+  }
+
+  /** "Reset two-step sign-in" for someone who has lost their phone; none for yourself or when it's off. */
+  function twoStepResetButton(member) {
+    if (!member.twoStep || member.riderId === session.riderId) return null;
+    const reset = el('button', { type: 'button', class: 'button', text: 'Reset two-step sign-in' });
     reset.addEventListener('click', async () => {
       const choice = await actionDialog({
         title: `Reset two-step sign-in for ${member.displayName || member.riderId}?`,
@@ -4084,13 +4103,16 @@
         flash(staffErrorMessage(error), 'danger');
       }
     });
-    return el('span', { class: 'row-actions' }, [badge('Two-step on', 'success'), reset]);
+    return reset;
   }
 
   function staffActions(member) {
-    if (member.role === 'admin') return el('div', { class: 'row-actions' }, [el('span', { class: 'muted', text: 'Set on the backend ·' }), twoStepControl(member)]);
+    const name = member.displayName || member.riderId;
+    // Less common actions share one ⋯ menu so the column stays tidy.
+    const more = (items) => dropdownMenu({ iconOnly: true, ariaLabel: `More actions for ${name}`, items });
+    if (member.role === 'admin') return el('div', { class: 'row-actions' }, [el('span', { class: 'muted', text: 'Set on the server' }), more([twoStepResetButton(member)])].filter(Boolean));
     const select = roleSelect(member.role, `Role for ${member.displayName || member.riderId}`);
-    const remove = el('button', { type: 'button', class: 'button button-small', dataset: { action: 'remove-staff' }, text: 'Remove' });
+    const remove = el('button', { type: 'button', class: 'button', dataset: { action: 'remove-staff' }, text: 'Remove from staff' });
     select.addEventListener('change', async () => {
       const nextRole = select.value;
       const choice = await actionDialog({
@@ -4137,7 +4159,7 @@
         remove.disabled = false;
       }
     });
-    return el('div', { class: 'row-actions' }, [select, remove, twoStepControl(member)]);
+    return el('div', { class: 'row-actions' }, [select, more([twoStepResetButton(member), remove])]);
   }
 
   function roleMatrix() {
@@ -4211,7 +4233,7 @@
       ]),
       el('div', { class: 'card only-mobile' }, [el('ul', { class: 'list' }, staff.map((member) => el('li', { class: 'list-row staff-row', dataset: { riderId: member.riderId } }, [
         person(name(member), sub(member), member.riderId),
-        el('div', { class: 'trail' }, [roleBadge(member.role), staffActions(member)]),
+        el('div', { class: 'trail' }, [roleBadge(member.role), twoStepBadge(member), staffActions(member)]),
       ])))]),
       el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [sortableTable([
         { label: 'Member', sort: (member) => name(member).toLowerCase() },
@@ -4221,7 +4243,7 @@
         { label: 'Manage' },
       ], staff, (member) => el('tr', { dataset: { riderId: member.riderId } }, [
         el('td', {}, [person(name(member), sub(member), member.riderId)]),
-        el('td', {}, [roleBadge(member.role)]),
+        el('td', {}, [el('div', { class: 'badges' }, [roleBadge(member.role), twoStepBadge(member)])]),
         el('td', { class: 'muted' }, [granted(member)]),
         el('td', { class: 'muted' }, [timeEl(member.lastSeenAt, 'Over 30 days')]),
         el('td', {}, [staffActions(member)]),

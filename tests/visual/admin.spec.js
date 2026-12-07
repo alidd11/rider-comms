@@ -922,6 +922,7 @@ test.describe('staff dashboard', () => {
     const report = page.locator('[data-report-id="report-1"]');
     await expect(report).toContainText('No permanent owner');
     await report.locator('textarea').fill('Taking long-term responsibility');
+    await report.getByRole('button', { name: /^Ownership of report/ }).click();
     await report.getByRole('button', { name: 'Assign permanently to me' }).click();
     await expect(report).toContainText('Case owner:');
     await expect(report).toContainText('Take this report');
@@ -929,15 +930,19 @@ test.describe('staff dashboard', () => {
       path: '/moderation/reports/report-1/assign',
       body: { assigneeId: ADMIN_ID, note: 'Taking long-term responsibility' },
     });
+    await report.getByRole('button', { name: /^Ownership of report/ }).click();
     await report.getByRole('button', { name: 'View ownership history' }).click();
     const history = report.getByRole('region', { name: 'Ownership history for report report-1' });
     await expect(history).toContainText('Taking long-term responsibility');
     await expect(history).toContainText('assigned');
+    await report.getByRole('button', { name: /^Ownership of report/ }).click();
     await report.getByRole('button', { name: 'Hide ownership history' }).click();
     await expect(history).toHaveCount(0);
     await report.locator('textarea').fill('Handing over permanently');
+    await report.getByRole('button', { name: /^Ownership of report/ }).click();
     await report.getByRole('button', { name: 'Release permanent ownership' }).click();
     await expect(report).toContainText('No permanent owner');
+    await report.getByRole('button', { name: /^Ownership of report/ }).click();
     await report.getByRole('button', { name: 'View ownership history' }).click();
     await expect(report.getByRole('region', { name: 'Ownership history for report report-1' })).toContainText('Handing over permanently');
     await openSection(page, 'Action inbox');
@@ -949,6 +954,7 @@ test.describe('staff dashboard', () => {
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#moderation');
     const report = page.locator('[data-report-id="report-1"]');
+    await report.getByRole('button', { name: /^Ownership of report/ }).click();
     await report.getByRole('button', { name: 'Assign to team member' }).click();
     const handover = report.getByRole('group', { name: 'Staff handover for report report-1' });
     const member = handover.getByRole('combobox', { name: 'Team member for report report-1' });
@@ -964,6 +970,7 @@ test.describe('staff dashboard', () => {
       path: '/moderation/reports/report-1/assign',
       body: { assigneeId: 'rider_maya', note: 'Handed over for a second reviewer' },
     });
+    await report.getByRole('button', { name: /^Ownership of report/ }).click();
     await report.getByRole('button', { name: 'View ownership history' }).click();
     await expect(report.getByRole('region', { name: 'Ownership history for report report-1' })).toContainText('Handed over for a second reviewer');
   });
@@ -973,6 +980,7 @@ test.describe('staff dashboard', () => {
     await mockModerationApi(page, { role: 'moderator' });
     await page.goto('/admin.html#moderation');
     const report = page.locator('[data-report-id="report-1"]');
+    await report.getByRole('button', { name: /^Ownership of report/ }).click();
     await expect(report.getByRole('button', { name: 'Assign to team member' })).toHaveCount(0);
     await expect(report.getByRole('button', { name: 'Assign permanently to me' })).toBeVisible();
   });
@@ -982,12 +990,15 @@ test.describe('staff dashboard', () => {
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#moderation');
     const report = page.locator('[data-report-id="report-1"]');
+    const menu = report.getByRole('button', { name: /^Ownership of report/ });
+    await menu.click();
     const trigger = report.getByRole('button', { name: 'Assign to team member' });
     await trigger.click();
     const panel = report.getByRole('group', { name: 'Staff handover for report report-1' });
     await panel.getByRole('button', { name: 'Cancel handover' }).click();
-    await expect(trigger).toBeFocused();
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    // The handover button sits in the closed Ownership menu, so focus returns to the menu.
+    await expect(menu).toBeFocused();
+    await expect(report.getByRole('button', { name: 'Assign to team member', includeHidden: true })).toHaveAttribute('aria-expanded', 'false');
     await expect(panel).toHaveCount(0);
     expect(state.reports[0].assignedTo).toBeNull();
   });
@@ -2157,7 +2168,7 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('.page-subtitle')).toHaveText('2 people have dashboard access · 1 admin, 1 moderator');
     const rows = page.locator('[data-rider-id]:visible');
     await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0)).toContainText('Set on the backend');
+    await expect(rows.nth(0)).toContainText('Set on the server');
 
     await expect(page.locator('.staff-add-details')).not.toHaveAttribute('open', '');
     await page.locator('.staff-add-details > summary').click();
@@ -2186,7 +2197,8 @@ test.describe('staff dashboard', () => {
     await mayaUpdated.getByLabel('Role for Maya').selectOption('support');
     await page.getByRole('dialog', { name: 'Change Maya to Support?' }).getByRole('button', { name: 'Cancel' }).click();
     await expect(mayaUpdated.getByLabel('Role for Maya')).toHaveValue('analyst');
-    await mayaUpdated.getByRole('button', { name: 'Remove' }).click();
+    await mayaUpdated.getByRole('button', { name: 'More actions for Maya' }).click();
+    await mayaUpdated.getByRole('button', { name: 'Remove from staff' }).click();
     const remove = page.getByRole('dialog', { name: 'Remove Maya from staff?' });
     await remove.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Left the team');
     await remove.getByRole('button', { name: 'Remove staff' }).click();
