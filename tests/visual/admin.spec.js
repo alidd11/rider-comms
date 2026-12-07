@@ -2006,8 +2006,23 @@ test.describe('staff dashboard', () => {
     });
     await page.goto('/admin.html#riders');
     await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+    // A server fault says so, rather than blaming the connection.
+    await expect(page.locator('.empty-title')).toHaveText('Something went wrong on our side');
     await page.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+  });
+
+  test('a page that can\'t load names the cause: the connection or too many requests', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    let reply = 'offline';
+    await page.route('**/admin/riders?*', (route) => (reply === 'offline' ? route.abort('internetdisconnected')
+      : route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: 'rate_limited' }) })));
+    await page.goto('/admin.html#riders');
+    await expect(page.locator('.empty-title')).toHaveText('Couldn’t reach the server');
+    reply = 'busy';
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(page.locator('.empty-title')).toHaveText('Too many requests just now');
   });
 
   test('refresh retains existing rider content until the new reply arrives', async ({ page }) => {
@@ -3217,6 +3232,8 @@ test.describe('staff workspace tools', () => {
     const count = page.locator('#notifyCount');
     await expect(count).toHaveText('2');
     await expect(page.getByRole('button', { name: 'Notifications, 2 new' })).toBeVisible();
+    // The browser tab carries the count too.
+    await expect(page).toHaveTitle('(2) Overview · Rider Comms Operations Hub');
     await page.locator('#notifyButton').click();
     const panel = page.getByRole('region', { name: 'Notifications' });
     await expect(panel).toContainText('2 new reports to review');
@@ -3226,6 +3243,7 @@ test.describe('staff workspace tools', () => {
     await panel.getByRole('button', { name: /new reports to review/ }).click();
     await expect(page.locator('.page-title')).toHaveText('Action inbox');
     await expect(count).toBeHidden();
+    await expect(page).toHaveTitle('Action inbox · Rider Comms Operations Hub');
     await page.reload();
     await expect(page.locator('.page-title')).toHaveText('Action inbox');
     await page.locator('#notifyButton').click();

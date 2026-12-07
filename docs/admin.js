@@ -444,6 +444,7 @@
     lock: ['M4 7.5h8v6H4z', 'M5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5'],
     users: ['M6 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', 'M1.5 13.5c.6-2.3 2.4-3.5 4.5-3.5s3.9 1.2 4.5 3.5'],
     wifiOff: ['M2 2l12 12', 'M8 12.5v.01', 'M5.5 10a3.5 3.5 0 0 1 5 0'],
+    alert: ['M7.13 2.5 1.6 12a1 1 0 0 0 .87 1.5h11.06a1 1 0 0 0 .87-1.5L8.87 2.5a1 1 0 0 0-1.74 0Z', 'M8 6.5v3', 'M8 11.5v.01'],
     signOut: ['M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3', 'M10.5 11 13.5 8l-3-3', 'M13.5 8H6.5'],
     device: ['M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z', 'M7 12.5h2'],
     keyboard: ['M2 4.5h12v7H2z', 'M4.5 7h.01M7 7h.01M9 7h.01M11.5 7h.01', 'M5 9.5h6'],
@@ -2935,7 +2936,7 @@
     ].filter((id) => id && id !== 'system'));
     if (!isCurrentRender(generation)) return;
     const name = rider.displayName || rider.username;
-    document.title = `${name} · Rider Comms staff`;
+    setPageTitle(`${name} · Rider Comms Operations Hub`);
 
     const run = async (button, dialogOptions, request, done) => {
       const choice = await actionDialog(dialogOptions);
@@ -4469,7 +4470,7 @@
       else button.removeAttribute('aria-current');
     }
     updateSections();
-    document.title = `${VIEW_TITLES[view]} · Rider Comms Operations Hub`;
+    setPageTitle(`${VIEW_TITLES[view]} · Rider Comms Operations Hub`);
     document.getElementById('brandSection').textContent = VIEW_TITLES[parentView(view)];
     document.getElementById('workspaceCurrentSection').textContent = VIEW_TITLES[parentView(view)];
     // Refresh the current section in place; skeletons are for navigation only.
@@ -4618,13 +4619,31 @@
         const retry = el('button', { type: 'button', class: 'button button-primary', text: 'Retry' });
         retry.addEventListener('click', () => void render());
         pageEl.replaceChildren(pageHeader(VIEW_TITLES[view], null), el('div', { class: 'card' }, [
-          emptyState('wifiOff', 'Couldn’t load this section', 'Check your connection and try again.'),
+          loadFailure(error),
           el('div', { class: 'retry-action' }, [retry]),
         ]));
       }
     } finally {
       if (isCurrentRender(generation)) setBusy(false);
     }
+  }
+
+  /** Why a page couldn't load, in words that point at the real cause: the
+   *  connection, a busy server, or a fault on our side. */
+  function loadFailure(error) {
+    if (!(error instanceof ApiError)) return emptyState('wifiOff', 'Couldn’t reach the server', 'Check your connection and try again.');
+    if (error.status === 429) return emptyState('alert', 'Too many requests just now', 'Wait a moment, then try again.');
+    if (error.status === 404) return emptyState('alert', 'This record no longer exists', 'It may have been deleted. Go back and refresh the list.');
+    if (error.status >= 500) return emptyState('alert', 'Something went wrong on our side', 'Try again in a moment. If it keeps happening, check System for an outage.');
+    return emptyState('alert', 'Couldn’t load this section', 'Try again. If it keeps happening, check System for an outage.');
+  }
+
+  /** The tab title: the page, with the number of new items first when there are any. */
+  let baseTitle = document.title;
+  let unseenForTitle = 0;
+  function setPageTitle(title) {
+    baseTitle = title;
+    document.title = unseenForTitle ? `(${unseenForTitle > 9 ? '9+' : unseenForTitle}) ${title}` : title;
   }
 
   function selectView(hash) {
@@ -5378,6 +5397,8 @@
     if (open) {
       try { localStorage.setItem(seenKey(), String(Date.now())); } catch { /* Per-device only. */ }
       notifyCount.hidden = true;
+      unseenForTitle = 0;
+      setPageTitle(baseTitle);
       notifyPanel.querySelector('button')?.focus();
     } else if (restoreFocus) notifyButton.focus();
   }
@@ -5404,6 +5425,9 @@
     );
     notifyCount.hidden = !newCount;
     notifyCount.textContent = newCount > 9 ? '9+' : String(newCount);
+    // The browser tab shows new items too, so a background tab still says so.
+    unseenForTitle = newCount;
+    setPageTitle(baseTitle);
     notifyButton.setAttribute('aria-label', newCount ? `Notifications, ${newCount} new` : 'Notifications');
   }
   async function checkNotifications() {
