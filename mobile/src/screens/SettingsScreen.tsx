@@ -354,7 +354,7 @@ export function SettingsScreen(): React.JSX.Element {
 
         <SettingsGroup compact title="Riding">
           <CategoryRow first icon="shield-checkmark" tint="#F2802A" title="Ride Safe" value={rideSafeEnabled ? 'On' : 'Off'} onPress={() => openPage('rideSafe')} />
-          <CategoryRow customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleLabel(riderVehicle)} onPress={() => openPage('vehicle')} />
+          <CategoryRow customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
         </SettingsGroup>
 
         <SettingsGroup compact title="Account">
@@ -523,13 +523,20 @@ function VoiceSoundPage(): React.JSX.Element {
 
 /** Vehicle details: what the rider rides; Routes shows roads that suit it. */
 function VehiclePage(): React.JSX.Element {
+  const ios = Platform.OS === 'ios';
   const { riderVehicle, setRiderVehicle } = useSettings();
   return (
     <>
       {RIDER_VEHICLE_GROUPS.map((group, groupIndex) => (
-        <SettingsGroup key={group} title={group} note={groupIndex === RIDER_VEHICLE_GROUPS.length - 1 ? 'Routes only shows roads we’ve checked suit what you drive or ride.' : undefined}>
-          {RIDER_VEHICLE_OPTIONS.filter(([, , optionGroup]) => optionGroup === group).map(([vehicle, label], index) => (
-            <CheckRow key={vehicle} first={index === 0} title={label} selected={riderVehicle === vehicle} onPress={() => setRiderVehicle(vehicle)} />
+        <SettingsGroup
+          key={group}
+          title={ios && group === 'Motorcycles' ? 'Motorcycles and scooters' : group}
+          note={groupIndex === RIDER_VEHICLE_GROUPS.length - 1
+            ? ios ? 'Changes which rides appear in Routes. It doesn’t change turn-by-turn directions.' : 'Routes only shows roads we’ve checked suit what you drive or ride.'
+            : undefined}
+        >
+          {RIDER_VEHICLE_OPTIONS.filter(([, , optionGroup]) => optionGroup === group).map(([vehicle], index) => (
+            <CheckRow key={vehicle} first={index === 0} title={riderVehicleLabel(vehicle, Platform.OS)} selected={riderVehicle === vehicle} onPress={() => setRiderVehicle(vehicle)} />
           ))}
         </SettingsGroup>
       ))}

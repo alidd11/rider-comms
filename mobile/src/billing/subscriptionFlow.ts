@@ -100,7 +100,7 @@ export async function verifyAndFinish(store: StoreAdapter, api: BillingApi, purc
       await finishQuietly(store, purchase);
       return { kind: 'linked_elsewhere' };
     }
-    if (errorStatus(error) === 503) return { kind: 'failed', message: 'Subscriptions aren’t available right now. You haven’t been charged for anything we couldn’t give you; try again later.' };
+    if (errorStatus(error) === 503) return { kind: 'failed', message: 'We couldn’t verify your purchase yet. If it appears in your store subscriptions, use Restore purchases when service returns.' };
     return { kind: 'failed', message: 'We couldn’t confirm your purchase yet. Check your connection; we’ll keep trying.' };
   }
 }

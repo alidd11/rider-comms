@@ -3,6 +3,8 @@ import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, MIN_TOUCH_TARGET, radii, spacing, type, pressedFeedback } from '../theme';
+import { menuChrome } from '../components/menuChrome';
+import { SettingsHeader } from './SettingsListUi';
 import { useSettings } from '../settings/SettingsContext';
 import { isPaidTier, planOptions, renewalLabel, type PlanOption } from '../settings/plans';
 import { SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES } from '@rider-comms/shared';
@@ -41,7 +43,7 @@ function PlanCard({
   const current = option.action === 'current';
   const terms = trialDays ? `2-week free trial, then ${option.priceLabel}` : option.priceLabel;
   return (
-    <View style={[styles.planCard, current && styles.planCardCurrent]}>
+    <View style={[styles.planCard, Platform.OS === 'ios' && menuChrome.card, current && styles.planCardCurrent]}>
       <View style={styles.planHeading}>
         <View style={styles.planCopy}>
           <Text style={styles.planName}>{option.info.name}</Text>
@@ -127,6 +129,9 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
 
   return (
     <View style={styles.container}>
+      {Platform.OS === 'ios' ? (
+        <SettingsHeader title="Your plan" titleTestID="billing-screen-title" topInset={insets.top} onBack={navigation.goBack} />
+      ) : (
       <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={navigation.goBack} style={({ pressed }) => [styles.backButton, pressed && pressedFeedback]}>
           <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
@@ -134,8 +139,9 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
         <Text style={styles.headerTitle} accessibilityRole="header" testID="billing-screen-title">Your plan</Text>
         <View style={styles.headerSpacer} />
       </View>
+      )}
 
-      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xl }]} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.scroll, Platform.OS === 'ios' && menuChrome.insetContent, { paddingBottom: insets.bottom + spacing.xl }]} showsVerticalScrollIndicator={false}>
         <Text style={styles.intro}>Every plan includes group rides at any distance with a host code, voice chat, navigation and road alerts. Upgrading extends your Nearby voice range.</Text>
 
         {billing.message ? (

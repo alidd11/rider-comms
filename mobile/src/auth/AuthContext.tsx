@@ -15,6 +15,7 @@ import {
   Image,
   ImageBackground,
   StatusBar,
+  useWindowDimensions,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE, NEW_ACCOUNT_PASSWORD_MIN_LENGTH } from '@rider-comms/shared';
@@ -139,6 +140,8 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   signedOutNotice?: string | null;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  const ios = Platform.OS === 'ios';
   const [mode, setMode] = React.useState<'login' | 'signup' | 'recover' | 'reset'>('login');
   const [username, setUsername] = React.useState('');
   const [email, setEmail] = React.useState('');
@@ -169,6 +172,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const isSignup = mode === 'signup';
   const isRecovery = mode === 'recover' || mode === 'reset';
   const copy = AUTH_COPY[mode];
+  // Preserve the photograph on a tall phone without pushing the form below
+  // the fold on smaller screens or at larger text sizes.
+  const compactAuth = fontScale > 1.25;
+  const heroSpace = !ios ? 170 : compactAuth ? 30 : isSignup
+    ? Math.round(Math.max(40, Math.min(76, height * 0.1)))
+    : Math.round(Math.max(54, Math.min(138, height * 0.17)));
 
   async function submit(): Promise<void> {
     const normalizedUsername = username.trim();
@@ -296,18 +305,23 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       source={AUTH_HERO_IMAGE}
       style={styles.screen}
       imageStyle={styles.backgroundImage}
-      accessibilityLabel="A motorcyclist with their bike on a mountain road at night, under the stars"
+      accessible={false}
     >
       <StatusBar barStyle="light-content" />
       <View style={styles.backgroundShade} />
       <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
+          testID="auth-scroll"
+          // Keep true overflow scrollable for the keyboard and Dynamic Type.
+          // When the form fits, don't move the page just because it was dragged.
+          alwaysBounceVertical={ios ? false : undefined}
+          bounces={ios ? false : undefined}
           keyboardShouldPersistTaps="handled"
           contentInsetAdjustmentBehavior="never"
-          contentContainerStyle={[styles.authScroll, { paddingTop: insets.top + 170, paddingBottom: insets.bottom + 20 }]}
+          contentContainerStyle={[styles.authScroll, { paddingTop: insets.top + heroSpace, paddingBottom: insets.bottom + 20 }]}
         >
           <View style={styles.intro}>
-            <Text style={styles.title}>{copy.title}</Text>
+            <Text accessibilityRole="header" style={styles.title}>{copy.title}</Text>
             {copy.description ? <Text style={styles.subtitle}>{copy.description}</Text> : null}
           </View>
 

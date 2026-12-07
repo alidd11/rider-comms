@@ -22,13 +22,13 @@ describe('Settings mockup contract', () => {
     }
     assert.equal((root.match(/<CategoryRow /g) ?? []).length, 10);
     // The root shows the current choice where there is one.
-    assert.match(root, /title="Vehicle details" value=\{riderVehicleLabel\(riderVehicle\)\}/);
+    assert.match(root, /title="Vehicle details" value=\{riderVehicleLabel\(riderVehicle, Platform\.OS\)\}/);
     assert.match(root, /title="Your plan" value=\{PLAN_INFO\[zoneTier\]\.name\} onPress=\{\(\) => navigation\.push\('Billing'\)\}/);
     // The version is on the About page, not under the list.
     assert.doesNotMatch(root, /Version \{appVersion\}/);
     // The pages, in the same order as the PWA's.
     const pages = settingsSource.slice(settingsSource.indexOf('function GeneralPage('), settingsSource.indexOf('const VISIBILITY_LABELS'));
-    const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"', 'title="Ride Safe auto-lock"', 'title={heading}',
+    const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={ios && group === \'Motorcycles\' ? \'Motorcycles and scooters\' : group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"', 'title="Ride Safe auto-lock"', 'title={heading}',
       'title="Nearby rider visibility"', 'title="Blocked riders"', 'title="Login info"', 'title="Email"', 'title="Signed-in devices"',
       'title="Advanced"', 'title="Sign out"', 'title="Reset settings"', 'title="Delete account"'];
     cursor = -1;

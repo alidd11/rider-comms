@@ -123,10 +123,49 @@ appId: com.ridercomms.app
           commands:
             - tapOn: '^Not Now$'
             - waitForAnimationToEnd
-      - extendedWaitUntil:
-          visible:
-            id: onboarding-continue
-          timeout: 5000
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: onboarding-map-next
+                timeout: 5000
+      - runFlow:
+          when:
+            platform: Android
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: onboarding-continue
+                timeout: 5000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "Find your way"
+      - retry:
+          maxRetries: 4
+          commands:
+            - tapOn:
+                id: onboarding-map-next
+                optional: true
+            - extendedWaitUntil:
+                visible:
+                  id: onboarding-ride-next
+                timeout: 5000
+      - assertVisible: "Ride and talk together"
+      - retry:
+          maxRetries: 4
+          commands:
+            - tapOn:
+                id: onboarding-ride-next
+                optional: true
+            - extendedWaitUntil:
+                visible:
+                  id: onboarding-continue
+                timeout: 5000
+      - assertVisible: "Your location"
 - retry:
     maxRetries: 4
     commands:
@@ -150,7 +189,7 @@ appId: com.ridercomms.app
             visible: "Your location"
           commands:
             - tapOn:
-                text: "^Continue$"
+                text: "^(Continue|Open map)$"
                 optional: true
       - extendedWaitUntil:
           visible:

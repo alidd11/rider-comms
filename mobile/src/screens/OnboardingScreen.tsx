@@ -1,9 +1,9 @@
-// First-launch, 2-screen onboarding flow — gated on a persisted AsyncStorage
+// First-launch onboarding flow — gated on a persisted AsyncStorage
 // flag (see navigation/index.tsx) so it's shown once, before the user is
 // ever dropped straight into MapScreen. iOS explains location here but
 // asks only when a rider first uses a location-dependent feature.
 import * as React from 'react';
-import { Platform, View, Text, Pressable, StyleSheet } from 'react-native';
+import { Platform, View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,7 +37,9 @@ function ValuePropStep({ onNext }: { onNext: () => void }): React.JSX.Element {
       <View style={styles.copyBlock}>
         <Text style={styles.title}>Rider Comms</Text>
         <Text style={styles.body}>
-          See which riders in your group are nearby, host or join a ride, and talk over group audio while you ride.
+          {Platform.OS === 'ios'
+            ? 'Find your way, ride with your group and stay in touch. A short walkthrough shows you where to start.'
+            : 'See which riders in your group are nearby, host or join a ride, and talk over group audio while you ride.'}
         </Text>
       </View>
       <PrimaryButton label="Get started" testID="onboarding-get-started" onPress={onNext} />
@@ -45,8 +47,67 @@ function ValuePropStep({ onNext }: { onNext: () => void }): React.JSX.Element {
   );
 }
 
+const IPHONE_TOUR = [
+  {
+    title: 'Find your way',
+    icon: 'map-outline',
+    nextId: 'onboarding-map-next',
+    items: [
+      ['Where to?', 'Search for a destination on the map, then preview and start directions.'],
+      ['Routes', 'Open Routes from the menu to browse suggested rides.'],
+      ['Road reports', 'See what’s ahead on the map. Stop safely before using the app to report a hazard.'],
+    ],
+  },
+  {
+    title: 'Ride and talk together',
+    icon: 'mic-outline',
+    nextId: 'onboarding-ride-next',
+    items: [
+      ['Group Ride', 'Start a private ride or join with the host’s code.'],
+      ['Ride voice', 'Turn on voice in the ride controls. You decide when to mute or unmute.'],
+      ['Nearby Voice', 'Go live only when you want to talk with riders near you. It’s separate from your private ride.'],
+    ],
+  },
+] as const;
+
+function IPhoneTourStep({ step, onNext }: { step: typeof IPHONE_TOUR[number]; onNext: () => void }): React.JSX.Element {
+  const insets = useSafeAreaInsets();
+  return (
+    <ScrollView contentContainerStyle={[styles.step, styles.tourScroll, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.lg }]} alwaysBounceVertical={false}>
+      <View style={styles.iconBadge} accessible={false}>
+        <Ionicons name={step.icon} size={34} color={colors.accent} />
+      </View>
+      <Text accessibilityRole="header" style={styles.title}>{step.title}</Text>
+      <View style={styles.tourCard}>
+        {step.items.map(([label, body]) => (
+          <View key={label} style={styles.tourItem}>
+            <Text style={type.subheading}>{label}</Text>
+            <Text style={type.body}>{body}</Text>
+          </View>
+        ))}
+      </View>
+      <PrimaryButton label="Continue" testID={step.nextId} onPress={onNext} />
+    </ScrollView>
+  );
+}
+
 function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  if (Platform.OS === 'ios') {
+    return (
+      <ScrollView contentContainerStyle={[styles.step, styles.tourScroll, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.lg }]} alwaysBounceVertical={false}>
+        <View style={styles.iconBadge} accessible={false}>
+          <Ionicons name="location-outline" size={34} color={colors.accent} />
+        </View>
+        <View style={styles.copyBlock}>
+          <Text accessibilityRole="header" style={styles.title}>Your location</Text>
+          <Text style={styles.body}>We’ll ask when you first use a feature that needs your location, such as directions.</Text>
+          <Text style={styles.body}>Your group sees your position only if you share it. Nearby Voice uses location to find riders, but doesn’t show them your exact position.</Text>
+        </View>
+        <PrimaryButton label="Open map" testID="onboarding-continue" onPress={() => { void onContinue(); }} />
+      </ScrollView>
+    );
+  }
   return (
     <View style={[styles.step, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.lg }]}>
       <View style={styles.iconBadge}>
@@ -58,9 +119,6 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
           Location shows where you are on the map and keeps directions going during an active route, even with the
           screen locked.
         </Text>
-        {Platform.OS === 'ios' ? (
-          <Text style={styles.body}>We’ll ask for access when you first use a feature that needs your location.</Text>
-        ) : null}
         <Text style={styles.body}>
           Share your position with your group only if you turn sharing on. Go Live in Nearby finds riders without showing
           them your exact location.
@@ -72,7 +130,10 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
 }
 
 export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.Element {
-  const [step, setStep] = React.useState<0 | 1>(0);
+  const [step, setStep] = React.useState(0);
+  const ios = Platform.OS === 'ios';
+  const stepCount = ios ? 4 : 2;
+  const tourStep = ios ? IPHONE_TOUR[step - 1] : undefined;
   const continuing = React.useRef(false);
 
   const handleContinue = React.useCallback(async () => {
@@ -96,13 +157,16 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.
     <View style={styles.container}>
       {step === 0 ? (
         <ValuePropStep onNext={() => setStep(1)} />
+      ) : tourStep ? (
+        <IPhoneTourStep step={tourStep} onNext={() => setStep(step + 1)} />
       ) : (
         <LocationPrimingStep onContinue={handleContinue} />
       )}
 
-      <View style={styles.dots}>
-        <View style={[styles.dot, step === 0 && styles.dotActive]} />
-        <View style={[styles.dot, step === 1 && styles.dotActive]} />
+      <View accessible accessibilityLabel={`Step ${step + 1} of ${stepCount}`} style={styles.dots}>
+        {Array.from({ length: stepCount }, (_, index) => (
+          <View key={index} style={[styles.dot, step === index && styles.dotActive]} />
+        ))}
       </View>
     </View>
   );
@@ -116,6 +180,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xl,
   },
+  tourScroll: { flexGrow: 1, flex: undefined, gap: spacing.lg },
+  tourCard: { padding: spacing.lg, gap: spacing.md, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.lg, backgroundColor: colors.surface },
+  tourItem: { gap: spacing.xs },
   iconBadge: {
     width: 88,
     height: 88,

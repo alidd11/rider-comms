@@ -25,8 +25,9 @@ type IconName = React.ComponentProps<typeof Ionicons>['name'];
 export const usesInsetSettings = Platform.OS === 'ios';
 
 /** Back on the left, centred title, optional close (X) on the right. */
-export function SettingsHeader({ title, topInset, onBack, onClose }: {
+export function SettingsHeader({ title, titleTestID, topInset, onBack, onClose }: {
   title: string;
+  titleTestID?: string;
   topInset: number;
   onBack: () => void;
   onClose?: () => void;
@@ -37,7 +38,7 @@ export function SettingsHeader({ title, topInset, onBack, onClose }: {
       <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={onBack} hitSlop={8} style={({ pressed }) => [ui.headerButton, usesInsetSettings && menuChrome.headerControl, pressed && pressedFeedback]}>
         <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
       </Pressable>
-      <Text numberOfLines={2} style={[ui.headerTitle, usesInsetSettings && ui.insetHeaderTitle]} accessibilityRole="header">{title}</Text>
+      <Text numberOfLines={2} style={[ui.headerTitle, usesInsetSettings && ui.insetHeaderTitle]} accessibilityRole="header" testID={titleTestID}>{title}</Text>
       {onClose ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Close settings" onPress={onClose} hitSlop={8} style={({ pressed }) => [ui.headerButton, usesInsetSettings && menuChrome.headerControl, pressed && pressedFeedback]}>
           <Ionicons name="close" size={usesInsetSettings ? 24 : 26} color={colors.textPrimary} />

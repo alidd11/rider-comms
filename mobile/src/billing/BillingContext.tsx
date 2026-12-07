@@ -93,7 +93,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     const removePurchase = store.onPurchase((purchase) => { void handlePurchaseRef.current(purchase); });
     const removeError = store.onError((error) => {
       setBusy(null);
-      if (!error.cancelled) setMessage('The purchase didn’t go through. You haven’t been charged.');
+      if (!error.cancelled) setMessage('We couldn’t confirm your purchase. If it appears in your store subscriptions, use Restore purchases.');
     });
     let connectedToStore = false;
     let lookup = 0;

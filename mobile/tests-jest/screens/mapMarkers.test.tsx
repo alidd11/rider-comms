@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 import { AVATAR_PRESETS, type HazardReport } from '@rider-comms/shared';
 import {
@@ -54,6 +54,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
+  jest.restoreAllMocks();
 });
 
 test('the navigation puck glides ahead and points its cone the way the rider travels', async () => {
@@ -73,7 +74,20 @@ test('the navigation puck hides its cone when the direction is unknown', async (
   expect(drawing(view)).not.toContain('navigation-puck-cone');
 });
 
-test('self and ride-member markers glide to each new fix, not on first draw', async () => {
+test('the iOS browse-map self marker displays the latest fix without the peer glide', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const self = (location: typeof HERE) => (
+    <SmoothSelfMarker location={location} avatarId="ember" displayName="Sam" shareRideLocation={false} status="none" />
+  );
+  const view = await render(self(HERE));
+  expect(view.getByTestId('marker').props.coordinate).toEqual({ latitude: HERE.lat, longitude: HERE.lon });
+  await view.rerender(self(AHEAD));
+  expect(view.getByTestId('marker').props.coordinate).toEqual({ latitude: AHEAD.lat, longitude: AHEAD.lon });
+  expect(mockAnimateMarkerToCoordinate).not.toHaveBeenCalled();
+});
+
+test('Android self and ride-member markers glide to each new fix, not on first draw', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   const self = await render(
     <SmoothSelfMarker location={HERE} avatarId="ember" displayName="Sam" shareRideLocation={false} status="none" />,
   );

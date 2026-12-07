@@ -64,10 +64,10 @@ function fakeStore(overrides: Partial<StoreAdapter> = {}) {
   };
 }
 
-async function renderScreen(store: StoreAdapter) {
+async function renderScreen(store: StoreAdapter, goBack: () => void = jest.fn()) {
   return await render(
     <BillingProvider store={store}>
-      <BillingScreen navigation={{ goBack: jest.fn() }} />
+      <BillingScreen navigation={{ goBack }} />
     </BillingProvider>,
   );
 }
@@ -95,6 +95,15 @@ describe('BillingScreen', () => {
     await fireEvent.press(screen.getByText('Privacy Policy'));
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.terms);
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.privacy);
+  });
+
+  it('keeps the paywall title accessible and returns with one back tap', async () => {
+    const { store } = fakeStore();
+    const goBack = jest.fn();
+    await renderScreen(store, goBack);
+    expect(screen.getByRole('header', { name: 'Your plan' })).toHaveTextContent('Your plan');
+    await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
+    expect(goBack).toHaveBeenCalledTimes(1);
   });
 
   it('discloses the eligible trial next to its localized renewal price', async () => {
@@ -168,11 +177,12 @@ describe('BillingScreen', () => {
     await renderScreen(store);
     await screen.findByText('£4.49 / month');
     await act(async () => { fail({ cancelled: true, message: 'cancelled' }); });
-    expect(screen.queryByText(/didn’t go through/)).toBeNull();
+    expect(screen.queryByText(/couldn’t confirm your purchase/)).toBeNull();
     await act(async () => { fail({ cancelled: false, message: 'declined' }); });
-    expect(screen.getByText(/didn’t go through/)).toBeTruthy();
-    await fireEvent.press(screen.getByText(/didn’t go through/));
-    expect(screen.queryByText(/didn’t go through/)).toBeNull();
+    expect(screen.getByText(/couldn’t confirm your purchase.*Restore purchases/)).toBeTruthy();
+    expect(screen.queryByText(/haven’t been charged/)).toBeNull();
+    await fireEvent.press(screen.getByText(/couldn’t confirm your purchase/));
+    expect(screen.queryByText(/couldn’t confirm your purchase/)).toBeNull();
   });
 
   it('restores purchases', async () => {

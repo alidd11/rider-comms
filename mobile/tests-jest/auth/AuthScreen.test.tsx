@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Platform, StyleSheet, Text } from 'react-native';
+import { Alert, Dimensions, Platform, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AuthProvider } from '../../src/auth/AuthContext';
@@ -108,6 +108,24 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+test('iOS login and signup avoid idle bounce without disabling overflow scrolling', async () => {
+  const originalGetDimensions = Dimensions.get.bind(Dimensions);
+  jest.spyOn(Dimensions, 'get').mockImplementation((key) => key === 'window'
+    ? { width: 320, height: 640, scale: 2, fontScale: 1 } : originalGetDimensions(key));
+  await renderSignedOut();
+  const loginScroll = screen.getByTestId('auth-scroll');
+  expect(loginScroll.props.alwaysBounceVertical).toBe(false);
+  expect(loginScroll.props.bounces).toBe(false);
+  expect(loginScroll.props.scrollEnabled).not.toBe(false);
+  const loginPadding = StyleSheet.flatten(loginScroll.props.contentContainerStyle).paddingTop as number;
+
+  await fireEvent.press(screen.getByText('Create account'));
+  const signupScroll = screen.getByTestId('auth-scroll');
+  expect(signupScroll.props.scrollEnabled).not.toBe(false);
+  expect(StyleSheet.flatten(signupScroll.props.contentContainerStyle).paddingTop).toBeLessThan(loginPadding);
+  expect(screen.getByLabelText('Email address')).toBeTruthy();
 });
 
 test('sign-in actions keep a 44pt target and high-contrast primary copy', async () => {

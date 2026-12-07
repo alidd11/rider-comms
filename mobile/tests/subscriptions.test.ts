@@ -116,7 +116,7 @@ describe('purchase verification', () => {
     assert.equal(offline.kind, 'failed');
     const unavailable = await verifyAndFinish(store, fakeApi(() => apiError(503, 'billing_unavailable')), purchase());
     assert.equal(unavailable.kind, 'failed');
-    assert.match(unavailable.kind === 'failed' ? unavailable.message : '', /haven’t been charged/);
+    assert.match(unavailable.kind === 'failed' ? unavailable.message : '', /couldn’t verify your purchase yet.*Restore purchases/);
     assert.equal(store.finished.length, 0);
     assert.equal((await verifyAndFinish(store, fakeApi(() => PREMIUM), purchase({ transactionId: null }))).kind, 'failed');
   });

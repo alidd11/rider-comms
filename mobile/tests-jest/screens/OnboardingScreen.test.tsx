@@ -95,12 +95,31 @@ it('explains locked-screen directions and opt-in sharing before asking, and lets
   expect(onDone).toHaveBeenCalledTimes(1);
 });
 
-it('explains location on iOS without checking or asking for permission during onboarding', async () => {
+it('walks iPhone riders through map, group ride and sharing without asking for location', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   const onDone = jest.fn();
-  await openLocationStep(onDone);
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <OnboardingScreen onDone={onDone} />
+    </SafeAreaProvider>,
+  );
+  expect(screen.getByLabelText('Step 1 of 4')).toBeTruthy();
+  expect(screen.queryByTestId('onboarding-continue')).toBeNull();
+
+  await fireEvent.press(screen.getByTestId('onboarding-get-started'));
+  expect(screen.getByRole('header', { name: 'Find your way' })).toBeTruthy();
+  expect(screen.getByText('Where to?')).toBeTruthy();
+  expect(screen.getByLabelText('Step 2 of 4')).toBeTruthy();
+  await fireEvent.press(screen.getByTestId('onboarding-map-next'));
+  expect(screen.getByRole('header', { name: 'Ride and talk together' })).toBeTruthy();
+  expect(screen.getByText('Nearby Voice')).toBeTruthy();
+  expect(screen.getByLabelText('Step 3 of 4')).toBeTruthy();
+  await fireEvent.press(screen.getByTestId('onboarding-ride-next'));
+  expect(screen.getByRole('header', { name: 'Your location' })).toBeTruthy();
   expect(screen.getByText(/first use a feature that needs your location/i)).toBeTruthy();
-  expect(screen.getByText(/active route, even with the\s+screen locked/i)).toBeTruthy();
+  expect(screen.getByLabelText('Step 4 of 4')).toBeTruthy();
+  expect(onDone).not.toHaveBeenCalled();
+
   await act(async () => {
     fireEvent.press(screen.getByTestId('onboarding-continue'));
     fireEvent.press(screen.getByTestId('onboarding-continue'));

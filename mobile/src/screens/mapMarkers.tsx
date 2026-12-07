@@ -2,7 +2,7 @@
 // they have no dependency on MapScreen's own state/hooks -- each takes its
 // data as props and owns nothing beyond its own animation refs.
 import * as React from 'react';
-import { View, StyleSheet, Text } from 'react-native';
+import { View, StyleSheet, Text, Platform } from 'react-native';
 import { Marker } from 'react-native-maps';
 import Svg, { Defs, G, LinearGradient, Path, Stop } from 'react-native-svg';
 import {
@@ -59,22 +59,9 @@ export function HazardMarker({
 }
 
 /**
- * Both of the marker components below glide toward each new fix over
- * `RIDE_LOCATION_REFRESH_MS` instead of snapping straight to it -- these
- * markers only ever move on a `rideLocations` poll tick that infrequent, so
- * without this a rider at speed visibly teleports ~200-300m across the map
- * every refresh instead of appearing to move continuously, the way Google
- * map apps read even though their own underlying position
- * source is just as infrequent.
- *
- * `coordinate` is intentionally set only once, from the component's own
- * initial mount value (`React.useState`'s lazy initializer runs exactly
- * once) -- react-native-maps animates position changes made through the
- * marker ref's imperative `animateMarkerToCoordinate`, but changing the
- * declarative `coordinate` prop itself still snaps instantly, which would
- * undo the glide. Remounting (a new `key` from the caller) is the only way
- * to reset a marker's start position, same as it already was before this
- * component existed.
+ * Our own marker on the browse map. Update Apple Maps through its native
+ * coordinate prop rather than trying to glide a fresh phone fix over the
+ * slower peer refresh interval. Keep Android's existing animation.
  */
 export function SmoothSelfMarker({
   location,
@@ -89,11 +76,13 @@ export function SmoothSelfMarker({
   shareRideLocation: boolean;
   status: RiderAvatarStatus;
 }): React.JSX.Element {
+  const directCoordinate = Platform.OS === 'ios';
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
   const hasMounted = React.useRef(false);
   const [initialCoordinate] = React.useState(() => ({ latitude: location.lat, longitude: location.lon }));
 
   React.useEffect(() => {
+    if (directCoordinate) return;
     if (!hasMounted.current) {
       hasMounted.current = true;
       return;
@@ -102,12 +91,12 @@ export function SmoothSelfMarker({
       { latitude: location.lat, longitude: location.lon },
       RIDE_LOCATION_REFRESH_MS,
     );
-  }, [location.lat, location.lon]);
+  }, [directCoordinate, location.lat, location.lon]);
 
   return (
     <Marker
       ref={markerRef}
-      coordinate={initialCoordinate}
+      coordinate={directCoordinate ? { latitude: location.lat, longitude: location.lon } : initialCoordinate}
       title={displayName || 'Your location'}
       description={shareRideLocation ? 'Your live group-ride location' : 'Your location'}
       anchor={{ x: 0.5, y: 1 }}
