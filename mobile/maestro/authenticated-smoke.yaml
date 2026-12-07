@@ -69,6 +69,19 @@ appId: com.ridercomms.app
             - extendedWaitUntil:
                 notVisible: "The username or password is incorrect.*"
                 timeout: 15000
+# A locally signed simulator build can show the system password-save sheet
+# after sign-in. Decline it for the disposable test account; don't save or
+# change device settings. Onboarding and cold relaunch are still required.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            visible: '^Save Password[?]$'
+          commands:
+            - tapOn: '^Not Now$'
 # First launch (clearState) shows the two-step onboarding: welcome, then
 # location. iOS adds to labels ("Get started, ", "Group Ride, tab, 2 of 5"),
 # so each match allows a comma and more after the visible text. Sign-in can
@@ -87,6 +100,11 @@ appId: com.ridercomms.app
     maxRetries: 4
     commands:
       - waitForAnimationToEnd
+      - runFlow:
+          when:
+            visible: "Get started"
+          commands:
+            - tapOn: "Get started"
       - tapOn:
           id: onboarding-get-started
           optional: true
@@ -98,9 +116,20 @@ appId: com.ridercomms.app
     maxRetries: 4
     commands:
       - waitForAnimationToEnd
-      - tapOn:
-          id: onboarding-continue
-          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: onboarding-continue
+          commands:
+            - tapOn:
+                id: onboarding-continue
+      - runFlow:
+          when:
+            visible: "Your location"
+          commands:
+            - tapOn:
+                text: "^Continue$"
+                optional: true
       - extendedWaitUntil:
           visible:
             id: drawer-home
@@ -182,6 +211,13 @@ appId: com.ridercomms.app
           visible: "Back to menu(,.*)?"
           timeout: 8000
 - takeScreenshot: authenticated-friends
+# Apple's first-launch Intelligence notification sometimes appears directly
+# above the app's top-left back control in iOS 26 simulators. Wait for that
+# transient system banner to disappear before touching the underlying button.
+# Keep the following menu assertion and all authenticated checks unchanged.
+- extendedWaitUntil:
+    notVisible: "Ready for Apple Intelligence.*"
+    timeout: 20000
 - retry:
     maxRetries: 3
     commands:
@@ -262,7 +298,7 @@ appId: com.ridercomms.app
           id: close-menu
           optional: true
       - waitForAnimationToEnd
-# The profile and the plan each have one home in the menu.
+# The menu opens the read-only profile; editing lives under Account and login.
 - retry:
     maxRetries: 3
     commands:
@@ -270,10 +306,16 @@ appId: com.ridercomms.app
           id: open-menu
           optional: true
       - waitForAnimationToEnd
-      - tapOn: "View profile"
+      - runFlow:
+          when:
+            visible:
+              id: close-menu
+          commands:
+            - tapOn: "View profile"
       - extendedWaitUntil:
-          visible: "Edit profile"
+          visible: "^Profile$"
           timeout: 10000
+- assertNotVisible: "^Edit profile$"
 - takeScreenshot: authenticated-profile
 - retry:
     maxRetries: 3
@@ -313,3 +355,14 @@ appId: com.ridercomms.app
           visible: "Plans change how far Nearby reaches.*"
           timeout: 10000
 - takeScreenshot: authenticated-billing
+# A real process restart must restore the default Remember me session.
+# Do not clear app state or repeat sign-in for this check.
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: drawer-home
+    timeout: 15000
+- assertNotVisible:
+    id: auth-username

@@ -22,17 +22,21 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
 import { LEGAL_LINKS } from '../legalLinks';
-import { AUTH_ACCENT, AUTH_MUTED, AUTH_TEXT, styles } from './AuthContext.styles';
+import { AUTH_ACCENT, AUTH_BUTTON_INK, AUTH_MUTED, styles } from './AuthContext.styles';
 import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
 import type { LoginSession } from '../api/client';
 import { pressedFeedback } from '../theme';
+import { AppleAuthButton } from './AppleAuthButton';
+import { createAppleAuthorizationFlow } from './appleAuthorizationFlow';
+import { nativeAppleAuthorization } from './nativeAppleAuthorization';
 import { socialRetryDelayMs } from '../friends/socialRetry';
 
 
-const KEY = '@rider-comms/auth-v2';
-const LEGACY_GUEST_KEY = '@rider-comms/auth-v1';
+// Expo SecureStore allows only letters, digits, periods, hyphens and underscores.
+// The previous @rider-comms/auth-v2 key was rejected and has nothing to migrate.
+const KEY = 'rider-comms.auth-v2';
 const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,20}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -45,7 +49,7 @@ const AUTH_COPY = {
   signup: {
     eyebrow: 'NEW RIDER',
     title: 'Create your account',
-    description: 'Your friends, rides and settings stay with your account on any phone.',
+    description: '',
   },
   recover: {
     eyebrow: 'ACCOUNT RECOVERY',
@@ -81,15 +85,18 @@ function parse(raw: string | null): StoredSession | null {
   }
 }
 
-// The saved session only spares the rider signing in again on the next
-// launch. Secure storage can fail (some devices, and simulator builds without
-// keychain access), and that must never block signing in or out.
-async function savedSession(operation: () => Promise<unknown>): Promise<void> {
-  try {
-    await operation();
-  } catch (error) {
-    console.warn('[rider-comms] Saved session storage failed', error);
-  }
+// Keep writes and deletes in order so a refresh already in progress cannot
+// restore a credential after sign-out. Storage failures remain best-effort.
+let sessionStorageQueue = Promise.resolve();
+function savedSession(operation: () => Promise<unknown>): Promise<void> {
+  sessionStorageQueue = sessionStorageQueue.then(async () => {
+    try {
+      await operation();
+    } catch (error) {
+      console.warn('[rider-comms] Saved session storage failed', error);
+    }
+  });
+  return sessionStorageQueue;
 }
 
 function authErrorMessage(error: unknown): string {
@@ -123,7 +130,7 @@ function authErrorMessage(error: unknown): string {
 export const SESSION_ENDED_NOTICE = 'You’ve been signed out, perhaps from another device or after a password change. Sign in to carry on.';
 
 function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNotice = null }: {
-  onAuthenticated: (session: StoredSession, remember?: boolean) => Promise<void>;
+  onAuthenticated: (session: StoredSession, remember: boolean) => Promise<void>;
   restoreError: string | null;
   onRetryRestore: () => void;
   /** Why the rider is back here, when the server ended their session. */
@@ -141,6 +148,18 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const [passwordVisible, setPasswordVisible] = React.useState(false);
   const [rememberMe, setRememberMe] = React.useState(true);
   const [agreedToTerms, setAgreedToTerms] = React.useState(false);
+  const [appleEnabled, setAppleEnabled] = React.useState(false);
+  const appleActive = React.useRef<ReturnType<typeof createAppleAuthorizationFlow<StoredSession>> | null>(null);
+  React.useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let active = true;
+    const client = new RiderCommsClient(API_BASE_URL);
+    void Promise.resolve().then(() => client.appleAvailability()).then((response) => {
+      if (active && response?.enabled === true) setAppleEnabled(true);
+    }).catch(() => { /* Older servers and unavailable Apple service leave email sign-in unchanged. */ });
+    return () => { active = false; appleActive.current?.cancel(); appleActive.current = null; };
+  }, []);
+
 
   React.useEffect(() => {
     Keyboard.dismiss();
@@ -216,7 +235,49 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
     }
   }
 
+  async function submitApple(): Promise<void> {
+    if (!appleEnabled || isRecovery || busy || appleActive.current) return;
+    const normalizedUsername = username.trim();
+    setError(null);
+    setNotice(null);
+    if (isSignup && !USERNAME_PATTERN.test(normalizedUsername)) {
+      setError('Choose a username with 3–20 letters, numbers, or underscores.');
+      return;
+    }
+    if (isSignup && !agreedToTerms) {
+      setError('Confirm you’re 16 or older and agree to the Terms of Service and Community Guidelines to create an account.');
+      return;
+    }
+    const client = new RiderCommsClient(API_BASE_URL);
+    const flow = createAppleAuthorizationFlow<StoredSession>({
+      available: nativeAppleAuthorization.available,
+      authorize: nativeAppleAuthorization.authorize,
+      issue: (purpose, signal) => client.issueAppleChallenge(purpose, signal),
+      redeem: (proof, signal) => client.completeAppleSignIn(proof, isSignup
+        ? { username: normalizedUsername, acceptTerms: true, ageConfirmed: true }
+        : null, signal),
+    });
+    appleActive.current = flow;
+    setBusy(true);
+    try {
+      const result = await flow.run(isSignup ? 'signup' : 'login');
+      if (appleActive.current !== flow) return;
+      if (result.status === 'authenticated') await onAuthenticated(result.session, isSignup || rememberMe);
+      else if (result.status !== 'cancelled') setError('Couldn’t sign in with Apple. Try again or use your Rider Comms login.');
+    } finally {
+      if (appleActive.current === flow) {
+        appleActive.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
   function switchMode(nextMode: 'login' | 'signup' | 'recover' | 'reset'): void {
+    if (appleActive.current) {
+      appleActive.current.cancel();
+      appleActive.current = null;
+      setBusy(false);
+    }
     setMode(nextMode);
     setError(null);
     setNotice(null);
@@ -384,8 +445,10 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 onPress={() => void submit()}
                 style={({ pressed }) => [styles.primaryButton, pressed && !busy && styles.primaryButtonPressed, busy && styles.buttonDisabled]}
               >
-                {busy ? <ActivityIndicator color={AUTH_TEXT} /> : <Text style={styles.primaryButtonText}>{isSignup ? BRAND_COPY.createAccount : BRAND_COPY.signIn}</Text>}
+                {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>{isSignup ? BRAND_COPY.createAccount : BRAND_COPY.signIn}</Text>}
               </Pressable>
+
+              <AppleAuthButton purpose={isSignup ? 'signup' : 'login'} enabled={appleEnabled} busy={busy} onPress={() => void submitApple()} />
 
               {isSignup ? (
                 <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
@@ -421,7 +484,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <Text style={styles.requirements}>For privacy, the response is the same whether or not an account exists.</Text>
               {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
-                {busy ? <ActivityIndicator color={AUTH_TEXT} /> : <Text style={styles.primaryButtonText}>Send reset link</Text>}
+                {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Send reset link</Text>}
               </Pressable>
               <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}><Text style={styles.createAccountText}>{BRAND_COPY.backToSignIn}</Text></Pressable>
             </View>
@@ -465,7 +528,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               </View>
               {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
-                {busy ? <ActivityIndicator color={AUTH_TEXT} /> : <Text style={styles.primaryButtonText}>Reset password</Text>}
+                {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Reset password</Text>}
               </Pressable>
               <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}><Text style={styles.createAccountText}>{BRAND_COPY.backToSignIn}</Text></Pressable>
             </View>
@@ -532,7 +595,7 @@ function TermsAgreementScreen({ client, knownVersion, onAccepted, onLogOut }: {
       </View>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       <Pressable accessibilityRole="button" disabled={busy} onPress={() => void agree()} style={[styles.primaryButton, busy && styles.buttonDisabled]}>
-        {busy ? <ActivityIndicator color={AUTH_TEXT} /> : <Text style={styles.primaryButtonText}>I agree</Text>}
+        {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>I agree</Text>}
       </Pressable>
       <Pressable accessibilityRole="button" onPress={onLogOut} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
         <Text style={styles.createAccountText}>Sign out</Text>
@@ -564,11 +627,19 @@ export function sessionCheckUnreachable(error: unknown): boolean {
 
 export function AuthProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const [session, setSession] = React.useState<StoredSession | null>(null);
+  const sessionToken = session?.token;
+  const activeSessionToken = React.useRef<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    activeSessionToken.current = sessionToken;
+    return () => { activeSessionToken.current = undefined; };
+  }, [sessionToken]);
   const [loading, setLoading] = React.useState(true);
   const [restoreError, setRestoreError] = React.useState<string | null>(null);
   const [signedOutNotice, setSignedOutNotice] = React.useState<string | null>(null);
   const [restoreAttempt, setRestoreAttempt] = React.useState(0);
   const [termsVersion, setTermsVersion] = React.useState<string | null>(null);
+  // Restored sessions were already saved; fresh sign-ins supply their own choice.
+  const rememberSession = React.useRef(true);
   // Opened from the saved session without reaching the server (no signal at
   // launch). Checked again in the background until the server answers.
   const [unverified, setUnverified] = React.useState(false);
@@ -586,9 +657,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       let cached: StoredSession | null = null;
       let identityMismatch = false;
       try {
-        // v1 stored auto-created guest identities. Account auth deliberately
-        // does not migrate those disposable sessions into a real account.
-        await savedSession(() => SecureStore.deleteItemAsync(LEGACY_GUEST_KEY));
         let stored: string | null;
         try {
           stored = await SecureStore.getItemAsync(KEY);
@@ -646,14 +714,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     return () => { cancelled = true; };
   }, [restoreAttempt]);
 
-  const onAuthenticated = React.useCallback(async (nextSession: StoredSession, remember = true) => {
+  const onAuthenticated = React.useCallback(async (nextSession: StoredSession, remember: boolean) => {
+    rememberSession.current = remember;
     await savedSession(() => (remember ? SecureStore.setItemAsync(KEY, JSON.stringify(nextSession)) : SecureStore.deleteItemAsync(KEY)));
     setSession(nextSession);
     setRestoreError(null);
     setSignedOutNotice(null);
   }, []);
 
-  const clearLocalSession = React.useCallback(async () => {
+  const clearLocalSession = React.useCallback(async (expectedToken: string) => {
+    // A pending request from before logout must not clear a replacement session.
+    if (activeSessionToken.current !== expectedToken) return;
+    activeSessionToken.current = undefined;
     // Export JSON is private to the rider. Clear locally retained copies
     // whenever this session exits, even when server logout is offline.
     // A locked OS viewer must never prevent local sign-out.
@@ -670,22 +742,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     // device, by a password reset or by deleting the account. Return to sign
     // in instead of retrying requests that can't succeed.
     const client = new RiderCommsClient(API_BASE_URL, fetch, session.token, () => {
-      if (expired) return;
+      if (expired || activeSessionToken.current !== session.token) return;
       expired = true;
       setSignedOutNotice(SESSION_ENDED_NOTICE);
-      void clearLocalSession();
+      void clearLocalSession(session.token);
     });
     return {
       riderId: session.riderId,
       emailVerified: session.emailVerified,
       client,
       logOut: async () => {
-        try { await client.logOut(); } finally { await clearLocalSession(); }
+        try { await client.logOut(); } finally { await clearLocalSession(session.token); }
       },
       deleteAccount: async () => {
         await client.deleteAccount();
         await forgetRiderOnDevice(session.riderId);
-        await clearLocalSession();
+        await clearLocalSession(session.token);
       },
     };
   }, [session, clearLocalSession]);
@@ -701,11 +773,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     const check = async () => {
       try {
         const me = await value.client.getMe();
-        if (stopped) return;
+        if (stopped || activeSessionToken.current !== session.token) return;
         stopped = true;
         if (me.riderId !== session.riderId) {
           setRestoreError('We couldn’t check your saved session. Retry or sign in again.');
-          await clearLocalSession();
+          await clearLocalSession(session.token);
           return;
         }
         setUnverified(false);
@@ -733,7 +805,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       <TermsAgreementScreen
         client={value.client}
         knownVersion={termsVersion}
-        onAccepted={() => void onAuthenticated({ ...session, termsAccepted: true })}
+        onAccepted={() => void onAuthenticated({ ...session, termsAccepted: true }, rememberSession.current)}
         onLogOut={() => void value.logOut()}
       />
     );

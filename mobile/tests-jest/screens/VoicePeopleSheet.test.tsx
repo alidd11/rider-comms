@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { Alert, type AlertButton } from 'react-native';
+import { Alert, Text, type AlertButton } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { VoicePeopleSheet, type VoicePeopleSheetProps } from '../../src/voice/VoicePeopleSheet';
 
@@ -44,6 +44,25 @@ test('lists the most recent rider first with their voice status', async () => {
   expect(screen.getByText('On voice')).toBeTruthy();
 });
 
+test('shows the nearby count and privacy note even before anyone is on voice', async () => {
+  await renderSheet({
+    peers: new Map(),
+    nearbySummary: <Text>1 rider nearby · exact locations private</Text>,
+  });
+  expect(screen.getByText('1 rider nearby · exact locations private')).toBeTruthy();
+  expect(screen.getByText('No riders on voice yet.')).toBeTruthy();
+  expect(screen.queryByLabelText(/Report /)).toBeNull();
+});
+
+test('keeps voice and speaker controls inside the details sheet', async () => {
+  const voiceStatus = <Text>Mute microphone</Text>;
+  const speakerStatus = <Text>Maya is speaking</Text>;
+  await renderSheet({ voiceStatus, speakerStatus });
+  expect(screen.getByText('Mute microphone')).toBeTruthy();
+  expect(screen.getByText('Maya is speaking')).toBeTruthy();
+  expect(screen.getByLabelText('Report Maya')).toBeTruthy();
+});
+
 test('mute toggles per rider', async () => {
   const props = await renderSheet();
   await fireEvent.press(screen.getByLabelText('Mute Maya'));
@@ -78,7 +97,7 @@ test('close calls back', async () => {
 test('taps inside the sheet don’t close it', async () => {
   const props = await renderSheet();
   const stopPropagation = jest.fn();
-  await fireEvent.press(screen.getByText('Riders on Nearby Voice'), { stopPropagation });
+  await fireEvent.press(screen.getByText('Nearby riders'), { stopPropagation });
   expect(stopPropagation).toHaveBeenCalled();
   expect(props.onClose).not.toHaveBeenCalled();
 });

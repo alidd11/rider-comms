@@ -703,6 +703,15 @@
   let destinationMarker;
   let navigationTrafficLayer;
 
+  // Both clients must remain disabled until the feature is ready to launch.
+  const TOLLS_EXEMPTIONS_RELEASED = false;
+  // Keep these IDs aligned with mobile/src/tollExemptionPreference.ts.
+  const TOLL_EXEMPTION_OPTIONS = [
+    ['london_congestion', 'London Congestion Charge'],
+    ['london_ulez', 'London ULEZ'],
+    ['blackwall_silvertown', 'Blackwall & Silvertown tunnels'],
+    ['dart_charge', 'Dartford Crossing'],
+  ];
   function loadState() {
     try {
       const stored = JSON.parse(localStorage.getItem(stateStorageKey()) || 'null');
@@ -717,6 +726,9 @@
         avoidHighways: stored.avoidHighways === true,
         avoidTolls: stored.avoidTolls === true,
         avoidFerries: stored.avoidFerries === true,
+        tollExemptions: Array.isArray(stored.tollExemptions)
+          ? TOLL_EXEMPTION_OPTIONS.filter(([id]) => stored.tollExemptions.includes(id)).map(([id]) => id)
+          : [],
         spokenDirections: stored.spokenDirections !== false,
         vehicleCategory: RIDER_VEHICLE_OPTIONS.some(([option]) => option === stored.vehicleCategory) ? stored.vehicleCategory : 'motorcycle_large',
         unit: storedProfile.unitSystem === 'km' ? 'km' : storedProfile.unitSystem === 'mi' ? 'mi' : stored.unit === 'km' ? 'km' : 'mi',
@@ -2590,7 +2602,10 @@
   function renderRide() {
     const active = Boolean(state.activeRide);
     $('#rideJoinState').hidden = active;
-    if (!active) renderRecentRides();
+    if (!active) {
+      clearPrivateRideVoiceOptIn();
+      renderRecentRides();
+    }
     $('#rideActiveState').hidden = !active;
     $('#rideShareTop').hidden = !active;
     $('#ridePill').hidden = !active;
@@ -2601,6 +2616,7 @@
     document.documentElement.classList.toggle('ride-pill-visible', active);
     syncRideLocationSharing();
     syncVoiceConnection({ automatic: true });
+    if (privateRideVoiceNeedsOptIn()) renderVoiceStatus();
     syncRideRosterPolling();
     if (!active) {
       renderRegroupPoint();
@@ -2770,10 +2786,10 @@
     button.disabled = true;
     button.textContent = 'Joining…';
     try {
-      if (!(await preflightMicrophoneAccess())) return;
       const joined = await apiFetch('POST', '/rides/join', { code });
       const ride = await apiFetch('GET', `/rides/${encodeURIComponent(joined.rideId)}`);
       rideRefreshVersion += 1;
+      clearPrivateRideVoiceOptIn();
       state.activeRide = { rideId: ride.rideId, code, isHost: ride.createdBy === state.profile.riderId, createdBy: ride.createdBy, memberIds: ride.memberIds, shareRideLocation: false };
       await stopPublicPresenceForRide();
       state.selectedRiderId = null;
@@ -3203,6 +3219,7 @@
     // The Settings root lists categories, each its own page.
     general: { title: 'General', sections: [['', 'generalSettings']], fullBleed: true },
     mapNavigation: { title: 'Map & navigation', sections: [['', 'mapNavigationSettings'], ['Saved places', 'savedPlacesSettings']], fullBleed: true },
+    tollsExemptions: { title: 'Tolls & exemptions', sections: [['', 'tollsExemptionsSettings']], fullBleed: true, back: 'mapNavigation' },
     voiceSound: { title: 'Voice and sound', sections: [['', 'voiceSoundSettings']], fullBleed: true },
     rideSafe: { title: 'Ride Safe', sections: [['', 'rideSafeSettings']], fullBleed: true },
     vehicle: { title: 'Vehicle details', sections: [['', 'vehicleSettings']], fullBleed: true },
@@ -3248,10 +3265,143 @@
     ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings. On iPhone, add the web app to your Home Screen first.'],
     ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
     ['My location isn’t showing', 'Location is only shared when you turn it on: Go live for Nearby, or the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
-      ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account and its data straight away. Encrypted backups expire within 30 days.'],
+      ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports and moderation decisions are kept for 2 years after they’re closed. Encrypted backups expire within 30 days.'],
   ];
 
+  // Server-validated admin map beta entry. The standalone map reads no
+  // session token, private position, Google route or Place data.
+  // A map-only experiment for server-confirmed admins, inside the installed
+  // PWA. The live Google map, routing, voice and rider location remain intact
+  // behind this dialog and are never copied into the MapLibre document.
+  function openEmbeddedMapBeta(trigger) {
+    if (document.getElementById('riderMapBetaDialog')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'riderMapBetaDialog';
+    dialog.className = 'rider-map-beta-dialog';
+    dialog.setAttribute('aria-label', 'Rider Comms Maps beta preview');
+    dialog.innerHTML = `<div class="rider-map-beta-frame-shell">
+      <header class="rider-map-beta-header">
+        <div><strong>Rider Comms Maps</strong><small>Admin beta · map only · not for navigation</small></div>
+        <button type="button" class="rider-map-beta-return">Use classic map</button>
+      </header>
+      <iframe id="riderMapBetaFrame" title="Rider Comms Maps beta"
+        sandbox="allow-scripts" referrerpolicy="no-referrer"
+        allow="geolocation 'none'; microphone 'none'; camera 'none'"></iframe>
+    </div>`;
+    const frame = dialog.querySelector('#riderMapBetaFrame');
+    const closeButton = dialog.querySelector('.rider-map-beta-return');
+    const close = () => { if (dialog.open) dialog.close(); };
+    // This is the topmost native modal. Settings must not treat its Escape
+    // as a request to navigate the underlying sheet.
+    dialog.addEventListener('keydown', (event) => {
+      // In Chromium, reverse-tab from the first button can otherwise move
+      // focus to <body> before the frame receives it. Keep it in the dialog.
+      if (event.key === 'Tab' && event.shiftKey && document.activeElement === closeButton) {
+        event.preventDefault();
+        frame.focus();
+        return;
+      }
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    });
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close(); // triggers the one-time cleanup + focus restoration
+    });
+    const onMessage = (event) => {
+      if (event.origin === 'null'
+          && event.source === frame.contentWindow
+          && event.data?.type === 'rider-comms-close-map-beta') close();
+    };
+    window.addEventListener('message', onMessage);
+    closeButton.addEventListener('click', close);
+    const tokenAtOpen = session?.token;
+    // Across browser tabs the in-memory session may not update promptly.
+    // A changed persisted session is sufficient reason to close the beta.
+    const onStorage = (event) => {
+      if (event.key === SESSION_KEY || event.key === null) close();
+    };
+    window.addEventListener('storage', onStorage);
+    const safetyTimer = window.setInterval(() => {
+      if (!tokenAtOpen || session?.token !== tokenAtOpen
+          || window.RiderMovementSafety.isLockedForSafety(movementState)) close();
+    }, 1000);
+    // Reconfirm access during longer test sessions; fail closed if revoked.
+    let verifyingRole = false;
+    const roleTimer = window.setInterval(() => {
+      if (!dialog.open || verifyingRole) return;
+      verifyingRole = true;
+      void apiFetch('GET', '/admin/me').then((access) => {
+        if (access?.role !== 'admin' || session?.token !== tokenAtOpen) close();
+      }).catch(close).finally(() => { verifyingRole = false; });
+    }, 30000);
+    dialog.addEventListener('close', () => {
+      window.clearInterval(safetyTimer);
+      window.clearInterval(roleTimer);
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('storage', onStorage);
+      frame.removeAttribute('src'); // stop tile requests on return to classic
+      dialog.remove();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+    // Fetch nothing from the map preview until the admin explicitly opts in.
+    frame.src = './map-beta/';
+    closeButton.focus({ preventScroll: true });
+  }
+
+  async function revealAdminMapBeta() {
+    const entry = $('#mapBetaAdminEntry');
+    if (!entry) return;
+    entry.hidden = true;
+    entry.replaceChildren();
+    const tokenAtStart = session?.token;
+    if (!tokenAtStart) return;
+    try {
+      const access = await apiFetch('GET', '/admin/me');
+      if (!entry.isConnected || tokenAtStart !== session?.token || access?.role !== 'admin') return;
+      // Only construct the privileged settings UI after the server says admin.
+      // A hidden section with headings would still enter DOM-based settings
+      // tests and could expose a misleading control to assistive technology.
+      entry.innerHTML = `<h3 class="settings-page-heading">Admin beta</h3>${settingsRowsMarkup([
+        '<button type="button" class="settings-row" id="openMapBetaPreview"><span class="settings-row-label">Rider Comms Maps (beta)</span><span class="settings-row-chevron">' + icon('chevron') + '</span></button>',
+      ], 'Experimental map-only preview. Navigation, search and rider locations remain on the classic map.')}`;
+      entry.hidden = false;
+      entry.querySelector('#openMapBetaPreview')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        if (window.RiderMovementSafety.isLockedForSafety(movementState)) {
+          showToast('Map beta testing is only available while stationary.');
+          return;
+        }
+        button.disabled = true;
+        try {
+          const fresh = await apiFetch('GET', '/admin/me');
+          if (fresh?.role !== 'admin' || tokenAtStart !== session?.token) {
+            entry.hidden = true;
+            entry.replaceChildren();
+            showToast('Admin access is required to open Rider Comms Maps beta.');
+            return;
+          }
+          openEmbeddedMapBeta(button);
+        } catch {
+          entry.hidden = true;
+          entry.replaceChildren();
+          showToast('Couldn’t verify admin access. Try again when connected.');
+        } finally {
+          if (button.isConnected) button.disabled = false;
+        }
+      });
+    } catch {
+      entry.hidden = true;
+    }
+  }
+
   function openSheet(type) {
+    // A hidden future feature must not be accessible through internal page tokens.
+    if (type === 'tollsExemptions' && !TOLLS_EXEMPTIONS_RELEASED) type = 'mapNavigation';
     const templates = {
       blocked: () => ({
         title: 'Blocked riders',
@@ -3346,7 +3496,7 @@
       }),
       account: () => ({
         title: 'Account and data',
-        body: `<div class="settings-note"><strong>Reset settings</strong><p>Reset your Rider Comms profile and synced preferences to their defaults, and restore Google Maps as the device navigation provider.</p></div><button class="button secondary wide" id="resetSettingsBtn">Reset settings</button><div class="settings-note"><strong>Delete Rider Comms account</strong><p>This permanently deletes your Rider Comms account and associated data. This can’t be undone. It doesn’t cancel a Premium subscription bought in the app: cancel that in your App Store or Google Play subscription settings.</p></div><button class="button secondary wide" id="exportAccountBtn">Download my data</button><button class="button danger wide" id="deleteAccountBtn">Delete account</button><p id="deleteAccountError" class="inline-error" hidden></p>`,
+        body: `<div class="settings-note"><strong>Reset settings</strong><p>Reset your Rider Comms profile and synced preferences to their defaults, and restore Google Maps as the device navigation provider.</p></div><button class="button secondary wide" id="resetSettingsBtn">Reset settings</button><div class="settings-note"><strong>Delete Rider Comms account</strong><p>This permanently deletes your Rider Comms account and associated data, except safety reports and moderation decisions, which are kept for 2 years. This can’t be undone. It doesn’t cancel a Premium subscription bought in the app: cancel that in your App Store or Google Play subscription settings.</p></div><button class="button secondary wide" id="exportAccountBtn">Download my data</button><button class="button danger wide" id="deleteAccountBtn">Delete account</button><p id="deleteAccountError" class="inline-error" hidden></p>`,
         ready: () => {
           $('#resetSettingsBtn').addEventListener('click', () => void resetSettings());
           $('#exportAccountBtn').addEventListener('click', () => void exportCurrentAccount());
@@ -3409,13 +3559,36 @@
         title: 'Map & navigation',
         body: `${settingsRowsMarkup([
           settingsLink('navigationApp', 'Navigation app', NAVIGATION_PROVIDERS[navigationProvider(state.navigationProvider)].label),
-        ], 'Where a route opens when you tap Go.')}<h3 class="settings-page-heading">Route options</h3>${settingsRowsMarkup([
+          ...(TOLLS_EXEMPTIONS_RELEASED ? [settingsLink('tollsExemptions', 'Tolls & exemptions')] : []),
+        ], TOLLS_EXEMPTIONS_RELEASED ? 'Choose your navigation provider and configure road charges.' : 'Where a route opens when you tap Go.')}<h3 class="settings-page-heading">Route options</h3>${settingsRowsMarkup([
           settingsToggle('avoidHighways', 'Avoid motorways', state.avoidHighways),
-          settingsToggle('avoidTolls', 'Avoid tolls', state.avoidTolls),
+          ...(!TOLLS_EXEMPTIONS_RELEASED ? [settingsToggle('avoidTolls', 'Avoid tolls', state.avoidTolls)] : []),
           settingsToggle('avoidFerries', 'Avoid ferries', state.avoidFerries),
-        ], 'Route options apply to routes Rider Comms plans.')}`,
-        ready: () => { wireSettingsLinks($('#sheetBody')); wireToggles(); },
+        ], 'Route options apply to routes Rider Comms plans.')}<section id="mapBetaAdminEntry" hidden></section>`,
+        ready: () => { wireSettingsLinks($('#sheetBody')); wireToggles(); void revealAdminMapBeta(); },
       }),
+      tollsExemptionsSettings: () => (TOLLS_EXEMPTIONS_RELEASED ? ({
+        title: 'Tolls & exemptions',
+        body: `<h3 class="settings-page-heading">Routing</h3>${settingsRowsMarkup([
+          settingsToggle('avoidTolls', 'Avoid tolls', state.avoidTolls),
+        ], 'Avoid tolls prefers toll-free roads where available. It may still include toll roads when no suitable alternative exists.')}
+        <h3 class="settings-page-heading">My exemptions</h3>${settingsRowsMarkup(
+          TOLL_EXEMPTION_OPTIONS.map(([id, label]) => `<div class="settings-row settings-row-toggle"><span class="settings-row-label">${escapeHtml(label)}</span><button type="button" class="toggle" data-toll-exemption="${id}" aria-label="${escapeHtml(label)}" aria-pressed="${(state.tollExemptions || []).includes(id)}"></button></div>`),
+          'Only select charges you’ve confirmed you don’t need to pay. Selections are stored on this device, but they don’t yet change routing, prices or legal eligibility.'
+        )}
+        ${settingsRowsMarkup(['<a class="settings-row" href="https://tfl.gov.uk/modes/driving/check-your-vehicle/" target="_blank" rel="noopener noreferrer"><span class="settings-row-label">Check London charges with TfL</span><span class="settings-row-chevron">' + icon('chevron') + '</span></a>'], 'Confirm your eligibility with the charging authority before travelling.')}`,
+        ready: () => {
+          wireToggles();
+          $$('[data-toll-exemption]', $('#sheetBody')).forEach((button) => button.addEventListener('click', () => {
+            const id = button.dataset.tollExemption;
+            if (!TOLL_EXEMPTION_OPTIONS.some(([option]) => option === id)) return;
+            const previous = (state.tollExemptions || []).includes(id);
+            state.tollExemptions = previous ? state.tollExemptions.filter((item) => item !== id) : [...(state.tollExemptions || []), id];
+            persist();
+            button.setAttribute('aria-pressed', String(!previous));
+          }));
+        },
+      }) : ({ title: 'Map & navigation', body: '', ready: () => {} })),
       savedPlacesSettings: () => {
         const saved = loadSavedPlaces();
         return {
@@ -3679,6 +3852,7 @@
       state.avoidHighways = false;
       state.avoidTolls = false;
       state.avoidFerries = false;
+      state.tollExemptions = [];
       state.spokenDirections = true;
       state.vehicleCategory = 'motorcycle_large';
       window.RiderCuratedRoutes?.setVehicle?.(state.vehicleCategory);
@@ -4495,11 +4669,10 @@
     return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
   }
 
-  /** Ask while the rider is still inside the original Create, Join or Go
-   * live tap. Waiting for API calls first loses the browser's user-gesture
-   * allowance and can suppress the installed-PWA permission prompt. */
-  async function preflightMicrophoneAccess() {
-    if (microphonePermissionReady) return true;
+  /** Ask during the original Start a ride, Enable ride voice or Go live
+   * tap. Waiting for API calls first can suppress a browser permission prompt. */
+  async function preflightMicrophoneAccess({ checkNow = false } = {}) {
+    if (!checkNow && microphonePermissionReady) return true;
     if (!navigator.mediaDevices?.getUserMedia) {
       showToast(microphoneAccessMessage(), 'error');
       return false;
@@ -4539,7 +4712,7 @@
   }
 
   async function resumePreviouslyAllowedVoice() {
-    if (!state.activeRide && !state.publicLive) return;
+    if ((!state.activeRide && !state.publicLive) || privateRideVoiceNeedsOptIn()) return;
 
     // Safari can preserve the LiveKit room while suspending the Web Audio
     // context that drives VOX after an app switch, lock-screen interruption
@@ -4592,8 +4765,53 @@
     return liveKitLoadPromise;
   }
 
+  // A target string alone cannot distinguish leave/rejoin of the same
+  // channel. Invalidate outstanding work on teardown and lease expiry.
+  let publicVoiceGeneration = 0;
+  let privateVoiceGeneration = 0;
+  let privateRideVoiceGrant;
+  let privateRideVoicePrompt;
+
+  function clearPrivateRideVoiceOptIn() {
+    privateRideVoiceGrant = undefined;
+    privateRideVoicePrompt = undefined;
+  }
+
+  function privateRideVoiceNeedsOptIn() {
+    const ride = state.activeRide;
+    return Boolean(ride && !ride.isHost
+      && (privateRideVoiceGrant?.rideId !== ride.rideId || privateRideVoiceGrant?.session !== session));
+  }
+  let voiceMeterGeneration = 0;
+  const voiceTransmitControllers = new WeakMap();
+  const reconnectingVoiceRooms = new WeakSet();
+  const blockedVoicePlayback = new WeakSet();
+
+  function publicPeerPresent(peerId, room) {
+    return Boolean(room && !intentionalVoiceDisconnects.has(room)
+      && !reconnectingVoiceRooms.has(room)
+      && room.remoteParticipants?.has(peerId));
+  }
+
+  function voicePlaybackNeedsResume() {
+    return [voiceRoom, ...proximityVoiceRooms.values()].some((room) => room
+      && (blockedVoicePlayback.has(room) || room.canPlaybackAudio === false));
+  }
+
+  async function startManagedVoiceAudio(room) {
+    if (intentionalVoiceDisconnects.has(room)) return;
+    try {
+      await room.startAudio?.();
+      if (room.canPlaybackAudio === false) blockedVoicePlayback.add(room);
+      else blockedVoicePlayback.delete(room);
+    } catch {
+      blockedVoicePlayback.add(room);
+    }
+  }
+
   function currentVoiceTarget() {
-    return state.activeRide ? `ride:${state.activeRide.rideId}` : state.publicLive ? 'channel' : undefined;
+    if (state.activeRide) return privateRideVoiceNeedsOptIn() ? undefined : `ride:${state.activeRide.rideId}`;
+    return state.publicLive ? 'channel' : undefined;
   }
 
   function cleanupRemoteVoiceAudio(room) {
@@ -4610,6 +4828,12 @@
   function disconnectManagedVoiceRoom(room) {
     if (!room) return;
     intentionalVoiceDisconnects.add(room);
+    const controller = voiceTransmitControllers.get(room);
+    if (controller) {
+      controller.closed = true;
+      controller.desired = false;
+      void drainVoiceTransmission(room, controller);
+    }
     cleanupRemoteVoiceAudio(room);
     void room.disconnect().catch(() => {});
   }
@@ -4677,6 +4901,7 @@
     publicVoiceAuthorizationLeaseTimer = undefined;
     clearPublicVoiceRefresh();
     if (currentVoiceTarget() !== 'channel') return;
+    publicVoiceGeneration += 1;
 
     // A LiveKit participant is not ejected merely because its join token has
     // expired. If the app can no longer re-confirm mutual proximity/block
@@ -4770,8 +4995,11 @@
 
   async function rememberVoicePeers(peerIds) {
     const unknown = peerIds.filter((peerId) => !recentVoicePeers.has(peerId));
+    const generation = publicVoiceGeneration;
     if (unknown.length) {
-      for (const person of await resolveRiderProfiles(unknown)) recentVoicePeers.set(person.riderId, person);
+      const profiles = await resolveRiderProfiles(unknown);
+      if (generation !== publicVoiceGeneration || currentVoiceTarget() !== 'channel') return;
+      for (const person of profiles) recentVoicePeers.set(person.riderId, person);
     }
     for (const peerId of peerIds) {
       const person = recentVoicePeers.get(peerId);
@@ -4807,7 +5035,11 @@
   function openVoicePeopleSheet() {
     const rows = [...recentVoicePeers.values()].reverse().map((person) => {
       const muted = mutedVoicePeers.has(person.riderId);
-      const status = muted ? 'Muted' : proximityVoiceRooms.has(person.riderId) ? 'On voice' : 'Out of range';
+      const room = proximityVoiceRooms.get(person.riderId);
+      const status = muted ? 'Muted'
+        : room && reconnectingVoiceRooms.has(room) ? 'Reconnecting'
+          : publicPeerPresent(person.riderId, room) ? 'On voice'
+            : room ? 'Waiting for rider' : 'Out of range';
       const id = escapeHtml(person.riderId);
       return `<article class="voice-peer-row"><span class="identity"><strong>${escapeHtml(person.displayName)}</strong><small>${status}</small></span>
         <button type="button" data-voice-mute="${id}" aria-label="${muted ? 'Unmute' : 'Mute'} ${escapeHtml(person.displayName)}">${muted ? 'Unmute' : 'Mute'}</button>
@@ -4929,6 +5161,7 @@
     // actual <audio> element or a perfectly healthy room is still silent.
     if (events.TrackSubscribed) {
       room.on(events.TrackSubscribed, (track) => {
+        if (intentionalVoiceDisconnects.has(room)) return;
         if (Track?.Kind?.Audio && track.kind !== Track.Kind.Audio) return;
         const element = track.attach();
         element.autoplay = true;
@@ -4937,11 +5170,9 @@
         document.body.appendChild(element);
         audioElements.add(element);
         boostRemoteVoice(track, element);
-        // iOS/Safari may still require its audio context to be resumed. The
-        // direct Go Live flow has already performed getUserMedia from the
-        // rider's tap, so this succeeds in the normal test path; failures are
-        // harmless and a later room reconnect can retry.
-        void room.startAudio?.().catch(() => {});
+        // Safari can deny playback despite a successful room connection.
+        // Keep the recovery state visible instead of swallowing the failure.
+        void startManagedVoiceAudio(room).then(renderVoiceStatus);
       });
     }
 
@@ -4956,6 +5187,7 @@
 
     if (events.ActiveSpeakersChanged) {
       room.on(events.ActiveSpeakersChanged, (speakers) => {
+        if (intentionalVoiceDisconnects.has(room) || reconnectingVoiceRooms.has(room)) return;
         const remoteIds = speakers
           .map((participant) => participant.identity)
           .filter((identity) => identity && identity !== state.profile?.riderId);
@@ -4965,9 +5197,31 @@
       });
     }
 
+    if (events.ParticipantConnected) room.on(events.ParticipantConnected, () => {
+      if (!intentionalVoiceDisconnects.has(room)) renderVoiceStatus();
+    });
+    if (events.ParticipantDisconnected) room.on(events.ParticipantDisconnected, (participant) => {
+      if (intentionalVoiceDisconnects.has(room)) return;
+      voiceRemoteSpeakersByRoom.get(room)?.delete(participant.identity);
+      renderVoiceStatus();
+    });
+    if (events.AudioPlaybackStatusChanged) room.on(events.AudioPlaybackStatusChanged, () => {
+      if (intentionalVoiceDisconnects.has(room)) return;
+      if (room.canPlaybackAudio === false) blockedVoicePlayback.add(room);
+      else if (room.canPlaybackAudio === true) blockedVoicePlayback.delete(room);
+      renderVoiceStatus();
+    });
+    if (events.Reconnecting) room.on(events.Reconnecting, () => {
+      if (intentionalVoiceDisconnects.has(room)) return;
+      reconnectingVoiceRooms.add(room);
+      voiceRemoteSpeakersByRoom.delete(room);
+      renderVoiceStatus();
+    });
     room.on(events.Reconnected, () => {
+      if (intentionalVoiceDisconnects.has(room)) return;
+      reconnectingVoiceRooms.delete(room);
       voiceFailureNotified = false;
-      void room.startAudio?.().catch(() => {});
+      void startManagedVoiceAudio(room).then(renderVoiceStatus);
       renderVoiceStatus();
     });
     room.on(events.Disconnected, () => {
@@ -4999,11 +5253,18 @@
     const avatar = $('#mapAvatarButton');
     const badge = $('#voiceStatusBtn');
     const connected = Boolean(voiceRoom || proximityVoiceRooms.size);
-    const wantsVoice = Boolean(state.activeRide || state.publicLive);
+    const needsRideOptIn = privateRideVoiceNeedsOptIn();
+    const wantsVoice = !needsRideOptIn && Boolean(state.activeRide || state.publicLive);
     const meterNeedsResume = connected && voiceMeterContextNeedsResume();
+    const playbackNeedsResume = connected && voicePlaybackNeedsResume();
+    const publicRooms = [...proximityVoiceRooms.entries()];
+    const waitingForRemote = !state.activeRide && publicRooms.length > 0
+      && !publicRooms.some(([peerId, room]) => publicPeerPresent(peerId, room));
+    const publicReconnecting = waitingForRemote
+      && publicRooms.some(([, room]) => reconnectingVoiceRooms.has(room));
     const needsResume = wantsVoice && (
       (!connected && (!microphonePermissionReady || voiceFailureNotified))
-      || meterNeedsResume
+      || meterNeedsResume || playbackNeedsResume
     );
     // Public Nearby intentionally releases microphone capture when there are
     // no authorised proximity peers. Keep the feature visibly "armed" instead
@@ -5041,9 +5302,13 @@
             ? 'Nearby Voice · waiting for riders'
             : voiceManuallyMuted
             ? 'Nearby Voice muted. Tap to unmute.'
-            : voiceIsSpeaking
-              ? 'Talking'
-              : 'Listening hands-free',
+            : publicReconnecting
+              ? 'Nearby Voice · reconnecting'
+              : waitingForRemote
+                ? 'Nearby Voice · waiting for rider'
+                : voiceIsSpeaking
+                  ? 'Talking'
+                  : 'Listening hands-free',
     );
     // While navigating the map header is hidden: the navigation buttons
     // carry the same mute, and a hold offers Leave Nearby Voice (native:
@@ -5062,13 +5327,14 @@
     // same toggleVoiceMute control, just a text chip instead of a glow.
     const rideChip = $('#rideVoiceStatus');
     if (rideChip) {
-      rideChip.hidden = !connected && !needsResume;
-      rideChip.toggleAttribute('inert', resumeLocked);
-      rideChip.setAttribute('aria-disabled', String(resumeLocked));
+      rideChip.hidden = !connected && !needsResume && !needsRideOptIn;
+      const optInLocked = needsRideOptIn && (privateRideVoicePrompt || window.RiderMovementSafety.isLockedForSafety(movementState));
+      rideChip.toggleAttribute('inert', resumeLocked || Boolean(optInLocked));
+      rideChip.setAttribute('aria-disabled', String(resumeLocked || Boolean(optInLocked)));
       rideChip.classList.toggle('talking', voiceIsSpeaking);
       rideChip.classList.toggle('muted', voiceManuallyMuted);
       const rideChipText = $('#rideVoiceStatusText', rideChip);
-      const rideLabel = needsResume ? 'Resume voice' : remoteSpeakerSummary || label;
+      const rideLabel = needsRideOptIn ? 'Enable ride voice' : needsResume ? 'Resume voice' : remoteSpeakerSummary || label;
       if (rideChipText) rideChipText.textContent = rideLabel;
       rideChip.setAttribute('aria-label', rideLabel);
     }
@@ -5094,12 +5360,67 @@
     }
   }
 
+  // Order microphone transitions per room. An asynchronous unmute must not
+  // overtake a later manual mute, disconnect or lease expiry.
+  async function drainVoiceTransmission(room, controller) {
+    if (controller.running || controller.failed) return;
+    controller.running = true;
+    try {
+      while (controller.applied !== controller.desired) {
+        const next = controller.desired;
+        await room.localParticipant.setMicrophoneEnabled(next);
+        controller.applied = next;
+      }
+    } catch (error) {
+      controller.failed = true;
+      if (controller.closed || intentionalVoiceDisconnects.has(room)) return;
+      // An uncertain microphone state is unsafe. Remove just this room,
+      // preserving healthy pair rooms, and obtain fresh credentials.
+      let target;
+      if (voiceRoom === room) {
+        target = voiceTargetKey;
+        voiceRoom = undefined;
+        voiceTargetKey = undefined;
+      }
+      for (const [peerId, candidate] of proximityVoiceRooms) {
+        if (candidate === room) {
+          target = 'channel';
+          proximityVoiceRooms.delete(peerId);
+          break;
+        }
+      }
+      disconnectManagedVoiceRoom(room);
+      if (!voiceRoom && !proximityVoiceRooms.size) {
+        stopVoiceLevelLoop();
+        voiceFailureNotified = true;
+      }
+      renderVoiceStatus();
+      if (target === currentVoiceTarget()) scheduleVoiceReconnect(target);
+      console.warn('[rider-comms] Voice microphone transition failed', error?.name || 'Error');
+    } finally {
+      controller.running = false;
+    }
+  }
+
+  function requestVoiceTransmission(room, speaking) {
+    if (!room || intentionalVoiceDisconnects.has(room)) return;
+    let controller = voiceTransmitControllers.get(room);
+    if (!controller) {
+      controller = { desired: false, applied: false, running: false, closed: false, failed: false };
+      voiceTransmitControllers.set(room, controller);
+    }
+    if (controller.closed || controller.failed) return;
+    controller.desired = Boolean(speaking && !voiceManuallyMuted);
+    void drainVoiceTransmission(room, controller);
+  }
+
   function setVoiceSpeaking(speaking) {
-    if (voiceIsSpeaking === speaking) return;
-    voiceIsSpeaking = speaking;
-    void voiceRoom?.localParticipant.setMicrophoneEnabled(speaking).catch(() => {});
+    const next = Boolean(speaking && !voiceManuallyMuted);
+    if (voiceIsSpeaking === next) return;
+    voiceIsSpeaking = next;
+    requestVoiceTransmission(voiceRoom, next);
     for (const room of proximityVoiceRooms.values()) {
-      void room.localParticipant.setMicrophoneEnabled(speaking).catch(() => {});
+      requestVoiceTransmission(room, next);
     }
     renderVoiceStatus();
   }
@@ -5108,7 +5429,7 @@
    * background noise (wind, engine) and decides when to transmit. */
   function handleVoiceVolume(rms) {
     voiceLastLevelAt = performance.now();
-    if (voiceManuallyMuted) {
+    if (voiceManuallyMuted || !Number.isFinite(rms) || voiceAudioContext?.state !== 'running') {
       voiceActivityGate?.reset();
       setVoiceSpeaking(false);
       return;
@@ -5135,7 +5456,13 @@
    * second real capture instead of a native module bypassing it.
    */
   async function startVoiceLevelLoop() {
-    voiceMeterStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const generation = ++voiceMeterGeneration;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (generation !== voiceMeterGeneration || (!voiceRoom && !proximityVoiceRooms.size)) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    voiceMeterStream = stream;
     const context = new (window.AudioContext || window.webkitAudioContext)();
     voiceAudioContext = context;
     // WebKit may suspend Web Audio independently of the underlying microphone
@@ -5179,7 +5506,7 @@
     }
     const data = new Uint8Array(voiceAnalyser.frequencyBinCount);
     const tick = () => {
-      if (!voiceAnalyser) return;
+      if (generation !== voiceMeterGeneration || !voiceAnalyser) return;
       voiceAnalyser.getByteTimeDomainData(data);
       let sumSquares = 0;
       for (let i = 0; i < data.length; i++) { const v = (data[i] - 128) / 128; sumSquares += v * v; }
@@ -5208,17 +5535,20 @@
     }
     if (kind === 'channel') publicVoiceConnectInFlight = true;
     const requestedTarget = kind === 'ride' ? `ride:${rideId}` : 'channel';
+    const generation = kind === 'channel' ? publicVoiceGeneration : privateVoiceGeneration;
+    const isCurrent = () => currentVoiceTarget() === requestedTarget
+      && generation === (kind === 'channel' ? publicVoiceGeneration : privateVoiceGeneration);
     let room;
     try {
       await loadLiveKitClient();
-      if (currentVoiceTarget() !== requestedTarget) return;
+      if (!isCurrent()) return;
 
       const body = kind === 'ride' ? { target: 'ride', rideId } : { target: 'channel' };
       const response = await apiFetch('POST', '/voice/token', body);
       // Token minting and room connection are asynchronous. Nearby may be
       // switched off (or a private ride may replace it) while either request
       // is in flight. Never let stale work resurrect an audio room afterward.
-      if (currentVoiceTarget() !== requestedTarget) return;
+      if (!isCurrent()) return;
 
       if (kind === 'channel') {
         // Staff can pause Nearby Voice for everyone; say so once rather than
@@ -5228,6 +5558,7 @@
         renewPublicVoiceAuthorizationLease(response.authorizationLeaseMs);
         schedulePublicVoiceRefresh(response.refreshAfterMs);
         const enteringChannel = voiceTargetKey !== 'channel';
+        if (enteringChannel) voiceManuallyMuted = false;
         const desiredPeers = new Set(response.connections.map((connection) => connection.peerId).filter((peerId) => !mutedVoicePeers.has(peerId)));
         void rememberVoicePeers(response.connections.map((connection) => connection.peerId));
         for (const [peerId, existingRoom] of proximityVoiceRooms) {
@@ -5237,52 +5568,62 @@
         }
         let lastPairError;
         for (const connection of response.connections) {
-          if (currentVoiceTarget() !== requestedTarget) return;
+          if (!isCurrent()) return;
           if (proximityVoiceRooms.has(connection.peerId) || mutedVoicePeers.has(connection.peerId)) continue;
           const pairRoom = new window.LivekitClient.Room();
           wireVoiceRoomLifecycle(pairRoom, requestedTarget, connection.peerId);
           try {
             await pairRoom.connect(connection.url, connection.token);
-            if (currentVoiceTarget() !== requestedTarget) {
+            if (!isCurrent()) {
               disconnectManagedVoiceRoom(pairRoom);
               return;
             }
-            await pairRoom.startAudio?.().catch(() => {});
-            if (currentVoiceTarget() !== requestedTarget) {
+            await startManagedVoiceAudio(pairRoom);
+            if (!isCurrent()) {
               disconnectManagedVoiceRoom(pairRoom);
               return;
             }
-            await pairRoom.localParticipant.setMicrophoneEnabled(voiceIsSpeaking && !voiceManuallyMuted);
-            if (currentVoiceTarget() !== requestedTarget) {
+            if (mutedVoicePeers.has(connection.peerId)) {
+              disconnectManagedVoiceRoom(pairRoom);
+              continue;
+            }
+            // Never publish an open microphone while joining. Re-evaluate
+            // mute and session state after the async initialization.
+            await pairRoom.localParticipant.setMicrophoneEnabled(false);
+            if (!isCurrent()) {
               disconnectManagedVoiceRoom(pairRoom);
               return;
+            }
+            if (mutedVoicePeers.has(connection.peerId)) {
+              disconnectManagedVoiceRoom(pairRoom);
+              continue;
             }
             proximityVoiceRooms.set(connection.peerId, pairRoom);
+            requestVoiceTransmission(pairRoom, voiceIsSpeaking);
           } catch (error) {
             lastPairError = error;
             disconnectManagedVoiceRoom(pairRoom);
             console.warn('[rider-comms] Couldn’t connect proximity peer', connection.peerId, error);
           }
         }
-        if (currentVoiceTarget() !== requestedTarget) return;
+        if (!isCurrent()) return;
         if (response.connections.length > 0 && proximityVoiceRooms.size === 0 && lastPairError) throw lastPairError;
         voiceTargetKey = requestedTarget;
-        if (enteringChannel) voiceManuallyMuted = false;
       } else {
         room = new window.LivekitClient.Room();
         wireVoiceRoomLifecycle(room, requestedTarget);
         await room.connect(response.url, response.token);
-        if (currentVoiceTarget() !== requestedTarget) {
+        if (!isCurrent()) {
           disconnectManagedVoiceRoom(room);
           return;
         }
-        await room.startAudio?.().catch(() => {});
-        if (currentVoiceTarget() !== requestedTarget) {
+        await startManagedVoiceAudio(room);
+        if (!isCurrent()) {
           disconnectManagedVoiceRoom(room);
           return;
         }
         await room.localParticipant.setMicrophoneEnabled(false);
-        if (currentVoiceTarget() !== requestedTarget) {
+        if (!isCurrent()) {
           disconnectManagedVoiceRoom(room);
           return;
         }
@@ -5293,9 +5634,10 @@
 
       microphonePermissionReady = true;
       if ((voiceRoom || proximityVoiceRooms.size) && !voiceMeterStream) await startVoiceLevelLoop();
-      if (currentVoiceTarget() !== requestedTarget) {
-        if (kind === 'channel') disconnectPublicVoice();
-        else if (room) disconnectManagedVoiceRoom(room);
+      if (!isCurrent()) {
+        // The generation that stopped this work already owns teardown.
+        // Never tear down a replacement session from an old continuation.
+        if (room) disconnectManagedVoiceRoom(room);
         return;
       }
       if (!voiceRoom && !proximityVoiceRooms.size && voiceMeterStream) stopVoiceLevelLoop();
@@ -5305,7 +5647,7 @@
     } catch (error) {
       // A state change while connecting is an intentional cancellation rather
       // than a voice error; do not flash an unavailable warning after "off".
-      if (currentVoiceTarget() !== requestedTarget) {
+      if (!isCurrent()) {
         if (room) disconnectManagedVoiceRoom(room);
         return;
       }
@@ -5341,6 +5683,8 @@
   }
 
   function stopVoiceLevelLoop() {
+    voiceMeterGeneration += 1;
+    setVoiceSpeaking(false);
     if (voiceLevelFrame) { cancelAnimationFrame(voiceLevelFrame); voiceLevelFrame = undefined; }
     clearInterval(voiceGateWatchdog);
     voiceGateWatchdog = undefined;
@@ -5357,6 +5701,8 @@
   }
 
   function disconnectVoice() {
+    publicVoiceGeneration += 1;
+    privateVoiceGeneration += 1;
     // Nothing is playing through it any more: let iOS release the audio
     // session (battery, and the rider's music app) until voice starts again.
     if (voicePlaybackContext?.state === 'running') void voicePlaybackContext.suspend?.().catch(() => {});
@@ -5375,6 +5721,9 @@
   }
 
   function disconnectPublicVoice() {
+    publicVoiceGeneration += 1;
+    recentVoicePeers.clear();
+    mutedVoicePeers.clear();
     clearPublicVoiceRefresh();
     clearPublicVoiceAuthorizationLease();
     publicVoiceAuthorizationExpired = false;
@@ -5408,7 +5757,7 @@
   // leave the connection to that retry. Any other call (a tap, going live)
   // retries straight away.
   function syncVoiceConnection({ automatic = false } = {}) {
-    const desired = state.activeRide ? `ride:${state.activeRide.rideId}` : state.publicLive ? 'channel' : undefined;
+    const desired = currentVoiceTarget();
     // Public proximity is refreshed even while already on `channel`: the
     // server returns the current authorised pair roster, and this call
     // disconnects rooms immediately when riders leave range or block one
@@ -5416,7 +5765,7 @@
     if (desired === voiceTargetKey && desired !== 'channel') return;
     if (desired !== voiceTargetKey && (voiceRoom || proximityVoiceRooms.size)) disconnectVoice();
     // A restored session must not make getUserMedia prompt during boot.
-    // Create, Join and Go live set this only from their direct tap.
+    // Start a ride, Enable ride voice and Go live can set it from their direct tap.
     if (desired && !microphonePermissionReady) return;
     if (voiceReconnectTimer) {
       if (automatic) return;
@@ -5424,8 +5773,8 @@
       voiceReconnectTimer = undefined;
       voiceReconnectAttempts = 0;
     }
-    if (state.activeRide) void connectVoice('ride', state.activeRide.rideId);
-    else if (state.publicLive) void connectVoice('channel');
+    if (desired && state.activeRide) void connectVoice('ride', state.activeRide.rideId);
+    else if (desired === 'channel') void connectVoice('channel');
   }
 
   function setNavVoiceMenuOpen(open) {
@@ -5468,7 +5817,39 @@
     $('#navVoiceMenu')?.addEventListener('keydown', (event) => { if (event.key === 'Escape') { setNavVoiceMenuOpen(false); button.focus(); } });
   }
 
+  async function toggleRideVoice() {
+    if (!privateRideVoiceNeedsOptIn()) return toggleVoiceMute();
+    // A new member joins without opening a room or requesting microphone
+    // access. Only the in-ride control can opt this session into voice.
+    if (privateRideVoicePrompt || !session || window.RiderMovementSafety.isLockedForSafety(movementState)) return;
+    const prompt = { rideId: state.activeRide.rideId, session };
+    privateRideVoicePrompt = prompt;
+    renderVoiceStatus();
+    try {
+      if (!(await preflightMicrophoneAccess({ checkNow: true }))
+          || privateRideVoicePrompt !== prompt || state.activeRide?.rideId !== prompt.rideId
+          || session !== prompt.session || window.RiderMovementSafety.isLockedForSafety(movementState)) return;
+      privateRideVoiceGrant = prompt;
+      syncVoiceConnection();
+    } finally {
+      if (privateRideVoicePrompt === prompt) privateRideVoicePrompt = undefined;
+      renderVoiceStatus();
+    }
+  }
+
   async function toggleVoiceMute() {
+    if (privateRideVoiceNeedsOptIn()) return;
+    if (voicePlaybackNeedsResume()) {
+      if (window.RiderMovementSafety.isLockedForSafety(movementState)) return;
+      // Invoke playback from the direct rider gesture; retry only blocked
+      // rooms without disturbing their microphone mute or healthy peers.
+      const rooms = [voiceRoom, ...proximityVoiceRooms.values()].filter((room) => room
+        && (blockedVoicePlayback.has(room) || room.canPlaybackAudio === false));
+      await Promise.all(rooms.map(startManagedVoiceAudio));
+      if (voicePlaybackNeedsResume()) showToast('Voice audio couldn’t resume. Check your browser or headset and try again.');
+      renderVoiceStatus();
+      return;
+    }
     // A suspended VOX analyser is a recovery action, not a mute toggle. This
     // handler runs from a direct rider tap, so it is the best chance Safari
     // has to satisfy any user-activation requirement for AudioContext.resume().
@@ -5494,7 +5875,13 @@
       return;
     }
     voiceManuallyMuted = !voiceManuallyMuted;
-    if (voiceManuallyMuted) setVoiceSpeaking(false);
+    // Freshly learn the noise floor on manual unmute.
+    voiceActivityGate = null;
+    if (voiceManuallyMuted) {
+      setVoiceSpeaking(false);
+      requestVoiceTransmission(voiceRoom, false);
+      for (const room of proximityVoiceRooms.values()) requestVoiceTransmission(room, false);
+    }
     renderVoiceStatus();
   }
 
@@ -9922,6 +10309,9 @@
     $('#closeSheetAll').addEventListener('click', () => closeSheet());
     $('#sheetBackdrop').addEventListener('click', (event) => { if (event.target === $('#sheetBackdrop')) closeSheet(); });
     document.addEventListener('keydown', (event) => {
+      // A native <dialog> is above the Settings sheet: it owns Escape and
+      // Tab focus while open. Never navigate the sheet under the map beta.
+      if ($('#riderMapBetaDialog')?.open) return;
       if ($('#sheetBackdrop').hidden) return;
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -9947,7 +10337,7 @@
     $('#locateBtn').addEventListener('click', locate);
     $('#joinNearbyBtn').addEventListener('click', () => { haptic('tap'); toggleNearby(); });
     $('#voiceStatusBtn').addEventListener('click', toggleVoiceMute);
-    $('#rideVoiceStatus').addEventListener('click', toggleVoiceMute);
+    $('#rideVoiceStatus').addEventListener('click', toggleRideVoice);
     $('#endNavBtn').addEventListener('click', () => { haptic('tap'); finishNavigation(false); });
     $('#navTripToggle').addEventListener('click', () => { haptic('select'); setNavTripDetailsOpen($('#navTripDetails').hidden); });
     $('#navTripEnd').addEventListener('click', () => { haptic('tap'); finishNavigation(false); });
@@ -10544,7 +10934,153 @@
     }, socialRetryDelayMs(failures));
   }
 
-  async function init() {
+  // The public Rider Comms web app and PWA install are retired: riders use
+  // the native app. This origin's job is now limited to the links that have
+  // nowhere else to go — an emailed verify/reset link, a shared ride-invite,
+  // a tapped notification — each as its own small screen, never the full
+  // app (no map, no friends/chat/rides data, no sign-in, no Google Maps or
+  // LiveKit scripts). Everything else, including reopening an old installed
+  // PWA, goes to the marketing page instead. Pages outside the app shell
+  // (legal, support, Staff Hub, admin, Rider Social, map-beta) are separate
+  // documents and are not affected by any of this.
+  const RIDER_COMMS_MARKETING_URL = 'https://btslabs.co.uk/apps/rider-comms/';
+  // The scheme mobile/app.json registers (mobile/src/ride/rideInvite.ts
+  // builds the same join link for the native share action).
+  const NATIVE_APP_SCHEME = 'ridercomms://';
+
+  /** This origin's own installed-app artifacts only — never /staff/'s,
+   * which keeps its own service worker and cache. Every retained path
+   * clears these too, not only the redirect, since the goal is to stop
+   * behaving like an installed app however a visitor arrives. */
+  async function clearInstalledAppArtifacts() {
+    try {
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((registration) => registration.unregister()));
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter((key) => key.startsWith('rider-comms-pwa-v')).map((key) => caches.delete(key)));
+      }
+    } catch {
+      // Best effort: never block the screen the visitor actually came for.
+    }
+  }
+
+  function showEntryScreen(panelId) {
+    clearTimeout(launchSplashTimer);
+    hideLaunchSplash();
+    document.documentElement.classList.add('auth-open');
+    $('#entryScreen').hidden = false;
+    for (const id of ['entryVerify', 'entryReset', 'entryHandoff']) $(`#${id}`).hidden = id !== panelId;
+  }
+
+  /** The verify-email screen: one request, one result, no sign-in. */
+  async function runEntryVerify(token) {
+    showEntryScreen('entryVerify');
+    const message = $('#entryVerifyMessage');
+    const heading = $('#entryVerify h1');
+    try {
+      await apiFetch('POST', '/auth/verify-email', { token });
+      heading.textContent = 'Email verified';
+      message.textContent = 'Open the Rider Comms app to continue.';
+    } catch (error) {
+      heading.textContent = 'Couldn’t verify that link';
+      // Never echoes the token itself, only a known error code's fixed text.
+      message.textContent = authErrorMessage(error);
+    }
+    message.hidden = false;
+  }
+
+  /** The reset-password screen: the token travels only in this one POST
+   * body, never in a URL again after the instant it was read. */
+  function runEntryReset(token) {
+    showEntryScreen('entryReset');
+    const form = $('#entryResetForm');
+    const message = $('#entryResetMessage');
+    const button = $('#entryResetSubmit');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const password = $('#entryResetPassword').value;
+      message.hidden = true;
+      if (password.length < 8 || password.length > 128) {
+        message.classList.add('error');
+        message.textContent = AUTH_ERROR_MESSAGES.weak_password;
+        message.hidden = false;
+        return;
+      }
+      button.disabled = true;
+      try {
+        await apiFetch('POST', '/auth/password-reset/confirm', { token, password });
+        form.hidden = true;
+        message.classList.remove('error');
+        message.textContent = 'Password updated. Open the Rider Comms app and sign in.';
+        message.hidden = false;
+      } catch (error) {
+        message.classList.add('error');
+        message.textContent = authErrorMessage(error);
+        message.hidden = false;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  /** A ride-invite or notification tap: try the native app immediately; if
+   * it's not installed, the OS never switches away, so after a short wait
+   * this shows a "get the app" fallback instead of a silent dead link. */
+  function runEntryHandoff(deepLink, { title, codeLabel } = {}) {
+    showEntryScreen('entryHandoff');
+    $('#entryHandoffTitle').textContent = title;
+    const codeEl = $('#entryHandoffCode');
+    if (codeLabel) { codeEl.textContent = codeLabel; codeEl.hidden = false; }
+    $('#entryHandoffOpen').href = deepLink;
+    const revealFallback = setTimeout(() => {
+      $('#entryHandoffTitle').textContent = 'Open Rider Comms to continue';
+    }, 1500);
+    document.addEventListener('visibilitychange', () => {
+      // The app took over; don't relabel a screen the visitor has left.
+      if (document.visibilityState === 'hidden') clearTimeout(revealFallback);
+    }, { once: true });
+    location.href = deepLink;
+  }
+
+  async function startRetiredEntry() {
+    const params = new URLSearchParams(location.search);
+    const resetToken = params.get('resetToken');
+    const verifyToken = params.get('verifyToken');
+    // Strip the token from the visible URL before anything else runs, so a
+    // reload, a copied address bar or a crash report never carries it again.
+    if (resetToken || verifyToken) {
+      params.delete('resetToken');
+      params.delete('verifyToken');
+      const remaining = params.toString();
+      history.replaceState({}, '', `${location.pathname}${remaining ? `?${remaining}` : ''}${location.hash}`);
+    }
+    await clearInstalledAppArtifacts();
+    if (resetToken) { runEntryReset(resetToken); return; }
+    if (verifyToken) { await runEntryVerify(verifyToken); return; }
+    const rideCode = rideCodeFromInviteText(location.hash);
+    if (rideCode) {
+      runEntryHandoff(`${NATIVE_APP_SCHEME}join?code=${encodeURIComponent(rideCode)}`, {
+        title: 'Opening Rider Comms…',
+        codeLabel: `Ride code: ${rideCode}`,
+      });
+      return;
+    }
+    if (/^#chat:/.test(location.hash)) {
+      runEntryHandoff(NATIVE_APP_SCHEME, { title: 'Opening Rider Comms…' });
+      return;
+    }
+    hideLaunchSplash();
+    location.replace(RIDER_COMMS_MARKETING_URL);
+  }
+
+  /** The full rider web app, as it ran before retirement. Only the test
+   * build turns it on (scripts/build-pwa.mjs --keep-rider-web-app writes
+   * riderWebApp: true into config.js), so its tests keep guarding the code
+   * until it is deleted. The deployed site's config.js never has the flag. */
+  async function startRiderWebApp() {
     // Last resort if start-up stalls before it reaches a screen.
     launchSplashTimer = setTimeout(hideLaunchSplash, 12000);
     const passwordResetToken = consumePasswordResetLink();
@@ -10613,6 +11149,11 @@
     await loadProfile();
     await loadBillingStatus();
     if (verification) showToast(verification.message);
+  }
+
+  async function init() {
+    if (window.RIDER_COMMS_CONFIG?.riderWebApp === true) return startRiderWebApp();
+    return startRetiredEntry();
   }
 
   void init();

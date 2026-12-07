@@ -14,6 +14,7 @@
     // The Settings root lists categories, each its own page.
     general: { title: 'General', sections: [['', 'generalSettings']], fullBleed: true },
     mapNavigation: { title: 'Map & navigation', sections: [['', 'mapNavigationSettings'], ['Saved places', 'savedPlacesSettings']], fullBleed: true },
+    tollsExemptions: { title: 'Tolls & exemptions', sections: [['', 'tollsExemptionsSettings']], fullBleed: true, back: 'mapNavigation' },
     voiceSound: { title: 'Voice and sound', sections: [['', 'voiceSoundSettings']], fullBleed: true },
     rideSafe: { title: 'Ride Safe', sections: [['', 'rideSafeSettings']], fullBleed: true },
     vehicle: { title: 'Vehicle details', sections: [['', 'vehicleSettings']], fullBleed: true },
@@ -59,10 +60,143 @@
     ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings. On iPhone, add the web app to your Home Screen first.'],
     ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
     ['My location isn’t showing', 'Location is only shared when you turn it on: Go live for Nearby, or the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
-      ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account and its data straight away. Encrypted backups expire within 30 days.'],
+      ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports and moderation decisions are kept for 2 years after they’re closed. Encrypted backups expire within 30 days.'],
   ];
 
+  // Server-validated admin map beta entry. The standalone map reads no
+  // session token, private position, Google route or Place data.
+  // A map-only experiment for server-confirmed admins, inside the installed
+  // PWA. The live Google map, routing, voice and rider location remain intact
+  // behind this dialog and are never copied into the MapLibre document.
+  function openEmbeddedMapBeta(trigger) {
+    if (document.getElementById('riderMapBetaDialog')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'riderMapBetaDialog';
+    dialog.className = 'rider-map-beta-dialog';
+    dialog.setAttribute('aria-label', 'Rider Comms Maps beta preview');
+    dialog.innerHTML = `<div class="rider-map-beta-frame-shell">
+      <header class="rider-map-beta-header">
+        <div><strong>Rider Comms Maps</strong><small>Admin beta · map only · not for navigation</small></div>
+        <button type="button" class="rider-map-beta-return">Use classic map</button>
+      </header>
+      <iframe id="riderMapBetaFrame" title="Rider Comms Maps beta"
+        sandbox="allow-scripts" referrerpolicy="no-referrer"
+        allow="geolocation 'none'; microphone 'none'; camera 'none'"></iframe>
+    </div>`;
+    const frame = dialog.querySelector('#riderMapBetaFrame');
+    const closeButton = dialog.querySelector('.rider-map-beta-return');
+    const close = () => { if (dialog.open) dialog.close(); };
+    // This is the topmost native modal. Settings must not treat its Escape
+    // as a request to navigate the underlying sheet.
+    dialog.addEventListener('keydown', (event) => {
+      // In Chromium, reverse-tab from the first button can otherwise move
+      // focus to <body> before the frame receives it. Keep it in the dialog.
+      if (event.key === 'Tab' && event.shiftKey && document.activeElement === closeButton) {
+        event.preventDefault();
+        frame.focus();
+        return;
+      }
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    });
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close(); // triggers the one-time cleanup + focus restoration
+    });
+    const onMessage = (event) => {
+      if (event.origin === 'null'
+          && event.source === frame.contentWindow
+          && event.data?.type === 'rider-comms-close-map-beta') close();
+    };
+    window.addEventListener('message', onMessage);
+    closeButton.addEventListener('click', close);
+    const tokenAtOpen = session?.token;
+    // Across browser tabs the in-memory session may not update promptly.
+    // A changed persisted session is sufficient reason to close the beta.
+    const onStorage = (event) => {
+      if (event.key === SESSION_KEY || event.key === null) close();
+    };
+    window.addEventListener('storage', onStorage);
+    const safetyTimer = window.setInterval(() => {
+      if (!tokenAtOpen || session?.token !== tokenAtOpen
+          || window.RiderMovementSafety.isLockedForSafety(movementState)) close();
+    }, 1000);
+    // Reconfirm access during longer test sessions; fail closed if revoked.
+    let verifyingRole = false;
+    const roleTimer = window.setInterval(() => {
+      if (!dialog.open || verifyingRole) return;
+      verifyingRole = true;
+      void apiFetch('GET', '/admin/me').then((access) => {
+        if (access?.role !== 'admin' || session?.token !== tokenAtOpen) close();
+      }).catch(close).finally(() => { verifyingRole = false; });
+    }, 30000);
+    dialog.addEventListener('close', () => {
+      window.clearInterval(safetyTimer);
+      window.clearInterval(roleTimer);
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('storage', onStorage);
+      frame.removeAttribute('src'); // stop tile requests on return to classic
+      dialog.remove();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+    // Fetch nothing from the map preview until the admin explicitly opts in.
+    frame.src = './map-beta/';
+    closeButton.focus({ preventScroll: true });
+  }
+
+  async function revealAdminMapBeta() {
+    const entry = $('#mapBetaAdminEntry');
+    if (!entry) return;
+    entry.hidden = true;
+    entry.replaceChildren();
+    const tokenAtStart = session?.token;
+    if (!tokenAtStart) return;
+    try {
+      const access = await apiFetch('GET', '/admin/me');
+      if (!entry.isConnected || tokenAtStart !== session?.token || access?.role !== 'admin') return;
+      // Only construct the privileged settings UI after the server says admin.
+      // A hidden section with headings would still enter DOM-based settings
+      // tests and could expose a misleading control to assistive technology.
+      entry.innerHTML = `<h3 class="settings-page-heading">Admin beta</h3>${settingsRowsMarkup([
+        '<button type="button" class="settings-row" id="openMapBetaPreview"><span class="settings-row-label">Rider Comms Maps (beta)</span><span class="settings-row-chevron">' + icon('chevron') + '</span></button>',
+      ], 'Experimental map-only preview. Navigation, search and rider locations remain on the classic map.')}`;
+      entry.hidden = false;
+      entry.querySelector('#openMapBetaPreview')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        if (window.RiderMovementSafety.isLockedForSafety(movementState)) {
+          showToast('Map beta testing is only available while stationary.');
+          return;
+        }
+        button.disabled = true;
+        try {
+          const fresh = await apiFetch('GET', '/admin/me');
+          if (fresh?.role !== 'admin' || tokenAtStart !== session?.token) {
+            entry.hidden = true;
+            entry.replaceChildren();
+            showToast('Admin access is required to open Rider Comms Maps beta.');
+            return;
+          }
+          openEmbeddedMapBeta(button);
+        } catch {
+          entry.hidden = true;
+          entry.replaceChildren();
+          showToast('Couldn’t verify admin access. Try again when connected.');
+        } finally {
+          if (button.isConnected) button.disabled = false;
+        }
+      });
+    } catch {
+      entry.hidden = true;
+    }
+  }
+
   function openSheet(type) {
+    // A hidden future feature must not be accessible through internal page tokens.
+    if (type === 'tollsExemptions' && !TOLLS_EXEMPTIONS_RELEASED) type = 'mapNavigation';
     const templates = {
       blocked: () => ({
         title: 'Blocked riders',
@@ -157,7 +291,7 @@
       }),
       account: () => ({
         title: 'Account and data',
-        body: `<div class="settings-note"><strong>Reset settings</strong><p>Reset your Rider Comms profile and synced preferences to their defaults, and restore Google Maps as the device navigation provider.</p></div><button class="button secondary wide" id="resetSettingsBtn">Reset settings</button><div class="settings-note"><strong>Delete Rider Comms account</strong><p>This permanently deletes your Rider Comms account and associated data. This can’t be undone. It doesn’t cancel a Premium subscription bought in the app: cancel that in your App Store or Google Play subscription settings.</p></div><button class="button secondary wide" id="exportAccountBtn">Download my data</button><button class="button danger wide" id="deleteAccountBtn">Delete account</button><p id="deleteAccountError" class="inline-error" hidden></p>`,
+        body: `<div class="settings-note"><strong>Reset settings</strong><p>Reset your Rider Comms profile and synced preferences to their defaults, and restore Google Maps as the device navigation provider.</p></div><button class="button secondary wide" id="resetSettingsBtn">Reset settings</button><div class="settings-note"><strong>Delete Rider Comms account</strong><p>This permanently deletes your Rider Comms account and associated data, except safety reports and moderation decisions, which are kept for 2 years. This can’t be undone. It doesn’t cancel a Premium subscription bought in the app: cancel that in your App Store or Google Play subscription settings.</p></div><button class="button secondary wide" id="exportAccountBtn">Download my data</button><button class="button danger wide" id="deleteAccountBtn">Delete account</button><p id="deleteAccountError" class="inline-error" hidden></p>`,
         ready: () => {
           $('#resetSettingsBtn').addEventListener('click', () => void resetSettings());
           $('#exportAccountBtn').addEventListener('click', () => void exportCurrentAccount());
@@ -220,13 +354,36 @@
         title: 'Map & navigation',
         body: `${settingsRowsMarkup([
           settingsLink('navigationApp', 'Navigation app', NAVIGATION_PROVIDERS[navigationProvider(state.navigationProvider)].label),
-        ], 'Where a route opens when you tap Go.')}<h3 class="settings-page-heading">Route options</h3>${settingsRowsMarkup([
+          ...(TOLLS_EXEMPTIONS_RELEASED ? [settingsLink('tollsExemptions', 'Tolls & exemptions')] : []),
+        ], TOLLS_EXEMPTIONS_RELEASED ? 'Choose your navigation provider and configure road charges.' : 'Where a route opens when you tap Go.')}<h3 class="settings-page-heading">Route options</h3>${settingsRowsMarkup([
           settingsToggle('avoidHighways', 'Avoid motorways', state.avoidHighways),
-          settingsToggle('avoidTolls', 'Avoid tolls', state.avoidTolls),
+          ...(!TOLLS_EXEMPTIONS_RELEASED ? [settingsToggle('avoidTolls', 'Avoid tolls', state.avoidTolls)] : []),
           settingsToggle('avoidFerries', 'Avoid ferries', state.avoidFerries),
-        ], 'Route options apply to routes Rider Comms plans.')}`,
-        ready: () => { wireSettingsLinks($('#sheetBody')); wireToggles(); },
+        ], 'Route options apply to routes Rider Comms plans.')}<section id="mapBetaAdminEntry" hidden></section>`,
+        ready: () => { wireSettingsLinks($('#sheetBody')); wireToggles(); void revealAdminMapBeta(); },
       }),
+      tollsExemptionsSettings: () => (TOLLS_EXEMPTIONS_RELEASED ? ({
+        title: 'Tolls & exemptions',
+        body: `<h3 class="settings-page-heading">Routing</h3>${settingsRowsMarkup([
+          settingsToggle('avoidTolls', 'Avoid tolls', state.avoidTolls),
+        ], 'Avoid tolls prefers toll-free roads where available. It may still include toll roads when no suitable alternative exists.')}
+        <h3 class="settings-page-heading">My exemptions</h3>${settingsRowsMarkup(
+          TOLL_EXEMPTION_OPTIONS.map(([id, label]) => `<div class="settings-row settings-row-toggle"><span class="settings-row-label">${escapeHtml(label)}</span><button type="button" class="toggle" data-toll-exemption="${id}" aria-label="${escapeHtml(label)}" aria-pressed="${(state.tollExemptions || []).includes(id)}"></button></div>`),
+          'Only select charges you’ve confirmed you don’t need to pay. Selections are stored on this device, but they don’t yet change routing, prices or legal eligibility.'
+        )}
+        ${settingsRowsMarkup(['<a class="settings-row" href="https://tfl.gov.uk/modes/driving/check-your-vehicle/" target="_blank" rel="noopener noreferrer"><span class="settings-row-label">Check London charges with TfL</span><span class="settings-row-chevron">' + icon('chevron') + '</span></a>'], 'Confirm your eligibility with the charging authority before travelling.')}`,
+        ready: () => {
+          wireToggles();
+          $$('[data-toll-exemption]', $('#sheetBody')).forEach((button) => button.addEventListener('click', () => {
+            const id = button.dataset.tollExemption;
+            if (!TOLL_EXEMPTION_OPTIONS.some(([option]) => option === id)) return;
+            const previous = (state.tollExemptions || []).includes(id);
+            state.tollExemptions = previous ? state.tollExemptions.filter((item) => item !== id) : [...(state.tollExemptions || []), id];
+            persist();
+            button.setAttribute('aria-pressed', String(!previous));
+          }));
+        },
+      }) : ({ title: 'Map & navigation', body: '', ready: () => {} })),
       savedPlacesSettings: () => {
         const saved = loadSavedPlaces();
         return {
@@ -490,6 +647,7 @@
       state.avoidHighways = false;
       state.avoidTolls = false;
       state.avoidFerries = false;
+      state.tollExemptions = [];
       state.spokenDirections = true;
       state.vehicleCategory = 'motorcycle_large';
       window.RiderCuratedRoutes?.setVehicle?.(state.vehicleCategory);

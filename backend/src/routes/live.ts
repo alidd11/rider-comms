@@ -71,7 +71,8 @@ export async function handleLiveRoutes(ctx: RouteContext): Promise<unknown> {
       await goOffline(ctx, actorId);
       return sendJson(res, 403, { error: 'location_sharing_disabled' });
     }
-    const rider: Rider = { id: actorId, location: { lat: body.lat as number, lon: body.lon as number }, radiusMiles: TIER_RADIUS_MILES[profile.zoneTier], updatedAt: recordedAt };
+    // Native fixes can have sub-millisecond precision; PostgreSQL stores whole milliseconds.
+    const rider: Rider = { id: actorId, location: { lat: body.lat as number, lon: body.lon as number }, radiusMiles: TIER_RADIUS_MILES[profile.zoneTier], updatedAt: Math.trunc(recordedAt) };
     let presenceResult: Awaited<ReturnType<PresenceStore['updatePresence']>>;
     try {
       presenceResult = await presenceStore.updatePresence({ ...rider, accuracyMeters: body.accuracyMeters });
@@ -138,9 +139,10 @@ export async function handleLiveRoutes(ctx: RouteContext): Promise<unknown> {
           authorizationLeaseMs: PROXIMITY_VOICE_AUTHORIZATION_LEASE_MS,
         });
       }
-      const peerIds = await presenceStore.getCurrentPeerIds(actorId, Date.now(), MAX_PRESENCE_FIX_AGE_MS);
-      // filterAllowedPeerIds keeps the closest-first order.
-      const authorisedPeerIds = (await moderationStore.filterAllowedPeerIds(actorId, peerIds)).slice(0, MAX_NEARBY_VOICE_PEERS);
+      const peerIds = await presenceStore.getMutualVoicePeerIds(actorId, Date.now(), MAX_PRESENCE_FIX_AGE_MS, MAX_NEARBY_VOICE_PEERS);
+      // The store applies bilateral blocks before ranking. Recheck at the
+      // token boundary too, in case a block arrived after the ranking query.
+      const authorisedPeerIds = await moderationStore.filterAllowedPeerIds(actorId, peerIds);
       const connections = await Promise.all(authorisedPeerIds.map(async (peerId) => ({
         peerId,
         ...(await mintVoiceToken(

@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { readNativeMapScreenSource } from './native-map-screen-source.mjs';
 
-const [appConfigSource, mobilePackageSource, appSource, rideBarSource, proximitySource, proximityStateSource, voiceActivitySource, audioSessionSource, foregroundServiceSource, foregroundPluginSource, activeSpeakerSource, mapScreenOwnSource, presenceHookSource, mobileClientSource, settingsScreenSource, pwaSource, serverSource] = await Promise.all([
+const [appConfigSource, mobilePackageSource, appSource, rideBarSource, proximitySource, proximityStateSource, proximityAuthorizationSource, voiceActivitySource, audioSessionSource, foregroundServiceSource, foregroundPluginSource, activeSpeakerSource, mapScreenOwnSource, presenceHookSource, mobileClientSource, settingsScreenSource, pwaSource, serverSource] = await Promise.all([
   readFile(new URL('../mobile/app.json', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/package.json', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/App.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/ride/RideBar.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/voice/ProximityVoice.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/voice/proximityVoiceState.ts', import.meta.url), 'utf8'),
+  readFile(new URL('../mobile/src/voice/useNearbyVoiceAuthorization.ts', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/audio/useVoiceActivity.ts', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/audio/audioSession.ts', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/audio/voiceForegroundService.ts', import.meta.url), 'utf8'),
@@ -245,8 +246,23 @@ assert.match(
 );
 assert.match(
   proximitySource,
-  /renewAuthorizationLease\(timing\.authorizationLeaseMs\)/,
-  'Native public voice must renew its authorization lease only after a successful server response',
+  /useNearbyVoiceAuthorization\(active, expireAuthorizationLease\)/,
+  'Native public voice must wire authorization expiry to room teardown',
+);
+assert.match(
+  proximitySource,
+  /const request = startRequest\(\);[\s\S]*?await client\.getChannelVoiceToken\(\)[\s\S]*?if \(!cancelled && acceptResponse\(request, timing\.authorizationLeaseMs\)\) \{[\s\S]*?setConnections\(/,
+  'Native public voice must install connections only for a current, authorised server response',
+);
+assert.match(
+  proximityAuthorizationSource,
+  /request\.generation !== generation\.current\) return false;[\s\S]*?const nextDeadline = request\.startedAt \+ leaseMs;[\s\S]*?if \(now >= nextDeadline\) return false;[\s\S]*?deadline\.current = nextDeadline/,
+  'Native public voice must reject superseded or expired responses before renewing the lease',
+);
+assert.match(
+  proximityAuthorizationSource,
+  /AppState\.addEventListener\('change'[\s\S]*?state !== 'active'[\s\S]*?Date\.now\(\) < deadline\.current\) return;[\s\S]*?expire\(\);[\s\S]*?generation\.current \+= 1;/,
+  'Native public voice must expire stale rooms on resume and fence in-flight replies',
 );
 assert.match(
   proximitySource,

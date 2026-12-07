@@ -42,6 +42,52 @@ describe('store adapter', () => {
     expect(mocked.endConnection).toHaveBeenCalled();
   });
 
+  const freeTrial = {
+    type: 'introductory', paymentMode: 'free-trial', price: 0,
+    period: { unit: 'week', value: 2 }, periodCount: 1,
+  };
+  const monthlyProduct = {
+    id: 'premium_monthly', platform: 'ios', displayPrice: '£4.49',
+    subscriptionGroupIdIOS: 'test-group',
+    subscriptionPeriodUnitIOS: 'month', subscriptionPeriodNumberIOS: '1',
+    subscriptionOffers: [freeTrial],
+  };
+
+  it('checks StoreKit eligibility once for products sharing an introductory offer group', async () => {
+    mocked.fetchProducts.mockResolvedValueOnce([
+      monthlyProduct, { ...monthlyProduct, id: 'premium_plus_monthly' },
+    ]);
+    mocked.isEligibleForIntroOfferIOS.mockResolvedValueOnce(true);
+    const products = await createStoreAdapter().loadProducts(['premium_monthly', 'premium_plus_monthly']);
+    expect(products.map((product) => product.appleTerms)).toEqual([{ trialDays: 14 }, { trialDays: 14 }]);
+    expect(mocked.isEligibleForIntroOfferIOS).toHaveBeenCalledTimes(1);
+    expect(mocked.isEligibleForIntroOfferIOS).toHaveBeenCalledWith('test-group');
+  });
+
+  it.each([
+    ['promotional', { type: 'promotional' }],
+    ['paid', { paymentMode: 'pay-up-front' }],
+    ['nonzero price', { price: 1 }],
+    ['one week', { period: { unit: 'week', value: 1 } }],
+    ['unknown number of periods', { periodCount: undefined }],
+  ])('shows regular pricing for a %s offer', async (_name, offer) => {
+    mocked.fetchProducts.mockResolvedValueOnce([
+      { ...monthlyProduct, subscriptionOffers: [{ ...freeTrial, ...offer }] },
+    ]);
+    const [product] = await createStoreAdapter().loadProducts(['premium_monthly']);
+    expect(product.appleTerms).toEqual({});
+    expect(mocked.isEligibleForIntroOfferIOS).not.toHaveBeenCalled();
+  });
+
+  it('falls back to regular pricing when StoreKit refuses or can’t confirm eligibility', async () => {
+    mocked.fetchProducts.mockResolvedValue([monthlyProduct]);
+    mocked.isEligibleForIntroOfferIOS.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('offline'));
+    const store = createStoreAdapter();
+    expect((await store.loadProducts(['premium_monthly']))[0].appleTerms).toEqual({});
+    expect((await store.loadProducts(['premium_monthly']))[0].appleTerms).toEqual({});
+    mocked.fetchProducts.mockResolvedValue([]);
+  });
+
   it('buys the base plan on Google Play and replaces the current plan when changing', async () => {
     setPlatform('android');
     const store = createStoreAdapter();

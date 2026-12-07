@@ -9,6 +9,9 @@ import { SocialMediaProcessingError } from './socialMediaProcessor.ts';
 import type { SocialMediaService } from './socialMediaService.ts';
 import type { SocialPostMedia, SocialPostStore } from './socialPostStore.ts';
 import { isMediaSessionId } from './socialMediaService.ts';
+import { TERMS_VERSION } from './authStore.ts';
+import type { AuthStore } from './authStore.ts';
+import { appSwitches } from './appSwitches.ts';
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export const UPLOAD_JOB_LEASE_MS = 15 * 60_000;
@@ -129,6 +132,28 @@ export class SocialUploadJobQueue {
       [job.id, job.token, failure, UPLOAD_JOB_MAX_ATTEMPTS, now + 30_000 * job.attempts, now]);
     return result.rowCount === 1;
   }
+}
+
+/** Build authorization from server-owned dependencies, not a request body or
+ * a captured bearer token. A signed-out initiating session cannot finish.
+ * Posting pauses are transient; the eventual scheduler should not claim
+ * while paused, so a maintenance pause does not exhaust the retry budget.
+ */
+export function queuedUploadAuthorization(
+  auth: Pick<AuthStore, 'isSessionActive'>,
+  entitled: (actor: string) => boolean,
+  postingEnabled: () => boolean,
+): (actor: string, sessionId: string) => Promise<void> {
+  return async (actor, sessionId) => {
+    if (!entitled(actor) || !(await auth.isSessionActive(actor, sessionId)))
+      throw new UploadFinalizationError('not_eligible');
+    const result = await getPool().query(
+      'SELECT 1 FROM users WHERE id = $1 AND email_verified_at IS NOT NULL AND terms_version = $2 AND suspended_at IS NULL',
+      [actor, TERMS_VERSION]);
+    if (!result.rowCount) throw new UploadFinalizationError('not_eligible');
+    if (!postingEnabled() || !(await appSwitches.isOn('social_posting')))
+      throw new Error('social_posting_disabled');
+  };
 }
 
 /** Trusted worker entry point, deliberately not scheduled in production.

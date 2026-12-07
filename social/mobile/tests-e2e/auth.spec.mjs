@@ -12,7 +12,7 @@ const fakeAccount = {
 const cors = {
   'access-control-allow-origin': '*',
   'access-control-allow-headers': 'authorization,content-type',
-  'access-control-allow-methods': 'GET,POST,OPTIONS',
+  'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
 };
 async function fakeBackend(page, options = {}) {
   const { identity = fakeAccount, accountResult = 'ok', pilotResult = 'allowed' } = options;
@@ -40,6 +40,8 @@ async function fakeBackend(page, options = {}) {
   liveStreaming: false, marketplaceCheckout: false, creatorPayouts: false } }
         : pilotResult === 'malformed' ? { entitlement: 'pilot' }
           : { error: status === 403 ? 'social_beta_not_enabled' : 'service_unavailable' };
+    } else if (pathname === '/auth/password-reset/request') {
+      status = 200; body = { accepted: true };
     } else if (pathname === '/auth/logout') {
       return route.fulfill({ status: 204, headers: cors });
     } else if (pathname === '/auth/accept-terms') {
@@ -68,7 +70,7 @@ test('Social account deletion requires explicit irreversible confirmation and cl
     window.localStorage.setItem('@rider-comms/social-demo/v2/' + id, '{"profile":{},"garage":[]}');
   }, fakeAccount.riderId);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open profile' }).click();
+  await page.getByRole('button', { name: 'Open profile', exact: true }).or(page.getByRole('tab', { name: 'Profile', exact: true })).first().click();
   await page.getByRole('button', { name: 'Open settings and privacy' }).click();
   await expect(page.getByRole('button', { name: 'Clear local Social drafts' })).toBeVisible();
   await page.getByRole('button', { name: 'Delete Rider Comms account' }).click();
@@ -108,7 +110,7 @@ test('account deletion server failure keeps the signed-in account and displays a
     window.sessionStorage.setItem('rider_social_age_ack_v1', id);
   }, fakeAccount.riderId);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open profile' }).click();
+  await page.getByRole('button', { name: 'Open profile', exact: true }).or(page.getByRole('tab', { name: 'Profile', exact: true })).first().click();
   await page.getByRole('button', { name: 'Open settings and privacy' }).click();
   await page.getByRole('button', { name: 'Delete Rider Comms account' }).click();
   await page.getByRole('textbox', { name: 'Type DELETE to confirm account deletion' }).fill('DELETE');
@@ -118,6 +120,96 @@ test('account deletion server failure keeps the signed-in account and displays a
   expect(deletions).toBe(1);
   expect(await page.evaluate(() =>
     window.sessionStorage.getItem('rider_social_account_session_v1'))).toBe('synthetic-deletion-token');
+});
+
+async function deletionStepUp(page, proof, repeatChallenge = false, pilotResult = 'allowed') {
+  await fakeBackend(page, { identity: { ...fakeAccount, emailVerified: true }, pilotResult });
+  const seen = [];
+  await page.route(origin + '/auth/me', async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    seen.push(['delete', route.request().headers().authorization]);
+    if (seen.length === 1 || repeatChallenge) return route.fulfill({ status: 403, headers: cors, json: { error: 'reauth_required' } });
+    return route.fulfill({ status: 204, headers: cors });
+  });
+  await page.route(origin + '/auth/reauthenticate', async route => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const body = request.postDataJSON();
+    seen.push(['proof', request.headers().authorization, body]);
+    const status = await proof(body.password);
+    return route.fulfill({ status, headers: cors, json: status === 200 ?
+      { reauthenticated: true, validForMs: 900_000 } : { error: 'invalid_credentials' } });
+  });
+  await page.addInitScript(id => {
+    window.sessionStorage.setItem('rider_social_account_session_v1', 'synthetic-stepup-token');
+    window.sessionStorage.setItem('rider_social_age_ack_v1', id);
+    window.localStorage.setItem('@rider-comms/social-demo/v2/' + id, '{"profile":{},"garage":[]}');
+  }, fakeAccount.riderId);
+  await page.goto('/');
+  if (pilotResult === 'allowed') {
+    await page.getByRole('button', { name: 'Open profile', exact: true }).or(page.getByRole('tab', { name: 'Profile', exact: true })).first().click();
+    await page.getByRole('button', { name: 'Open settings and privacy' }).click();
+  } else {
+    await page.getByRole('button', { name: 'Account settings', exact: true }).click();
+  }
+  await page.getByRole('button', { name: 'Delete Rider Comms account' }).click();
+  await page.getByRole('textbox', { name: 'Type DELETE to confirm account deletion' }).fill('DELETE');
+  await page.getByRole('button', { name: 'Confirm permanent account deletion' }).click();
+  const password = page.getByLabel('Current password for account deletion');
+  await expect(password).toBeVisible();
+  return { seen, password, confirm: page.getByRole('button', { name: 'Confirm password and delete account' }) };
+}
+
+test('Social account deletion keeps the same session on wrong proof and retries exactly once after valid proof', async ({ page }) => {
+  const { seen, password, confirm } = await deletionStepUp(page, pw => pw === 'synthetic-correct' ? 200 : 401);
+  await expect(confirm).toBeDisabled();
+  await password.fill('synthetic-wrong');
+  await confirm.click();
+  await expect(page.getByText('That password is incorrect. Try again.')).toBeVisible();
+  await expect(password).toHaveValue('');
+  expect(seen.map(([op]) => op)).toEqual(['delete', 'proof']);
+  expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_account_session_v1'))).toBe('synthetic-stepup-token');
+  await password.fill('synthetic-correct');
+  await confirm.click();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(seen).toEqual([
+    ['delete', 'Bearer synthetic-stepup-token'],
+    ['proof', 'Bearer synthetic-stepup-token', { password: 'synthetic-wrong' }],
+    ['proof', 'Bearer synthetic-stepup-token', { password: 'synthetic-correct' }],
+    ['delete', 'Bearer synthetic-stepup-token'],
+  ]);
+});
+
+test('Social account deletion cancellation on invite gate ignores an in-flight proof and preserves session and draft', async ({ page }) => {
+  let releaseProof;
+  const proof = new Promise(resolve => { releaseProof = resolve; });
+  const { seen, password, confirm } = await deletionStepUp(page, () => proof, false, 'denied');
+  await password.fill('synthetic-correct');
+  await confirm.click();
+  await expect.poll(() => seen.map(([op]) => op)).toEqual(['delete', 'proof']);
+  await expect(password).toHaveValue('');
+  const settled = page.waitForResponse(r => r.url() === origin + '/auth/reauthenticate' && r.status() === 200);
+  await page.getByRole('button', { name: 'Cancel account deletion' }).click();
+  await expect(password).toHaveCount(0);
+  releaseProof(200);
+  await settled;
+  await expect(page.getByRole('button', { name: 'Delete Rider Comms account' })).toBeEnabled();
+  expect(seen.map(([op]) => op)).toEqual(['delete', 'proof']);
+  expect(await page.evaluate(id => ({
+    token: window.sessionStorage.getItem('rider_social_account_session_v1'),
+    draft: window.localStorage.getItem('@rider-comms/social-demo/v2/' + id),
+  }), fakeAccount.riderId)).toEqual({ token: 'synthetic-stepup-token', draft: '{"profile":{},"garage":[]}' });
+});
+
+test('Social account deletion stops after one retry when the server challenges again', async ({ page }) => {
+  const { seen, password, confirm } = await deletionStepUp(page, () => 200, true);
+  await password.fill('synthetic-correct');
+  await confirm.click();
+  await expect(page.getByText(/Account deletion was not confirmed/)).toBeVisible();
+  await expect(password).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Confirm permanent account deletion' })).toBeDisabled();
+  expect(seen.map(([op]) => op)).toEqual(['delete', 'proof', 'delete']);
+  expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_account_session_v1'))).toBe('synthetic-stepup-token');
 });
 
 test('sign-in stays top anchored while iPhone keyboard viewport changes', async ({ page }) => {
@@ -437,4 +529,68 @@ test('policy links show a selectable URL when the external browser rejects them'
   await page.getByRole('button', { name: 'Dismiss policy link error' }).click();
   await expect(page.getByTestId('policy-link-fallback')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Terms of service' })).toBeVisible();
+});
+
+test('auth layout is responsive and retains keyboard-sized fields and accessible recovery', async ({ page }, testInfo) => {
+  await fakeBackend(page);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/');
+  await expect(page.getByTestId('social-auth-hero')).toBeVisible();
+  await expect(page.getByText('Share your ride photos and videos.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Username' })).toBeVisible();
+  expect(await page.locator('#social-auth-scroll').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await page.getByRole('textbox', { name: 'Username' }).fill('sample_rider');
+  await page.getByRole('textbox', { name: 'Username' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Password' })).toBeFocused();
+  await page.getByRole('textbox', { name: 'Password' }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Forgot password' }).click();
+  await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Email' }).fill('rider@example.invalid');
+  await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByTestId('auth-notice')).toContainText("If that email has an account");
+  await page.getByRole('button', { name: 'Back to sign in' }).click();
+  await expect(page.getByRole('textbox', { name: 'Password' })).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: 'Username' })).toHaveValue('sample_rider');
+  await expect(page.getByRole('link', { name: 'Privacy policy' })).toBeVisible();
+  await mkdir('test-results/screenshots', { recursive: true });
+  await page.screenshot({ path: 'test-results/screenshots/' + testInfo.project.name + '-login-compact.png' });
+  await page.setViewportSize({ width: 1200, height: 800 });
+  // Device emulation can use a smaller layout viewport; only assert the split
+  // when the actual CSS viewport meets the component's wide breakpoint. The
+  // layout follows the window size on the next render, so measure until the
+  // form has moved beside the picture rather than once, straight after the resize.
+  if (await page.evaluate(() => window.innerWidth >= 900)) {
+    await expect.poll(async () => {
+      const hero = await page.getByTestId('social-auth-hero').boundingBox();
+      const controls = await page.getByTestId('social-auth-controls').boundingBox();
+      return controls.x - (hero.x + hero.width - 1);
+    }).toBeGreaterThan(0);
+  }
+  await page.screenshot({ path: 'test-results/screenshots/' + testInfo.project.name + '-login-wide.png' });
+});
+
+test('pending login cannot switch modes or submit again', async ({ page }) => {
+  await fakeBackend(page, { accountResult: 'invalid' });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let requests = 0;
+  await page.route(origin + '/auth/login', async route => {
+    requests++;
+    await held;
+    await route.fulfill({ status: 401, contentType: 'application/json', headers: cors,
+      body: JSON.stringify({ error: 'invalid_credentials' }) });
+  });
+  try {
+    await page.goto('/');
+    await page.getByRole('textbox', { name: 'Username' }).fill('sample_rider');
+    await page.getByRole('textbox', { name: 'Password' }).fill('synthetic-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Create account' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Forgot password' })).toBeDisabled();
+    await expect(page.getByText('Signing in…')).toBeVisible();
+    expect(requests).toBe(1);
+  } finally { release(); }
+  await expect(page.getByText('Username or password is incorrect.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
 });

@@ -34,6 +34,8 @@ export interface ActiveRide {
   code?: string;
   isHost: boolean;
   shareRideLocation?: boolean;
+  /** Client-only guest opt-in. Never restored from saved membership. */
+  guestVoiceEnabled?: boolean;
   /** Where the host has asked the group to meet up. */
   regroup?: RegroupPoint | null;
   /** When the ride started, from the server. */
@@ -43,7 +45,8 @@ export interface ActiveRide {
 interface Value {
   activeRide: ActiveRide | null;
   startRide: (ride: ActiveRide, shareRideLocation?: boolean) => Promise<void>;
-  leaveRide: () => Promise<void>;
+  leaveRide: () => Promise<boolean>;
+  enableGuestRideVoice: (rideId: string) => void;
   roster: string[];
   removeRider: (id: string) => Promise<void>;
   rideLocations: RideMemberLocation[];
@@ -66,6 +69,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
   const [rideLocations, setRideLocations] = React.useState<RideMemberLocation[]>([]);
   const [rideLocationsUnreachable, setRideLocationsUnreachable] = React.useState(false);
   const localRideChange = React.useRef(0);
+  const pendingLeave = React.useRef<{ rideId: string; result: Promise<boolean> } | null>(null);
   const activeRideId = React.useRef<string | null>(null);
   activeRideId.current = activeRide?.rideId ?? null;
   // What the end-of-ride summary needs: when it started, the most riders
@@ -167,12 +171,19 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
 
   const startRide = React.useCallback(async (ride: ActiveRide, shareRideLocation = false) => {
     localRideChange.current += 1;
-    const initial = { ...ride, shareRideLocation: false };
+    const initial: ActiveRide = { ...ride, shareRideLocation: false };
+    delete initial.guestVoiceEnabled;
     setActiveRide(initial);
     setRoster([riderId]);
     setRideLocations([]);
     if (shareRideLocation) await setSharingForRide(ride.rideId, true);
   }, [riderId, setSharingForRide]);
+
+  const enableGuestRideVoice = React.useCallback((rideId: string) => {
+    setActiveRide((current) => current?.rideId === rideId && !current.guestVoiceEnabled
+      ? { ...current, guestVoiceEnabled: true }
+      : current);
+  }, []);
 
   const setRideLocationSharing = React.useCallback(async (enabled: boolean) => {
     if (!activeRide) return false;
@@ -195,25 +206,40 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
 
   const leaveRide = React.useCallback(async () => {
     const ride = activeRide;
-    if (!ride) return;
+    if (!ride) return false;
+    if (pendingLeave.current?.rideId === ride.rideId) return pendingLeave.current.result;
+
+    const result = (async () => {
+      try {
+        if (ride.isHost) await client.endRide(ride.rideId);
+        else await client.leaveRide(ride.rideId);
+        if (activeRideId.current === ride.rideId) {
+          showRideSummary('Ride over');
+          localRideChange.current += 1;
+          setActiveRide(null);
+          setRoster([]);
+          setRideLocations([]);
+        }
+        return true;
+      } catch {
+        // Keep server-authoritative local state and tell the UI to offer retry.
+        return false;
+      }
+    })();
+    pendingLeave.current = { rideId: ride.rideId, result };
     try {
-      if (ride.isHost) await client.endRide(ride.rideId);
-      else await client.leaveRide(ride.rideId);
-      showRideSummary('Ride over');
-      localRideChange.current += 1;
-      setActiveRide(null);
-      setRoster([]);
-      setRideLocations([]);
-    } catch {
-      // Keep authoritative local ride state when the server operation fails.
-      // The rider can retry instead of appearing to have left when they have not.
+      return await result;
+    } finally {
+      if (pendingLeave.current?.result === result) pendingLeave.current = null;
     }
   }, [activeRide, client, showRideSummary]);
 
   const removeRider = React.useCallback(async (id: string) => {
     if (!activeRide?.isHost || id === riderId) return;
+    const { rideId } = activeRide;
     try {
-      const updated = await client.removeRideMember(activeRide.rideId, id);
+      const updated = await client.removeRideMember(rideId, id);
+      if (activeRideId.current !== rideId) return;
       setRoster(updated.memberIds);
       setRideLocations((current) => current.filter((location) => location.riderId !== id));
     } catch {
@@ -286,6 +312,10 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
         if (!permission.granted || cancelled) return;
         const fix = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         if (cancelled) return;
+        const batteryLow = await rideBatteryLow();
+        // A foreground reading can finish after sharing stops, the ride
+        // changes, or the app backgrounds. Recheck before sending the update.
+        if (cancelled || activeRideId.current !== activeRide.rideId || AppState.currentState !== 'active') return;
         if (rideStats.current.rideId === activeRide.rideId) {
           const fixPoint = { lat: fix.coords.latitude, lon: fix.coords.longitude, accuracyMeters: fix.coords.accuracy };
           rideStats.current.trip = recordNavigationTripFix(rideStats.current.trip ?? startNavigationTrip(Date.now()), fixPoint);
@@ -296,7 +326,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
             activeRide.rideId,
             fix.coords.latitude,
             fix.coords.longitude,
-            await rideBatteryLow(),
+            batteryLow,
           ));
         } catch (error) {
           // A network failure, timeout or 5xx means the backend is
@@ -337,6 +367,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     activeRide,
     startRide,
     leaveRide,
+    enableGuestRideVoice,
     roster,
     removeRider,
     rideLocations,
@@ -344,7 +375,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     shareRideLocation: activeRide?.shareRideLocation === true,
     setRideLocationSharing,
     setRegroupPoint,
-  }), [activeRide, startRide, leaveRide, roster, removeRider, rideLocations, rideLocationsUnreachable, setRideLocationSharing, setRegroupPoint]);
+  }), [activeRide, startRide, leaveRide, enableGuestRideVoice, roster, removeRider, rideLocations, rideLocationsUnreachable, setRideLocationSharing, setRegroupPoint]);
 
   return <RideContext.Provider value={value}>{children}</RideContext.Provider>;
 }

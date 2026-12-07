@@ -128,10 +128,11 @@ test('the notifier honours each preference and removes devices that are gone', a
   const fetchImpl: FetchLike = async (url, init) => {
     calls.push(url);
     if (url === EXPO_PUSH_URL) {
-      const messages = JSON.parse(String(init.body)) as Array<{ data: { route: string }; categoryId?: string }>;
+      const messages = JSON.parse(String(init.body)) as Array<{ data: { route: string; recipientRiderId: string }; categoryId?: string }>;
       assert.equal(messages[0]!.data.route, '#chat:sam');
       // The phone shows Reply on a message.
       assert.equal(messages[0]!.categoryId, 'message');
+      assert.equal(messages[0]!.data.recipientRiderId, 'r');
       return { status: 200, text: async () => JSON.stringify({ data: [{ status: 'ok' }] }) };
     }
     // The browser's subscription has expired.
@@ -184,6 +185,24 @@ test('the notifier honours each preference and removes devices that are gone', a
   } finally {
     console.error = errors;
   }
+});
+
+test('native broadcasts retain the recipient for each device in the batch', async () => {
+  const audience = ['first', 'second'].map((riderId) => ({
+    riderId, kind: 'expo' as const, address: `ExponentPushToken[device_${riderId}]`, p256dh: null, auth: null,
+  }));
+  const { store } = fakeStore(audience);
+  const notifier = new PushNotifier({
+    store: { ...store, listBroadcastAudience: async () => audience } as never,
+    getProfile: async () => ({}),
+    fetchImpl: async (_url, init) => {
+      const messages = JSON.parse(String(init.body)) as Array<{ to: string; data: { recipientRiderId: string } }>;
+      assert.deepEqual(messages.map(({ to, data }) => [to, data.recipientRiderId]), audience.map((device) => [device.address, device.riderId]));
+      return { status: 200, text: async () => JSON.stringify({ data: audience.map(() => ({ status: 'ok' })) }) };
+    },
+  });
+  assert.deepEqual(await notifier.broadcast({ title: 'Rider Comms', body: 'Update', route: '#map', tag: 'example' }),
+    { riders: 2, devices: 2, delivered: 2 });
 });
 
 test('message previews are short and on one line', () => {

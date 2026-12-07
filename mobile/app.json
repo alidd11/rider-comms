@@ -20,6 +20,7 @@
         }
       ],
       "@livekit/react-native-expo-plugin",
+      "expo-apple-authentication",
       [
         "@config-plugins/react-native-webrtc",
         {
@@ -74,14 +75,15 @@
     ],
     "ios": {
       "bundleIdentifier": "com.ridercomms.app",
+      "usesAppleSignIn": true,
       "buildNumber": "1",
       "supportsTablet": false,
       "infoPlist": {
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
-        "NSLocationWhenInUseUsageDescription": "Rider Comms uses your location while you use the app, to show your position on the map, share it with your group ride when you turn that on, and find riders within your Nearby zone when you go live. During turn-by-turn navigation it keeps using your location with the screen locked, so directions continue, and stops when navigation ends.",
-        "NSMicrophoneUsageDescription": "Rider Comms uses your microphone for hands-free voice chat with your group and nearby riders while you ride, and when you search for a place by voice.",
+        "NSLocationWhenInUseUsageDescription": "Rider Comms uses your location to show your position on the map and continue directions on an active route with the screen locked. Group sharing and Nearby matching are opt-in.",
+        "NSMicrophoneUsageDescription": "Rider Comms uses your microphone when you turn on voice chat or tap to search by voice. Spoken turn directions do not need your microphone.",
         "NSSpeechRecognitionUsageDescription": "Rider Comms turns what you say into a place to search for when you tap the microphone in search.",
-        "NSLocalNetworkUsageDescription": "Rider Comms checks your network connections to find the best route for voice chat. It doesn't look for or connect to other devices on your network.",
+        "NSLocalNetworkUsageDescription": "Rider Comms voice chat may try local network connections while finding a route for your call.",
         "NSPhotoLibraryUsageDescription": "Rider Comms doesn't use your photo library.",
         "NSContactsUsageDescription": "Rider Comms doesn't use your contacts.",
         "UIBackgroundModes": [

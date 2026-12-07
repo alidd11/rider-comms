@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Linking } from 'react-native';
+import { AppState, Linking } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { BillingStatus } from '@rider-comms/shared';
 import { BillingProvider } from '../../src/billing/BillingContext';
@@ -46,8 +46,8 @@ function fakeStore(overrides: Partial<StoreAdapter> = {}) {
     connect: jest.fn(async () => true),
     disconnect: jest.fn(async () => undefined),
     loadProducts: jest.fn(async () => [
-      { id: 'premium_monthly', displayPrice: '£4.49' },
-      { id: 'premium_plus_monthly', displayPrice: '£8.99' },
+      { id: 'premium_monthly', displayPrice: '£4.49', appleTerms: {} },
+      { id: 'premium_plus_monthly', displayPrice: '£8.99', appleTerms: {} },
     ]),
     purchase: jest.fn(async () => undefined),
     availablePurchases: jest.fn(async () => []),
@@ -96,13 +96,61 @@ describe('BillingScreen', () => {
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.privacy);
   });
 
+  it('discloses the eligible trial next to its localized renewal price', async () => {
+    const { store } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£4.49', appleTerms: { trialDays: 14 as const } },
+        { id: 'premium_plus_monthly', displayPrice: '£8.99', appleTerms: {} },
+      ]),
+    });
+    await renderScreen(store);
+    expect(await screen.findByText('2-week free trial, then £4.49 / month')).toBeTruthy();
+    expect(screen.getByText('£8.99 / month')).toBeTruthy();
+    expect(screen.getByLabelText('Subscribe to Premium, 2-week free trial, then £4.49 / month')).toBeTruthy();
+    expect(screen.queryByText(/when you confirm the purchase/)).toBeNull();
+    expect(store.purchase).not.toHaveBeenCalled();
+  });
+
+  it('shows an unavailable price with a disabled purchase action until StoreKit returns monthly terms', async () => {
+    const { store } = fakeStore({ loadProducts: jest.fn(async () => [
+      { id: 'premium_monthly', displayPrice: '£4.49' },
+    ]) });
+    await renderScreen(store);
+    const subscribe = await screen.findByLabelText('Subscribe to Premium, Price unavailable');
+    expect(subscribe.props.accessibilityState.disabled).toBe(true);
+    expect(screen.queryByText(/4\.99|4\.49/)).toBeNull();
+    expect(screen.getByText('Restore purchases')).toBeTruthy();
+    expect(store.purchase).not.toHaveBeenCalled();
+  });
+
+  it('refreshes displayed eligibility on return from the background', async () => {
+    const loadProducts = jest.fn()
+      .mockResolvedValueOnce([{ id: 'premium_monthly', displayPrice: '£4.49', appleTerms: { trialDays: 14 } }])
+      .mockResolvedValueOnce([{ id: 'premium_monthly', displayPrice: '£4.49', appleTerms: {} }]);
+    const listener = jest.spyOn(AppState, 'addEventListener');
+    try {
+      const { store } = fakeStore({ loadProducts });
+      await renderScreen(store);
+      expect(await screen.findByText('2-week free trial, then £4.49 / month')).toBeTruthy();
+      await act(async () => {
+        for (const [event, onStateChange] of listener.mock.calls) {
+          if (event === 'change') onStateChange('active');
+        }
+      });
+      expect(await screen.findByText('£4.49 / month')).toBeTruthy();
+      expect(screen.queryByText(/free trial/)).toBeNull();
+    } finally {
+      listener.mockRestore();
+    }
+  });
+
   it('buys a plan tied to this account, verifies it, then finishes the transaction', async () => {
     const { store, deliver } = fakeStore();
     await renderScreen(store);
     await screen.findByText('£4.49 / month');
     await fireEvent.press(screen.getByLabelText('Subscribe to Premium, £4.49 / month'));
     await waitFor(() => expect(store.purchase).toHaveBeenCalledWith(
-      { id: 'premium_monthly', displayPrice: '£4.49' },
+      { id: 'premium_monthly', displayPrice: '£4.49', appleTerms: {} },
       { appAccountToken: 'acct-token', replacing: null, upgrade: true },
     ));
     const bought: StorePurchase = { platform: 'apple', productId: 'premium_monthly', transactionId: '1000', purchaseToken: null, raw: {} };
@@ -162,8 +210,10 @@ describe('BillingScreen', () => {
   it('disables buying when the store isn’t reachable, but still allows restore', async () => {
     const { store } = fakeStore({ connect: jest.fn(async () => false) });
     await renderScreen(store);
-    expect(await screen.findByText(/can’t be bought right now/)).toBeTruthy();
-    expect(screen.getByLabelText('Subscribe to Premium, £4.99 / month').props.accessibilityState.disabled).toBe(true);
+    expect(await screen.findByText('Subscriptions can’t be bought right now.')).toBeTruthy();
+    expect(screen.getByLabelText('Subscribe to Premium, Price unavailable').props.accessibilityState.disabled).toBe(true);
+    expect(screen.queryByText('£4.99 / month')).toBeNull();
+    expect(screen.getByText('Restore purchases')).toBeTruthy();
   });
 
   it('explains a store failure while starting a purchase', async () => {
@@ -198,11 +248,11 @@ describe('BillingScreen edge cases', () => {
     expect(await screen.findByText(/couldn’t confirm your purchase/)).toBeTruthy();
   });
 
-  it('loads prices at purchase time when they hadn’t loaded yet', async () => {
+  it('loads Google Play prices at purchase time when they hadn’t loaded yet', async () => {
     const loadProducts = jest.fn()
       .mockRejectedValueOnce(new Error('store slow'))
       .mockResolvedValue([{ id: 'premium_monthly', displayPrice: '£4.49' }]);
-    const { store } = fakeStore({ loadProducts });
+    const { store } = fakeStore({ platform: 'google', loadProducts });
     await renderScreen(store);
     await fireEvent.press(await screen.findByLabelText('Subscribe to Premium, £4.99 / month'));
     await waitFor(() => expect(store.purchase).toHaveBeenCalledWith({ id: 'premium_monthly', displayPrice: '£4.49' }, expect.any(Object)));

@@ -180,15 +180,20 @@ describe('navigation Live Activity dismissed by the rider', () => {
 });
 
 describe('rideLiveActivityContent', () => {
-  it('shows how many are riding, then the regroup point or the code', () => {
-    assert.deepEqual(rideLiveActivityContent({ riderCount: 4, code: 'ABC123', regroupLabel: ' Esso, A1 ' }), {
+  it('shows how many are riding and the regroup point when present', () => {
+    assert.deepEqual(rideLiveActivityContent({ riderCount: 4, regroupLabel: ' Esso, A1 ' }), {
       title: 'Group ride · 4 riders',
       subtitle: 'Regroup at Esso, A1',
       imageName: 'ride_group',
       dynamicIslandImageName: 'ride_group',
     });
-    assert.equal(rideLiveActivityContent({ riderCount: 1, code: 'ABC123' }).title, 'Group ride · 1 rider');
-    assert.equal(rideLiveActivityContent({ riderCount: 0, code: 'ABC123', regroupLabel: '' }).subtitle, 'Ride code ABC123');
+    assert.equal(rideLiveActivityContent({ riderCount: 1 }).title, 'Group ride · 1 rider');
+    assert.equal(rideLiveActivityContent({ riderCount: 0, regroupLabel: '' }).subtitle, 'Riding together');
     assert.equal(rideLiveActivityContent({ riderCount: 3 }).subtitle, 'Riding together');
+  });
+
+  it('never sends an invite code to the lock screen, even if supplied by an old caller', () => {
+    const legacyInput = { riderCount: 3, code: 'ABC123' };
+    assert.doesNotMatch(JSON.stringify(rideLiveActivityContent(legacyInput)), /ABC123|Ride code/);
   });
 });

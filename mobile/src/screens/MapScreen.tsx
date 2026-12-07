@@ -38,7 +38,8 @@ import { HazardReportSheet } from './HazardReportSheet';
 import type { HazardReport } from '@rider-comms/shared';
 import { simplifyRoutePath } from '../navigationRoadEvents';
 import { HazardDetailCard } from '../components/HazardDetailCard';
-import { useNavigationLiveActivity, useRideLiveActivity } from './useNavigationLiveActivity';
+import { useTripLiveActivity } from './useNavigationLiveActivity';
+import { isNavigationGpsNotice } from '../navigationGpsHealth';
 import { buildNavigationProviderUrl, navigationTargetFromValues, openNavigationUrl } from '../navigationLinks';
 import type { NavigationTarget } from '../navigationLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
@@ -158,9 +159,13 @@ export function MapScreen(): React.JSX.Element {
     showSettingsPrompt = true,
     accuracy: Location.Accuracy = Location.Accuracy.Balanced,
     refreshMovementTracking = true,
+    permissionMode: 'request' | 'check' = 'request',
   ): Promise<{ lat: number; lon: number; accuracyMeters: number; recordedAt: number } | null> => {
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
+      // Passive refresh must not put up a system prompt if permission changed.
+      const permission = permissionMode === 'check'
+        ? await Location.getForegroundPermissionsAsync()
+        : await Location.requestForegroundPermissionsAsync();
       if (!permission.granted) {
         if (!permission.canAskAgain && showSettingsPrompt) {
           Alert.alert(
@@ -197,7 +202,7 @@ export function MapScreen(): React.JSX.Element {
   React.useEffect(() => {
     let cancelled = false;
     void Location.getForegroundPermissionsAsync().then((permission) => {
-      if (!cancelled && permission.granted) void requestCurrentLocation(false);
+      if (!cancelled && permission.granted) void requestCurrentLocation(false, Location.Accuracy.Balanced, true, 'check');
     });
     return () => { cancelled = true; };
   }, [requestCurrentLocation]);
@@ -457,10 +462,7 @@ export function MapScreen(): React.JSX.Element {
       void Share.share({ message }).then(() => haptics.success()).catch(() => undefined);
     },
   } : undefined), [activeRoute, lockedForSafety, navigationStepIndex, navigationDestination, navigationArrivalLabel, navigationStop, remainingNavigationMeters, skipNavigationStop, unitSystem]);
-  useRideLiveActivity(activeRide && !activeRoute
-    ? { riderCount: roster.length, code: activeRide.code, regroupLabel: regroup?.label }
-    : null);
-  useNavigationLiveActivity(
+  useTripLiveActivity(
     activeRoute && currentNavigationStep
       ? {
         maneuver: upcomingNavigationStep?.maneuver ?? 'arrive',
@@ -468,8 +470,10 @@ export function MapScreen(): React.JSX.Element {
         distanceLabel: formatNavigationDistance(distanceToCurrentStepEnd, unitSystem),
         arrivalLabel: navigationArrivalLabel,
         progress: activeRoute.distanceMeters > 0 ? 1 - remainingNavigationMeters / activeRoute.distanceMeters : 0,
+        gpsUnavailable: isNavigationGpsNotice(navigationNotice),
       }
       : null,
+    activeRide ? { riderCount: roster.length, regroupLabel: regroup?.label } : null,
     navigationNotice === 'You’ve arrived.',
     // Within ~250 m of the turn, show every distance change.
     distanceToCurrentStepEnd < 250,
@@ -1296,6 +1300,7 @@ export function MapScreen(): React.JSX.Element {
       <ProximityVoice
         enabled={publicLive}
         peerIds={ridersInZone}
+        showHeaderDetails={segment === 'public' && !lockedForSafety && !activeRoute && !routePreview}
         summary={segment === 'public' && !activeRoute && ridersInZone.length > 0 && !selectedPlace && !selectedHazard && !error ? (
           <View
             style={styles.nearbyCount}

@@ -17,13 +17,8 @@ export const styles = StyleSheet.create({
     ...elevation.raised,
   },
   barPressed: { opacity: 0.7 },
-  barText: { ...type.body, color: colors.textPrimary, flex: 1 },
-  speakerPill: {
-    maxWidth: 160, flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 7, paddingVertical: 4, borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-  },
-  speakerPillText: { ...type.caption, color: colors.accentInk, fontWeight: '800', flexShrink: 1 },
+  barCopy: { flex: 1, minWidth: 0, paddingVertical: spacing.xs },
+  barText: { ...type.body, color: colors.textPrimary },
   locationLivePill: {
     flexDirection: 'row', alignItems: 'center', gap: 3,
     paddingHorizontal: 7, paddingVertical: 4, borderRadius: radii.pill,
@@ -42,7 +37,6 @@ export const styles = StyleSheet.create({
     paddingHorizontal: spacing.md, marginHorizontal: spacing.lg, marginBottom: spacing.sm,
     ...elevation.raised,
   },
-  lockedBarCopy: { flex: 1, minWidth: 0 },
   compactLeaveButton: {
     minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
     paddingHorizontal: spacing.sm, borderRadius: radii.md,

@@ -165,3 +165,51 @@ test('no mic where the phone has no speech recognition', async () => {
   await renderOpenSearch();
   expect(screen.queryByLabelText('Search by voice')).toBeNull();
 });
+
+test('leaving before permission resolves never starts the microphone', async () => {
+  let grant!: (value: { granted: boolean }) => void;
+  speech.requestPermissionsAsync.mockReturnValueOnce(new Promise((resolve) => { grant = resolve; }));
+  await renderOpenSearch();
+  await fireEvent.press(screen.getByLabelText('Search by voice'));
+  await act(async () => { screen.unmount(); });
+  await act(async () => { grant({ granted: true }); });
+  expect(speech.start).not.toHaveBeenCalled();
+  expect(speech.abort).not.toHaveBeenCalled();
+});
+
+test.each(['grant', 'deny', 'reject'] as const)('ignores a stale permission %s after cancel and restart', async (outcome) => {
+  let settleOld!: (value: { granted: boolean }) => void;
+  let rejectOld!: (error: Error) => void;
+  let grantCurrent!: (value: { granted: boolean }) => void;
+  speech.requestPermissionsAsync
+    .mockReturnValueOnce(new Promise((resolve, reject) => { settleOld = resolve; rejectOld = reject; }))
+    .mockReturnValueOnce(new Promise((resolve) => { grantCurrent = resolve; }));
+  await renderOpenSearch();
+  await fireEvent.press(screen.getByLabelText('Search by voice'));
+  await fireEvent.press(screen.getByLabelText('Stop listening'));
+  await fireEvent.press(screen.getByLabelText('Search by voice'));
+  await act(async () => {
+    if (outcome === 'reject') rejectOld(new Error('expired request'));
+    else settleOld({ granted: outcome === 'grant' });
+  });
+  await emit('result', { results: [{ transcript: 'old transcript' }] });
+  await emit('end');
+  expect(screen.getByLabelText('Stop listening')).toBeTruthy();
+  expect(screen.queryByDisplayValue('old transcript')).toBeNull();
+  expect(screen.queryByText(/Allow the microphone|Couldn’t hear that/)).toBeNull();
+  expect(speech.start).not.toHaveBeenCalled();
+  await act(async () => { grantCurrent({ granted: true }); });
+  expect(speech.start).toHaveBeenCalledTimes(1);
+  await emit('result', { results: [{ transcript: 'current transcript' }] });
+  expect(screen.getByDisplayValue('current transcript')).toBeTruthy();
+});
+
+test('a native start exception returns to idle and leaves typing available', async () => {
+  speech.start.mockImplementationOnce(() => { throw new Error('microphone unavailable'); });
+  await renderOpenSearch();
+  await fireEvent.press(screen.getByLabelText('Search by voice'));
+  expect(screen.getByText('Couldn’t hear that. Try again or type instead.')).toBeTruthy();
+  expect(screen.getByLabelText('Search by voice')).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText('Search for a place'), 'Ace cafe');
+  expect(screen.getByDisplayValue('Ace cafe')).toBeTruthy();
+});

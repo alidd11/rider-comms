@@ -18,47 +18,33 @@ const api: LiveActivityApi | null = Platform.OS === 'ios'
   }
   : null;
 
-/**
- * Mirrors turn-by-turn onto the iPhone lock screen and Dynamic Island while
- * navigation runs (it keeps updating with the screen locked, because the
- * navigation location feed keeps JS running). Ends when navigation does.
- */
-export function useNavigationLiveActivity(
-  input: NavigationLiveActivityInput | null,
+/** Reuse one Lock Screen and Dynamic Island activity across group and navigation modes. */
+export function useTripLiveActivity(
+  navigation: NavigationLiveActivityInput | null,
+  ride: RideLiveActivityInput | null,
   arrived: boolean,
   turnIsClose = false,
 ): void {
   const activity = React.useRef<NavigationLiveActivity | null>(null);
   if (!activity.current) activity.current = new NavigationLiveActivity(api);
-  const arrivedRef = React.useRef(arrived);
-  arrivedRef.current = arrived;
-
-  const key = input ? JSON.stringify(navigationLiveActivityContent(input)) : null;
-  React.useEffect(() => {
-    if (key && input) activity.current?.update(navigationLiveActivityContent(input), { urgent: turnIsClose });
-    else activity.current?.stop(arrivedRef.current ? 'You’ve arrived' : undefined);
-    // `key` captures every field of `input` that reaches the lock screen.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-
-  React.useEffect(() => () => activity.current?.stop(), []);
-}
-
-/**
- * A group ride on the lock screen and Dynamic Island while not navigating
- * (navigation's own activity takes over while it runs). Ends with the ride.
- */
-export function useRideLiveActivity(input: RideLiveActivityInput | null): void {
-  const activity = React.useRef<NavigationLiveActivity | null>(null);
-  if (!activity.current) activity.current = new NavigationLiveActivity(api);
-  const content = input ? rideLiveActivityContent(input) : null;
+  const previousMode = React.useRef<'navigation' | 'ride' | null>(null);
+  const mode = navigation ? 'navigation' : ride ? 'ride' : null;
+  const content = navigation
+    ? navigationLiveActivityContent(navigation)
+    : ride ? rideLiveActivityContent(ride) : null;
   const key = content ? JSON.stringify(content) : null;
-  React.useEffect(() => {
-    if (content) activity.current?.update(content, { urgent: true });
-    else activity.current?.stop();
-    // `key` captures every field of `content`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
 
-  React.useEffect(() => () => activity.current?.stop(), []);
+  React.useEffect(() => {
+    const modeChanged = previousMode.current !== mode;
+    previousMode.current = mode;
+    if (content) activity.current?.update(content, { urgent: modeChanged || mode === 'ride' || turnIsClose });
+    else activity.current?.stop(arrived ? 'You’ve arrived' : undefined);
+    // `key` captures every field of `content` that reaches the activity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, mode, arrived, turnIsClose]);
+
+  React.useEffect(() => () => {
+    previousMode.current = null;
+    activity.current?.stop();
+  }, []);
 }

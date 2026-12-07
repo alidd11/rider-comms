@@ -8,6 +8,8 @@ type DeletionPool = Pick<Pool, 'connect'>;
 interface AccountDeletionDependencies {
   ensureMigrated: () => Promise<void>;
   getPool: () => DeletionPool;
+  /** Optional Apple lifecycle hook. Must run on this deletion transaction. */
+  queueAppleRevocation?: (client: DeletionClient, riderId: string) => Promise<void>;
 }
 
 const defaultDependencies: AccountDeletionDependencies = {
@@ -35,6 +37,7 @@ export class AccountDeletionStore {
     const client = await this.dependencies.getPool().connect() as DeletionClient;
     try {
       await client.query('BEGIN');
+      await this.dependencies.queueAppleRevocation?.(client, riderId);
 
       // Remove dependent rows before their owners. The ride-location and
       // hideout-participant foreign keys handle their respective cascades.
@@ -71,8 +74,9 @@ export class AccountDeletionStore {
       // link to this account goes, so it can be restored to a new account.
       await client.query('DELETE FROM store_subscriptions WHERE rider_id = $1', [riderId]);
       await client.query('DELETE FROM rider_blocks WHERE rider_id = $1 OR blocked_rider_id = $1', [riderId]);
-      await client.query('DELETE FROM safety_reports WHERE reporter_id = $1 OR reported_rider_id = $1', [riderId]);
-      await client.query('DELETE FROM moderation_actions WHERE target_rider_id = $1', [riderId]);
+      // Safety reports and moderation decisions about or by this rider are
+      // kept as moderation evidence: open reports until a moderator closes
+      // them, then 2 years; decisions for 2 years (retentionStore.ts).
       await client.query(
         'DELETE FROM hazard_report_votes WHERE rider_id = $1 OR report_id IN (SELECT id FROM hazard_reports WHERE reported_by = $1)',
         [riderId],

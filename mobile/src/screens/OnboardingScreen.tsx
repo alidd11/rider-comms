@@ -9,18 +9,20 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, radii, type, elevation, MIN_TOUCH_TARGET } from '../theme';
 import * as Location from 'expo-location';
+import { waitForLocationPermissionOrTimeout } from './onboardingLocationPermission';
 
 export const ONBOARDING_COMPLETED_KEY = '@rider-comms/onboarding/completed';
 
 function PrimaryButton({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }): React.JSX.Element {
   return (
     <Pressable accessibilityRole="button"
+      accessibilityLabel={label}
       testID={testID}
       style={({ pressed }) => [styles.primaryButton, pressed && styles.primaryButtonPressed]}
       onPress={onPress}
     >
       <Text style={styles.primaryButtonText}>{label}</Text>
-      <Ionicons name="arrow-forward" size={20} color={colors.accentText} />
+      <Ionicons name="arrow-forward" size={20} color={colors.accentText} accessible={false} />
     </Pressable>
   );
 }
@@ -53,8 +55,12 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
       <View style={styles.copyBlock}>
         <Text style={styles.title}>Your location</Text>
         <Text style={styles.body}>
-          Rider Comms uses your location to show riders near you and to share your position in a group ride. Nearby
-          riders see you only while you’re live.
+          Location shows where you are on the map and keeps directions going during an active route, even with the
+          screen locked.
+        </Text>
+        <Text style={styles.body}>
+          Share your position with your group only if you turn sharing on. Go Live in Nearby finds riders without showing
+          them your exact location.
         </Text>
       </View>
       <PrimaryButton label="Continue" testID="onboarding-continue" onPress={() => { void onContinue(); }} />
@@ -64,9 +70,18 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
 
 export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.Element {
   const [step, setStep] = React.useState<0 | 1>(0);
+  const continuing = React.useRef(false);
 
   const handleContinue = React.useCallback(async () => {
-    await Location.requestForegroundPermissionsAsync().catch(() => undefined);
+    // iOS can leave the permission-request promise pending even after the
+    // rider taps Continue. Never trap them on onboarding indefinitely.
+    // Repeated taps must not start overlapping native permission dialogs.
+    if (continuing.current) return;
+    continuing.current = true;
+    await waitForLocationPermissionOrTimeout(
+      () => Location.requestForegroundPermissionsAsync(),
+      () => Location.getForegroundPermissionsAsync(),
+    );
     AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true').catch(() => {
       // Best-effort — if this write fails, onboarding just shows again next
       // launch, which is a minor annoyance, not a broken app.

@@ -1,0 +1,13 @@
+# Rider Social authentication experience — competitor audit
+
+Baseline: merged #652, main b95fd433. Scope: SocialAuthGate shared native/PWA sign-in, signup, recovery and entry gates. Source-level comparison, not a device screenshot audit. TikTok and Instagram live login pages could not be retrieved (restricted / 429); do not claim an exact current Instagram visual comparison. Benchmark evidence: TikTok help https://support.tiktok.com/en/log-in-troubleshoot/log-in/the-way-i-logged-in-last-time-is-no-longer-available (phone/email/username and recovery); Strava https://www.strava.com/register/free?hl=en-GB (Google, Apple, email); Apple https://developer.apple.com/design/human-interface-guidelines/managing-accounts and https://developer.apple.com/documentation/security/about-the-password-autofill-workflow (reduce data entry, native credential integration).
+
+## Findings and changes
+
+- Existing strengths: one Rider Comms identity, secure password field with reveal, autofill hints, field-level errors, session recovery, server-enforced eligibility, separate terms and age acknowledgement, native/PWA shared screen.
+- Visual hierarchy: clearer brand promise, bundled night-rider photo with legibility overlay, primary sign-in and separate secondary create-account CTA, compact mobile stack and wide two-column layout. No shared palette or core Rider Comms screen changes.
+- Onboarding: clear mode-specific copy, back navigation, username/password requirements, field progression, focus on missing input. No new mandatory fields.
+- Recovery: generic email response remains non-enumerating; email keyboard submission and clear back path. Password is cleared on mode switch; username retained. Loading states and synchronous pending guard prevent conflicting submits or switching modes during authentication.
+- Trust: visible privacy/help links and selectable fallback if external browser rejects; existing explicit terms/age gates preserved. Self-declaration is not age assurance.
+- Remaining gaps against competitors: email/phone login, Apple/Google OAuth, passkeys, secure account linking and multi-device recovery. These require separate shared identity architecture/security review; do not display unimplemented sign-in buttons. No additional credentials, password storage, providers or infrastructure introduced.
+- Validation: added responsive/keyboard/recovery and pending-request tests; verify actual screenshots, small/large display, light/dark, installed iPhone/Android keyboard, password manager autofill, signup/recovery/terms/age and accessibility before release. No claim that the visual implementation matches competitor quality until rendered and reviewed.

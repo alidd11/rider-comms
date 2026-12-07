@@ -4,13 +4,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { File } from 'expo-file-system';
-import { createTemporaryAccountExport } from '../security/accountExportFiles';
 import { MAX_PROFILE_BIO_LENGTH, type SocialVisibility } from '@rider-comms/shared';
 import { colors, spacing, pressedFeedback } from '../theme';
 import { BlockedRidersList } from './BlockedRidersList';
 import { LEGAL_LINKS } from '../legalLinks';
 import { styles } from './SettingsScreen.styles';
+import { ContactSupportButton } from './ContactSupportButton';
 import { AboutPage } from './AboutPage';
 import { useSettings } from '../settings/SettingsContext';
 import type { UnitSystem } from '../settings/SettingsContext';
@@ -18,10 +17,12 @@ import { AVATAR_FAMILIES, AVATAR_PRESETS, getAvatarFamily, getAvatarPreset, type
 import { PLAN_INFO } from '../settings/plans';
 import { RideBar } from '../ride/RideBar';
 import type { RootStackParamList } from '../navigation';
+import { useAccountConfirmation } from './useAccountConfirmation';
 import { useAuth } from '../auth/AuthContext';
 import { RiderAvatar } from '../components/RiderAvatar';
 import { ApiError, type AccountSessionSummary } from '../api/client';
 import { NAVIGATION_PROVIDER_OPTIONS, type NavigationProvider } from '../navigationPreference';
+import { TOLL_EXEMPTION_OPTIONS, TOLLS_EXEMPTIONS_RELEASED } from '../tollExemptionPreference';
 import { CategoryRow, CheckRow, InfoRow, PlainRow, SegmentedRow, SettingsGroup, SettingsHeader, SwitchRow, useSettingsPalette } from './SettingsListUi';
 import { RIDER_VEHICLE_GROUPS, RIDER_VEHICLE_OPTIONS, riderVehicleLabel } from '../riderPreferences';
 import { MotorbikeIcon } from '../components/MotorbikeIcon';
@@ -30,7 +31,7 @@ import { PlaceSearchBar } from './PlaceSearchBar';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
-import { disablePush, enablePush, pushEnabledOnDevice, pushPermission, PushNotConfiguredError, type PushPermission } from '../notifications/pushNotifications';
+import { disablePush, enablePush, pushPermission, watchPushDeviceStatus, PushNotConfiguredError, type PushPermission } from '../notifications/pushNotifications';
 
 const UNIT_LABELS: Record<UnitSystem, { name: string; blurb: string }> = {
   mi: { name: 'Miles', blurb: 'Use miles and mph.' },
@@ -208,7 +209,7 @@ function AvatarPickerModal({
 /** The pages a settings row opens (the Settings list itself holds the
  * switches). Keys match the PWA's page tokens, see
  * scripts/check-client-parity.mjs. */
-export type SettingsPageKey = 'myProfile' | 'editProfile' | 'general' | 'mapNavigation' | 'voiceSound' | 'rideSafe' | 'vehicle' | 'notifications' | 'account' | 'privacy' | 'navigationApp' | 'distanceUnits' | 'blockedRiders' | 'email' | 'devices' | 'help';
+export type SettingsPageKey = 'myProfile' | 'editProfile' | 'general' | 'mapNavigation' | 'voiceSound' | 'rideSafe' | 'vehicle' | 'notifications' | 'account' | 'privacy' | 'navigationApp' | 'tollsExemptions' | 'distanceUnits' | 'blockedRiders' | 'email' | 'devices' | 'help';
 
 export const SETTINGS_PAGE_TITLES: Record<SettingsPageKey, string> = {
   myProfile: 'Profile',
@@ -222,6 +223,7 @@ export const SETTINGS_PAGE_TITLES: Record<SettingsPageKey, string> = {
   account: 'Account and login',
   privacy: 'Privacy',
   navigationApp: 'Navigation app',
+  tollsExemptions: 'Tolls & exemptions',
   distanceUnits: 'Distance units',
   blockedRiders: 'Blocked riders',
   email: 'Email',
@@ -282,8 +284,8 @@ function PageSection({ title, children, note }: { title?: string; children: Reac
 
 // Pages reached from the Settings root get one header (back, centred
 // title, X to close Settings); the category pages are full-width groups.
-const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
-const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'editProfile', 'help']);
+const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
+const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'help']);
 
 /** Full-screen settings page: a header (back, centred title, X),
  * then scrolling content. X closes back to Settings, or to the map for
@@ -387,17 +389,67 @@ function MapNavigationPage(): React.JSX.Element {
   const { navigationProvider, routeAvoidance, setRouteAvoidance } = useSettings();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const navigationAppLabel = NAVIGATION_PROVIDER_OPTIONS.find((option) => option.id === navigationProvider)?.label ?? '';
+  const { riderId, client } = useAuth();
+  const [adminBetaAllowed, setAdminBetaAllowed] = React.useState(false);
+  React.useEffect(() => {
+    let current = true;
+    setAdminBetaAllowed(false);
+    void client.getStaffAccess().then((access) => {
+      if (current) setAdminBetaAllowed(access.role === 'admin');
+    }).catch(() => { if (current) setAdminBetaAllowed(false); });
+    return () => { current = false; };
+  }, [client, riderId]);
+  const openMapBeta = async () => {
+    try {
+      const access = await client.getStaffAccess();
+      if (access.role !== 'admin') {
+        setAdminBetaAllowed(false);
+        Alert.alert('Admin access required', 'Rider Comms Maps beta is only available to admin accounts.');
+        return;
+      }
+      await Linking.openURL('https://alidd11.github.io/rider-comms/map-beta/');
+    } catch {
+      Alert.alert('Beta map unavailable', 'Couldn’t verify admin access or open the beta map. Check your connection and try again.');
+    }
+  };
   return (
     <>
-      <SettingsGroup note="Where a route opens when you tap Go.">
+      <SettingsGroup note={TOLLS_EXEMPTIONS_RELEASED ? 'Choose your navigation provider and configure road charges.' : 'Where a route opens when you tap Go.'}>
         <PlainRow first title="Navigation app" value={navigationAppLabel} onPress={() => navigation.push('SettingsPage', { page: 'navigationApp' })} />
+        {TOLLS_EXEMPTIONS_RELEASED ? <PlainRow title="Tolls & exemptions" onPress={() => navigation.push('SettingsPage', { page: 'tollsExemptions' })} /> : null}
       </SettingsGroup>
       <SettingsGroup title="Route options" note="Route options apply to routes Rider Comms plans.">
         <SwitchRow first title="Avoid motorways" value={routeAvoidance.highways} onValueChange={(highways) => setRouteAvoidance({ ...routeAvoidance, highways })} />
-        <SwitchRow title="Avoid tolls" value={routeAvoidance.tolls} onValueChange={(tolls) => setRouteAvoidance({ ...routeAvoidance, tolls })} />
+        {!TOLLS_EXEMPTIONS_RELEASED ? <SwitchRow title="Avoid tolls" value={routeAvoidance.tolls} onValueChange={(tolls) => setRouteAvoidance({ ...routeAvoidance, tolls })} /> : null}
         <SwitchRow title="Avoid ferries" value={routeAvoidance.ferries} onValueChange={(ferries) => setRouteAvoidance({ ...routeAvoidance, ferries })} />
       </SettingsGroup>
+      {adminBetaAllowed ? (
+        <SettingsGroup title="Admin beta" note="Opens an experimental map-only preview in your browser. Classic Rider Comms remains responsible for navigation and live ride features.">
+          <PlainRow first title="Rider Comms Maps (beta)" onPress={() => void openMapBeta()} />
+        </SettingsGroup>
+      ) : null}
       <SavedPlacesGroup />
+    </>
+  );
+}
+
+/** Dedicated settings page. Recorded exemptions are not yet enforced by routing. */
+function TollsExemptionsPage(): React.JSX.Element {
+  const { routeAvoidance, setRouteAvoidance, tollExemptions, tollExemptionsLoaded, setTollExemptions } = useSettings();
+  return (
+    <>
+      <SettingsGroup title="Routing" note="Avoid tolls prefers toll-free roads where available. It may still include toll roads when no suitable alternative exists.">
+        <SwitchRow first title="Avoid tolls" value={routeAvoidance.tolls} onValueChange={(tolls) => setRouteAvoidance({ ...routeAvoidance, tolls })} />
+      </SettingsGroup>
+      <SettingsGroup title="My exemptions" note="Only select charges you’ve confirmed you don’t need to pay. These selections are stored on this device, but they don’t yet change routing, prices or legal eligibility.">
+        {TOLL_EXEMPTION_OPTIONS.map(({ id, label }, index) => (
+          <SwitchRow key={id} first={index === 0} title={label} value={tollExemptions.includes(id)} disabled={!tollExemptionsLoaded}
+            onValueChange={(enabled) => setTollExemptions(enabled ? [...tollExemptions, id] : tollExemptions.filter((item) => item !== id))} />
+        ))}
+      </SettingsGroup>
+      <SettingsGroup note="Confirm your eligibility with the charging authority before travelling.">
+        <PlainRow first title="Check London charges with TfL" onPress={() => void Linking.openURL('https://tfl.gov.uk/modes/driving/check-your-vehicle/')} />
+      </SettingsGroup>
     </>
   );
 }
@@ -482,19 +534,24 @@ function NotificationsPage(): React.JSX.Element {
   const { client, riderId } = useAuth();
   const [deviceOn, setDeviceOn] = React.useState(false);
   const [permission, setPermission] = React.useState<PushPermission>('undetermined');
-  const [busy, setBusy] = React.useState(false);
+  const changingDevice = React.useRef(false);
+  const deviceStatus = React.useRef<ReturnType<typeof watchPushDeviceStatus> | null>(null);
   useFocusEffect(React.useCallback(() => {
-    let active = true;
-    void Promise.all([pushEnabledOnDevice(riderId), pushPermission()]).then(([on, status]) => {
-      if (!active) return;
+    const watcher = watchPushDeviceStatus(riderId, ({ on, permission: status }) => {
+      if (changingDevice.current) return;
       setDeviceOn(on);
       setPermission(status);
-    }).catch(() => undefined);
-    return () => { active = false; };
+    });
+    deviceStatus.current = watcher;
+    return () => {
+      watcher.stop();
+      if (deviceStatus.current === watcher) deviceStatus.current = null;
+    };
   }, [riderId]));
 
   async function changeDevice(next: boolean) {
-    setBusy(true);
+    if (changingDevice.current) return;
+    changingDevice.current = true;
     try {
       if (next) {
         const ok = await enablePush(client, riderId);
@@ -507,7 +564,7 @@ function NotificationsPage(): React.JSX.Element {
           ]);
         }
       } else {
-        await disablePush(client, riderId);
+        await disablePush(client, riderId, { requireServerAck: true });
         setDeviceOn(false);
       }
     } catch (error) {
@@ -518,7 +575,8 @@ function NotificationsPage(): React.JSX.Element {
           ? 'These notifications are linked to another Rider Comms account that’s still signed in on this device. Sign out of it, then try again.'
           : 'Check your connection and try again.');
     } finally {
-      setBusy(false);
+      changingDevice.current = false;
+      void deviceStatus.current?.refresh();
     }
   }
 
@@ -528,7 +586,7 @@ function NotificationsPage(): React.JSX.Element {
   return (
     <>
       <SettingsGroup note={note}>
-        <SwitchRow first title="Notifications on this device" value={deviceOn} onValueChange={(next) => { if (!busy) void changeDevice(next); }} />
+        <SwitchRow first title="Notifications on this device" value={deviceOn} onValueChange={(next) => { void changeDevice(next); }} />
       </SettingsGroup>
       <SettingsGroup title="Notify me about" note="These apply on every device where notifications are on. Updates are occasional news from the Rider Comms team.">
         <SwitchRow first title="Friend requests" value={notifyInvites} onValueChange={setNotifyInvites} />
@@ -614,66 +672,7 @@ function AccountPage(): React.JSX.Element {
     );
   }
 
-  const [sensitiveAction, setSensitiveAction] = React.useState<'export' | 'delete' | null>(null);
-  const [sensitivePassword, setSensitivePassword] = React.useState('');
-  const [sensitiveError, setSensitiveError] = React.useState<string | null>(null);
-  const [sensitiveBusy, setSensitiveBusy] = React.useState(false);
-
-  function startSensitiveAction(action: 'export' | 'delete') {
-    if (sensitiveBusy) return;
-    setSensitivePassword('');
-    setSensitiveError(null);
-    setSensitiveAction(action);
-  }
-
-  function cancelSensitiveAction() {
-    if (sensitiveBusy) return;
-    setSensitivePassword('');
-    setSensitiveError(null);
-    setSensitiveAction(null);
-  }
-
-  async function submitSensitiveAction() {
-    if (!sensitiveAction || sensitiveBusy || !sensitivePassword || sensitivePassword.length > 128) return;
-    const action = sensitiveAction;
-    const password = sensitivePassword;
-    setSensitivePassword('');
-    setSensitiveBusy(true);
-    setSensitiveError(null);
-    let pendingFile: File | null = null;
-    try {
-      await client.reauthenticate(password);
-      if (action === 'delete') {
-        await deleteAccount();
-      } else {
-        // Write only after password confirmation. This is a local, sandboxed
-        // cache file, never a web upload or permanent app settings value.
-        const data = await client.exportAccountData();
-        const file = await createTemporaryAccountExport(data);
-        pendingFile = file;
-        // Android may not have a JSON viewer; a plain-text viewer can display
-        // the same .json contents without changing their encoding.
-        const mimeType = await file.canPreview({ mimeType: 'application/json' })
-          ? 'application/json' : 'text/plain';
-        if (!(await file.canPreview({ mimeType }))) throw new Error('file_preview_unavailable');
-        await file.preview({ title: 'Rider Comms account data', mimeType });
-        pendingFile = null; // The next app launch prunes exports older than 24h.
-      }
-      setSensitiveAction(null);
-    } catch (error) {
-      if (pendingFile) {
-        try { pendingFile.delete(); } catch { /* Best-effort cleanup after a failed export. */ }
-      }
-      const wrong = error instanceof ApiError && (error.body as { error?: string } | null)?.error === 'invalid_credentials';
-      setSensitiveError(wrong
-        ? 'Incorrect password. Try again.'
-        : action === 'export'
-          ? 'Couldn’t open your account-data file. Check your connection or file viewer and try again.'
-          : 'Couldn’t delete your account. Check your connection and try again.');
-    } finally {
-      setSensitiveBusy(false);
-    }
-  }
+  const { startSensitiveAction, renderConfirmation } = useAccountConfirmation(client, deleteAccount);
 
   function confirmExportAccount() {
     Alert.alert(
@@ -689,7 +688,7 @@ function AccountPage(): React.JSX.Element {
   function confirmDeleteAccount() {
     Alert.alert(
       'Delete account?',
-      'This permanently deletes your Rider Comms account and associated data. This can’t be undone.\n\nIt doesn’t cancel a Premium subscription: cancel that in your App Store or Google Play subscription settings.',
+      'This permanently deletes your Rider Comms account and associated data, except safety reports and moderation decisions, which are kept for 2 years. This can’t be undone.\n\nIt doesn’t cancel a Premium subscription: cancel that in your App Store or Google Play subscription settings.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Continue', style: 'destructive', onPress: () => {
@@ -702,7 +701,7 @@ function AccountPage(): React.JSX.Element {
   function confirmLogOut() {
     Alert.alert(
       'Sign out?',
-      'You’ll need your username and password to sign in again.',
+      'You’ll need to sign in again to use your account on this device.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Sign out', style: 'destructive', onPress: () => {
@@ -716,59 +715,30 @@ function AccountPage(): React.JSX.Element {
 
   return (
     <>
+      <SettingsGroup title="Profile">
+        <PlainRow first title="Edit profile" onPress={() => navigation.push('SettingsPage', { page: 'editProfile' })} />
+      </SettingsGroup>
       <SettingsGroup title="Login info">
         <PlainRow first title="Email" value={emailVerified ? 'Verified' : 'Not verified'} onPress={() => navigation.push('SettingsPage', { page: 'email' })} />
         <PlainRow title="Signed-in devices" onPress={() => navigation.push('SettingsPage', { page: 'devices' })} />
       </SettingsGroup>
-      <SettingsGroup title="Advanced" note="Deleting your account permanently removes it and its data straight away.">
+      <SettingsGroup title="Advanced" note="Account deletion is permanent. See the Privacy Policy for details on what may be retained.">
         <PlainRow first title="Sign out" chevron={false} onPress={confirmLogOut} />
         <PlainRow title="Reset settings" chevron={false} onPress={confirmReset} />
         <PlainRow title="Download my data" chevron={false} onPress={confirmExportAccount} />
         <PlainRow title="Delete account" danger chevron={false} onPress={confirmDeleteAccount} />
       </SettingsGroup>
-      <Modal visible={sensitiveAction !== null} transparent animationType="fade" onRequestClose={cancelSensitiveAction}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <Text style={styles.modalTitle}>Confirm your password</Text>
-            <Text style={styles.modalSubtitle}>{sensitiveAction === 'export'
-              ? 'Enter your password before downloading a private copy of your Rider Comms data.'
-              : 'Enter your password before permanently deleting your Rider Comms account and its data.'}</Text>
-            <TextInput accessibilityLabel={sensitiveAction === 'export' ? 'Account password for data download' : 'Account password for deletion'}
-              value={sensitivePassword} onChangeText={setSensitivePassword}
-              secureTextEntry autoCapitalize="none" autoCorrect={false} textContentType="password"
-              maxLength={128} editable={!sensitiveBusy}
-              style={[styles.sheetInput, { marginHorizontal: 0, marginTop: spacing.md }]} />
-            {sensitiveError ? <Text accessibilityRole="alert" style={[styles.profileSaveError, { marginTop: spacing.sm }]}>{sensitiveError}</Text> : null}
-            <Pressable accessibilityRole="button" disabled={sensitiveBusy || !sensitivePassword}
-              style={[styles.modalDone, (sensitiveBusy || !sensitivePassword) && styles.sheetActionDisabled]}
-              onPress={() => void submitSensitiveAction()}>
-              <Text style={styles.modalDoneText}>{sensitiveBusy ? 'Confirming…' : sensitiveAction === 'export' ? 'Download my data' : 'Delete account permanently'}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" disabled={sensitiveBusy}
-              style={[styles.modalDone, { backgroundColor: colors.surfaceRaised }, sensitiveBusy && styles.sheetActionDisabled]}
-              onPress={cancelSensitiveAction}>
-              <Text style={[styles.modalDoneText, { color: colors.textPrimary }]}>Cancel</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      {renderConfirmation()}
     </>
   );
 }
 
 const VISIBILITY_LABELS: Record<SocialVisibility, string> = { public: 'Everyone', friends: 'Friends only', private: 'Only me' };
 
-/** View profile: how other riders see you, with Edit profile. */
+/** A read-only preview of your rider profile. Editing lives in Settings. */
 function MyProfilePage(): React.JSX.Element {
   const { avatarId, displayName, handle, zoneTier, instagramUsername, instagramVisibility, tiktokUsername, tiktokVisibility, bio } = useSettings();
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  // push, not navigate: Profile is already a SettingsPage, and navigate() to
-  // the same route name would replace it, so Back from Edit profile would
-  // skip past your profile.
-  const editProfile = () => navigation.push('SettingsPage', { page: 'editProfile' });
-  // Connected profiles: who sees each, or Add; tapping opens Edit profile
-  // (PWA: socialValue in profileView).
-  const socialValue = (username: string, visibility: SocialVisibility) => username ? `@${username} · ${VISIBILITY_LABELS[visibility]}` : 'Add';
+  const socialValue = (username: string, visibility: SocialVisibility) => `@${username} · ${VISIBILITY_LABELS[visibility]}`;
   return (
     <>
       <View style={styles.myProfileHero} accessibilityLabel="Your rider profile">
@@ -780,25 +750,14 @@ function MyProfilePage(): React.JSX.Element {
             <Text style={styles.myProfilePlan}>{PLAN_INFO[zoneTier].name} plan</Text>
           </View>
         </View>
-        {bio
-          ? <Text testID="my-profile-bio" style={styles.myProfileBio}>{bio}</Text>
-          : <Text style={[styles.myProfileBio, styles.myProfileEmptyBio]}>Add a bio to introduce yourself to other riders.</Text>}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Edit profile"
-          onPress={editProfile}
-          testID="edit-profile-action"
-          style={({ pressed }) => [styles.myProfileEditAction, pressed && styles.myProfileEditActionPressed]}
-        >
-          <Ionicons name="person-outline" size={20} color={colors.accentInk} />
-          <Text style={styles.myProfileEditActionText}>Edit profile</Text>
-          <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
-        </Pressable>
+        {bio ? <Text testID="my-profile-bio" style={styles.myProfileBio}>{bio}</Text> : null}
       </View>
-      <SettingsGroup title="Connected profiles" note="Your connected profiles are shown only to the people you choose.">
-        <PlainRow first title="Instagram" value={socialValue(instagramUsername, instagramVisibility)} onPress={editProfile} />
-        <PlainRow title="TikTok" value={socialValue(tiktokUsername, tiktokVisibility)} onPress={editProfile} />
-      </SettingsGroup>
+      {(instagramUsername || tiktokUsername) ? (
+        <SettingsGroup title="Connected profiles" note="Your connected profiles are shown only to the people you choose.">
+          {instagramUsername ? <InfoRow first title={`Instagram · ${socialValue(instagramUsername, instagramVisibility)}`} /> : null}
+          {tiktokUsername ? <InfoRow first={!instagramUsername} title={`TikTok · ${socialValue(tiktokUsername, tiktokVisibility)}`} /> : null}
+        </SettingsGroup>
+      ) : null}
     </>
   );
 }
@@ -806,7 +765,7 @@ function MyProfilePage(): React.JSX.Element {
 /**
  * Edit profile: avatar, name, handle and connected profiles. Like the PWA,
  * fields are drafts until Save (the avatar applies as soon as it's picked);
- * Save sends only what changed, then returns to your profile.
+ * Save sends only what changed, then returns to Account and login.
  */
 function EditProfilePage(): React.JSX.Element {
   const {
@@ -820,16 +779,16 @@ function EditProfilePage(): React.JSX.Element {
   const [nameDraft, setNameDraft] = React.useState(displayName);
   const [handleDraft, setHandleDraft] = React.useState(handle);
   const [bioDraft, setBioDraft] = React.useState(bio);
-  const [instagramDraft, setInstagramDraft] = React.useState(instagramUsername);
-  const [tiktokDraft, setTiktokDraft] = React.useState(tiktokUsername);
-  const [instagramVisibilityDraft, setInstagramVisibilityDraft] = React.useState(instagramVisibility);
-  const [tiktokVisibilityDraft, setTiktokVisibilityDraft] = React.useState(tiktokVisibility);
+  const [instagramDraft, setInstagramDraft] = React.useState<string | null>(null);
+  const [tiktokDraft, setTiktokDraft] = React.useState<string | null>(null);
+  const [instagramVisibilityDraft, setInstagramVisibilityDraft] = React.useState<SocialVisibility | null>(null);
+  const [tiktokVisibilityDraft, setTiktokVisibilityDraft] = React.useState<SocialVisibility | null>(null);
   const [profileDraftError, setProfileDraftError] = React.useState<string | null>(null);
   const [instagramError, setInstagramError] = React.useState<string | null>(null);
   const [tiktokError, setTiktokError] = React.useState<string | null>(null);
   const [submitted, setSubmitted] = React.useState(false);
 
-  // Once the queued saves finish, go back to the profile unless one failed
+  // Once the queued saves finish, go back to Account and login unless one failed
   // (the error then shows here and the rider can try again).
   React.useEffect(() => {
     if (!submitted || saving) return;
@@ -843,10 +802,10 @@ function EditProfilePage(): React.JSX.Element {
     const name = nameDraft.trim();
     const rawHandle = handleDraft.trim();
     const nextHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
-    const instagram = normalizeSocialUsername(instagramDraft);
-    const tiktok = normalizeSocialUsername(tiktokDraft);
-    setInstagramError(instagram.error);
-    setTiktokError(tiktok.error);
+    const instagram = instagramUsername && instagramDraft !== null ? normalizeSocialUsername(instagramDraft) : null;
+    const tiktok = tiktokUsername && tiktokDraft !== null ? normalizeSocialUsername(tiktokDraft) : null;
+    setInstagramError(instagram?.error ?? null);
+    setTiktokError(tiktok?.error ?? null);
     if (!name) {
       setProfileDraftError('Add a display name.');
       return;
@@ -856,16 +815,16 @@ function EditProfilePage(): React.JSX.Element {
       return;
     }
     setProfileDraftError(null);
-    if (instagram.error || tiktok.error) return;
+    if (instagram?.error || tiktok?.error) return;
 
     let changed = false;
     if (name !== displayName) { setDisplayName(name); changed = true; }
     if (nextHandle !== handle) { setHandle(nextHandle); changed = true; }
     if (bioDraft.trim() !== bio) { setBio(bioDraft); changed = true; }
-    if (instagram.value !== instagramUsername) { setInstagramUsername(instagram.value); changed = true; }
-    if (instagramVisibilityDraft !== instagramVisibility) { setInstagramVisibility(instagramVisibilityDraft); changed = true; }
-    if (tiktok.value !== tiktokUsername) { setTiktokUsername(tiktok.value); changed = true; }
-    if (tiktokVisibilityDraft !== tiktokVisibility) { setTiktokVisibility(tiktokVisibilityDraft); changed = true; }
+    if (instagram && instagram.value !== instagramUsername) { setInstagramUsername(instagram.value); changed = true; }
+    if (instagramUsername && instagramVisibilityDraft !== null && instagramVisibilityDraft !== instagramVisibility) { setInstagramVisibility(instagramVisibilityDraft); changed = true; }
+    if (tiktok && tiktok.value !== tiktokUsername) { setTiktokUsername(tiktok.value); changed = true; }
+    if (tiktokUsername && tiktokVisibilityDraft !== null && tiktokVisibilityDraft !== tiktokVisibility) { setTiktokVisibility(tiktokVisibilityDraft); changed = true; }
     if (changed) setSubmitted(true);
     else navigation.goBack();
   }
@@ -898,10 +857,12 @@ function EditProfilePage(): React.JSX.Element {
         <Text style={styles.fieldHint}>Shown on your profile in Rider Comms and Rider Social.</Text>
       </PageSection>
 
-      <PageSection title="Connected profiles" note="Choose who can see each one on your Rider Comms profile.">
-        <SocialField label="Instagram" icon="logo-instagram" draft={instagramDraft} error={instagramError} visibility={instagramVisibilityDraft} onDraft={(value) => { setInstagramDraft(value); setInstagramError(null); }} onVisibility={setInstagramVisibilityDraft}/>
-        <SocialField label="TikTok" icon="logo-tiktok" draft={tiktokDraft} error={tiktokError} visibility={tiktokVisibilityDraft} onDraft={(value) => { setTiktokDraft(value); setTiktokError(null); }} onVisibility={setTiktokVisibilityDraft}/>
-      </PageSection>
+      {(instagramUsername || tiktokUsername) ? (
+        <PageSection title="Connected profiles" note="Choose who can see each one on your Rider Comms profile.">
+          {instagramUsername ? <SocialField label="Instagram" icon="logo-instagram" draft={instagramDraft ?? instagramUsername} error={instagramError} visibility={instagramVisibilityDraft ?? instagramVisibility} onDraft={(value) => { setInstagramDraft(value); setInstagramError(null); }} onVisibility={setInstagramVisibilityDraft}/> : null}
+          {tiktokUsername ? <SocialField label="TikTok" icon="logo-tiktok" draft={tiktokDraft ?? tiktokUsername} error={tiktokError} visibility={tiktokVisibilityDraft ?? tiktokVisibility} onDraft={(value) => { setTiktokDraft(value); setTiktokError(null); }} onVisibility={setTiktokVisibilityDraft}/> : null}
+        </PageSection>
+      ) : null}
 
       {(saving || profileDraftError || profileError) ? (
         <View style={styles.sheetSaveStatus} accessibilityLiveRegion="polite">
@@ -1077,7 +1038,7 @@ export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings. On iPhone, add the web app to your Home Screen first.'],
   ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
   ['My location isn’t showing', 'Location is only shared when you turn it on: Go live for Nearby, or the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
-  ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account and its data straight away. Encrypted backups expire within 30 days.'],
+  ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports and moderation decisions are kept for 2 years after they’re closed. Encrypted backups expire within 30 days.'],
 ];
 
 function FaqItem({ question, answer, last }: { question: string; answer: string; last: boolean }): React.JSX.Element {
@@ -1104,12 +1065,9 @@ function HelpPage(): React.JSX.Element {
   return (
     <>
       <View style={styles.pageSection}>
-        <Pressable accessibilityRole="button" style={({ pressed }) => [styles.myProfileEdit, styles.helpContact, pressed && styles.sheetActionDisabled]} onPress={() => open(LEGAL_LINKS.support)}>
-          <Ionicons name="chatbubble-ellipses-outline" size={19} color={colors.accentText} />
-          <Text style={styles.myProfileEditText}>Contact support</Text>
-        </Pressable>
+        <ContactSupportButton label="Contact support" />
         <View style={styles.helpEmergency}><Ionicons name="warning-outline" size={18} color={colors.warning} /><Text style={styles.helpEmergencyText}>In danger or hurt? Call the emergency services first. We can’t send help to you.</Text></View>
-        <Text style={styles.pageSectionNote}>We reply within 2 working days. Safety reports made in the app are reviewed within 24 hours.</Text>
+        <Text style={styles.pageSectionNote}>For account help, use the contact details on the BTS Labs support page. Safety reports made in the app are reviewed within 24 hours.</Text>
       </View>
       <SettingsSection title="Common questions">
         {HELP_FAQ.map(([question, answer], index) => <FaqItem key={question} question={question} answer={answer} last={index === HELP_FAQ.length - 1} />)}
@@ -1133,12 +1091,17 @@ type SettingsPageProps = NativeStackScreenProps<RootStackParamList, 'SettingsPag
 /** One full page per Settings option, everything for it shown directly. */
 export function SettingsPageScreen({ route }: SettingsPageProps): React.JSX.Element {
   const { page } = route.params;
+  // Guard direct/internal navigation as well as the entry row until launch.
+  if (page === 'tollsExemptions' && !TOLLS_EXEMPTIONS_RELEASED) {
+    return <SettingsPageLayout title="Map & navigation" page="mapNavigation"><MapNavigationPage /></SettingsPageLayout>;
+  }
   return (
     <SettingsPageLayout title={SETTINGS_PAGE_TITLES[page]} page={page}>
       {page === 'myProfile' ? <MyProfilePage /> : null}
       {page === 'editProfile' ? <EditProfilePage /> : null}
       {page === 'general' ? <GeneralPage /> : null}
       {page === 'mapNavigation' ? <MapNavigationPage /> : null}
+      {page === 'tollsExemptions' ? <TollsExemptionsPage /> : null}
       {page === 'voiceSound' ? <VoiceSoundPage /> : null}
       {page === 'rideSafe' ? <RideSafePage /> : null}
       {page === 'vehicle' ? <VehiclePage /> : null}

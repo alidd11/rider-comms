@@ -6,6 +6,15 @@ import { useFriends } from '../friends/FriendsContext';
 import type { RootStackParamList } from '../navigation';
 import { notificationQuickAction, notificationRoute, syncPush } from './pushNotifications';
 
+type OpenRoute = NonNullable<ReturnType<typeof notificationRoute>>;
+const ROUTE_WAIT_MS = 30_000;
+const ROUTE_RETRY_MS = 200;
+// Process-local only: the cold getter and live listener can deliver the same
+// response, even across an account change that remounts this component.
+const recentResponses = new Set<string>();
+const responseKey = (response: Notifications.NotificationResponse) =>
+  JSON.stringify([response.notification.request.identifier, response.actionIdentifier]);
+
 /**
  * Opens what a tapped notification is about (a friend request: Friends; a
  * message or an accepted request: that chat), including when the tap is
@@ -16,76 +25,111 @@ export function PushNotificationRouter({ navigationRef }: {
   navigationRef: NavigationContainerRefWithCurrent<RootStackParamList>;
 }): null {
   const { client, riderId } = useAuth();
-  const { friends, refresh, refreshMessages } = useFriends();
-  const friendsRef = React.useRef(friends);
-  friendsRef.current = friends;
-  const actionsRef = React.useRef({ client, refresh, refreshMessages });
-  actionsRef.current = { client, refresh, refreshMessages };
+  const { friends, loading, error, refresh, refreshMessages } = useFriends();
+  // Replace the owner marker on account changes. AuthProvider remounts
+  // this router after logout, but can replace its client for a same-session
+  // profile refresh; that must not discard an otherwise valid tap.
+  const ownerRef = React.useRef({ riderId });
+  if (ownerRef.current.riderId !== riderId) ownerRef.current = { riderId };
+  const actionsRef = React.useRef({ client, refresh, refreshMessages, friends, loading, error });
+  actionsRef.current = { client, refresh, refreshMessages, friends, loading, error };
 
   React.useEffect(() => {
     void syncPush(client, riderId).catch(() => undefined);
   }, [client, riderId]);
 
   React.useEffect(() => {
-    const open = (data: unknown) => {
-      const route = notificationRoute(data);
-      if (!route || !navigationRef.isReady()) return;
-      if (route.screen === 'map') {
-        navigationRef.navigate('Tabs', { screen: 'Map' });
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    type Owner = typeof ownerRef.current;
+    let pending: { route: OpenRoute; response: Notifications.NotificationResponse; owner: Owner; until: number } | undefined;
+    let latestResponse: string | undefined;
+    const sameOwner = (owner: Owner) => owner === ownerRef.current;
+    const isCurrent = (owner: Owner, key: string) =>
+      !cancelled && sameOwner(owner) && key === latestResponse;
+    const clearHandled = async (response: Notifications.NotificationResponse, owner: Owner) => {
+      const key = responseKey(response);
+      // Never clear a newer native tap, or one that this account did not open.
+      const last = await Notifications.getLastNotificationResponseAsync();
+      if (last && responseKey(last) === key && isCurrent(owner, key)) {
+        await Notifications.clearLastNotificationResponseAsync?.();
+      }
+    };
+    const drain = () => {
+      timer = undefined;
+      const work = pending;
+      if (!work) return;
+      const { route, response, owner, until } = work;
+      const snapshot = actionsRef.current;
+      if (!isCurrent(owner, responseKey(response)) || Date.now() >= until) {
+        pending = undefined;
         return;
       }
-      if (route.screen === 'chat') {
-        const friend = friendsRef.current.find((person) => person.riderId === route.riderId);
-        if (friend) {
-          navigationRef.navigate('FriendChat', { riderId: friend.riderId, displayName: friend.displayName, avatarId: friend.avatarId });
-          return;
-        }
+      const friend = route.screen === 'chat' ? snapshot.friends.find((person) => person.riderId === route.riderId) : undefined;
+      // Do not confuse an unhydrated/unavailable friend list with a confirmed
+      // non-friend, or open a cached target before hydration finishes.
+      if (!navigationRef.isReady() || (route.screen === 'chat' && (snapshot.loading || snapshot.error))) {
+        timer = setTimeout(drain, ROUTE_RETRY_MS);
+        return;
       }
-      navigationRef.navigate('Tabs', { screen: 'Friends' });
+      pending = undefined;
+      if (friend) {
+        navigationRef.navigate('FriendChat', { riderId: friend.riderId, displayName: friend.displayName, avatarId: friend.avatarId });
+      } else {
+        navigationRef.navigate('Tabs', { screen: route.screen === 'map' ? 'Map' : 'Friends' });
+      }
+      void clearHandled(response, owner).catch(() => undefined);
     };
-    // Reply, Accept and Decline run without opening anything; if one fails,
-    // open what it was about so the rider can do it there.
-    const act = async (response: Notifications.NotificationResponse): Promise<boolean> => {
+    // Reply, Accept and Decline still run without opening anything. If an
+    // action fails, route its subject using the same guarded path as a tap.
+    const handle = async (response: Notifications.NotificationResponse, owner: Owner, cold = false) => {
+      const key = responseKey(response);
+      if (cancelled || !owner.riderId || !sameOwner(owner) || (cold && latestResponse) || recentResponses.has(key)) return;
       const { data } = response.notification.request.content;
+      // The OS can retain a response across logout and process restarts.
+      // Unbound legacy alerts may launch the app, but must not select a
+      // conversation or run a quick action in whichever account is now active.
+      if (!data || data.recipientRiderId !== owner.riderId) return;
+      const route = notificationRoute(data);
       const action = notificationQuickAction(response.actionIdentifier, data, response.userText);
-      if (!action) return false;
+      if (!route && !action) return;
+      recentResponses.add(key);
+      if (recentResponses.size > 64) recentResponses.delete(recentResponses.values().next().value!);
+      latestResponse = key;
+      pending = undefined;
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
       const { client: api, refresh: refreshNetwork, refreshMessages: refreshChats } = actionsRef.current;
       try {
-        if (action.kind === 'reply') {
-          // Keyed to the notification, so the same reply handled twice (a
-          // retried response, a weak signal) posts once.
-          const replyId = `reply-${response.notification.request.identifier.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 58)}`;
-          await api.sendMessage(action.riderId, action.text, replyId.length >= 8 ? replyId : undefined);
-          await refreshChats();
-        } else {
-          await (action.kind === 'accept' ? api.acceptFriendRequest(action.requestId) : api.declineFriendRequest(action.requestId));
-          await refreshNetwork();
+        if (action) {
+          if (action.kind === 'reply') {
+            // Keyed to the notification so retrying does not post twice.
+            const replyId = `reply-${response.notification.request.identifier.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 58)}`;
+            await api.sendMessage(action.riderId, action.text, replyId.length >= 8 ? replyId : undefined);
+            if (isCurrent(owner, key)) await refreshChats();
+          } else {
+            await (action.kind === 'accept' ? api.acceptFriendRequest(action.requestId) : api.declineFriendRequest(action.requestId));
+            if (isCurrent(owner, key)) await refreshNetwork();
+          }
+          if (!isCurrent(owner, key)) return;
+          await Notifications.dismissNotificationAsync(response.notification.request.identifier).catch(() => undefined);
+          void clearHandled(response, owner).catch(() => undefined);
+          return;
         }
-        await Notifications.dismissNotificationAsync(response.notification.request.identifier).catch(() => undefined);
-      } catch {
-        open(data);
-      }
-      return true;
+      } catch { /* A failed action can still open its subject. */ }
+      if (!route || !isCurrent(owner, key)) return;
+      pending = { route, response, owner, until: Date.now() + ROUTE_WAIT_MS };
+      drain();
     };
-    let cancelled = false;
-    // The tap that launched the app: wait for navigation (and give the
-    // friends list a moment to load), then clear it so a later launch
-    // doesn't open it again.
-    void (async () => {
-      const response = await Notifications.getLastNotificationResponseAsync();
-      if (!response) return;
-      for (let attempt = 0; attempt < 25 && !cancelled && (!navigationRef.isReady() || friendsRef.current.length === 0); attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-      if (cancelled) return;
-      if (!(await act(response))) open(response.notification.request.content.data);
-      await Notifications.clearLastNotificationResponseAsync?.();
-    })().catch(() => undefined);
+    const launchOwner = ownerRef.current;
+    void Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (response) return handle(response, launchOwner, true);
+    }).catch(() => undefined);
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-      void act(response).then((handled) => { if (!handled) open(response.notification.request.content.data); });
+      void handle(response, ownerRef.current).catch(() => undefined);
     });
     return () => {
       cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
       subscription.remove();
     };
   }, [navigationRef]);

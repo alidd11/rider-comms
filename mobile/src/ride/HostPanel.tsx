@@ -22,7 +22,6 @@ import { RideRoster } from './RideRoster';
 import { RecentRides } from './RecentRides';
 import { buildRideInviteLink, isCompleteRideCode, normalizeRideCodeInput } from './rideInvite';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
-import { microphoneErrorMessage, preflightVoiceMicrophone } from '../audio/microphone';
 import { haptics } from '../haptics';
 
 
@@ -53,12 +52,6 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
     setLoading(true);
     setError(null);
     try {
-      try {
-        await preflightVoiceMicrophone();
-      } catch (microphoneError) {
-        setError(microphoneErrorMessage(microphoneError));
-        return;
-      }
       const { rideId } = await client.joinRide(code);
       // Location sharing is chosen inside the ride, once the rider can see
       // who is in it; it always starts off.
@@ -88,10 +81,7 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="never"
       >
-        <View style={[styles.titleRow, { marginTop: insets.top + 18 }]}>
-          <BackToMap onBack={onBack} toMenu={backToMenu} />
-          <Text style={styles.screenTitle} accessibilityRole="header">Ride</Text>
-        </View>
+        <RideHeader topInset={insets.top} onBack={onBack} backToMenu={backToMenu} />
         <ImageBackground
           source={RIDE_HERO_IMAGE}
           style={[styles.hero, { height: heroHeight }]}
@@ -330,7 +320,6 @@ function ActiveRide({ isHost }: { isHost: boolean }): React.JSX.Element {
   const { roster } = useRide();
   return (
     <View style={styles.form}>
-      <Text style={styles.rootTitle} accessibilityRole="header">Ride</Text>
       <RideTicket />
       <RideLocationSharing />
       <Text style={styles.sectionLabel}>Riders ({roster.length})</Text>
@@ -340,13 +329,17 @@ function ActiveRide({ isHost }: { isHost: boolean }): React.JSX.Element {
   );
 }
 
-/** Back to the map (PWA: the Ride page's back arrow). */
-function BackToMap({ onBack, toMenu = false }: { onBack?: () => void; toMenu?: boolean }): React.JSX.Element | null {
-  if (!onBack) return null;
+/** Keep the Ride heading and back target aligned before and after joining. */
+function RideHeader({ topInset, onBack, backToMenu }: { topInset: number; onBack?: () => void; backToMenu?: boolean }): React.JSX.Element {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={toMenu ? 'Back to menu' : 'Back to map'} onPress={onBack} hitSlop={8} style={({ pressed }) => [styles.backToMap, pressed && pressedFeedback]} testID="ride-back">
-      <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
-    </Pressable>
+    <View testID="ride-header" style={[styles.titleRow, { marginTop: topInset + spacing.lg }]}>
+      {onBack && (
+        <Pressable accessibilityRole="button" accessibilityLabel={backToMenu ? 'Back to menu' : 'Back to map'} onPress={onBack} hitSlop={8} style={({ pressed }) => [styles.backToMap, pressed && pressedFeedback]} testID="ride-back">
+          <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
+        </Pressable>
+      )}
+      <Text style={styles.screenTitle} accessibilityRole="header" numberOfLines={1}>Ride</Text>
+    </View>
   );
 }
 
@@ -358,9 +351,9 @@ export function HostPanel({ inviteCode, onBack, backToMenu }: { inviteCode?: str
   return (
     <ScrollView
       style={styles.activeScroll}
-      contentContainerStyle={[styles.activePanel, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}
+      contentContainerStyle={[styles.activePanel, { paddingBottom: insets.bottom + spacing.lg }]}
     >
-      <BackToMap onBack={onBack} toMenu={backToMenu} />
+      <RideHeader topInset={insets.top} onBack={onBack} backToMenu={backToMenu} />
       <ActiveRide isHost={activeRide.isHost} />
     </ScrollView>
   );
@@ -368,15 +361,14 @@ export function HostPanel({ inviteCode, onBack, backToMenu }: { inviteCode?: str
 
 const styles = StyleSheet.create({
   joinScreen: { flex: 1, backgroundColor: colors.background },
-  titleRow: { flexDirection: 'row', alignItems: 'center' },
-  backToMap: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, marginLeft: spacing.sm, marginRight: -spacing.xs, alignItems: 'center', justifyContent: 'center' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', minHeight: MIN_TOUCH_TARGET, marginHorizontal: spacing.lg, gap: spacing.sm },
+  backToMap: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   joinScroll: { flexGrow: 1, backgroundColor: colors.background },
   joinBody: { gap: spacing.md, paddingHorizontal: 20, paddingTop: spacing.md },
   activeScroll: { flex: 1, backgroundColor: colors.background },
-  activePanel: { flexGrow: 1, paddingHorizontal: spacing.lg },
-  form: { flexGrow: 1, gap: spacing.md },
-  rootTitle: { ...type.title, color: colors.textPrimary, fontSize: 28, lineHeight: 32, letterSpacing: -0.8 },
-  screenTitle: { ...type.title, color: colors.textPrimary, fontSize: 28, lineHeight: 30, letterSpacing: -0.9, marginHorizontal: 20, marginBottom: 12 },
+  activePanel: { flexGrow: 1 },
+  form: { flexGrow: 1, gap: spacing.md, paddingTop: spacing.sm, paddingHorizontal: spacing.lg },
+  screenTitle: { ...type.title, color: colors.textPrimary, flex: 1, fontSize: 28, lineHeight: 32, letterSpacing: -0.9 },
   hero: { marginHorizontal: 20, justifyContent: 'flex-end', overflow: 'hidden', borderRadius: radii.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surface },
   heroImage: { borderRadius: radii.lg },
   heroTint: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(4,11,16,0.48)' },

@@ -330,6 +330,54 @@ export class PresenceStore {
     return rows.map((row) => row.peer_id);
   }
 
+  /**
+   * Admit a capped voice edge only when each endpoint ranks the other in its
+   * closest eligible peers. Compute both rankings in one database snapshot
+   * and exclude blocks before either cap. Presence discovery remains uncapped.
+   * The lateral lookup examines only the actor and its capped candidates,
+   * rather than ranking the entire presence graph on every token refresh.
+   */
+  async getMutualVoicePeerIds(riderId: string, now: number, maxFixAgeMs: number, limit: number): Promise<string[]> {
+    await ensureMigrated();
+    const cutoff = now - this.staleAfterMs - Math.max(0, maxFixAgeMs);
+    // Both lateral queries use the same origin alias and deterministic
+    // distance/ID tie-break, so the forward and reverse policy cannot drift.
+    const rankedPeers = `
+      SELECT peer.rider_id AS peer_id,
+             power(peer.lat - origin.lat, 2)
+               + power((peer.lon - origin.lon) * cos(radians(origin.lat)), 2) AS distance
+      FROM presence_zone_pairs pair
+      JOIN rider_presence peer
+        ON peer.rider_id = CASE WHEN pair.rider_a = origin.rider_id THEN pair.rider_b ELSE pair.rider_a END
+       AND peer.updated_at >= $2
+      WHERE (pair.rider_a = origin.rider_id OR pair.rider_b = origin.rider_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM rider_blocks block
+          WHERE (block.rider_id = origin.rider_id AND block.blocked_rider_id = peer.rider_id)
+             OR (block.rider_id = peer.rider_id AND block.blocked_rider_id = origin.rider_id)
+        )
+      ORDER BY distance, peer_id
+      LIMIT $3`;
+    const { rows } = await getPool().query<{ peer_id: string }>(
+      `WITH actor_choices AS (
+         SELECT candidate.peer_id, candidate.distance
+         FROM rider_presence origin
+         CROSS JOIN LATERAL (${rankedPeers}) candidate
+         WHERE origin.rider_id = $1 AND origin.updated_at >= $2
+       )
+       SELECT choice.peer_id
+       FROM actor_choices choice
+       JOIN rider_presence origin ON origin.rider_id = choice.peer_id
+       WHERE EXISTS (
+         SELECT 1 FROM LATERAL (${rankedPeers}) reverse_choice
+         WHERE reverse_choice.peer_id = $1
+       )
+       ORDER BY choice.distance, choice.peer_id`,
+      [riderId, cutoff, limit],
+    );
+    return rows.map((row) => row.peer_id);
+  }
+
   ridersInZoneWith(riderId: string, zonePairs: ZonePair[]): string[] {
     const partners: string[] = [];
     for (const pair of zonePairs) {

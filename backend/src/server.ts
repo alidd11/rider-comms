@@ -1,3 +1,4 @@
+import { readJsonBody } from './serverHttp.ts';
 import { appSwitches } from './appSwitches.ts';
 import http from 'node:http';
 import { errorFields, log } from './log.ts';
@@ -30,6 +31,8 @@ import { ModerationStore } from './moderationStore.ts';
 import { AdminStatsStore } from './adminStatsStore.ts';
 import { HazardStore } from './hazardStore.ts';
 import { ScenicRouteStore } from './scenicRouteStore.ts';
+import { createAppleRuntime } from './appleRuntime.ts';
+import { queueAppleRevocation } from './appleRevocationOutbox.ts';
 import { AccountDeletionStore } from './accountDeletionStore.ts';
 import { BillingStore } from './billingStore.ts';
 import { storeVerifiersFromEnv } from './storeBilling.ts';
@@ -40,7 +43,12 @@ import { SocialEventStore } from './socialEventStore.ts';
 import { checkDatabaseReady, closeDatabase, ensureMigrated, getPool } from './db.ts';
 import { NOT_HANDLED } from './routes/context.ts';
 import type { RouteContext, RouteDeps } from './routes/context.ts';
+import { handleAppleAuth } from './routes/appleAuth.ts';
+import type { AppleAuthService } from './routes/appleAuth.ts';
 import { handlePublicRoutes } from './routes/public.ts';
+import { AppleIdentityError } from './appleIdentity.ts';
+import type { createAppleLifecycle } from './appleLifecycle.ts';
+import type { createAppleSignInService } from './appleSignInService.ts';
 import { handleAccountRoutes } from './routes/account.ts';
 import { handleLiveRoutes } from './routes/live.ts';
 import { handleSafetyRoutes } from './routes/safety.ts';
@@ -139,6 +147,10 @@ export interface ApiServerOptions {
  * implementations; tests and the production entry point pass only what they
  * need to share or replace. */
 export interface CreateAppOptions extends ApiServerOptions {
+  /** Opt-in wiring only after the persistent Apple account lifecycle is configured. */
+  appleAuth?: AppleAuthService;
+  appleLifecycle?: ReturnType<typeof createAppleLifecycle>;
+  appleStepUp?: Pick<ReturnType<typeof createAppleSignInService>, 'sessionMethod' | 'issueStepUp' | 'confirmStepUp' | 'recentlyConfirmed'>;
   rideStore?: RideStore;
   presenceStore?: PresenceStore;
   profileStore?: ProfileStore;
@@ -335,6 +347,19 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       if (!applyCors(req, res, allowedOrigins)) return sendJson(res, 403, { error: 'origin_not_allowed' });
       if (req.method === 'OPTIONS') return sendEmpty(res, 204);
       if (req.method === 'GET' && url.pathname === '/openapi.json') return sendJson(res, 200, openApiDocument(options.publicApiUrl ?? process.env.PUBLIC_API_URL));
+      if (req.method === 'POST' && url.pathname === '/auth/apple/notifications') {
+        if (!options.appleLifecycle) return sendJson(res, 404, { error: 'apple_unavailable' });
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+          await options.appleLifecycle.consume((await readJsonBody(req)).payload);
+          return sendJson(res, 200, { received: true });
+        } catch (error) {
+          if (error instanceof RequestError) return sendJson(res, error.status, { error: 'invalid_apple_notification' });
+          const invalid = error instanceof AppleIdentityError && error.code === 'invalid_apple_credential';
+          return sendJson(res, invalid ? 400 : 503, { error: invalid ? 'invalid_apple_notification' : 'apple_unavailable' });
+        }
+      }
+      if (await handleAppleAuth({ ...deps, req, res, url, address }, options.appleAuth)) return;
       if ((await handlePublicRoutes({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handleBillingNotificationRoutes({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handleSocialMediaRoute({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
@@ -358,7 +383,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
           });
         }
       }
-      if ((await handleAccountRoutes(ctx)) !== NOT_HANDLED) return;
+      if ((await handleAccountRoutes(ctx, options.appleStepUp)) !== NOT_HANDLED) return;
       // Before the verified-email gate: any signed-in rider can get notifications.
       if ((await handlePushRoutes(ctx)) !== NOT_HANDLED) return;
       // Before the verified-email gate: a purchase must always be recorded.
@@ -412,6 +437,7 @@ async function startProductionServer(): Promise<void> {
   // opened. A deployment with an incompatible/unreachable database therefore
   // never advertises itself as ready or receives product traffic.
   await ensureMigrated();
+  const appleRuntime = createAppleRuntime(process.env);
   const productionAuthStore = new AuthStore();
   const productionRateLimitStore = new RateLimitStore();
   const productionSocialRateLimitStore = new SocialRateLimitStore();
@@ -441,7 +467,16 @@ async function startProductionServer(): Promise<void> {
     const [activity, events] = await Promise.all([productionSocialActivityStore.cleanupExpired(), productionSocialEventStore.cleanupExpired()]);
     logInfo('social_state_cleaned', { activity, events });
   };
-  const sweepRetention = async () => logInfo('retention_sweep_completed', await productionRetentionStore.sweep());
+  const sweepRetention = async () => {
+    try {
+      logInfo('retention_sweep_completed', await productionRetentionStore.sweep());
+    } catch (error) {
+      // Shown on the Staff Hub's Data & retention page; scheduleMaintenance
+      // still logs the failure itself.
+      await productionRetentionStore.recordFailure().catch(() => undefined);
+      throw error;
+    }
+  };
   // Native CI accounts a cancelled run never deleted (ciTestAccountSweep.ts).
   const sweepCiTestAccounts = async () => {
     const counts = await productionCiTestAccountSweep.sweep();
@@ -473,6 +508,8 @@ async function startProductionServer(): Promise<void> {
   void runMaintenance('active_riders_snapshot_failed', recordActiveRiders);
 
   const app = createApp({
+    ...appleRuntime,
+    accountDeletionStore: new AccountDeletionStore({ ensureMigrated, getPool, queueAppleRevocation }),
     authStore: productionAuthStore,
     billingStore: productionBillingStore,
     moderationStore: productionModerationStore,
@@ -501,6 +538,11 @@ async function startProductionServer(): Promise<void> {
     log: ({ level, event, ...fields }) => log(level === 'warn' ? 'warn' : 'info', String(event), fields),
   });
   const timers = [
+    ...(appleRuntime.revoke ? [scheduleMaintenance(15_000, 'apple_revocation_worker_failed', async () => {
+      const outcome = await appleRuntime.revoke?.();
+      if (outcome === 'retry') log('warn', 'apple_revocation_retry_scheduled', {});
+    })] : []),
+    ...(appleRuntime.cleanup ? [scheduleMaintenance(3_600_000, 'apple_cleanup_failed', appleRuntime.cleanup)] : []),
     scheduleMaintenance(AUTH_CLEANUP_INTERVAL_MS, 'auth_record_cleanup_failed', onceAcrossReplicas('auth_record_cleanup', AUTH_CLEANUP_INTERVAL_MS, cleanAuthRecords)),
     scheduleMaintenance(RATE_LIMIT_CLEANUP_INTERVAL_MS, 'rate_limit_cleanup_failed', onceAcrossReplicas('rate_limit_cleanup', RATE_LIMIT_CLEANUP_INTERVAL_MS, cleanRateLimits)),
     scheduleMaintenance(SOCIAL_RATE_CLEANUP_INTERVAL_MS, 'social_rate_cleanup_failed', onceAcrossReplicas('social_rate_cleanup', SOCIAL_RATE_CLEANUP_INTERVAL_MS, cleanSocialRates)),

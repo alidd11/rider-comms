@@ -50,6 +50,13 @@ test('navigation cards take the dark colours over the night map, whatever the ph
   expect(info.getByText(ROUTE_UPDATED_NOTICE)).toBeTruthy();
 });
 
+test('exposes the visible foreground-only warning as an accessibility alert', async () => {
+  const warning = 'Keep Rider Comms open for directions. Guidance pauses when the screen locks.';
+  const view = await render(screen(false, warning));
+  expect(view.getByText(warning)).toBeTruthy();
+  expect(view.getByRole('alert', { name: warning }).props.accessibilityLiveRegion).toBe('polite');
+});
+
 test('by day the cards keep the theme colours', async () => {
   const view = await render(screen(false, ROUTE_UPDATED_NOTICE));
   expect(background(view.getByTestId('navigation-summary'))).not.toBe(darkColors.surface);

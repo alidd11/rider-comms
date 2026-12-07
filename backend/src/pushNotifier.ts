@@ -121,7 +121,12 @@ export class PushNotifier {
           to: device.address,
           title: content.title,
           body: content.body,
-          data: { route: content.route, type: event, ...(content.requestId ? { requestId: content.requestId } : {}) },
+          data: {
+            route: content.route,
+            type: event,
+            recipientRiderId: device.riderId,
+            ...(content.requestId ? { requestId: content.requestId } : {}),
+          },
           ...(PUSH_CATEGORY[event] ? { categoryId: PUSH_CATEGORY[event] } : {}),
         })),
         this.fetchImpl,

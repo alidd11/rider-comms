@@ -35,7 +35,14 @@ assert.equal(location.isAndroidForegroundServiceEnabled, true, 'Android navigati
 assert.ok((expo.android?.permissions ?? []).includes('FOREGROUND_SERVICE_LOCATION'), 'Android needs FOREGROUND_SERVICE_LOCATION for navigation');
 assert.ok((expo.android?.blockedPermissions ?? []).includes('android.permission.ACCESS_BACKGROUND_LOCATION'), 'ACCESS_BACKGROUND_LOCATION must stay blocked');
 const whenInUse = String(expo.ios?.infoPlist?.NSLocationWhenInUseUsageDescription ?? '');
-assert.ok(whenInUse.startsWith('Rider Comms') && whenInUse.includes('navigation'), 'The While Using string must explain locked-screen navigation');
+assert.ok(whenInUse.startsWith('Rider Comms') && /active route.*screen locked/i.test(whenInUse), 'The While Using string must explain locked-screen navigation');
+const onboarding = await readFile(new URL('../mobile/src/screens/OnboardingScreen.tsx', import.meta.url), 'utf8');
+for (const [surface, wording] of [['iOS prompt', whenInUse], ['Onboarding', onboarding]]) {
+  assert.match(wording, /active route[\s\S]*screen locked/i, `${surface} must explain background navigation`);
+}
+assert.match(whenInUse, /group sharing and Nearby matching are opt-in/i);
+assert.match(onboarding, /only if you turn sharing on[\s\S]*Go Live in Nearby[\s\S]*without showing[\s\S]*exact location/i);
+assert.match(String(expo.ios?.infoPlist?.NSMicrophoneUsageDescription ?? ''), /voice chat.*search by voice.*directions do not need your microphone/i, 'The mic prompt must distinguish optional input from directions playback');
 
 // WebRTC can trigger iOS's local network prompt; without this string the
 // prompt has no explanation.
@@ -50,7 +57,7 @@ assert.ok(String(expo.ios?.infoPlist?.NSPhotoLibraryUsageDescription ?? '').star
 assert.ok(String(expo.ios?.infoPlist?.NSContactsUsageDescription ?? '').startsWith('Rider Comms'), 'NSContactsUsageDescription must say Rider Comms does not use contacts');
 assert.equal(expo.ios?.infoPlist?.NSAppleMusicUsageDescription, undefined, 'Rider Comms no longer reads the Music app: drop NSAppleMusicUsageDescription');
 const localNetwork = String(expo.ios?.infoPlist?.NSLocalNetworkUsageDescription ?? '');
-assert.ok(localNetwork.startsWith('Rider Comms'), 'NSLocalNetworkUsageDescription must explain the voice connection');
+assert.match(localNetwork, /^Rider Comms voice chat.*local network/i, 'The local network prompt must explain the voice connection without making an unverified promise');
 // Android 13+ hides foreground-service notifications without it, and the
 // voice and navigation services both post one.
 assert.ok((expo.android?.permissions ?? []).includes('POST_NOTIFICATIONS'), 'Android needs POST_NOTIFICATIONS for the service notifications');

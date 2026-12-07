@@ -20,7 +20,9 @@ test('Menu stays fixed when content fits but never traps short-screen accessibil
 test('Ride stats report the truthful local recent-ride scope in both clients', () => {
   for (const content of [native, web]) {
     assert.match(content, /Recent rides/);
-    assert.match(content, /Last 10 · this device/);
     assert.match(content, /Recent ride totals on this device/);
   }
+  assert.match(web, /Last 10 · this device/);
+  assert.doesNotMatch(native, /Last 10 · this device|>Saved on this device</);
+  assert.match(native, /accessibilityHint="Ride summaries saved on this device"/);
 });

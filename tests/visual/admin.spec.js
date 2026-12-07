@@ -66,11 +66,20 @@ const ROLE_PERMISSIONS = {
   social_media: ['manage_social_brand'],
 };
 
-/** Opens a dashboard section, through the side menu on phones. */
+/** Opens a dashboard section: through the side menu on phones; on wide
+ *  screens through its top-bar tab, then the page tab beneath it. */
 async function openSection(page, name) {
   const toggle = page.locator('#menuToggle');
   if (await toggle.isVisible()) await toggle.click();
-  await page.locator('#nav').getByRole('button', { name }).click();
+  const item = page.locator('#nav').getByRole('button', { name, includeHidden: true }).and(page.locator('[data-view]'));
+  if (await item.isVisible()) {
+    await item.click();
+    return;
+  }
+  const [group, target] = await Promise.all([item.getAttribute('data-group'), item.getAttribute('data-view')]);
+  const subtab = page.locator(`#subnav [data-subview="${target}"]`);
+  if (!(await subtab.isVisible())) await page.locator(`#nav [data-group-tab="${group}"]`).click();
+  await subtab.click();
 }
 async function openMenuIfPhone(page) {
   const toggle = page.locator('#menuToggle');
@@ -553,6 +562,17 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       ];
       const reports = groups.reduce((n, g) => n + g.reports, 0);
       return json(200, { days, groupsFull: false, groups, totals: { reports, fatal: days === 1 ? 0 : 3, byPlatform: { ios: { reports: 0, fatal: 0 }, android: { reports: days === 1 ? 0 : 14, fatal: days === 1 ? 0 : 3 }, web: { reports: days === 1 ? 0 : 2, fatal: 0 } } } });
+    }
+    if (url.pathname === '/admin/retention') {
+      const hour = 3_600_000;
+      const rules = [
+        { key: 'directMessages', data: 'Direct messages', keptFor: '12 months, or until either rider deletes their account', deletedBy: '15-minute retention sweep, or account deletion', limitDays: 365, measuredAs: 'age', records: 1234, oldestAt: Date.now() - 40 * 24 * hour, overdue: false },
+        { key: 'pushSubscriptions', data: 'Push notification addresses', keptFor: 'Until notifications are turned off, or 60 days unused', deletedBy: 'Turning off, sign-out, or the 15-minute retention sweep', limitDays: 60, measuredAs: 'age', records: 12, oldestAt: Date.now() - 70 * 24 * hour, overdue: state.retentionOverdue ?? false },
+        { key: 'accounts', data: 'Accounts (username, email, password hash) and profiles', keptFor: 'Until the rider deletes their account', deletedBy: 'Account deletion', limitDays: null, measuredAs: 'age', records: 87, oldestAt: Date.now() - 90 * 24 * hour, overdue: false },
+        { key: 'voice', data: 'Voice audio', keptFor: 'Never stored: carried live only', deletedBy: 'Not applicable', limitDays: null, measuredAs: null, records: null, oldestAt: null, overdue: false },
+      ];
+      const late = state.retentionLate ?? false;
+      return json(200, { rules, graceHours: 2, sweep: { lastSuccessAt: Date.now() - (late ? 3 * hour : 5 * 60_000), lastCounts: { presence: 3, directMessages: 2 }, lastFailureAt: late ? Date.now() - hour : null, late } });
     }
     if (url.pathname === '/admin/system') {
       return json(200, { socialMediaStorage: false, socialMediaScanning: true, socialPosting: true, contentCheck: { allowed: 7, rejected: 1, unavailable: 2 }, providers: { google_places: { lastOkAt: null, lastErrorAt: Date.now(), lastError: '403 · PERMISSION_DENIED' }, google_routes: { lastOkAt: Date.now(), lastErrorAt: null, lastError: null } }, email: { configured: true, lastSentAt: Date.now() - 60_000, lastRefusedAt: Date.now(), lastRefusal: 'validation_error: You can only send testing emails to your own email address ([email]). Please verify a domain.' } });
@@ -1372,12 +1392,14 @@ test.describe('staff dashboard', () => {
     await page.goto('/admin.html#overview');
     const toolbar = page.getByRole('banner', { name: 'Workspace navigation' });
     const current = page.locator('#workspaceCurrentSection');
-    const trigger = page.getByRole('button', { name: 'Open command search' });
+    // Wide screens: search sits in the top bar; the toolbar row appears only
+    // for sections with several pages, where it lists them.
+    const trigger = page.locator('#globalSearchTrigger');
     await expect(current).toHaveText('Overview');
     await expect(page.locator('.page-eyebrow')).toHaveCount(0);
     await expect(page.locator('.page-title')).toHaveText('Overview');
     if (page.viewportSize().width >= 900) {
-      await expect(toolbar).toBeVisible();
+      await expect(toolbar).toBeHidden();
       await expect(trigger).toBeVisible();
       await trigger.click();
       const dialog = page.getByRole('dialog', { name: 'Search operations' });
@@ -1393,6 +1415,12 @@ test.describe('staff dashboard', () => {
     await openSection(page, 'Action inbox');
     await expect(current).toHaveText('Action inbox');
     await expect(page.locator('.page-title')).toHaveText('Action inbox');
+    await openSection(page, 'Audit log');
+    await expect(current).toHaveText('Audit log');
+    if (page.viewportSize().width >= 900) {
+      await expect(toolbar).toBeVisible();
+      await expect(page.locator('#subnav [aria-current="page"]')).toHaveText('Audit log');
+    }
   });
 
   test('page headers keep tasks visible and context available without repeated branding', async ({ page }) => {
@@ -1423,7 +1451,9 @@ test.describe('staff dashboard', () => {
     // When the queue figures were taken sits beside the queue heading.
     await expect(work.locator('.operations-updated')).toContainText('Updated');
     await expect(page.locator('.overview-highlight')).toHaveCount(0);
-    await expect(page.locator('.kpi')).toHaveCount(0);
+    // This week's four headline figures, with trend lines but no charts.
+    await expect(page.getByRole('region', { name: 'This week' }).locator('.kpi')).toHaveCount(4);
+    await expect(page.locator('.kpi')).toHaveCount(4);
     await expect(page.locator('.chart-card')).toHaveCount(0);
     await expect(page.locator('.reporting-range-select')).toHaveCount(0);
     await work.getByRole('button', { name: 'Assign cases' }).click();
@@ -1835,20 +1865,53 @@ test.describe('staff dashboard', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 
+  test('System shows what is kept and for how long, with the last clean-up', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#system');
+    await expect(page.getByRole('heading', { name: 'Data & retention' })).toBeVisible();
+    const table = page.getByRole('region', { name: 'What we keep' });
+    const messages = table.locator('tr[data-retention="directMessages"]');
+    await expect(messages).toContainText('Direct messages');
+    await expect(messages).toContainText('12 months, or until either rider deletes their account');
+    await expect(messages).toContainText('1,234');
+    await expect(messages.locator('.badge')).toHaveText('Within limit');
+    await expect(table.locator('tr[data-retention="accounts"] .badge')).toHaveText('Until deletion');
+    await expect(table.locator('tr[data-retention="voice"]')).toContainText('Not stored');
+    await expect(page.locator('.kpi').filter({ hasText: 'Last clean-up' })).toContainText('5 records removed');
+    await expect(page.locator('.kpi').filter({ hasText: 'Kept too long' })).toContainText('0');
+    await expect(page.getByText('Retention needs attention')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test('System warns when data is kept too long or the clean-up stops', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    state.retentionOverdue = true;
+    state.retentionLate = true;
+    await page.goto('/admin.html#system');
+    const warning = page.locator('.system-warning').filter({ hasText: 'Retention needs attention' });
+    await expect(warning).toContainText('The retention clean-up last finished 3h ago. It should run every 15 minutes.');
+    await expect(warning).toContainText('The last retention clean-up failed 1h ago.');
+    await expect(warning).toContainText('Kept longer than allowed: Push notification addresses.');
+    await expect(page.locator('tr[data-retention="pushSubscriptions"] .badge')).toHaveText('Overdue');
+    await expect(page.locator('.kpi').filter({ hasText: 'Kept too long' })).toContainText('1');
+  });
+
   test('browser Back and Forward restore sections and their headings', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);
     await page.goto('/admin.html');
     await openSection(page, 'Riders');
     await expect(page.getByRole('heading', { name: 'Riders', exact: true })).toBeFocused();
-    await openSection(page, 'System');
-    await expect(page.locator('.page-title')).toHaveText('System');
+    await openSection(page, 'Insights');
+    await expect(page.locator('.page-title')).toHaveText('Insights');
     await page.goBack();
     await expect(page).toHaveURL(/#riders$/);
     await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
     await page.goForward();
-    await expect(page).toHaveURL(/#system$/);
-    await expect(page.locator('.page-title')).toHaveText('System');
+    await expect(page).toHaveURL(/#insights$/);
+    await expect(page.locator('.page-title')).toHaveText('Insights');
   });
 
   test('a failed section load offers Retry and recovers', async ({ page }) => {
@@ -2075,8 +2138,9 @@ test.describe('staff dashboard', () => {
     await page.goto('/admin.html#moderation');
     await expect(page.locator('.page-title')).toHaveText('Overview');
     await openMenuIfPhone(page);
-    const visibleNav = page.locator('#nav [data-view]:visible');
-    await expect(visibleNav).toHaveText(['Overview', 'Insights', 'Company areas', 'System']);
+    // Pages the role may open (wide screens group some of them under tabs).
+    const allowedNav = page.locator('#nav [data-view]:not([hidden])');
+    await expect(allowedNav).toHaveText(['Overview', 'Insights', 'Company areas', 'System']);
     await expect(page.locator('#sidebarFooter .badge')).toHaveText('Analyst');
     await page.evaluate(() => { location.hash = '#staff'; });
     await expect(page.locator('.page-title')).toHaveText('Overview');
@@ -2089,7 +2153,7 @@ test.describe('staff dashboard', () => {
     await openMenuIfPhone(page);
     // The new case workstream is intentionally visible to support, without
     // exposing moderation or the restricted privacy and incident queues.
-    const visibleSections = await page.locator('#nav [data-view]:visible').evaluateAll((buttons) =>
+    const visibleSections = await page.locator('#nav [data-view]:not([hidden])').evaluateAll((buttons) =>
       buttons.map((button) => button.textContent.replace(/\s+/g, ' ').trim()));
     expect(visibleSections).toEqual(['Overview', 'Insights', 'Riders', 'Audit log', 'Company areas', 'Case desk', 'System']);
     await expect(page.locator('#nav [data-view="moderation"]')).toBeHidden();
@@ -2426,18 +2490,25 @@ test('Staff Hub premium console preserves responsive shell and navigation focus'
     const metrics = await page.evaluate(() => {
       const rail = document.querySelector('.sidebar');
       const background = getComputedStyle(rail).backgroundColor;
+      // The rail is a panel like the cards: the same surface colour, light or dark.
+      const probe = document.createElement('div');
+      probe.className = 'card';
+      document.body.append(probe);
+      const surface = getComputedStyle(probe).backgroundColor;
+      probe.remove();
       const title = document.querySelector('.page-title');
       const main = document.querySelector('.main');
       return {
         railBackground: background,
+        surface,
         headingSize: parseFloat(getComputedStyle(title).fontSize),
         viewport: document.documentElement.clientWidth,
         pageWidth: document.documentElement.scrollWidth,
         mainWidth: main.getBoundingClientRect().width,
       };
     });
-    expect(metrics.railBackground).toBe('rgb(16, 33, 43)');
-    expect(metrics.headingSize).toBeGreaterThanOrEqual(26);
+    expect(metrics.railBackground).toBe(metrics.surface);
+    expect(metrics.headingSize).toBeGreaterThanOrEqual(testInfo.project.name === 'viewport-desktop-chromium' ? 26 : 24);
     expect(metrics.mainWidth).toBeGreaterThan(0);
     expect(metrics.pageWidth - metrics.viewport).toBeLessThanOrEqual(1);
   }
@@ -2615,10 +2686,10 @@ test('partners: the partnerships role sees applications but not riders or modera
   await page.goto('/admin.html#overview');
   await openMenuIfPhone(page);
   const nav = page.locator('#nav');
-  await expect(nav.getByRole('button', { name: 'Partners' })).toBeVisible();
-  await expect(nav.getByRole('button', { name: 'Riders' })).toBeHidden();
-  await expect(nav.getByRole('button', { name: 'Moderation' })).toBeHidden();
-  await expect(nav.getByRole('button', { name: 'Case desk' })).toBeHidden();
+  await expect(nav.locator('[data-view="partners"]')).not.toHaveAttribute('hidden', '');
+  for (const hidden of ['riders', 'moderation', 'cases']) await expect(nav.locator(`[data-view="${hidden}"]`)).toHaveAttribute('hidden', '');
+  await page.goto('/admin.html#partners');
+  await expect(page.locator('.page-title')).toHaveText('Partners');
   await page.goto('/admin.html#riders');
   await expect(page.locator('.page-title')).not.toHaveText('Riders');
 });

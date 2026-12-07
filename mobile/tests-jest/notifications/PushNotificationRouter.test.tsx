@@ -15,9 +15,12 @@ const mockClient = {
 };
 const mockRefresh = jest.fn(async () => undefined);
 const mockRefreshMessages = jest.fn(async () => undefined);
-jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient, riderId: 'me' }) }));
+let mockRiderId = 'me';
+let mockFriends = [{ riderId: 'sam', displayName: 'Sam', avatarId: 'ember' }];
+let mockLoading = false;
+jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient, riderId: mockRiderId }) }));
 jest.mock('../../src/friends/FriendsContext', () => ({
-  useFriends: () => ({ friends: [{ riderId: 'sam', displayName: 'Sam', avatarId: 'ember' }], refresh: mockRefresh, refreshMessages: mockRefreshMessages }),
+  useFriends: () => ({ friends: mockFriends, loading: mockLoading, error: null, refresh: mockRefresh, refreshMessages: mockRefreshMessages }),
 }));
 
 const mocked = Notifications as jest.Mocked<typeof Notifications>;
@@ -26,16 +29,20 @@ function fakeNavigation(ready = true) {
   return { isReady: jest.fn(() => ready), navigate: jest.fn() };
 }
 
+let notificationIndex = 0;
 function tapResponse(route: unknown) {
-  return { actionIdentifier: 'expo.modules.notifications.actions.DEFAULT', notification: { request: { identifier: 'n1', content: { data: { route } } } } } as never;
+  return { actionIdentifier: 'expo.modules.notifications.actions.DEFAULT', notification: { request: { identifier: `n-${++notificationIndex}`, content: { data: { route, recipientRiderId: 'me' } } } } } as never;
 }
 
-function actionResponse(actionIdentifier: string, data: Record<string, string>, userText?: string) {
-  return { actionIdentifier, userText, notification: { request: { identifier: 'n1', content: { data } } } } as never;
+function actionResponse(actionIdentifier: string, data: Record<string, string>, userText?: string, recipientRiderId: string | null = 'me') {
+  return { actionIdentifier, userText, notification: { request: { identifier: `n-${++notificationIndex}`, content: { data: { ...data, ...(recipientRiderId === null ? {} : { recipientRiderId }) } } } } } as never;
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRiderId = 'me';
+  mockFriends = [{ riderId: 'sam', displayName: 'Sam', avatarId: 'ember' }];
+  mockLoading = false;
   mocked.getLastNotificationResponseAsync.mockResolvedValue(null);
 });
 
@@ -122,10 +129,12 @@ test('Reply, Accept and Decline on a notification act without opening the app', 
   const navigation = fakeNavigation();
   await render(<PushNotificationRouter navigationRef={navigation as never} />);
 
-  await act(async () => { onTap?.(actionResponse('reply', { route: '#chat:sam' }, ' On my way ')); });
-  expect(mockClient.sendMessage).toHaveBeenCalledWith('sam', 'On my way', 'reply-n1');
+  const reply = actionResponse('reply', { route: '#chat:sam' }, ' On my way ');
+  const replyId = (reply as Notifications.NotificationResponse).notification.request.identifier;
+  await act(async () => { onTap?.(reply); });
+  expect(mockClient.sendMessage).toHaveBeenCalledWith('sam', 'On my way', `reply-${replyId}`);
   expect(mockRefreshMessages).toHaveBeenCalled();
-  expect(mocked.dismissNotificationAsync).toHaveBeenCalledWith('n1');
+  expect(mocked.dismissNotificationAsync).toHaveBeenCalledWith(replyId);
 
   await act(async () => { onTap?.(actionResponse('accept', { route: '#friends', requestId: 'req-1' })); });
   expect(mockClient.acceptFriendRequest).toHaveBeenCalledWith('req-1');
@@ -151,5 +160,83 @@ test('a button pressed while the app was closed is acted on at launch', async ()
   await render(<PushNotificationRouter navigationRef={navigation as never} />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   expect(mockClient.acceptFriendRequest).toHaveBeenCalledWith('req-9');
+  expect(navigation.navigate).not.toHaveBeenCalled();
+});
+
+test('duplicate cold and listener taps wait beyond five seconds for navigation and friend hydration', async () => {
+  jest.useFakeTimers();
+  try {
+    const response = tapResponse('#chat:sam');
+    mockFriends = [];
+    mockLoading = true;
+    mocked.getLastNotificationResponseAsync.mockResolvedValue(response);
+    let tap: ((response: never) => void) | undefined;
+    mocked.addNotificationResponseReceivedListener.mockImplementation((listener) => {
+      tap = listener as never;
+      return { remove: jest.fn() } as never;
+    });
+    const navigation = fakeNavigation(false);
+    const renderRouter = () => <PushNotificationRouter navigationRef={navigation as never} />;
+    const view = await render(renderRouter());
+    await act(async () => { tap?.(response); await jest.advanceTimersByTimeAsync(6000); });
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(mocked.clearLastNotificationResponseAsync).not.toHaveBeenCalled();
+    navigation.isReady.mockReturnValue(true);
+    await act(async () => { await jest.advanceTimersByTimeAsync(400); });
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    mockFriends = [{ riderId: 'sam', displayName: 'Sam', avatarId: 'ember' }];
+    mockLoading = false;
+    await view.rerender(renderRouter());
+    await act(async () => { await jest.advanceTimersByTimeAsync(400); });
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).toHaveBeenCalledWith('FriendChat', { riderId: 'sam', displayName: 'Sam', avatarId: 'ember' });
+    expect(mocked.clearLastNotificationResponseAsync).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a queued tap does not open or mark the old response consumed after switching accounts', async () => {
+  jest.useFakeTimers();
+  try {
+    const response = tapResponse('#chat:sam');
+    mocked.getLastNotificationResponseAsync.mockResolvedValue(response);
+    const navigation = fakeNavigation(false);
+    const renderRouter = () => <PushNotificationRouter navigationRef={navigation as never} />;
+    const view = await render(renderRouter());
+    await act(async () => { await jest.advanceTimersByTimeAsync(200); });
+    mockRiderId = 'new-rider';
+    await view.rerender(renderRouter());
+    navigation.isReady.mockReturnValue(true);
+    await act(async () => { await jest.advanceTimersByTimeAsync(400); });
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(mocked.clearLastNotificationResponseAsync).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a notification retained from the previous account cannot open a chat or send a reply', async () => {
+  mockRiderId = 'new-rider';
+  mocked.getLastNotificationResponseAsync.mockResolvedValue(actionResponse('reply', { route: '#chat:sam' }, 'On my way'));
+  let onTap: ((response: never) => void) | undefined;
+  mocked.addNotificationResponseReceivedListener.mockImplementation((listener) => {
+    onTap = listener as never;
+    return { remove: jest.fn() } as never;
+  });
+  const navigation = fakeNavigation();
+  await render(<PushNotificationRouter navigationRef={navigation as never} />);
+  await act(async () => { onTap?.(tapResponse('#chat:sam')); });
+  expect(mockClient.sendMessage).not.toHaveBeenCalled();
+  expect(navigation.navigate).not.toHaveBeenCalled();
+});
+
+test('old notifications without a recipient do not route or take action', async () => {
+  mocked.getLastNotificationResponseAsync.mockResolvedValue(actionResponse('accept', { route: '#friends', requestId: 'req-9' }, undefined, null));
+  mocked.addNotificationResponseReceivedListener.mockReturnValue({ remove: jest.fn() } as never);
+  const navigation = fakeNavigation();
+  await render(<PushNotificationRouter navigationRef={navigation as never} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(mockClient.acceptFriendRequest).not.toHaveBeenCalled();
   expect(navigation.navigate).not.toHaveBeenCalled();
 });

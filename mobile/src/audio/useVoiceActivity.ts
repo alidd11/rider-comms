@@ -29,7 +29,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useConnectionState, useLocalParticipant, useTrackVolume } from '@livekit/react-native';
-import { ConnectionState, createLocalAudioTrack } from 'livekit-client';
+import { ConnectionState, createLocalAudioTrack, Track } from 'livekit-client';
 import type { LocalAudioTrack } from 'livekit-client';
 import { VoiceActivityGate } from '@rider-comms/shared';
 import { microphoneErrorMessage } from './microphone';
@@ -41,6 +41,58 @@ const SAMPLE_INTERVAL_MS = 40;
 const LEVEL_STALE_MS = 1500;
 
 /**
+ * One ordered, coalescing controller per published track. LiveKit operations
+ * are asynchronous: a manual mute, disconnect or stale-meter close must
+ * never be overtaken by an older unmute. A rejected operation stops capture
+ * rather than leaving an unconfirmed microphone state on the network.
+ */
+export function createVoiceTransmitController(
+  track: Pick<LocalAudioTrack, 'mute' | 'unmute' | 'stop'>,
+  onError: (error: unknown) => void,
+) {
+  let desiredOpen = false;
+  let appliedOpen: boolean | undefined;
+  let running = false;
+  let closed = false;
+  let failed = false;
+
+  async function drain(): Promise<void> {
+    if (running || failed) return;
+    running = true;
+    try {
+      while (appliedOpen !== desiredOpen) {
+        const next = desiredOpen;
+        if (next) await track.unmute();
+        else await track.mute();
+        appliedOpen = next;
+      }
+    } catch (error) {
+      failed = true;
+      // A mute failure is not merely a UI error: stop the underlying track
+      // so an uncertain publish state cannot keep transmitting.
+      try { track.stop(); } catch { /* already stopped */ }
+      onError(error);
+    } finally {
+      running = false;
+    }
+  }
+
+  return {
+    setOpen(open: boolean) {
+      if (closed || failed) return;
+      desiredOpen = open;
+      void drain();
+    },
+    close() {
+      closed = true;
+      desiredOpen = false;
+      void drain();
+    },
+    get failed() { return failed; },
+  };
+}
+
+/**
  * Must be called from within a `<LiveKitRoom>` tree (it uses LiveKit's
  * room context via `useLocalParticipant`). Returns whether the rider is
  * currently detected as speaking, and — as a side effect — mutes/unmutes
@@ -50,13 +102,17 @@ const LEVEL_STALE_MS = 1500;
 export function useVoiceActivity(enabled: boolean, onError?: (message: string) => void): boolean {
   const connectionState = useConnectionState();
   const { localParticipant, microphoneTrack } = useLocalParticipant();
-  const publishingRef = useRef(false);
+  const microphoneWork = useRef<Promise<void> | undefined>(undefined);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   // useLocalParticipant() returns a TrackPublication; useTrackVolume needs
   // the actual LocalAudioTrack the publication wraps.
-  const volume = useTrackVolume(microphoneTrack?.track as LocalAudioTrack | undefined);
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const track = microphoneTrack?.track as LocalAudioTrack | undefined;
+  const volume = useTrackVolume(track);
+  const [speakingTrack, setSpeakingTrack] = useState<LocalAudioTrack | null>(null);
+  const transmitController = useRef<ReturnType<typeof createVoiceTransmitController> | null>(null);
+  const isSpeaking = enabled && connectionState === ConnectionState.Connected
+    && Boolean(track && speakingTrack === track);
   const latestVolume = useRef(0);
   const lastVolumeChangeAt = useRef(Date.now());
   const gate = useRef<VoiceActivityGate | null>(null);
@@ -69,15 +125,18 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
   // publication, then publish that already-muted track. The VOX effect below
   // is the only code allowed to unmute it.
   useEffect(() => {
-    if (connectionState !== ConnectionState.Connected || microphoneTrack?.track || publishingRef.current) return;
+    if (connectionState !== ConnectionState.Connected || microphoneTrack?.track) return;
     let cancelled = false;
-    let createdTrack: LocalAudioTrack | undefined;
-    publishingRef.current = true;
-
-    void (async () => {
+    const previousWork = microphoneWork.current;
+    const work = (async () => {
+      // A reconnect can happen before the previous native capture finishes.
+      // Wait for it to settle instead of dropping this connection's attempt.
+      await previousWork;
+      if (cancelled || localParticipant.getTrackPublication(Track.Source.Microphone)?.track) return;
+      let createdTrack: LocalAudioTrack | undefined;
       try {
         createdTrack = await createLocalAudioTrack();
-        await createdTrack.mute();
+        if (!cancelled) await createdTrack.mute();
         if (cancelled) {
           createdTrack.stop();
           return;
@@ -88,48 +147,63 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
         if (!cancelled) {
           onErrorRef.current?.(microphoneErrorMessage(error));
         }
-      } finally {
-        publishingRef.current = false;
       }
     })();
+    microphoneWork.current = work;
+    void work.finally(() => {
+      if (microphoneWork.current === work) microphoneWork.current = undefined;
+    });
 
     return () => { cancelled = true; };
   }, [connectionState, localParticipant, microphoneTrack?.track]);
 
-  // The shared gate learns the background noise and decides when to
-  // transmit (see shared/src/voiceActivity.ts). It samples on a steady clock
-  // so the hangtime runs even if the analyser stops reporting.
+  // Each track owns its own controller. Cleanup closes it even if a native
+  // unmute is still resolving; late operations cannot reopen that controller.
   useEffect(() => {
-    if (!enabled) {
-      gate.current?.reset();
-      setIsSpeaking(false);
-      return undefined;
-    }
-    const timer = setInterval(() => {
-      const now = Date.now();
-      // A live mic level always flickers; one frozen above zero means the
-      // analyser stopped. Close the mic, but don't feed fake silence into the
-      // gate: that would teach it a zero noise floor and let wind open the
-      // mic the moment real levels return.
-      const stale = latestVolume.current > 0 && now - lastVolumeChangeAt.current > LEVEL_STALE_MS;
-      if (stale) gate.current?.reset();
-      const speaking = stale ? false : gate.current?.update(latestVolume.current, now) ?? false;
-      setIsSpeaking((current) => (current === speaking ? current : speaking));
-    }, SAMPLE_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [enabled]);
-
-  useEffect(() => {
-    const track = microphoneTrack?.track as LocalAudioTrack | undefined;
     if (!track) return;
-    // The publication is already muted before it reaches the SFU. From that
-    // safe baseline VOX only toggles this exact track; it never asks
-    // setMicrophoneEnabled(true) to create a new un-gated microphone.
-    const operation = isSpeaking ? track.unmute() : track.mute();
-    void operation.catch((error) => {
+    let disposed = false;
+    const controller = createVoiceTransmitController(track, (error) => {
+      if (disposed) return;
+      gate.current?.reset();
+      setSpeakingTrack(null);
       onErrorRef.current?.(microphoneErrorMessage(error));
     });
-  }, [isSpeaking, microphoneTrack?.track]);
+    transmitController.current = controller;
+    return () => {
+      disposed = true;
+      controller.close();
+      if (transmitController.current === controller) transmitController.current = null;
+    };
+  }, [track]);
 
-  return enabled ? isSpeaking : false;
+  // Learn noise only from a connected, published microphone. Re-arm on
+  // reconnect, manual unmute or a replacement track so a stale speech
+  // decision cannot open a new Bluetooth/phone capture.
+  useEffect(() => {
+    setSpeakingTrack(null);
+    if (!enabled || connectionState !== ConnectionState.Connected || !track) {
+      gate.current?.reset();
+      return;
+    }
+    gate.current = new VoiceActivityGate();
+    lastVolumeChangeAt.current = Date.now();
+    const timer = setInterval(() => {
+      const now = Date.now();
+      // A live mic level always flickers; a frozen loud value must close
+      // the mic without teaching the gate a false zero noise floor.
+      const stale = !Number.isFinite(latestVolume.current)
+        || (latestVolume.current > 0 && now - lastVolumeChangeAt.current > LEVEL_STALE_MS)
+        || transmitController.current?.failed === true;
+      if (stale) gate.current?.reset();
+      const speaking = stale ? false : gate.current?.update(latestVolume.current, now) ?? false;
+      setSpeakingTrack(speaking ? track : null);
+    }, SAMPLE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [enabled, connectionState, track]);
+
+  useEffect(() => {
+    transmitController.current?.setOpen(isSpeaking);
+  }, [isSpeaking, track]);
+
+  return isSpeaking;
 }

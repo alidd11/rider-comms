@@ -38,12 +38,30 @@ export function usePresence(
     showSettingsPrompt: boolean,
     accuracy: Location.Accuracy,
     refreshMovementTracking: boolean,
+    permissionMode?: 'request' | 'check',
   ) => Promise<{ lat: number; lon: number; accuracyMeters: number; recordedAt: number } | null>,
   setError: (value: string | null) => void,
 ): Presence {
   const [publicLive, setPublicLive] = React.useState(false);
   const [ridersInZone, setRidersInZone] = React.useState<string[]>([]);
   const [nearbyTogglePending, setNearbyTogglePending] = React.useState(false);
+
+  // Serialize server presence mutations across session transitions. A late
+  // POST must never recreate presence after a DELETE on leave.
+  const presenceQueue = React.useRef<Promise<unknown>>(Promise.resolve());
+  const enqueuePresence = React.useCallback(<T,>(operation: () => Promise<T>): Promise<T> => {
+    const result = presenceQueue.current.then(operation);
+    presenceQueue.current = result.catch(() => undefined);
+    return result;
+  }, []);
+  const toggleInFlight = React.useRef(false);
+  const eligibility = React.useRef({ activeRide, lockedForSafety });
+  eligibility.current = { activeRide, lockedForSafety };
+  const mounted = React.useRef(true);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   React.useEffect(() => {
     // Public Nearby and private ride voice are mutually exclusive. Durable
@@ -55,23 +73,31 @@ export function usePresence(
   React.useEffect(() => {
     if (!publicLive) {
       setRidersInZone([]);
-      void client.leavePresence();
+      void enqueuePresence(() => client.leavePresence()).catch(() => {});
       return;
     }
     let cancelled = false;
+    let inFlight = false;
 
     async function tick() {
-      // Nearby Voice authorisation is capped at <=100 m accuracy by the
-      // backend. Ask for a high-accuracy fix while live so an otherwise valid
-      // two-rider test is not rejected just because the generic map fix used
-      // the lower-power Balanced mode.
-      const location = await requestCurrentLocation(false, Location.Accuracy.High, false);
-      if (!location || cancelled) return;
-      const { lat, lon, accuracyMeters, recordedAt } = location;
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
-        const { inZoneWith } = await client.updatePresence(lat, lon, accuracyMeters, recordedAt);
-        if (!cancelled) {
-          setRidersInZone(inZoneWith);
+        // Nearby Voice authorisation is capped at <=100 m accuracy by the
+        // backend. Ask for a high-accuracy fix while live.
+        const location = await requestCurrentLocation(false, Location.Accuracy.High, false, 'check');
+        if (cancelled) return;
+        if (!location) {
+          setError('Waiting for a fresh location. Trying again shortly.');
+          return;
+        }
+        const { lat, lon, accuracyMeters, recordedAt } = location;
+        const response = await enqueuePresence(async () => {
+          if (cancelled) return null;
+          return client.updatePresence(lat, lon, accuracyMeters, recordedAt);
+        });
+        if (!cancelled && response) {
+          setRidersInZone(response.inZoneWith);
           setError(null);
         }
       } catch (err) {
@@ -92,28 +118,33 @@ export function usePresence(
                     : code === 'location fix timestamp is stale or invalid'
                       ? 'Waiting for a fresh location. Trying again shortly.'
                       // Other refusals: a readable line, not the raw API error.
-                      : err instanceof ApiError ? 'Couldn’t update your zone. Trying again shortly.' : 'Couldn’t reach Rider Comms. Trying again shortly.');
+                      : code === 'out_of_order_location_fix'
+                        ? 'Waiting for a fresh location. Trying again shortly.'
+                        : err instanceof ApiError ? 'Couldn’t update your zone. Trying again shortly.' : 'Couldn’t reach Rider Comms. Trying again shortly.');
           if (code === 'email_verification_required' || code === 'location_sharing_disabled') setPublicLive(false);
         }
+      } finally {
+        inFlight = false;
       }
     }
 
-    tick();
+    // The explicit Go Live action already submitted the first accepted fix.
     const interval = setInterval(tick, PRESENCE_UPDATE_INTERVAL_MS);
     return () => {
       cancelled = true;
       clearInterval(interval);
-      void client.leavePresence();
+      void enqueuePresence(() => client.leavePresence()).catch(() => {});
     };
-  }, [client, publicLive, requestCurrentLocation, setError]);
+  }, [client, enqueuePresence, publicLive, requestCurrentLocation, setError]);
 
   const handleNearbyToggle = React.useCallback(async () => {
-    if (nearbyTogglePending) return;
+    if (toggleInFlight.current) return;
     if (publicLive) {
       setPublicLive(false);
       setShareLocation(false);
       return;
     }
+    toggleInFlight.current = true;
     setNearbyTogglePending(true);
     try {
       if (lockedForSafety) {
@@ -137,24 +168,55 @@ export function usePresence(
         return;
       }
 
+      let enabledSharing = false;
+      let attemptedPresence = false;
+      const canJoin = () => mounted.current && !eligibility.current.activeRide && !eligibility.current.lockedForSafety;
       try {
-        // The presence endpoint refuses a fix until the durable profile says
-        // shareLocation=true. Confirm that backend write BEFORE flipping the
-        // local setting; otherwise the presence effect can race the queued
-        // SettingsContext save and fail the first Go Live with a 403.
+        if (!canJoin()) return;
+        const location = await requestCurrentLocation(false, Location.Accuracy.High, false);
+        if (!canJoin()) return;
+        if (!location || !Number.isFinite(location.accuracyMeters) || location.accuracyMeters < 0 || location.accuracyMeters > 100) {
+          Alert.alert('Nearby Voice unavailable', 'Waiting for an accurate GPS fix. Check location access and try again.');
+          return;
+        }
+        // Persist consent before the first presence write. Do not display a
+        // live session until the server has accepted an actual location fix.
         await client.updateProfile(riderId, { shareLocation: true });
+        enabledSharing = !shareLocation;
+        if (!canJoin()) throw new Error('nearby_join_cancelled');
+        const { lat, lon, accuracyMeters, recordedAt } = location;
+        const response = await enqueuePresence(async () => {
+          if (!canJoin()) throw new Error('nearby_join_cancelled');
+          attemptedPresence = true;
+          return client.updatePresence(lat, lon, accuracyMeters, recordedAt);
+        });
+        if (!canJoin()) throw new Error('nearby_join_cancelled');
         setShareLocation(true);
+        setRidersInZone(response.inZoneWith);
+        setError(null);
         setPublicLive(true);
-      } catch {
+      } catch (error) {
+        if (attemptedPresence) {
+          await enqueuePresence(() => client.leavePresence()).catch(() => {});
+        }
+        if (enabledSharing) {
+          await client.updateProfile(riderId, { shareLocation: false }).catch(() => {});
+        }
+        if (!canJoin()) return;
+        const code = error instanceof ApiError && typeof error.body === 'object' && error.body && 'error' in error.body
+          ? String(error.body.error) : '';
         Alert.alert(
           'Nearby Voice unavailable',
-          'Couldn’t turn on Nearby Voice. Check your connection and try again.',
+          code === 'location fix timestamp is stale or invalid' || code === 'out_of_order_location_fix'
+            ? 'Couldn’t get a fresh location. Check location access and try again.'
+            : 'Couldn’t turn on Nearby Voice. Check your connection and try again.',
         );
       }
     } finally {
-      setNearbyTogglePending(false);
+      toggleInFlight.current = false;
+      if (mounted.current) setNearbyTogglePending(false);
     }
-  }, [client, lockedForSafety, nearbyTogglePending, publicLive, riderId, setShareLocation]);
+  }, [client, enqueuePresence, lockedForSafety, publicLive, requestCurrentLocation, riderId, setError, setShareLocation, shareLocation]);
 
   return { publicLive, ridersInZone, nearbyTogglePending, handleNearbyToggle };
 }
