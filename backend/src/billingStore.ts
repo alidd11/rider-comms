@@ -124,8 +124,8 @@ export class BillingStore {
       if (!linkedRider) return;
       await client.query(
         `INSERT INTO store_subscriptions
-           (platform, original_id, rider_id, product_id, tier, expires_at, active, will_renew, environment, verified_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           (platform, original_id, rider_id, product_id, tier, expires_at, active, will_renew, environment, verified_at, started_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
          ON CONFLICT (platform, original_id) DO UPDATE SET
            product_id = EXCLUDED.product_id,
            tier = EXCLUDED.tier,

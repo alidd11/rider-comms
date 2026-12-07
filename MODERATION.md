@@ -78,6 +78,7 @@ On a phone every page is in the menu. Press `?` for keyboard shortcuts: `g` then
 | **Moderation → Report queue** | Open reports in **priority order** (see Service levels). Each shows the rider's context and the reporter's record. Reported Social photos and Reels are blurred until you choose to see them. |
 | **Moderation → Decision review** | Admins only. A random sample of other staff's decisions from the last 30 days to agree or disagree with (a disagreement needs a note), and the agreement rate. Use disagreements in team discussion; nothing changes for the rider. |
 | **Insights** | Trends, growth and **Trust & safety performance**: reports received, decisions, median and 90th-percentile time to decision, the open backlog, decisions by staff member, and the **Monthly record** CSV (counts only), kept for Online Safety Act record keeping. |
+| **Revenue** (admins only) | Active subscriptions by plan and store, those set to end at renewal, new and ended in the period with churn, and estimated monthly revenue at UK list price (VAT included, before Apple's and Google's commission), from purchases verified with the stores; test purchases are left out. A CSV by plan. Actual payouts, refunds and tax need the stores' finance reports (`GET /admin/revenue`). |
 
 The bell in the top bar lists new reports since you last opened it, cases assigned to you, urgent cases and partner applications. It checks once a minute while the page is open.
 
