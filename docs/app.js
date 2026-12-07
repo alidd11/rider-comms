@@ -3260,7 +3260,7 @@
   // list (scripts/check-client-parity.mjs keeps them equal).
   const HELP_FAQ = [
     ['Someone is bothering me', 'Report and block them from their profile, a chat, the ride roster, a friend request or the Nearby Voice rider list. Reports are reviewed within 24 hours.'],
-  ['I can’t sign in', 'Use Forgot password? on the sign-in screen. We’ll email a reset link and code to the address on your account.'],
+  ['I can’t sign in', 'Use Forgot password? on the sign-in screen. We’ll email a reset link to the address on your account.'],
     ['I didn’t get the verification email', 'Check your spam folder, then open Settings → Account and login → Email and send a new one.'],
     ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings. On iPhone, add the web app to your Home Screen first.'],
     ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
@@ -10450,7 +10450,7 @@
     email_taken: 'That email is already registered.',
     invalid_username: 'Use 3–20 letters, numbers, or underscores.',
     invalid_email: 'Enter a valid email address.',
-    weak_password: 'Use a password between 8 and 128 characters.',
+    weak_password: 'Use a password between 15 and 128 characters.',
     invalid_credentials: 'The username or password is incorrect.',
     account_suspended: 'This account has been suspended for breaking the community rules. Contact support if you think this is a mistake.',
     invalid_token: 'That reset code is invalid or has already been used.',
@@ -10569,6 +10569,11 @@
     }
   }
 
+  // Match shared/src/accountPassword.ts: check new passwords only; preserve old sign-ins.
+  function isNewPasswordAllowed(password) {
+    return password.length <= 128 && [...password].length >= 15;
+  }
+
   async function doSignup(username, email, password) {
     const errorEl = $('#signupError');
     const button = $('#signupSubmit');
@@ -10578,7 +10583,7 @@
       errorEl.hidden = false;
       return;
     }
-    if (password.length < 8) {
+    if (!isNewPasswordAllowed(password)) {
       errorEl.textContent = AUTH_ERROR_MESSAGES.weak_password;
       errorEl.hidden = false;
       return;
@@ -10622,7 +10627,7 @@
       $('#resetToken').value = '';
       setAuthMode('reset');
       const notice = $('#authNotice');
-      notice.textContent = 'If that address belongs to an account, a one-hour reset link and code has been sent.';
+      notice.textContent = 'If that address belongs to an account, we’ve sent a password reset link. It expires in one hour.';
       notice.classList.remove('error');
       notice.hidden = false;
     } catch (error) {
@@ -10638,7 +10643,7 @@
     const errorEl = $('#resetError');
     const button = $('#resetSubmit');
     errorEl.hidden = true;
-    if (password.length < 8 || password.length > 128) {
+    if (!isNewPasswordAllowed(password)) {
       errorEl.textContent = AUTH_ERROR_MESSAGES.weak_password;
       errorEl.hidden = false;
       return;
@@ -10689,7 +10694,7 @@
       reset: {
         eyebrow: 'Secure reset',
         title: 'Choose a new password',
-        description: 'Enter the code from your email. It works for an hour, and you’ll be signed out on your other devices.',
+        description: 'Use the link in your email to choose a new password. If your email includes a reset code, you can enter it here instead.',
       },
     };
 

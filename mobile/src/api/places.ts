@@ -28,6 +28,7 @@ export interface PlaceResult {
   lat: number;
   lon: number;
   distanceMeters: number;
+  appleIdentifier?: string;
 }
 
 export type PlaceSearchFailure = 'unavailable' | 'rate-limited' | 'network-error' | 'provider-error';
@@ -131,6 +132,7 @@ function mapPlaces(places: unknown[], near: { lat: number; lon: number }): Place
   return places
     .filter(isPlaceSummary)
     .map((place) => ({
+      ...(typeof place.appleIdentifier === 'string' ? { appleIdentifier: place.appleIdentifier } : {}),
       id: place.id,
       name: place.name,
       address: place.address,
@@ -146,6 +148,7 @@ export interface PlaceSuggestion {
   address: string;
   /** From Google, measured from the rider, when it has one. */
   distanceMeters?: number;
+  mapCoordinate?: { lat: number; lon: number };
 }
 
 export type PlaceSuggestResult =
@@ -166,11 +169,19 @@ export function newPlaceSearchSession(random: () => number = Math.random): strin
 function isPlaceSuggestion(value: unknown): value is PlaceSuggestionSummary {
   if (!value || typeof value !== 'object') return false;
   const suggestion = value as Record<string, unknown>;
+  const pin = suggestion.mapCoordinate;
   return typeof suggestion.id === 'string' && suggestion.id.length > 0
     && typeof suggestion.name === 'string'
     && typeof suggestion.address === 'string'
+    && (pin === undefined || (pin !== null && typeof pin === 'object' && validMapCoordinate(pin)))
     && (suggestion.distanceMeters === undefined
       || (typeof suggestion.distanceMeters === 'number' && Number.isFinite(suggestion.distanceMeters) && suggestion.distanceMeters >= 0));
+}
+
+function validMapCoordinate(value: object): boolean {
+  const { lat, lon } = value as Record<string, unknown>;
+  return typeof lat === 'number' && Number.isFinite(lat) && Math.abs(lat) <= 90
+    && typeof lon === 'number' && Number.isFinite(lon) && Math.abs(lon) <= 180;
 }
 
 export async function suggestPlaces(
@@ -195,6 +206,7 @@ export async function suggestPlaces(
       id: suggestion.id,
       name: suggestion.name,
       address: suggestion.address,
+      ...(suggestion.mapCoordinate ? { mapCoordinate: suggestion.mapCoordinate } : {}),
       ...(suggestion.distanceMeters === undefined ? {} : { distanceMeters: suggestion.distanceMeters }),
     })),
   };
@@ -217,6 +229,7 @@ export async function placeDetails(
   return {
     status: 'ok',
     place: {
+      ...(typeof place.appleIdentifier === 'string' ? { appleIdentifier: place.appleIdentifier } : {}),
       id: place.id,
       name: place.name,
       address: place.address,

@@ -22,9 +22,13 @@ export interface ExpoPushMessage {
   categoryId?: string;
 }
 
-/** Sends up to 100 messages; returns the tokens Expo says are no longer valid. */
-export async function sendExpoPush(messages: ExpoPushMessage[], fetchImpl: FetchLike, accessToken?: string): Promise<{ goneTokens: string[] }> {
-  if (messages.length === 0) return { goneTokens: [] };
+const EXPO_ERRORS = new Set(['DeviceNotRegistered', 'InvalidCredentials', 'MismatchSenderId',
+  'MessageTooBig', 'MessageRateExceeded', 'ExpoError', 'InvalidProviderToken']);
+
+/** Counts ticket acceptance, not delivery to the device. */
+export async function sendExpoPush(messages: ExpoPushMessage[], fetchImpl: FetchLike, accessToken?: string): Promise<{ goneTokens: string[]; accepted: number; receiptIds: string[]; failures: Record<string, number> }> {
+  if (messages.length === 0) return { goneTokens: [], accepted: 0, receiptIds: [], failures: {} };
+  const batch = messages.slice(0, 100);
   const response = await fetchImpl(EXPO_PUSH_URL, {
     method: 'POST',
     headers: {
@@ -32,11 +36,28 @@ export async function sendExpoPush(messages: ExpoPushMessage[], fetchImpl: Fetch
       'Content-Type': 'application/json',
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
-    body: JSON.stringify(messages.slice(0, 100).map((message) => ({ ...message, sound: 'default', priority: 'high', channelId: 'default' }))),
+    body: JSON.stringify(batch.map((message) => ({ ...message, sound: 'default', priority: 'high', channelId: 'default' }))),
   });
   if (response.status < 200 || response.status >= 300) throw new Error(`expo push failed: ${response.status}`);
-  const parsed = JSON.parse(await response.text()) as { data?: Array<{ status?: string; details?: { error?: string } }> };
-  const goneTokens = (parsed.data ?? []).flatMap((ticket, index) =>
-    ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered' ? [messages[index]!.to] : []);
-  return { goneTokens };
+  const parsed = JSON.parse(await response.text()) as { data?: Array<{ status?: string; id?: string; details?: { error?: string } }> };
+  const tickets = Array.isArray(parsed?.data) ? parsed.data : [];
+  const goneTokens: string[] = [];
+  const receiptIds: string[] = [];
+  const failures: Record<string, number> = {};
+  let accepted = 0;
+  batch.forEach((message, index) => {
+    const ticket = tickets[index];
+    if (ticket?.status === 'ok') {
+      accepted += 1;
+      if (typeof ticket.id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket.id)) {
+        receiptIds.push(ticket.id);
+      }
+      return;
+    }
+    const error = ticket?.status === 'error' ? ticket.details?.error : undefined;
+    if (error === 'DeviceNotRegistered') goneTokens.push(message.to);
+    const code = error && EXPO_ERRORS.has(error) ? error : ticket ? 'Other' : 'MissingTicket';
+    failures[code] = (failures[code] ?? 0) + 1;
+  });
+  return { goneTokens, accepted, receiptIds, failures };
 }

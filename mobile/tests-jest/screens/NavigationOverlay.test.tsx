@@ -43,7 +43,7 @@ test('navigation cards take the dark colours over the night map, whatever the ph
   // The turn banner is the guidance colour day and night, as in Google Maps.
   expect(background(view.getByTestId('navigation-banner'))).toBe(darkColors.guidance);
   expect(StyleSheet.flatten(view.getByText('11:08').props.style).color).toBe(darkColors.success);
-  expect(StyleSheet.flatten(view.getByText('Reports ahead').props.style).color).toBe(darkColors.textMuted);
+  expect(StyleSheet.flatten(view.getByText('Mobile speed camera reported').props.style).color).toBe(darkColors.textPrimary);
   expect(view.getByText('GPS signal lost')).toBeTruthy();
 
   const info = await render(screen(true, ROUTE_UPDATED_NOTICE));
@@ -66,7 +66,7 @@ test('by day the cards keep the theme colours', async () => {
 
 test('road ahead outside navigation uses the day look', async () => {
   const view = await render(<NavigationRoadAhead alerts={[alert]} unit="mi" />);
-  expect(StyleSheet.flatten(view.getByText('Reports ahead').props.style).color).not.toBe(darkColors.textMuted);
+  expect(StyleSheet.flatten(view.getByText('Mobile speed camera reported').props.style).color).not.toBe(darkColors.textPrimary);
 });
 
 test('the trip card says when traffic adds time', async () => {

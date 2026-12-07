@@ -34,7 +34,7 @@ export function isPaidTier(tier: ZoneTier): tier is PaidZoneTier {
   return tier !== 'free';
 }
 
-export type PlanAction = 'current' | 'subscribe' | 'upgrade' | 'downgrade' | 'manage';
+export type PlanAction = 'current' | 'subscribe' | 'upgrade' | 'downgrade' | 'manage' | 'switch_period';
 
 export interface PlanOption {
   tier: ZoneTier;

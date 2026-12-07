@@ -15,9 +15,10 @@ import {
   Image,
   ImageBackground,
   StatusBar,
+  useWindowDimensions,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { BRAND_COPY } from '@rider-comms/shared';
+import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE, NEW_ACCOUNT_PASSWORD_MIN_LENGTH } from '@rider-comms/shared';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
@@ -27,11 +28,13 @@ import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
 import type { LoginSession } from '../api/client';
+import { getNativeMapKitPlaces } from '../api/nativeMapKitPlaces';
 import { pressedFeedback } from '../theme';
 import { AppleAuthButton } from './AppleAuthButton';
 import { createAppleAuthorizationFlow } from './appleAuthorizationFlow';
 import { nativeAppleAuthorization } from './nativeAppleAuthorization';
 import { socialRetryDelayMs } from '../friends/socialRetry';
+import { createSignInReturnCheck } from './returnToSignIn';
 
 
 // Expo SecureStore allows only letters, digits, periods, hyphens and underscores.
@@ -59,7 +62,7 @@ const AUTH_COPY = {
   reset: {
     eyebrow: 'SECURE RESET',
     title: 'Choose a new password',
-    description: 'Enter the code from your email. It works for an hour, and you’ll be signed out on your other devices.',
+    description: 'Use the link in your email to choose a new password. If your email includes a reset code, you can enter it here instead.',
   },
 } as const;
 
@@ -111,7 +114,7 @@ function authErrorMessage(error: unknown): string {
     email_taken: 'That email is already registered.',
     invalid_username: 'Use 3–20 letters, numbers, or underscores.',
     invalid_email: 'Enter a valid email address.',
-    weak_password: 'Use a password between 8 and 128 characters.',
+    weak_password: NEW_ACCOUNT_PASSWORD_MESSAGE,
     invalid_credentials: 'The username or password is incorrect.',
     account_suspended: 'This account has been suspended for breaking the community rules. Contact support if you think this is a mistake.',
     invalid_token: 'That reset code is invalid or has already been used.',
@@ -137,6 +140,8 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   signedOutNotice?: string | null;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  const ios = Platform.OS === 'ios';
   const [mode, setMode] = React.useState<'login' | 'signup' | 'recover' | 'reset'>('login');
   const [username, setUsername] = React.useState('');
   const [email, setEmail] = React.useState('');
@@ -167,6 +172,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const isSignup = mode === 'signup';
   const isRecovery = mode === 'recover' || mode === 'reset';
   const copy = AUTH_COPY[mode];
+  // Preserve the photograph on a tall phone without pushing the form below
+  // the fold on smaller screens or at larger text sizes.
+  const compactAuth = fontScale > 1.25;
+  const heroSpace = !ios ? 170 : compactAuth ? 30 : isSignup
+    ? Math.round(Math.max(40, Math.min(76, height * 0.1)))
+    : Math.round(Math.max(54, Math.min(138, height * 0.17)));
 
   async function submit(): Promise<void> {
     const normalizedUsername = username.trim();
@@ -181,8 +192,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       setError('Enter a valid email address.');
       return;
     }
-    if (mode !== 'recover' && (password.length < 8 || password.length > 128)) {
-      setError('Use a password between 8 and 128 characters.');
+    if ((isSignup || mode === 'reset') && !isNewAccountPassword(password)) {
+      setError(NEW_ACCOUNT_PASSWORD_MESSAGE);
+      return;
+    }
+    if (mode === 'login' && (!password || password.length > ACCOUNT_PASSWORD_MAX_LENGTH)) {
+      setError('Enter your password.');
       return;
     }
     if (mode === 'reset' && !resetToken.trim()) {
@@ -200,7 +215,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       if (mode === 'recover') {
         await publicClient.requestPasswordReset(normalizedEmail);
         setMode('reset');
-        setNotice('If that address belongs to an account, a one-hour reset link and code has been sent.');
+        setNotice('If that address belongs to an account, we’ve sent a password reset link. It expires in one hour.');
       } else if (mode === 'reset') {
         await publicClient.resetPassword(resetToken.trim(), password);
         setMode('login');
@@ -290,18 +305,23 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       source={AUTH_HERO_IMAGE}
       style={styles.screen}
       imageStyle={styles.backgroundImage}
-      accessibilityLabel="A motorcyclist with their bike on a mountain road at night, under the stars"
+      accessible={false}
     >
       <StatusBar barStyle="light-content" />
       <View style={styles.backgroundShade} />
       <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
+          testID="auth-scroll"
+          // Keep true overflow scrollable for the keyboard and Dynamic Type.
+          // When the form fits, don't move the page just because it was dragged.
+          alwaysBounceVertical={ios ? false : undefined}
+          bounces={ios ? false : undefined}
           keyboardShouldPersistTaps="handled"
           contentInsetAdjustmentBehavior="never"
-          contentContainerStyle={[styles.authScroll, { paddingTop: insets.top + 170, paddingBottom: insets.bottom + 20 }]}
+          contentContainerStyle={[styles.authScroll, { paddingTop: insets.top + heroSpace, paddingBottom: insets.bottom + 20 }]}
         >
           <View style={styles.intro}>
-            <Text style={styles.title}>{copy.title}</Text>
+            <Text accessibilityRole="header" style={styles.title}>{copy.title}</Text>
             {copy.description ? <Text style={styles.subtitle}>{copy.description}</Text> : null}
           </View>
 
@@ -372,7 +392,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   autoComplete={isSignup ? 'new-password' : 'current-password'}
                   textContentType={isSignup ? 'newPassword' : 'password'}
                   secureTextEntry={!passwordVisible}
-                  maxLength={128}
+                  maxLength={ACCOUNT_PASSWORD_MAX_LENGTH}
                   returnKeyType="go"
                   onSubmitEditing={() => { if (!busy) void submit(); }}
                   value={password}
@@ -411,7 +431,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 </View>
               ) : (
                 <>
-                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. Password: at least 8 characters.</Text>
+                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. Password: at least {NEW_ACCOUNT_PASSWORD_MIN_LENGTH} characters.</Text>
                   <View style={styles.termsRow}>
                     <Pressable
                       accessibilityRole="checkbox"
@@ -509,8 +529,10 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   accessibilityLabel="New password"
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
                   secureTextEntry={!passwordVisible}
-                  maxLength={128}
+                  maxLength={ACCOUNT_PASSWORD_MAX_LENGTH}
                   value={password}
                   onChangeText={setPassword}
                   placeholder="New password"
@@ -526,6 +548,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   <MaterialCommunityIcons name={passwordVisible ? 'eye-off-outline' : 'eye-outline'} size={18} color={AUTH_MUTED} />
                 </Pressable>
               </View>
+              <Text style={styles.requirements}>{NEW_ACCOUNT_PASSWORD_MESSAGE}</Text>
               {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
                 {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Reset password</Text>}
@@ -746,7 +769,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       expired = true;
       setSignedOutNotice(SESSION_ENDED_NOTICE);
       void clearLocalSession(session.token);
-    });
+    }, Platform.OS === 'ios' ? getNativeMapKitPlaces() : undefined);
     return {
       riderId: session.riderId,
       emailVerified: session.emailVerified,
@@ -761,6 +784,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       },
     };
   }, [session, clearLocalSession]);
+
+  // Cold launches validate saved credentials above. A password reset can also
+  // return to an app that is still running; explicitly check that same session.
+  React.useEffect(() => {
+    if (!value) return;
+    const checkReturnLink = createSignInReturnCheck(() => value.client.getMe());
+    const subscription = Linking.addEventListener('url', ({ url }) => void checkReturnLink(url));
+    return () => subscription.remove();
+  }, [value]);
 
   // After an offline launch, keep asking the server about the saved session,
   // backing off like the friends feed, until it answers. A 401 signs out via

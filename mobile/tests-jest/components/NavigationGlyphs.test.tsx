@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { render } from '@testing-library/react-native';
 import { NavigationManeuverGlyph } from '../../src/components/NavigationManeuverGlyph';
 import { NavigationRoadAhead } from '../../src/components/NavigationRoadAhead';
@@ -24,7 +24,24 @@ test('every maneuver draws its own arrow', async () => {
   expect(drawing.match(/"type":"RNSVGSvgView"/g)).toHaveLength(MANEUVERS.length);
 });
 
-test('road ahead shows the two nearest reports with their distance, or nothing', async () => {
+afterEach(() => jest.restoreAllMocks());
+
+test('iOS road ahead spells out the first report and its distance', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const alert = (id: string, type: string, distanceAheadMeters: number) => ({
+    hazard: { id, type, lat: 0, lon: 0 }, distanceAheadMeters,
+  }) as never;
+  const view = await render(
+    <NavigationRoadAhead alerts={[alert('a', 'road_closure', 965), alert('b', 'accident', 2250)]} unit="mi" />,
+  );
+  expect(view.getByText('Road closure reported')).toBeTruthy();
+  expect(view.getByText('0.6 mi')).toBeTruthy();
+  expect(view.getByLabelText('Road closure reported, 0.6 mi ahead')).toBeTruthy();
+  expect(view.queryByText('1.4 mi')).toBeNull();
+});
+
+test('Android road ahead keeps the two nearest reports with their distance, or nothing', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   const alert = (id: string, type: string, distanceAheadMeters: number) => ({
     hazard: { id, type, lat: 0, lon: 0 }, distanceAheadMeters,
   }) as never;

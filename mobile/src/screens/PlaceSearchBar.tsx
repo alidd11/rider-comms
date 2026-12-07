@@ -4,6 +4,7 @@
 import * as React from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -15,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { ApplePlaceResultsMap } from './ApplePlaceResultsMap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, elevation, pressedFeedback } from '../theme';
@@ -165,18 +167,30 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     };
   }, [query, activeCategory, near, client, retryToken]);
 
+  const invalidateSearch = React.useCallback(() => {
+    // Invalidate work synchronously, before React runs the next search effect.
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    requestRef.current += 1;
+    pickRef.current += 1;
+    setPickingId(null);
+    setResults([]);
+    setSuggestions([]);
+    setSearchError(null);
+  }, []);
+
   React.useImperativeHandle(ref, () => ({
     open: (options) => {
       setSaveAs(options?.saveAs ?? null);
       setSavedCurrent(options?.saveAs ? options.current ?? null : null);
       if (options?.category) {
+        if (activeCategory !== options.category) invalidateSearch();
         setActiveCategory(options.category);
         setQuery(options.category);
       }
       setOpen(true);
       if (!near) void onRequestLocation();
     },
-  }), [near, onRequestLocation]);
+  }), [activeCategory, invalidateSearch, near, onRequestLocation]);
 
   async function chooseSuggestion(suggestion: PlaceSuggestion): Promise<void> {
     if (pickingId) return;
@@ -198,9 +212,14 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   }
 
   function choose(place: PlaceResult): void {
+    if (saveAs && place.id.startsWith('apple:') && (!place.appleIdentifier || place.appleIdentifier.length > 512)) {
+      Alert.alert('Can’t save this place', 'Apple Maps can’t save a shortcut for this result. You can still search for it on the map and use it for this trip.');
+      return;
+    }
     if (saveAs) onSave?.(saveAs, place);
     onSelect(place);
-    void rememberPlace(place);
+    // Do not persist automatic history of Apple-supplied results.
+    if (!place.id.startsWith('apple:')) void rememberPlace(place);
     close();
   }
 
@@ -221,6 +240,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   }
 
   function chooseCategory(category: (typeof CATEGORIES)[number]): void {
+    invalidateSearch();
     if (activeCategory === category.label) {
       setActiveCategory(null);
       setQuery('');
@@ -230,15 +250,17 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     setQuery(category.label);
   }
 
-  function updateQuery(value: string): void {
+  const updateQuery = React.useCallback((value: string) => {
+    if (!activeCategory && value === query) return;
+    invalidateSearch();
     setActiveCategory(null);
     setQuery(value);
-  }
+  }, [activeCategory, invalidateSearch, query]);
 
   const { voiceConnected } = useVoiceMute();
   const [voiceProblem, setVoiceProblem] = React.useState<string | null>(null);
   const voice = useVoiceSearch(
-    React.useCallback((words: string) => { setVoiceProblem(null); setActiveCategory(null); setQuery(words); }, []),
+    React.useCallback((words: string) => { setVoiceProblem(null); updateQuery(words); }, [updateQuery]),
     setVoiceProblem,
   );
   // Hidden while a voice room is connected: the room keeps the microphone.
@@ -408,19 +430,23 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               <SearchState icon="navigate-outline" title="Where do you want to go?" copy="Search by place or address, or choose a nearby category above." />
             )
           ) : (
-            <FlatList
+            <FlatList<PlaceResult | PlaceSuggestion>
               data={activeCategory ? results : suggestions}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
               ListHeaderComponent={
-                <View style={styles.resultsHeader}>
-                  <View>
-                    <Text style={styles.resultsEyebrow}>{activeCategory ? 'Nearby' : 'Search results'}</Text>
-                    <Text style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
+                <>
+                  {Platform.OS === 'ios' ?
+                    <ApplePlaceResultsMap places={activeCategory ? results : suggestions} /> : null}
+                  <View style={styles.resultsHeader}>
+                    <View>
+                      <Text style={styles.resultsEyebrow}>{activeCategory ? 'Nearby' : 'Search results'}</Text>
+                      <Text style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
+                    </View>
+                    {!loading && activeCategory && results.length ? <Text style={styles.resultsCount}>{results.length} closest</Text> : null}
                   </View>
-                  {!loading && activeCategory && results.length ? <Text style={styles.resultsCount}>{results.length} closest</Text> : null}
-                </View>
+                </>
               }
               ListEmptyComponent={
                 loading ? (
@@ -466,7 +492,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             />
           )}
 
-          <Text style={[styles.attribution, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>Place data from Google Maps</Text>
+          <Text style={[styles.attribution, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>{Platform.OS === 'ios' ? 'Place data from Apple Maps' : 'Place data from Google Maps'}</Text>
         </KeyboardAvoidingView>
       </Modal>
     </>

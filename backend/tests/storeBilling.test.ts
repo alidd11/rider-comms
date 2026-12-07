@@ -99,6 +99,24 @@ describe('AppleStoreVerifier', () => {
     });
   });
 
+  it('tracks the effective monthly-to-annual switch, not the scheduled renewal preference', async () => {
+    const next = (productId: string, autoRenewStatus: number) => fakeFetch(() => ({
+      status: 200,
+      body: appleStatus({ originalTransactionId: '1000', productId, expiresDate: NOW + DAY }, 1,
+        { autoRenewStatus, autoRenewProductId: 'premium_annual' }),
+    }));
+    const before = await new AppleStoreVerifier(appleCredentials, next('premium_monthly', 1).fetch, () => NOW).verify('1000');
+    assert.equal(before.productId, 'premium_monthly');
+    const after = await new AppleStoreVerifier(appleCredentials, next('premium_annual', 0).fetch, () => NOW).verify('1000');
+    assert.equal(after.productId, 'premium_annual');
+    assert.equal(after.originalId, before.originalId);
+    assert.equal(after.tier, before.tier);
+    assert.equal(after.active, true);
+    assert.equal(after.willRenew, false);
+    const plus = await new AppleStoreVerifier(appleCredentials, next('premium_plus_annual', 1).fetch, () => NOW).verify('1000');
+    assert.equal(plus.tier, 'premium_plus');
+  });
+
   it('falls back to the sandbox for App Review and TestFlight purchases', async () => {
     const { fetch, calls } = fakeFetch(({ url }) => url.includes('sandbox')
       ? { status: 200, body: appleStatus({ originalTransactionId: '1000', productId: 'premium_monthly', expiresDate: NOW + DAY }) }

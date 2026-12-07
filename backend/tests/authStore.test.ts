@@ -166,10 +166,10 @@ describe('AuthStore account signup/login (Postgres-backed)', { skip: !hasDatabas
     assert.deepEqual(result, { error: 'invalid_email' });
   });
 
-  it('rejects a password shorter than 8 characters', async () => {
+  it('rejects a new password shorter than 15 characters', async () => {
     const { fn } = fakeSender();
     const store = new AuthStore(fn);
-    const result = await store.signUp(uniqueUsername(), uniqueEmail(), 'short1');
+    const result = await store.signUp(uniqueUsername(), uniqueEmail(), 'a'.repeat(14));
     assert.deepEqual(result, { error: 'weak_password' });
   });
 
@@ -199,7 +199,7 @@ describe('AuthStore account signup/login (Postgres-backed)', { skip: !hasDatabas
     const store = new AuthStore();
     const username = uniqueUsername();
     const riderId = `rider_${Math.random().toString(36).slice(2, 10)}`;
-    const password = 'legacy-correct-horse-battery';
+    const password = 'old-pass'; // Existing eight-character passwords still work.
     const legacyHash = await legacyScryptHash(password);
     await getPool().query(
       'INSERT INTO users (id, username, email, password_hash, password_algorithm) VALUES ($1, $2, $3, $4, $5)',
@@ -438,11 +438,12 @@ describe('AuthStore account signup/login (Postgres-backed)', { skip: !hasDatabas
     assert.equal(reset.calls.length, 1);
     assert.equal(reset.calls[0].email, email);
     const token = reset.calls[0].token;
-    assert.deepEqual(await store.resetPassword(token, 'new-password-value'), { reset: true });
+    assert.deepEqual(await store.resetPassword(token, 'b'.repeat(14)), { error: 'weak_password' });
+    assert.deepEqual(await store.resetPassword(token, 'b'.repeat(15)), { reset: true });
     assert.equal(await store.riderForToken(signedUp.token), undefined);
     assert.equal(await store.riderForToken(secondSession.token), undefined);
     assert.deepEqual(await store.logIn(username, 'old-password-value'), { error: 'invalid_credentials' });
-    assert.ok(!('error' in await store.logIn(username, 'new-password-value')));
+    assert.ok(!('error' in await store.logIn(username, 'b'.repeat(15))));
     assert.deepEqual(await store.resetPassword(token, 'another-password'), { error: 'invalid_token' });
   });
 

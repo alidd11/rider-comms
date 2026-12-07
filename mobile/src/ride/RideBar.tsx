@@ -613,8 +613,9 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
                 accessibilityLabel={!voiceEnabled ? 'Turn on ride voice' : voiceFailure
                   ? 'Retry voice connection'
                   : manuallyMuted
-                    ? 'Unmute hands-free voice'
-                    : 'Mute hands-free voice'}
+                    ? 'Unmute your microphone'
+                    : 'Mute your microphone'}
+                accessibilityState={{ busy: voiceStarting, disabled: voiceStarting }}
                 style={({ pressed }) => [
                   styles.talkButton,
                   localSpeaking && !voiceFailure && styles.talkButtonActive,
@@ -635,11 +636,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
                 <Text style={styles.talkButtonText}>
                   {!voiceEnabled ? (voiceStarting ? 'Checking microphone…' : 'Turn on voice') : voiceFailure
                     ? 'Retry voice'
-                    : manuallyMuted
-                      ? 'Muted. Tap to unmute.'
-                      : localSpeaking
-                        ? 'Talking'
-                        : roomIsConnected ? 'Listening hands-free' : 'Mute microphone'}
+                    : manuallyMuted ? 'Unmute microphone' : 'Mute microphone'}
                 </Text>
               </Pressable>
 

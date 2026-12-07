@@ -703,11 +703,15 @@ export function useInAppNavigation(
         ? String((routeError.body as Record<string, unknown>).error)
         : routeError instanceof Error ? routeError.message : '';
       const message = routeErrorCode === 'directions_not_configured'
-        ? 'Rider Comms navigation isn’t available right now. Choose Google Maps, Waze or Apple Maps in Settings → Map & navigation.'
+        ? (Platform.OS === 'ios'
+          ? 'Navigation isn’t available right now. Try again or open the destination in Apple Maps.'
+          : 'Rider Comms navigation isn’t available right now. Choose Google Maps, Waze or Apple Maps in Settings → Map & navigation.')
         : routeErrorCode === 'directions_no_route'
           ? 'No driving route was found for that destination.'
           : 'Couldn’t plan that route. Try again or choose another navigation app.';
-      Alert.alert('Couldn’t start navigation', message);
+      Alert.alert('Couldn’t start navigation', routeErrorCode === 'apple_ferry_avoidance_unavailable'
+        ? 'Apple Maps routing doesn’t support avoiding ferries. Your preference is unchanged. If a ferry is acceptable, turn off Avoid ferries in Settings → Map & navigation and try again.'
+        : message);
     } finally {
       setNavigationLoading(false);
     }

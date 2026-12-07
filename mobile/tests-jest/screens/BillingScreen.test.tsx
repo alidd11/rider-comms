@@ -64,10 +64,10 @@ function fakeStore(overrides: Partial<StoreAdapter> = {}) {
   };
 }
 
-async function renderScreen(store: StoreAdapter) {
+async function renderScreen(store: StoreAdapter, goBack: () => void = jest.fn()) {
   return await render(
     <BillingProvider store={store}>
-      <BillingScreen navigation={{ goBack: jest.fn() }} />
+      <BillingScreen navigation={{ goBack }} />
     </BillingProvider>,
   );
 }
@@ -82,6 +82,7 @@ describe('BillingScreen', () => {
   it('shows every plan with the store’s prices, the subscription terms and legal links', async () => {
     const { store } = fakeStore();
     await renderScreen(store);
+    expect(screen.getByTestId('billing-screen-title')).toHaveTextContent('Your plan');
     expect(await screen.findByText('£4.49 / month')).toBeTruthy();
     expect(screen.getByText('£8.99 / month')).toBeTruthy();
     expect(screen.getByText('6 mi Nearby range')).toBeTruthy();
@@ -94,6 +95,36 @@ describe('BillingScreen', () => {
     await fireEvent.press(screen.getByText('Privacy Policy'));
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.terms);
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.privacy);
+  });
+
+  it('uses real annual prices and permits monthly-to-annual changes at the same tier', async () => {
+    mockClient.getBilling.mockResolvedValue(PREMIUM);
+    const { store, fail } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_plus_monthly', displayPrice: '£4.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'main' } },
+        { id: 'premium_plus_annual', displayPrice: '£39.99', appleTerms: { period: 'year' as const, groupId: 'other' } },
+      ]),
+    });
+    await renderScreen(store);
+    const change = await screen.findByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' });
+    expect(screen.queryByText('£39.99 / year')).toBeNull();
+    expect(screen.getByText('Current')).toBeTruthy();
+    await fireEvent.press(change);
+    await waitFor(() => expect(store.purchase).toHaveBeenCalledWith(expect.objectContaining({ id: 'premium_annual' }), expect.objectContaining({ replacing: null, upgrade: false })));
+    await act(async () => { fail({ cancelled: true, message: 'Cancelled' }); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' })).toBeEnabled();
+  });
+
+  it('keeps the paywall title accessible and returns with one back tap', async () => {
+    const { store } = fakeStore();
+    const goBack = jest.fn();
+    await renderScreen(store, goBack);
+    expect(screen.getByRole('header', { name: 'Your plan' })).toHaveTextContent('Your plan');
+    await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
+    expect(goBack).toHaveBeenCalledTimes(1);
   });
 
   it('discloses the eligible trial next to its localized renewal price', async () => {
@@ -111,13 +142,13 @@ describe('BillingScreen', () => {
     expect(store.purchase).not.toHaveBeenCalled();
   });
 
-  it('shows an unavailable price with a disabled purchase action until StoreKit returns monthly terms', async () => {
+  it('shows unavailable prices without purchase buttons until StoreKit returns monthly terms', async () => {
     const { store } = fakeStore({ loadProducts: jest.fn(async () => [
       { id: 'premium_monthly', displayPrice: '£4.49' },
     ]) });
     await renderScreen(store);
-    const subscribe = await screen.findByLabelText('Subscribe to Premium, Price unavailable');
-    expect(subscribe.props.accessibilityState.disabled).toBe(true);
+    await waitFor(() => expect(screen.getAllByText('Price unavailable')).toHaveLength(2));
+    expect(screen.queryByRole('button', { name: /Subscribe/ })).toBeNull();
     expect(screen.queryByText(/4\.99|4\.49/)).toBeNull();
     expect(screen.getByText('Restore purchases')).toBeTruthy();
     expect(store.purchase).not.toHaveBeenCalled();
@@ -159,8 +190,7 @@ describe('BillingScreen', () => {
     expect(mockClient.verifyPurchase).toHaveBeenCalledWith({ platform: 'apple', transactionId: '1000' });
     expect(mockRefreshProfile).toHaveBeenCalled();
     expect(await screen.findByText('Manage subscription')).toBeTruthy();
-    // The renewal date is part of the "You're on" summary.
-    expect(screen.getByText(/· Renews /)).toBeTruthy();
+    expect(screen.getByText(/Renews /)).toBeTruthy();
   });
 
   it('stays quiet when the rider cancels, and explains a failed purchase', async () => {
@@ -168,11 +198,12 @@ describe('BillingScreen', () => {
     await renderScreen(store);
     await screen.findByText('£4.49 / month');
     await act(async () => { fail({ cancelled: true, message: 'cancelled' }); });
-    expect(screen.queryByText(/didn’t go through/)).toBeNull();
+    expect(screen.queryByText(/couldn’t confirm your purchase/)).toBeNull();
     await act(async () => { fail({ cancelled: false, message: 'declined' }); });
-    expect(screen.getByText(/didn’t go through/)).toBeTruthy();
-    await fireEvent.press(screen.getByText(/didn’t go through/));
-    expect(screen.queryByText(/didn’t go through/)).toBeNull();
+    expect(screen.getByText(/couldn’t confirm your purchase.*Restore purchases/)).toBeTruthy();
+    expect(screen.queryByText(/haven’t been charged/)).toBeNull();
+    await fireEvent.press(screen.getByText(/couldn’t confirm your purchase/));
+    expect(screen.queryByText(/couldn’t confirm your purchase/)).toBeNull();
   });
 
   it('restores purchases', async () => {
@@ -210,8 +241,9 @@ describe('BillingScreen', () => {
   it('disables buying when the store isn’t reachable, but still allows restore', async () => {
     const { store } = fakeStore({ connect: jest.fn(async () => false) });
     await renderScreen(store);
-    expect(await screen.findByText('Subscriptions can’t be bought right now.')).toBeTruthy();
-    expect(screen.getByLabelText('Subscribe to Premium, Price unavailable').props.accessibilityState.disabled).toBe(true);
+    expect(await screen.findByText(/Subscriptions aren’t available right now/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Subscribe/ })).toBeNull();
+    expect(screen.queryByText('Price unavailable')).toBeNull();
     expect(screen.queryByText('£4.99 / month')).toBeNull();
     expect(screen.getByText('Restore purchases')).toBeTruthy();
   });

@@ -1,0 +1,124 @@
+import * as React from 'react';
+import { Alert, Linking } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { NotificationsPage } from '../../src/screens/NotificationsPage';
+import { ApiError } from '../../src/api/client';
+import { PushNotConfiguredError } from '../../src/notifications/pushNotifications';
+
+const mockEnable = jest.fn();
+const mockDisable = jest.fn();
+const mockClient = {};
+const mockRefresh = jest.fn();
+const mockStop = jest.fn();
+const mockPermission = jest.fn();
+let mockInitial = { on: false, permission: 'granted' };
+let mockDeviceHandler: (next: boolean) => void;
+let mockPublish: (p: { on: boolean; permission: string }) => void;
+
+jest.mock('@react-navigation/native', () => ({
+  useFocusEffect: (fn: Parameters<typeof React.useEffect>[0]) => jest.requireActual<typeof import('react')>('react').useEffect(fn, [fn]),
+}));
+jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: 'test-rider', client: mockClient }) }));
+jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({
+  notifyInvites: true, notifyChat: true, notifyUpdates: true,
+  setNotifyInvites: jest.fn(), setNotifyChat: jest.fn(), setNotifyUpdates: jest.fn(),
+}) }));
+jest.mock('../../src/screens/SettingsListUi', () => {
+  const { Switch, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    SettingsGroup: ({ note, children }: {note?: string; children: React.ReactNode}) => (
+      <View>{children}{note ? <Text>{note}</Text> : null}</View>
+    ),
+    SwitchRow: ({ title, busy, disabled, value, onValueChange }: {
+      title: string; busy?: boolean; disabled?: boolean; value: boolean; onValueChange: (value: boolean) => void;
+    }) => {
+      if (title === 'Notifications on this device') mockDeviceHandler = onValueChange;
+      return <Switch accessibilityLabel={title} accessibilityState={{ busy, disabled }} disabled={disabled} value={value} onValueChange={onValueChange} />;
+    },
+  };
+});
+jest.mock('../../src/notifications/pushNotifications', () => ({
+  PushNotConfiguredError: class PushNotConfiguredError extends Error { constructor() { super('Push not configured'); } },
+  enablePush: (...args: unknown[]) => mockEnable(...args),
+  disablePush: (...args: unknown[]) => mockDisable(...args),
+  pushPermission: () => mockPermission(),
+  watchPushDeviceStatus: (_id: string, publish: typeof mockPublish) => {
+    mockPublish = publish;
+    publish(mockInitial);
+    return { stop: mockStop, refresh: mockRefresh };
+  },
+}));
+
+const toggle = () => screen.getByLabelText('Notifications on this device');
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockEnable.mockReset();
+  mockDisable.mockReset();
+  mockInitial = { on: false, permission: 'granted' };
+  mockPermission.mockResolvedValue('denied');
+  mockRefresh.mockResolvedValue(undefined);
+});
+
+test('first tap shows registration is running and does not claim notifications are on', async () => {
+  let finish!: (value: boolean) => void;
+  mockEnable.mockReturnValueOnce(new Promise<boolean>(resolve => { finish = resolve; }));
+  const result = await render(<NotificationsPage />);
+  const sameTickHandler = mockDeviceHandler;
+  await act(async () => { sameTickHandler(true); sameTickHandler(true); });
+  expect(screen.getByText('Turning on notifications…')).toBeTruthy();
+  expect(toggle()).toBeDisabled();
+  expect(toggle()).not.toBeChecked();
+  await act(async () => { mockPublish({ on: true, permission: 'granted' }); });
+  expect(toggle()).not.toBeChecked();
+  expect(mockEnable).toHaveBeenCalledTimes(1);
+  await act(async () => { finish(true); });
+  expect(toggle()).toBeChecked();
+  expect(toggle()).not.toBeDisabled();
+  expect(mockRefresh).toHaveBeenCalled();
+  await result.unmount();
+  expect(mockStop).toHaveBeenCalled();
+});
+
+test('off waits for the server before showing the change', async () => {
+  mockInitial.on = true;
+  let finish!: () => void;
+  mockDisable.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  await render(<NotificationsPage />);
+  await fireEvent(toggle(), 'valueChange', false);
+  expect(screen.getByText('Turning off notifications…')).toBeTruthy();
+  expect(toggle()).toBeChecked();
+  expect(mockDisable).toHaveBeenCalledWith(mockClient, 'test-rider', { requireServerAck: true });
+  await act(async () => { finish(); });
+  expect(toggle()).not.toBeChecked();
+});
+
+test('denied permission keeps notifications off and offers to open iOS Settings', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const open = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
+  try {
+    mockEnable.mockResolvedValueOnce(false);
+    await render(<NotificationsPage />);
+    await fireEvent(toggle(), 'valueChange', true);
+    expect(toggle()).not.toBeChecked();
+    expect(await screen.findByText(/Notifications are blocked/)).toBeTruthy();
+    alert.mock.calls[0]?.[2]?.find(button => button.text === 'Open Settings')?.onPress?.();
+    expect(open).toHaveBeenCalledTimes(1);
+  } finally { alert.mockRestore(); open.mockRestore(); }
+});
+
+test.each([
+  [new PushNotConfiguredError(), /Push not configured/],
+  [new ApiError(409, { error: 'device_in_use' }), /linked to another Rider Comms account/],
+  [new Error('Offline'), /Check your connection/],
+])('setup errors clear the pending state without enabling notifications', async (error, message) => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    mockEnable.mockRejectedValueOnce(error);
+    await render(<NotificationsPage />);
+    await fireEvent(toggle(), 'valueChange', true);
+    await act(async () => {});
+    expect(toggle()).not.toBeDisabled();
+    expect(toggle()).not.toBeChecked();
+    expect(alert).toHaveBeenCalledWith('Couldn’t change notifications', expect.stringMatching(message));
+  } finally { alert.mockRestore(); }
+});

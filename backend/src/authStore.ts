@@ -3,9 +3,9 @@ import { errorFields, log } from './log.ts';
 import { roleCan } from './staffRoles.ts';
 import type { StaffPermission, StaffRole } from './staffRoles.ts';
 import type { ScryptOptions } from 'node:crypto';
-import { generateRideCode } from '@rider-comms/shared';
+import { ACCOUNT_PASSWORD_MAX_LENGTH, generateRideCode, isNewAccountPassword } from '@rider-comms/shared';
 import { getPool, ensureMigrated, withTransaction } from './db.ts';
-import { sendPasswordResetEmail, sendVerificationEmail } from './email.ts';
+import { sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from './email.ts';
 import { containsObjectionableText } from './contentFilter.ts';
 
 
@@ -51,7 +51,6 @@ export interface SecurityEvent {
   device: string | null;
   createdAt: number;
 }
-const MAX_PASSWORD_LENGTH = 128;
 // A valid, fixed scrypt record used only to equalise the cost of an unknown
 // username and a wrong password. Without it, login timing exposes whether a
 // username exists before credentials have been authenticated.
@@ -69,10 +68,6 @@ function isValidUsername(username: unknown): username is string {
 
 function isValidEmail(email: unknown): email is string {
   return typeof email === 'string' && email.length <= 254 && EMAIL_PATTERN.test(email);
-}
-
-function isStrongEnoughPassword(password: unknown): password is string {
-  return typeof password === 'string' && password.length >= 8 && password.length <= MAX_PASSWORD_LENGTH;
 }
 
 function scryptOptionsForAlgorithm(algorithm: string): ScryptOptions | null {
@@ -123,12 +118,15 @@ export class AuthStore {
    */
   private readonly sendVerificationEmailFn: typeof sendVerificationEmail;
   private readonly sendPasswordResetEmailFn: typeof sendPasswordResetEmail;
+  private readonly sendPasswordChangedEmailFn: typeof sendPasswordChangedEmail;
   constructor(
     sendVerificationEmailFn: typeof sendVerificationEmail = sendVerificationEmail,
-    sendPasswordResetEmailFn: typeof sendPasswordResetEmail = sendPasswordResetEmail
+    sendPasswordResetEmailFn: typeof sendPasswordResetEmail = sendPasswordResetEmail,
+    sendPasswordChangedEmailFn: typeof sendPasswordChangedEmail = sendPasswordChangedEmail
   ) {
     this.sendVerificationEmailFn = sendVerificationEmailFn;
     this.sendPasswordResetEmailFn = sendPasswordResetEmailFn;
+    this.sendPasswordChangedEmailFn = sendPasswordChangedEmailFn;
   }
 
   private digest(token: string): string { return sessionTokenHash(token); }
@@ -256,7 +254,7 @@ export class AuthStore {
     if (!isValidUsername(username)) return { error: 'invalid_username' };
     if (containsObjectionableText(username)) return { error: 'objectionable_username' };
     if (!isValidEmail(email)) return { error: 'invalid_email' };
-    if (!isStrongEnoughPassword(password)) return { error: 'weak_password' };
+    if (!isNewAccountPassword(password)) return { error: 'weak_password' };
     await ensureMigrated();
     const passwordHash = await hashPassword(password);
     let riderId: string;
@@ -283,7 +281,7 @@ export class AuthStore {
   }
 
   async logIn(username: unknown, password: unknown, deviceName?: unknown): Promise<LogInResult> {
-    if (!isValidUsername(username) || typeof password !== 'string' || password.length < 1 || password.length > MAX_PASSWORD_LENGTH) return { error: 'invalid_credentials' };
+    if (!isValidUsername(username) || typeof password !== 'string' || password.length < 1 || password.length > ACCOUNT_PASSWORD_MAX_LENGTH) return { error: 'invalid_credentials' };
     await ensureMigrated();
     const pool = getPool();
     const { rows } = await pool.query<{ id: string; password_hash: string; password_algorithm: string; email_verified_at: Date | null; suspended_at: string | number | null; suspended_until: string | number | null; terms_version: string | null }>(
@@ -396,11 +394,11 @@ export class AuthStore {
   }
 
   async resetPassword(token: unknown, password: unknown): Promise<ResetPasswordResult> {
-    if (!isStrongEnoughPassword(password)) return { error: 'weak_password' };
+    if (!isNewAccountPassword(password)) return { error: 'weak_password' };
     if (typeof token !== 'string' || !token) return { error: 'invalid_token' };
     await ensureMigrated();
     const passwordHash = await hashPassword(password);
-    return withTransaction(async (client) => {
+    const result = await withTransaction(async (client): Promise<{ reset: true; recipient: string | null } | { error: 'invalid_token' | 'expired_token' }> => {
       const { rows } = await client.query<{ user_id: string; expires_at: Date }>(
         'SELECT user_id, expires_at FROM password_resets WHERE token_hash = $1 FOR UPDATE',
         [this.digest(token)]
@@ -413,8 +411,11 @@ export class AuthStore {
       if (new Date(row.expires_at).getTime() < Date.now()) {
         return { error: 'expired_token' };
       }
-      await client.query(
-        'UPDATE users SET password_hash = $1, password_algorithm = $2 WHERE id = $3',
+      const updated = await client.query<{ email: string | null }>(
+        `UPDATE users u SET password_hash = $1, password_algorithm = $2 WHERE u.id = $3
+         RETURNING CASE WHEN lower(u.email) LIKE '%@privaterelay.appleid.com'
+           AND EXISTS (SELECT 1 FROM apple_account_identities a WHERE a.rider_id = u.id AND a.relay_enabled IS FALSE)
+           THEN NULL ELSE u.email END AS email`,
         [passwordHash, PASSWORD_ALGORITHM, row.user_id]
       );
       await client.query('DELETE FROM account_sessions WHERE user_id = $1', [row.user_id]);
@@ -424,8 +425,19 @@ export class AuthStore {
         `INSERT INTO security_events (rider_id, event, created_at) VALUES ($1, 'password_reset', $2)`,
         [row.user_id, Date.now()],
       );
-      return { reset: true };
+      return { reset: true, recipient: updated.rows[0]?.email ?? null };
     });
+    if ('error' in result) return result;
+
+    // The reset is committed. Alert the owner without making success depend
+    // on delivery (or even waiting for the provider to finish).
+    const recipient = result.recipient;
+    if (recipient) {
+      void Promise.resolve()
+        .then(() => this.sendPasswordChangedEmailFn(recipient))
+        .catch(() => log('error', 'password_changed_notice_failed', {}));
+    }
+    return { reset: true };
   }
 
   async getIdentity(riderId: string): Promise<AccountIdentity | undefined> {
@@ -512,7 +524,7 @@ export class AuthStore {
    * sensitive changes for the next STAFF_REAUTH_WINDOW_MS.
    */
   async reauthenticate(riderId: string, token: string, password: unknown): Promise<boolean> {
-    if (typeof password !== 'string' || password.length < 1 || password.length > MAX_PASSWORD_LENGTH) {
+    if (typeof password !== 'string' || password.length < 1 || password.length > ACCOUNT_PASSWORD_MAX_LENGTH) {
       await this.clearRecentReauthentication(riderId, token);
       return false;
     }

@@ -91,7 +91,8 @@ appId: com.ridercomms.app
 # elsewhere in this flow appear here.
 # The buttons are tapped by test ID, after the screen settles: on #564 four
 # taps on the "Get started" text in a row were dropped while the welcome
-# step was still animating in.
+# step was still animating in. Check again for the delayed iOS password
+# sheet on each retry; a sheet can cover the next button after Get started.
 - extendedWaitUntil:
     visible:
       id: onboarding-get-started
@@ -102,20 +103,75 @@ appId: com.ridercomms.app
       - waitForAnimationToEnd
       - runFlow:
           when:
+            platform: iOS
+            visible: '^Save Password[?]$'
+          commands:
+            - tapOn: '^Not Now$'
+            - waitForAnimationToEnd
+      - runFlow:
+          when:
             visible: "Get started"
           commands:
             - tapOn: "Get started"
       - tapOn:
           id: onboarding-get-started
           optional: true
+      - runFlow:
+          when:
+            platform: iOS
+            visible: '^Save Password[?]$'
+          commands:
+            - tapOn: '^Not Now$'
+            - waitForAnimationToEnd
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: onboarding-map-next
+                timeout: 5000
+      - runFlow:
+          when:
+            platform: Android
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: onboarding-continue
+                timeout: 5000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "Find your way"
+      - waitForAnimationToEnd
+      - tapOn:
+          id: ^onboarding-map-next$
+          retryTapIfNoChange: false
       - extendedWaitUntil:
-          visible:
-            id: onboarding-continue
-          timeout: 5000
+          visible: "Ride and talk together"
+          timeout: 15000
+      - assertVisible: "Nearby Voice"
+      - waitForAnimationToEnd
+      - tapOn:
+          id: ^onboarding-ride-next$
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible: "Your location"
+          timeout: 15000
+      - assertVisible:
+          id: ^onboarding-continue$
 - retry:
     maxRetries: 4
     commands:
       - waitForAnimationToEnd
+      - runFlow:
+          when:
+            platform: iOS
+            visible: '^Save Password[?]$'
+          commands:
+            - tapOn: '^Not Now$'
+            - waitForAnimationToEnd
       - runFlow:
           when:
             visible:
@@ -128,7 +184,7 @@ appId: com.ridercomms.app
             visible: "Your location"
           commands:
             - tapOn:
-                text: "^Continue$"
+                text: "^(Continue|Open map)$"
                 optional: true
       - extendedWaitUntil:
           visible:
@@ -327,32 +383,37 @@ appId: com.ridercomms.app
           visible:
             id: close-menu
           timeout: 10000
-# "Your plan" is in the second group of the premium menu. On short
-# Android/iOS viewports it is below the fold, so opening the menu is not
-# sufficient: scroll the visible ScrollView before selecting the destination.
-# A retry must not tap open-menu after the menu has already been opened.
+# Open the plan only if not already there. On retries the transition may
+# already have completed, so check the screen ID, not changing paywall copy.
 - retry:
     maxRetries: 3
     commands:
       - runFlow:
           when:
-            visible:
-              id: open-menu
+            notVisible:
+              id: billing-screen-title
           commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: open-menu
+                commands:
+                  - tapOn:
+                      id: open-menu
+            - extendedWaitUntil:
+                visible:
+                  id: close-menu
+                timeout: 8000
+            - waitForAnimationToEnd
+            - scrollUntilVisible:
+                element:
+                  id: menu-your-plan
+                direction: DOWN
             - tapOn:
-                id: open-menu
+                id: menu-your-plan
       - extendedWaitUntil:
           visible:
-            id: close-menu
-          timeout: 8000
-      - waitForAnimationToEnd
-      - scrollUntilVisible:
-          element: "Your plan(,.*)?"
-          direction: DOWN
-      - tapOn: "Your plan(,.*)?"
-      # The screen's own introduction distinguishes Billing from the menu row.
-      - extendedWaitUntil:
-          visible: "Plans change how far Nearby reaches.*"
+            id: billing-screen-title
           timeout: 10000
 - takeScreenshot: authenticated-billing
 # A real process restart must restore the default Remember me session.

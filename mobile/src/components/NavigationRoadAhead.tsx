@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, Platform } from 'react-native';
 import { colors, darkColors } from '../theme';
 import { GLANCE_TEXT_MAX_SCALE, useNavigationPalette } from '../navigationTone';
 import { HazardNavigationIcon } from './HazardIcon';
@@ -17,7 +17,25 @@ export function NavigationRoadAhead({
   unit: NavigationUnit;
 }): React.JSX.Element | null {
   const { night: isNight } = useNavigationPalette();
-  if (alerts.length === 0) return null;
+  const nearest = alerts[0];
+  if (!nearest) return null;
+
+  // The route already supplies alerts in distance order. On iOS use the
+  // whole strip for the first one's actual name rather than two icon-only
+  // notices. Keep the distance visible even on a narrow screen.
+  if (Platform.OS === 'ios') {
+    const label = navigationHazardLabel(nearest.hazard.type);
+    const distance = formatNavigationDistance(nearest.distanceAheadMeters, unit);
+    return (
+      <View style={[styles.container, isNight && night.container]} accessibilityRole="summary">
+        <View style={[styles.event, isNight && night.event]} accessible accessibilityLabel={`${label}, ${distance} ahead`}>
+          <HazardNavigationIcon type={nearest.hazard.type} size={22} />
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={2} style={[styles.reportName, isNight && night.distance]}>{label}</Text>
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={1} style={[styles.distance, isNight && night.distance]}>{distance}</Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, isNight && night.container]} accessibilityRole="summary">
@@ -81,6 +99,15 @@ const styles = StyleSheet.create({
     minHeight: 32,
     borderRadius: 9,
     backgroundColor: colors.surfaceRaised,
+  },
+  reportName: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 3,
+    color: colors.textPrimary,
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '700',
   },
   distance: {
     flexShrink: 0,

@@ -1,0 +1,128 @@
+import type { PlacesClient } from './places';
+import { ApiError } from './client.ts';
+import type { PlaceSummary, RiderCommsClient } from './client.ts';
+import { distanceToPathMeters, lookAheadCoordinateOnPath, remainingDistanceOnPathMeters } from './directions.ts';
+import type { InAppNavigationRoute, NavigationRouteStep, RouteCoordinate } from './directions';
+
+export type NativeMapsProvider = PlacesClient & Pick<RiderCommsClient, 'getDrivingRoute' | 'searchAlongRoute'>;
+type AppleRouteLeg = {
+  name: string;
+  coordinates: RouteCoordinate[];
+  distance: number;
+  expectedTravelTime: number;
+  steps: Omit<NavigationRouteStep, 'durationSeconds'>[];
+};
+type MapKitResult = Omit<PlaceSummary, 'id'>;
+export interface MapKitPlaceBridge {
+  savedPlace(identifier: string): Promise<MapKitResult>;
+  drivingLeg(origin: [number, number], destination: [number, number], highways: boolean, tolls: boolean, alternatives: boolean): Promise<AppleRouteLeg[]>;
+  search(query: string, categories: string[], latitude: number, longitude: number, radius: number): Promise<MapKitResult[]>;
+}
+
+const CATEGORY: Readonly<Record<string, string>> = {
+  gas_station: 'MKPOICategoryGasStation',
+  electric_vehicle_charging_station: 'MKPOICategoryEVCharger',
+  parking: 'MKPOICategoryParking',
+  restaurant: 'MKPOICategoryRestaurant',
+  cafe: 'MKPOICategoryCafe',
+  coffee_shop: 'MKPOICategoryCafe',
+};
+
+async function appleSearch(
+  bridge: MapKitPlaceBridge | null, query: string, categories: string[], near: RouteCoordinate, radius: number,
+): Promise<PlaceSummary[]> {
+  if (!bridge) throw new ApiError(503, { error: 'apple_maps_unavailable' });
+  const places = await bridge.search(query, categories, near.lat, near.lon, radius);
+  const unique = new Map<string, PlaceSummary>();
+  for (const place of places) {
+    const id = `apple:${place.lat}:${place.lon}:${place.name}`;
+    unique.set(id, { ...place, id });
+  }
+  return [...unique.values()];
+}
+
+/** Apple results are retained only in the current search session. */
+export function createMapKitPlaces(bridge: MapKitPlaceBridge | null): NativeMapsProvider {
+  let latestRequest = 0;
+  let selection: { token: string; results: Map<string, PlaceSummary>; expiresAt: number } | undefined;
+  return {
+    async getDrivingRoute(origin, destination, avoid, via, waypoints) {
+      if (!bridge) throw new ApiError(503, { error: 'apple_maps_unavailable' });
+      // MapKit does not expose a ferry avoidance control. Never promise that
+      // this route meets a rider's avoid-ferries choice or fall back to Google.
+      if (avoid?.ferries) throw new ApiError(422, { error: 'apple_ferry_avoidance_unavailable' });
+      const stops = [...(via ? [via] : []), ...(waypoints ?? []), destination];
+      const legs: InAppNavigationRoute[] = [];
+      let cursor = origin;
+      const tuple = ({ lat, lon }: RouteCoordinate): [number, number] => [lat, lon];
+      for (const stop of stops) {
+        const [first, ...rest] = await bridge.drivingLeg(tuple(cursor), tuple(stop), !!avoid?.highways, !!avoid?.tolls, stops.length === 1);
+        if (!first) throw new ApiError(503, { error: 'apple_route_unavailable' });
+        const route = appleRoute(first);
+        if (stops.length === 1) return { ...route, alternatives: rest.map(appleRoute) };
+        legs.push(route);
+        cursor = stop;
+      }
+      return {
+        coordinates: legs.flatMap((leg) => leg.coordinates),
+        steps: legs.flatMap((leg) => leg.steps),
+        distanceMeters: legs.reduce((sum, leg) => sum + leg.distanceMeters, 0),
+        durationSeconds: legs.reduce((sum, leg) => sum + leg.durationSeconds, 0),
+      };
+    },
+    async searchAlongRoute(query, path) {
+      const start = path[0];
+      if (!start || path.length < 2) return { places: [] };
+      const length = remainingDistanceOnPathMeters(start, path);
+      const probes = [0, 6_000, 12_000].filter((offset) => offset < length || offset === 0);
+      const nearby = (await Promise.all(probes.map((offset) =>
+        appleSearch(bridge, query, [], lookAheadCoordinateOnPath(start, path, offset), 4_000),
+      ))).flat();
+      const unique = new Map(nearby.map((place) => [place.id, place]));
+      return { places: [...unique.values()].filter((place) => distanceToPathMeters(place, path) <= 1_500).slice(0, 12) };
+    },
+    async searchPlaces(query, near) {
+      return { places: await appleSearch(bridge, query, [], near, 15_000) };
+    },
+    async searchNearbyPlaces(types, near) {
+      const categories = [...new Set(types.map((type) => CATEGORY[type]).filter(Boolean))];
+      // Repair currently has no equivalent in the supported category set.
+      if (!categories.length && types.includes('car_repair')) {
+        return { places: await appleSearch(bridge, 'vehicle repair', [], near, 5_000) };
+      }
+      if (!categories.length) return { places: [] };
+      return { places: await appleSearch(bridge, '', categories, near, 5_000) };
+    },
+    async suggestPlaces(query, near, token) {
+      const request = ++latestRequest;
+      selection = undefined;
+      const places = await appleSearch(bridge, query, [], near, 15_000);
+      if (request !== latestRequest) return { suggestions: [] };
+      selection = { token, expiresAt: Date.now() + 120_000, results: new Map(places.map((place) => [place.id, place])) };
+      return { suggestions: places.map(({ id, name, address, lat, lon }) => ({ id, name, address, mapCoordinate: { lat, lon } })) };
+    },
+    async placeDetails(id, token) {
+      if (selection && selection.expiresAt <= Date.now()) selection = undefined;
+      const place = selection?.token === token ? selection.results.get(id) : undefined;
+      if (!place) throw new ApiError(404, { error: 'place_not_available' });
+      selection = undefined;
+      return { place };
+    },
+  };
+}
+
+
+function appleRoute(leg: AppleRouteLeg): InAppNavigationRoute {
+  const stepMeters = leg.steps.reduce((total, step) => total + step.distanceMeters, 0);
+  return {
+    coordinates: leg.coordinates,
+    summary: leg.name,
+    steps: leg.steps.map((step) => ({
+      ...step,
+      // MapKit supplies a whole-route ETA, not per-step travel times.
+      durationSeconds: stepMeters > 0 ? leg.expectedTravelTime * step.distanceMeters / stepMeters : 0,
+    })),
+    distanceMeters: leg.distance,
+    durationSeconds: leg.expectedTravelTime,
+  };
+}

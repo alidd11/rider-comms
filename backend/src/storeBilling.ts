@@ -149,7 +149,7 @@ export class AppleStoreVerifier implements StoreVerifier {
         const transaction = decodeJwsPayload(entry.signedTransactionInfo);
         const renewal = typeof entry.signedRenewalInfo === 'string' ? decodeJwsPayload(entry.signedRenewalInfo) : {};
         const productId = String(transaction.productId ?? '');
-        const tier = tierForProductId(productId);
+        const tier = tierForProductId(productId, 'apple');
         if (!tier || transaction.bundleId !== this.credentials.bundleId) continue;
         const graceEnds = Number(renewal.gracePeriodExpiresDate ?? 0);
         const expiresAt = Math.max(Number(transaction.expiresDate ?? 0), entry.status === APPLE_STATUS_GRACE_PERIOD ? graceEnds : 0);

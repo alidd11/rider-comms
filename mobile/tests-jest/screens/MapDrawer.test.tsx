@@ -1,11 +1,12 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { PlaceResult } from '../../src/api/places';
 import { recentPlacesStorageKey } from '../../src/search/recentPlaces';
 import { savedPlacesStorageKey } from '../../src/search/savedPlaces';
+import { resolveSavedApplePlace } from '../../src/api/nativeMapKitPlaces';
 import { MapDrawer } from '../../src/screens/MapDrawer';
 import type { MapDrawerProps } from '../../src/screens/MapDrawer';
 
@@ -17,6 +18,9 @@ const SAFE_AREA_METRICS = {
 // One stable client: a new object per render would re-run the search bar's
 // effects forever.
 const mockAuth = { riderId: 'rider-1', client: { searchNearbyPlaces: jest.fn() } };
+jest.mock('../../src/api/nativeMapKitPlaces', () => ({ resolveSavedApplePlace: jest.fn() }));
+jest.mock('../../src/screens/ApplePlaceResultsMap', () => ({ ApplePlaceResultsMap: () => null }));
+
 jest.mock('../../src/auth/AuthContext', () => ({
   useAuth: () => mockAuth,
 }));
@@ -114,6 +118,7 @@ it('opens to recent places, and a chosen place closes it again', async () => {
   await act(async () => {});
   expect(screen.getByLabelText('Hide recent places')).toBeTruthy();
   expect(screen.getByText('Ace Cafe London')).toBeTruthy();
+  expect(StyleSheet.flatten(screen.getByTestId('map-drawer-recent').props.style).height).toBeGreaterThan(250);
 
   await fireEvent.press(screen.getByLabelText('Recent place: Ace Cafe London, North Circular Rd'));
   expect(onSelectPlace).toHaveBeenCalledWith(expect.objectContaining({ id: 'ace' }));
@@ -124,7 +129,14 @@ it('says where recent places will appear before there are any', async () => {
   await render(<Harness />);
   await fireEvent.press(screen.getByLabelText('Show recent places'));
   await act(async () => {});
-  expect(screen.getByText('Places you search for show up here.')).toBeTruthy();
+  expect(screen.getByText('No recent places yet')).toBeTruthy();
+  const height = () => StyleSheet.flatten(screen.getByTestId('map-drawer-recent').props.style).height;
+  expect(height()).toBeLessThan(200);
+  await act(async () => {
+    screen.getByTestId('map-drawer-empty').props.onLayout({ nativeEvent: { layout: { height: 120 } } });
+  });
+  expect(height()).toBeGreaterThan(120);
+  expect(height()).toBeLessThan(600);
   expect(screen.getByLabelText('Set Home')).toBeTruthy();
   expect(screen.getByLabelText('Petrol stations nearby')).toBeTruthy();
 });
@@ -225,4 +237,50 @@ it('press and hold on an empty Home goes straight to choosing it, and Change reo
   expect(screen.getByLabelText('Set Work')).toBeTruthy();
   expect(JSON.parse(await AsyncStorage.getItem(savedPlacesStorageKey('rider-1')) ?? '{}').work).toBeUndefined();
   alert.mockRestore();
+});
+
+
+it('loads an Apple shortcut at tap time and leaves the stored reference intact on failure', async () => {
+  const key = savedPlacesStorageKey('rider-1');
+  await AsyncStorage.setItem(key, JSON.stringify({ home: { applePlaceId: 'apple-home' } }));
+  const resolve = jest.mocked(resolveSavedApplePlace);
+  const onRouteToPlace = jest.fn();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    resolve.mockResolvedValueOnce({ ...ACE, id: 'apple:apple-home' }).mockRejectedValueOnce(new Error('offline'));
+    await render(<Harness onRouteToPlace={onRouteToPlace} />);
+    const home = await screen.findByLabelText('Home');
+    await fireEvent.press(home);
+    expect(resolve).toHaveBeenCalledWith('apple-home');
+    expect(onRouteToPlace).toHaveBeenCalledWith(expect.objectContaining({ id: 'apple:apple-home' }));
+    await fireEvent.press(home);
+    expect(alert).toHaveBeenLastCalledWith('Saved place unavailable', expect.any(String));
+    expect(onRouteToPlace).toHaveBeenCalledTimes(1);
+    expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({ home: { applePlaceId: 'apple-home' } });
+    await fireEvent(home, 'longPress');
+    expect(alert).toHaveBeenLastCalledWith('Home', 'Manage this saved Apple Maps place.', expect.any(Array));
+  } finally {
+    alert.mockRestore();
+    resolve.mockReset();
+  }
+});
+
+it('never starts an older shortcut route after a second tap supersedes it', async () => {
+  await AsyncStorage.setItem(savedPlacesStorageKey('rider-1'), JSON.stringify({
+    home: { applePlaceId: 'apple-home' }, work: { applePlaceId: 'apple-work' },
+  }));
+  const resolve = jest.mocked(resolveSavedApplePlace);
+  let complete!: (result: PlaceResult) => void;
+  resolve.mockImplementationOnce(() => new Promise(done => { complete = done; }))
+    .mockResolvedValueOnce({ ...ACE, id: 'apple:apple-work' });
+  const onRouteToPlace = jest.fn();
+  try {
+    await render(<Harness onRouteToPlace={onRouteToPlace} />);
+    await fireEvent.press(await screen.findByLabelText('Home'));
+    await fireEvent.press(screen.getByLabelText('Work'));
+    await act(async () => complete({ ...ACE, id: 'apple:apple-home' }));
+    expect(onRouteToPlace.mock.calls).toEqual([[expect.objectContaining({ id: 'apple:apple-work' })]]);
+  } finally {
+    resolve.mockReset();
+  }
 });
