@@ -2251,8 +2251,11 @@ test.describe('staff dashboard', () => {
         contentType: 'application/json', body: JSON.stringify({ error: 'session_expired' }) });
     });
     await page.goto('/admin.html#system');
-    await expect(page.locator('.empty-title')).toHaveText('Your session has expired');
+    // The dead session is cleared and Staff sign-in is offered in place.
+    await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Rider Comms username' })).toBeVisible();
     await expect(page.locator('#nav')).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('rider-comms-staff-session-v1'))).toBeNull();
   });
 
   test('an unavailable staff access check offers a retry', async ({ page }) => {
@@ -3499,4 +3502,56 @@ test('case desk and partner applications export what is loaded as CSV', async ({
   lines = await read(await download);
   expect(lines[0]).toBe('Reference,Business,Type,Category,Country,Status,Owner,Updated (UTC)');
   expect(lines.some((line) => line.includes('Twisties Moto Gear'))).toBe(true);
+});
+
+test('a decision another admin has just reviewed explains itself instead of a raw error', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.route(`${API}/admin/decision-reviews`, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await route.fulfill({ status: 409, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ error: 'already_reviewed' }) });
+  });
+  await page.goto('/admin.html#quality');
+  const card = page.locator('[data-action-id="act-r1"]');
+  await card.getByRole('button', { name: 'Agree', exact: true }).click();
+  await expect(card.getByRole('alert')).toHaveText('Another admin has just reviewed this decision.');
+  await expect(card.getByRole('button', { name: 'Agree', exact: true })).toBeEnabled();
+});
+
+test('a column sort on Riders survives loading more riders', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  for (let index = 0; index < 55; index += 1) {
+    state.riders.push({ ...RIDERS[0], riderId: `rider_extra_${index}`, username: `extra${index}`, displayName: `Extra ${index}`, handle: `@extra${index}`, reportsAgainst: 0 });
+  }
+  await page.goto('/admin.html#riders');
+  const reports = page.getByRole('columnheader', { name: 'Reports' });
+  await reports.getByRole('button').click();
+  await expect(reports).toHaveAttribute('aria-sort', 'descending');
+  await page.getByRole('button', { name: 'Load more riders' }).click();
+  await expect(page.locator('.only-desktop tbody tr')).toHaveCount(57);
+  await expect(page.getByRole('columnheader', { name: 'Reports' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(page.locator('.only-desktop tbody tr').first()).toHaveAttribute('data-rider-id', 'rider_rex');
+});
+
+test('dropdowns, the account menu and the bell close when focus tabs away', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#rider/rider_maya');
+  const more = page.getByRole('button', { name: 'More actions' });
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  // From the last item in the list, Tab leaves it.
+  const items = page.locator('.dropdown-menu:not([hidden]) button');
+  await items.last().focus();
+  await page.keyboard.press('Tab');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+
+  const account = page.getByRole('button', { name: 'Account menu' });
+  await account.click();
+  await page.getByRole('button', { name: 'Sign out of Staff' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(account).toHaveAttribute('aria-expanded', 'false');
 });

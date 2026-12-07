@@ -120,6 +120,8 @@
     : view === 'case' || view === 'partner' ? `${view}/${detailCaseId}` : view;
   let riderQuery = '';
   let riderFilter = 'all';
+  /** The Riders table's column sort, kept while more riders load. */
+  let riderSort = null;
   let contentKind = 'hazards';
   /** System page: how many days of app crash reports to show (1, 7 or 30). */
   let crashDays = 7;
@@ -1503,7 +1505,7 @@
             el('td', { class: 'num', text: numberFormat.format(rider.friends) }),
             el('td', { class: 'num', text: numberFormat.format(rider.reportsAgainst) }),
             el('td', { class: 'actions-col' }, [riderRowActions(rider)]),
-          ]))]),
+          ]), { initial: riderSort, onSort: (next) => { riderSort = next; } })]),
         ]),
       ];
     const recentlyJoined = riders.filter((rider) => inReportingWindow(rider.createdAt, 7)).length;
@@ -1572,6 +1574,8 @@
     if (error.code === 'forbidden_target') return 'You cannot suspend yourself or another admin.';
     if (error.code === 'not_suspended') return 'This rider is not suspended.';
     if (error.code === 'already_suspended') return 'This rider is already suspended.';
+    if (error.code === 'already_reviewed') return 'Another admin has just reviewed this decision.';
+    if (error.code === 'own_decision') return 'You can’t review your own decision.';
     if (error.code === 'not_found') return 'That rider no longer exists.';
     if (error.code === 'reauth_cancelled') return 'Not changed: your password is needed for staff changes.';
     if (error.status === 403) return 'Your account is no longer staff.';
@@ -3116,6 +3120,8 @@
     // An item's own handler runs first; then the list closes without taking
     // focus back, so a dialog the item opened keeps it.
     menu.addEventListener('click', (event) => { if (event.target.closest('button, a')) close(); });
+    // Tabbing away closes the list, so it never stays open behind the focus.
+    wrap.addEventListener('focusout', (event) => { if (!menu.hidden && event.relatedTarget && !wrap.contains(event.relatedTarget)) close(); });
     wrap.addEventListener('keydown', (event) => {
       if (menu.hidden) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close({ focusTrigger: true }); return; }
@@ -3155,10 +3161,11 @@
 
   /** A table whose column headers sort the rows already loaded. Columns with
    *  a sort key get a header button; the current order is in aria-sort. */
-  function sortableTable(columns, rows, renderRow) {
+  function sortableTable(columns, rows, renderRow, { initial = null, onSort = null } = {}) {
     const tbody = el('tbody');
-    let sortIndex = -1;
-    let direction = 1;
+    // An initial order (e.g. kept across "Load more") and a callback to remember it.
+    let sortIndex = initial?.index ?? -1;
+    let direction = initial?.direction ?? 1;
     const rank = (value) => (value === null || value === undefined || value === '' ? null : value);
     const compare = (a, b) => {
       const x = rank(a); const y = rank(b);
@@ -3177,6 +3184,7 @@
       button.addEventListener('click', () => {
         direction = sortIndex === index ? -direction : (column.descendingFirst ? -1 : 1);
         sortIndex = index;
+        onSort?.({ index, direction });
         draw();
       });
       th.append(button);
@@ -4589,7 +4597,11 @@
       } else if (error instanceof ApiError && error.status === 403) {
         notice('lock', 'This account is not staff', 'Ask an admin to give your account a staff role, then reload.');
       } else if (error instanceof ApiError && error.status === 401) {
-        notice('lock', 'Your session has expired', 'Sign in to the Rider Comms app in this browser, then reload this page.');
+        // Same as at start-up: forget the dead session and offer Staff sign-in here.
+        clearInterval(notifyTimer);
+        notifyEl.hidden = true;
+        clearStaffSession();
+        renderStaffSignIn('Your session has expired. Please sign in again.');
       } else {
         const retry = el('button', { type: 'button', class: 'button button-primary', text: 'Retry' });
         retry.addEventListener('click', () => void render());
@@ -5220,6 +5232,9 @@
   document.addEventListener('click', (event) => {
     if (footerEl.classList.contains('is-open') && !footerEl.contains(event.target)) setAccountMenu(false);
   });
+  footerEl.addEventListener('focusout', (event) => {
+    if (footerEl.classList.contains('is-open') && event.relatedTarget && !footerEl.contains(event.relatedTarget)) setAccountMenu(false);
+  });
   footerEl.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && footerEl.classList.contains('is-open')) {
       event.stopPropagation();
@@ -5356,6 +5371,9 @@
   }
   notifyButton.addEventListener('click', () => setNotifyPanel(notifyPanel.hidden));
   document.addEventListener('click', (event) => { if (!notifyPanel.hidden && !notifyEl.contains(event.target)) setNotifyPanel(false); });
+  notifyEl.addEventListener('focusout', (event) => {
+    if (!notifyPanel.hidden && event.relatedTarget && !notifyEl.contains(event.relatedTarget)) setNotifyPanel(false);
+  });
   notifyEl.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !notifyPanel.hidden) { event.stopPropagation(); setNotifyPanel(false, { restoreFocus: true }); }
   });
@@ -5389,7 +5407,11 @@
         allowed('view_cases') ? quiet(api('GET', '/admin/cases/summary')) : null,
         allowed('review_partners') ? quiet(api('GET', '/admin/partners/summary')) : null,
       ]);
-    } catch { return; }
+    } catch (error) {
+      // An expired session: stop checking and let the page offer sign-in.
+      if (error instanceof ApiError && error.status === 401) { clearInterval(notifyTimer); void render(); }
+      return;
+    }
     const seen = readSeen();
     const items = Array.isArray(inbox?.items) ? inbox.items : [];
     const fresh = items.filter((item) => Number(item.eventAt) > seen);
