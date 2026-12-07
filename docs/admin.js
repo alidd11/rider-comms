@@ -122,6 +122,7 @@
   let riderFilter = 'all';
   /** The Riders table's column sort, kept while more riders load. */
   let riderSort = null;
+  let staffSort = null;
   let contentKind = 'hazards';
   /** System page: how many days of app crash reports to show (1, 7 or 30). */
   let crashDays = 7;
@@ -4096,7 +4097,7 @@
         el('td', { class: 'muted' }, [granted(member)]),
         el('td', { class: 'muted' }, [timeEl(member.lastSeenAt, 'Over 30 days')]),
         el('td', {}, [staffActions(member)]),
-      ]))])]),
+      ]), { initial: staffSort, onSort: (next) => { staffSort = next; } })])]),
       ...signInHistory(events),
       el('details', { class: 'workspace-disclosure staff-roles-details' }, [
         el('summary', { text: 'Role permissions' }),

@@ -3537,6 +3537,20 @@ test('a column sort on Riders survives loading more riders', async ({ page }) =>
   await expect(page.locator('.only-desktop tbody tr').first()).toHaveAttribute('data-rider-id', 'rider_rex');
 });
 
+test('a column sort on Staff survives a refresh of the page', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#staff');
+  const role = page.getByRole('columnheader', { name: 'Role' });
+  await role.getByRole('button').click();
+  await expect(role).toHaveAttribute('aria-sort', 'ascending');
+  await page.locator('.only-desktop table').evaluate((table) => { table.dataset.before = 'refresh'; });
+  await page.locator('#refreshMobile').click();
+  await expect(page.locator('table[data-before]')).toHaveCount(0);
+  await expect(page.getByRole('columnheader', { name: 'Role' })).toHaveAttribute('aria-sort', 'ascending');
+});
+
 test('dropdowns, the account menu and the bell close when focus tabs away', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page);
