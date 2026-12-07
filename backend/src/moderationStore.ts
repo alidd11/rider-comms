@@ -851,9 +851,15 @@ export class ModerationStore {
   }
 
   /** Records that staff exported a rider's data, and why. */
-  async recordDataExport(riderId: string, staffId: string, note: string, now = Date.now()): Promise<ModerationAction> {
+  /** Logs a staff data export; `alongside` writes related rows in the same transaction. */
+  async recordDataExport(riderId: string, staffId: string, note: string, now = Date.now(),
+    alongside?: (client: PoolClient, actionId: string) => Promise<void>): Promise<ModerationAction> {
     await ensureMigrated();
-    return withTransaction((client) => this.recordAction(client, staffId, riderId, null, 'data_export', note, now));
+    return withTransaction(async (client) => {
+      const action = await this.recordAction(client, staffId, riderId, null, 'data_export', note, now);
+      await alongside?.(client, action.id);
+      return action;
+    });
   }
 
   /** The moderation audit log, newest first, optionally for one rider. */

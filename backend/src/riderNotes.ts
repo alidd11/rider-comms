@@ -8,7 +8,8 @@ export type RiderNote = { id: string; riderId: string; authorId: string; body: s
 /**
  * Internal staff notes about a rider: context for the next person who helps
  * them ("asked about a refund", "warned about speeding reports"). Notes are
- * append-only, never shown to the rider, and deleted with the account.
+ * append-only, staff-only in the app, included with their wording when staff
+ * answer the rider's formal access request, and deleted with the account.
  */
 export const riderNotes = {
   async list(riderId: string, limit = 100): Promise<RiderNote[]> {

@@ -1637,4 +1637,19 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS safety_reports_reporter_idx ON safety_reports (reporter_id);
     `,
   },
+  {
+    // A formal data access request: each record staff removed from the copy,
+    // and the exemption relied on, kept with the export's audit-log entry.
+    name: '0089_data_access_decisions',
+    sql: `
+      CREATE TABLE IF NOT EXISTS data_access_decisions (
+        action_id TEXT NOT NULL REFERENCES moderation_actions(id) ON DELETE CASCADE,
+        item_kind TEXT NOT NULL CHECK (item_kind IN ('staff_note', 'staff_action', 'report', 'case', 'case_note', 'decision_review')),
+        item_id TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK (decision IN ('edit', 'withhold')),
+        exemption TEXT NOT NULL CHECK (exemption IN ('third_party', 'crime_prevention', 'legal_privilege', 'other')),
+        PRIMARY KEY (action_id, item_kind, item_id)
+      );
+    `,
+  },
 ];

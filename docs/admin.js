@@ -1412,24 +1412,7 @@
   function exportButton(rider) {
     if (!allowed('manage_staff')) return null;
     const button = el('button', { type: 'button', class: 'button button-small', dataset: { action: 'export-data' }, text: 'Export data', 'aria-label': `Export ${rider.username}'s data` });
-    button.addEventListener('click', async () => {
-      const choice = await actionDialog({
-        title: `Export ${rider.username}’s account data?`,
-        description: 'For a verified access request only. This download contains personal data; store and share it securely.',
-        confirmLabel: 'Export',
-      });
-      if (!choice) return;
-      button.disabled = true;
-      try {
-        const data = await api('POST', `/admin/riders/${encodeURIComponent(rider.riderId)}/export`, { note: choice.note });
-        downloadJson(data, `rider-comms-data-${rider.riderId}-${new Date().toISOString().slice(0, 10)}.json`);
-        flash('Data export downloaded.');
-      } catch (error) {
-        flash(actionErrorMessage(error), 'danger');
-      } finally {
-        button.disabled = false;
-      }
-    });
+    button.addEventListener('click', () => void answerAccessRequest(rider, rider.username, button));
     return button;
   }
 
@@ -1574,6 +1557,7 @@
     if (error.code === 'already_suspended') return 'This rider is already suspended.';
     if (error.code === 'not_found') return 'That rider no longer exists.';
     if (error.code === 'reauth_cancelled') return 'Not changed: your password is needed for staff changes.';
+    if (error.code === 'review_changed' || error.code === 'review_incomplete') return 'Records about this rider changed while you were reviewing. Nothing was exported; start again.';
     if (error.status === 403) return 'Your account is no longer staff.';
     return `Failed: ${error.code || error.message}`;
   }
@@ -2854,6 +2838,130 @@
     });
   }
 
+  // ------------------------------------------------------- Access requests
+
+  const ACCESS_KIND_LABELS = { staff_note: 'Staff note', staff_action: 'Staff decision', report: 'Report about them', case: 'Support case', case_note: 'Support case note', decision_review: 'Second review of a decision' };
+  const ACCESS_EXEMPTIONS = [
+    ['third_party', 'Would identify someone else (e.g. the reporter)'],
+    ['crime_prevention', 'Would prejudice preventing or detecting crime'],
+    ['legal_privilege', 'Privileged legal advice'],
+    ['other', 'Another Data Protection Act 2018 exemption'],
+  ];
+  const ACCESS_DECISIONS = [['include', 'Include in full'], ['edit', 'Include with words removed'], ['withhold', 'Withhold']];
+
+  function accessItemTopic(item) {
+    if (item.kind === 'staff_action') return ACTION_LABELS[item.label] || item.label;
+    if (item.kind === 'report') return REASON_LABELS[item.label] || item.label;
+    if (item.kind === 'case' || item.kind === 'case_note') return CASE_KIND_LABELS[item.label] || item.label;
+    if (item.kind === 'decision_review') return item.label === 'agree' ? 'Agreed' : 'Disagreed';
+    return '';
+  }
+
+  /** A formal data access request (UK GDPR art. 15): the copy includes the
+   *  wording of every staff-written record about the rider. A person checks
+   *  each one first and may remove only what an exemption covers, naming it.
+   *  Resolves to { note, decisions } or null. */
+  function accessReviewDialog(name, items) {
+    return new Promise((resolve) => {
+      const rows = items.map((item, index) => {
+        const id = `access-${index}`;
+        const decision = el('select', { class: 'input select', id: `${id}-decision`, 'aria-label': `Decision for ${ACCESS_KIND_LABELS[item.kind]} ${index + 1}` }, [
+          ...(item.needsDecision ? [el('option', { value: '', text: 'Choose…' })] : []),
+          ...ACCESS_DECISIONS.map(([value, text]) => el('option', { value, text })),
+        ]);
+        const exemption = el('select', { class: 'input select', 'aria-label': `Exemption for ${ACCESS_KIND_LABELS[item.kind]} ${index + 1}` }, [
+          el('option', { value: '', text: 'Choose the exemption…' }),
+          ...ACCESS_EXEMPTIONS.map(([value, text]) => el('option', { value, text })),
+        ]);
+        const edited = el('textarea', { class: 'note', rows: 3, maxlength: 4000, 'aria-label': `Text to release for ${ACCESS_KIND_LABELS[item.kind]} ${index + 1}` });
+        edited.value = item.text;
+        const exemptionField = el('label', { class: 'field-label', hidden: true }, ['Why it can be removed', exemption]);
+        const editedField = el('label', { class: 'field-label', hidden: true }, ['Text to release (replace removed words with [removed])', edited]);
+        const sync = () => {
+          exemptionField.hidden = !decision.value || decision.value === 'include';
+          editedField.hidden = decision.value !== 'edit';
+        };
+        decision.addEventListener('change', sync);
+        const topic = accessItemTopic(item);
+        const box = el('fieldset', { class: 'access-item', dataset: { kind: item.kind, id: item.id } }, [
+          el('legend', { class: 'access-item-head' }, [
+            el('strong', { text: ACCESS_KIND_LABELS[item.kind] }),
+            topic ? el('span', { class: 'muted', text: ` · ${topic}` }) : null,
+            el('span', { class: 'muted', text: ` · ${new Date(item.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` }),
+            item.needsDecision ? badge('Check: another person’s words', 'warning') : null,
+          ]),
+          el('p', { class: 'access-item-text', text: item.text }),
+          el('label', { class: 'field-label', for: `${id}-decision` }, ['Decision', decision]),
+          exemptionField,
+          editedField,
+        ]);
+        return { item, box, decision, exemption, edited };
+      });
+      const note = el('textarea', { class: 'note', maxlength: MAX_NOTE_LENGTH, 'aria-label': 'Reason for the audit log', placeholder: 'The request: who asked, when and how you checked their identity (required)' });
+      const error = el('p', { class: 'error-text', role: 'alert' });
+      const confirm = el('button', { type: 'submit', class: 'button button-primary', text: 'Export' });
+      const cancel = el('button', { type: 'button', class: 'button', text: 'Cancel' });
+      const form = el('form', { class: 'dialog-body', novalidate: true }, [
+        el('h2', { class: 'card-title', id: 'accessTitle', text: `Answer ${name}’s data access request` }),
+        el('p', { class: 'card-description', text: 'Only for a request from the rider whose identity you have checked. Reply within one month of receiving it.' }),
+        items.length
+          ? el('p', { class: 'card-description', text: `The copy includes the wording of ${items.length === 1 ? 'the record' : `all ${items.length} records`} staff wrote about them. Staff names are left out. Remove words or withhold a record only when an exemption covers it, and choose which; the rider is told about removals, except those made to prevent crime.` })
+          : el('p', { class: 'card-description', text: 'Staff haven’t written any records about this rider, so there is nothing to review.' }),
+        items.length ? el('div', { class: 'access-items' }, rows.map((row) => row.box)) : null,
+        note,
+        error,
+        el('div', { class: 'actions' }, [cancel, confirm]),
+      ]);
+      const dialog = el('dialog', { class: 'dialog dialog-wide', 'aria-labelledby': 'accessTitle' }, [form]);
+      let result = null;
+      cancel.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => { dialog.remove(); resolve(result); });
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const fail = (message, control) => { error.textContent = message; control.focus(); };
+        const decisions = [];
+        for (const row of rows) {
+          const value = row.decision.value;
+          if (!value) return fail('Choose a decision for each record marked Check.', row.decision);
+          if (value === 'include') { decisions.push({ kind: row.item.kind, id: row.item.id, decision: 'include' }); continue; }
+          if (!row.exemption.value) return fail('Choose the exemption that allows the removal.', row.exemption);
+          if (value === 'edit') {
+            const text = row.edited.value.trim();
+            if (!text) return fail('Write the text to release, or withhold the record instead.', row.edited);
+            if (text === row.item.text.trim()) return fail('Nothing was removed. Choose Include in full, or remove the words.', row.edited);
+            decisions.push({ kind: row.item.kind, id: row.item.id, decision: 'edit', text, exemption: row.exemption.value });
+          } else {
+            decisions.push({ kind: row.item.kind, id: row.item.id, decision: 'withhold', exemption: row.exemption.value });
+          }
+        }
+        if (!note.value.trim()) return fail('Write a reason first. Every staff change is recorded with it.', note);
+        result = { note: note.value.trim(), decisions };
+        dialog.close();
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      (rows[0]?.decision ?? note).focus();
+    });
+  }
+
+  /** Reviews, then downloads, the formal copy of everything held about a rider. */
+  async function answerAccessRequest(rider, name, button) {
+    button.disabled = true;
+    try {
+      const path = `/admin/riders/${encodeURIComponent(rider.riderId)}`;
+      const { items } = await api('GET', `${path}/export-review`);
+      const choice = await accessReviewDialog(name, items);
+      if (!choice) return;
+      const data = await api('POST', `${path}/export`, choice);
+      downloadJson(data, `rider-comms-data-${rider.riderId}-${new Date().toISOString().slice(0, 10)}.json`);
+      flash('Data access copy downloaded. Send it to the rider securely.');
+    } catch (error) {
+      flash(actionErrorMessage(error), 'danger');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function formatUntil(ms) {
     return new Date(ms).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
@@ -2871,11 +2979,11 @@
       el('p', { class: 'note-body', text: note.body }),
     ]);
     const list = el('ul', { class: 'note-list' }, notes.map(noteItem));
-    const empty = emptyState('inbox', 'No notes yet', 'Notes are for staff only. The rider never sees them.');
+    const empty = emptyState('inbox', 'No notes yet', 'Notes are for staff, but the rider can ask for a copy. Write only what you’d be happy for them to read.');
     const body = [notes.length ? list : empty];
     if (canAdd) {
       const input = el('textarea', { class: 'input note-input', rows: 3, maxlength: 2000, 'aria-label': 'New internal note',
-        placeholder: 'Context for whoever helps this rider next. Staff only; never shown to the rider.' });
+        placeholder: 'Context for whoever helps this rider next. The rider can ask for a copy, so stick to facts.' });
       const add = el('button', { type: 'button', class: 'button button-primary', text: 'Add note' });
       const error = el('p', { class: 'error-text', role: 'alert' });
       add.addEventListener('click', async () => {
@@ -2956,9 +3064,7 @@
     signOut?.addEventListener('click', () => run(signOut, { title: `Sign ${name} out on every device?`, description: 'Every app and browser they’re signed in on has to sign in again. Use it for a lost phone or a shared password.', confirmLabel: 'Sign out everywhere', danger: true, templates: ['Lost phone.', 'Password shared with someone else.'] },
       ({ note }) => api('POST', path('sign-out'), { note }),
       (result) => flash(`Signed out of ${result.sessions} ${result.sessions === 1 ? 'device' : 'devices'}.`, 'success')));
-    exportData?.addEventListener('click', () => run(exportData, { title: `Export everything held about ${name}?`, description: 'For a data access request. The file downloads to this computer; keep it safe.', confirmLabel: 'Export' },
-      ({ note }) => api('POST', `/admin/riders/${encodeURIComponent(rider.riderId)}/export`, { note }),
-      (data) => downloadJson(data, `rider-comms-data-${rider.riderId}-${new Date().toISOString().slice(0, 10)}.json`)));
+    exportData?.addEventListener('click', () => void answerAccessRequest(rider, name, exportData));
 
     const facts = [
       ['Username', rider.username],

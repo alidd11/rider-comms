@@ -15,6 +15,7 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
   let ctx: TestServer;
   const cleanup = async () => {
     const pool = getPool();
+    await pool.query('DELETE FROM company_cases WHERE subject_rider_id = ANY($1::text[])', [SEEDED]);
     await pool.query('DELETE FROM moderation_actions WHERE target_rider_id = ANY($1::text[])', [SEEDED]);
     await pool.query('DELETE FROM rider_staff_notes WHERE rider_id = ANY($1::text[])', [SEEDED]);
     await pool.query('DELETE FROM safety_reports WHERE reporter_id = ANY($1::text[])', [SEEDED]);
@@ -52,12 +53,22 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
       [FRIEND, RIDER],
     );
     await pool.query(
-      `INSERT INTO moderation_actions (id, moderator_id, target_rider_id, report_id, action, note, created_at) VALUES ('a-exp-1', $1, $2, 'r-exp-1', 'dismiss', 'Internal staff note', 40)`,
+      `INSERT INTO moderation_actions (id, moderator_id, target_rider_id, report_id, action, note, created_at) VALUES ('a-exp-1', $1, $2, 'r-exp-1', 'dismiss', 'Moderator wording xyz', 40)`,
       [ADMIN, RIDER],
     );
     await pool.query(
       `INSERT INTO rider_staff_notes (id, rider_id, author_id, body, created_at) VALUES ('note-exp-1', $1, $2, 'Private support context', 50)`,
       [RIDER, ADMIN],
+    );
+    await pool.query(
+      `INSERT INTO company_cases (id, kind, title, description, subject_rider_id, created_by, created_at, updated_at)
+       VALUES ('00000000-0000-4000-8000-0000000e0001', 'support', 'Refund question', 'Asked about a refund', $1, $2, 60, 60)`,
+      [RIDER, ADMIN],
+    );
+    await pool.query(
+      `INSERT INTO company_case_events (id, case_id, actor_id, event, note, created_at)
+       VALUES ('00000000-0000-4000-8000-0000000e0002', '00000000-0000-4000-8000-0000000e0001', $1, 'note', 'Refund sent', 70)`,
+      [ADMIN],
     );
     ctx = startTestServer();
     await ctx.ready;
@@ -73,7 +84,7 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-disposition') ?? '', /^attachment; filename="rider-comms-data-\d{4}-\d{2}-\d{2}\.json"$/);
     type Rows = Array<Record<string, unknown>>;
-    const data = await response.json() as { format: string; version: number; account: Record<string, unknown>; profile: Record<string, unknown>; friends: Rows; messages: Rows; safetyReportsAboutYou: Rows; staffActionsAboutYou: Rows; staffNotesAboutYou: Rows };
+    const data = await response.json() as { format: string; version: number; account: Record<string, unknown>; profile: Record<string, unknown>; friends: Rows; messages: Rows; safetyReportsAboutYou: Rows; staffActionsAboutYou: Rows; staffNotesAboutYou: Rows; supportCasesAboutYou: Rows; yourInformation: Record<string, unknown>; aboutThisCopy: string };
     assert.equal(data.format, 'rider-comms-data-export');
     assert.equal(data.version, EXPORT_FORMAT_VERSION);
     assert.equal(data.account.email, 'export-me@example.com');
@@ -85,8 +96,14 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     assert.deepEqual(data.safetyReportsAboutYou, [{ reason: 'spam', status: 'open', created_at: 30, resolved_at: null }]);
     assert.deepEqual(data.staffActionsAboutYou, [{ action: 'dismiss', created_at: 40 }]);
     assert.deepEqual(data.staffNotesAboutYou, [{ created_at: 50 }]);
+    assert.deepEqual(data.supportCasesAboutYou, [{ kind: 'support', status: 'open', created_at: 60, updated_at: 60 }]);
+    // Article 15 information that has to come with the copy.
+    assert.match(data.yourInformation.complaints as string, /Information Commissioner/);
+    assert.ok((data.yourInformation.retention as Rows).some((rule) => rule.data === 'Direct messages'));
+    for (const field of ['purposes', 'recipients', 'source', 'automatedDecisions', 'yourRights', 'internationalTransfers']) assert.ok(data.yourInformation[field], field);
+    assert.match(data.aboutThisCopy, /data access request/);
     const text = JSON.stringify(data);
-    for (const hidden of ['secret-hash', 'Private words from the reporter', 'Internal staff note', 'Private support context', 'reporter_id', 'token_hash']) {
+    for (const hidden of ['secret-hash', 'Private words from the reporter', 'Moderator wording xyz', 'Private support context', 'Refund sent', 'Asked about a refund', 'reporter_id', 'token_hash', ADMIN]) {
       assert.equal(text.includes(hidden), false, hidden);
     }
   });
@@ -96,17 +113,83 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     assert.equal((await authenticatedFetch(ctx, 'rider_no_such_export', '/auth/export')).status, 404);
   });
 
-  it('lets an admin export a rider for an access request, with a reason in the audit log', async () => {
-    assert.equal((await postJson(ctx, ADMIN, `/admin/riders/${RIDER}/export`, {})).status, 400);
-    assert.equal((await postJson(ctx, ADMIN, '/admin/riders/rider_no_such_export/export', { note: 'DSAR' })).status, 404);
-    assert.equal((await postJson(ctx, FRIEND, `/admin/riders/${RIDER}/export`, { note: 'DSAR' })).status, 403);
-    const response = await postJson(ctx, ADMIN, `/admin/riders/${RIDER}/export`, { note: 'Access request by email, ticket 42' });
+  it('lists the staff-written records about a rider for review, to admins only', async () => {
+    assert.equal((await authenticatedFetch(ctx, FRIEND, `/admin/riders/${RIDER}/export-review`)).status, 403);
+    assert.equal((await authenticatedFetch(ctx, ADMIN, '/admin/riders/rider_no_such_export/export-review')).status, 404);
+    const response = await authenticatedFetch(ctx, ADMIN, `/admin/riders/${RIDER}/export-review`);
     assert.equal(response.status, 200);
-    assert.equal(((await response.json()) as { account: { rider_id: string } }).account.rider_id, RIDER);
-    const { rows } = await getPool().query('SELECT moderator_id, action, note FROM moderation_actions WHERE target_rider_id = $1 AND action = $2', [RIDER, 'data_export']);
-    assert.deepEqual(rows, [{ moderator_id: ADMIN, action: 'data_export', note: 'Access request by email, ticket 42' }]);
+    const { items } = await response.json() as { items: Array<Record<string, unknown>> };
+    assert.deepEqual(items.map((item) => [item.kind, item.id, item.label, item.text, item.needsDecision]), [
+      ['report', 'r-exp-1', 'spam', 'Private words from the reporter', true],
+      ['staff_action', 'a-exp-1', 'dismiss', 'Moderator wording xyz', false],
+      ['staff_note', 'note-exp-1', 'Staff note', 'Private support context', false],
+      ['case', '00000000-0000-4000-8000-0000000e0001', 'support', 'Refund question\n\nAsked about a refund', false],
+      ['case_note', '00000000-0000-4000-8000-0000000e0002', 'support', 'Refund sent', false],
+    ]);
+  });
+
+  it('answers an access request with staff records as reviewed, and keeps what was removed and why', async () => {
+    const path = `/admin/riders/${RIDER}/export`;
+    const note = 'Access request by email, ticket 42';
+    assert.equal((await postJson(ctx, ADMIN, path, {})).status, 400);
+    assert.equal((await postJson(ctx, ADMIN, '/admin/riders/rider_no_such_export/export', { note: 'DSAR' })).status, 404);
+    assert.equal((await postJson(ctx, FRIEND, path, { note: 'DSAR' })).status, 403);
+    // A reporter's words need a decision before anything goes out.
+    const incomplete = await postJson(ctx, ADMIN, path, { note });
+    assert.equal(incomplete.status, 409);
+    assert.deepEqual(await incomplete.json(), { error: 'review_incomplete' });
+    for (const decisions of [
+      'all of it',
+      [{ kind: 'report', id: 'r-exp-1', decision: 'withhold' }],
+      [{ kind: 'report', id: 'r-exp-1', decision: 'edit', exemption: 'third_party' }],
+      [{ kind: 'report', id: 'r-exp-1', decision: 'shred', exemption: 'third_party' }],
+      [{ kind: 'report', id: 'r-exp-1', decision: 'include' }, { kind: 'report', id: 'r-exp-1', decision: 'include' }],
+      [null],
+      [{ kind: 'report', id: 'r-exp-1', decision: 'edit', text: 'x'.repeat(4001), exemption: 'third_party' }],
+    ]) assert.equal((await postJson(ctx, ADMIN, path, { note, decisions })).status, 400, JSON.stringify(decisions));
+    const stale = await postJson(ctx, ADMIN, path, { note, decisions: [{ kind: 'staff_note', id: 'note-gone', decision: 'include' }] });
+    assert.deepEqual([stale.status, await stale.json()], [409, { error: 'review_changed' }]);
+    assert.equal((await getPool().query("SELECT 1 FROM moderation_actions WHERE target_rider_id = $1 AND action = 'data_export'", [RIDER])).rowCount, 0);
+
+    const response = await postJson(ctx, ADMIN, path, { note, decisions: [
+      { kind: 'report', id: 'r-exp-1', decision: 'withhold', exemption: 'third_party' },
+      { kind: 'staff_note', id: 'note-exp-1', decision: 'edit', text: 'Private [removed] context', exemption: 'crime_prevention' },
+      { kind: 'case_note', id: '00000000-0000-4000-8000-0000000e0002', decision: 'withhold', exemption: 'crime_prevention' },
+    ] });
+    assert.equal(response.status, 200);
+    type Formal = { staffRecordsAboutYou: Array<Record<string, unknown>>; withheld: unknown[]; aboutStaffRecords: string };
+    const data = await response.json() as { account: { rider_id: string }; formalAccessRequest: Formal; yourInformation: unknown };
+    assert.equal(data.account.rider_id, RIDER);
+    assert.ok(data.yourInformation);
+    assert.deepEqual(data.formalAccessRequest.staffRecordsAboutYou.map((record) => [record.type, record.createdAt, record.topic, record.text, record.partlyWithheld]), [
+      ['Staff decision', 40, 'dismiss', 'Moderator wording xyz', false],
+      // Removals to prevent crime are not announced.
+      ['Staff note', 50, 'Staff note', 'Private [removed] context', false],
+      ['Support case', 60, 'support', 'Refund question\n\nAsked about a refund', false],
+    ]);
+    assert.deepEqual(data.formalAccessRequest.withheld, [{ type: 'Report about you', count: 1, reason: 'It would identify someone else' }]);
+    const text = JSON.stringify(data);
+    for (const hidden of ['Private words from the reporter', 'Private support context', 'Refund sent', ADMIN, 'reporter_id']) assert.equal(text.includes(hidden), false, hidden);
+
+    const { rows } = await getPool().query('SELECT id, moderator_id, action, note FROM moderation_actions WHERE target_rider_id = $1 AND action = $2', [RIDER, 'data_export']);
+    assert.deepEqual(rows.map((row) => [row.moderator_id, row.action, row.note]), [[ADMIN, 'data_export', note]]);
+    const decisions = await getPool().query('SELECT item_kind, item_id, decision, exemption FROM data_access_decisions WHERE action_id = $1 ORDER BY item_kind', [rows[0].id]);
+    assert.deepEqual(decisions.rows, [
+      { item_kind: 'case_note', item_id: '00000000-0000-4000-8000-0000000e0002', decision: 'withhold', exemption: 'crime_prevention' },
+      { item_kind: 'report', item_id: 'r-exp-1', decision: 'withhold', exemption: 'third_party' },
+      { item_kind: 'staff_note', item_id: 'note-exp-1', decision: 'edit', exemption: 'crime_prevention' },
+    ]);
     // The rider's own export doesn't list staff exports.
     const again = await (await authenticatedFetch(ctx, RIDER, '/auth/export')).json() as { staffActionsAboutYou: unknown[] };
     assert.equal(again.staffActionsAboutYou.length, 1);
+  });
+
+  it('marks a record with words removed for someone else\'s sake', async () => {
+    const response = await postJson(ctx, ADMIN, `/admin/riders/${RIDER}/export`, { note: 'Second request', decisions: [
+      { kind: 'report', id: 'r-exp-1', decision: 'edit', text: 'Spam about [someone]', exemption: 'third_party' },
+    ] });
+    const data = await response.json() as { formalAccessRequest: { staffRecordsAboutYou: Array<Record<string, unknown>>; withheld: unknown[] } };
+    assert.deepEqual(data.formalAccessRequest.staffRecordsAboutYou[0], { type: 'Report about you', createdAt: 30, topic: 'spam', text: 'Spam about [someone]', partlyWithheld: true });
+    assert.deepEqual(data.formalAccessRequest.withheld, []);
   });
 });
