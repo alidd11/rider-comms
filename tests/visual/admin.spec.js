@@ -81,6 +81,11 @@ async function openSection(page, name) {
   if (!(await subtab.isVisible())) await page.locator(`#nav [data-group-tab="${group}"]`).click();
   await subtab.click();
 }
+/** Wide screens keep account actions in the avatar menu; phones show them in the drawer footer. */
+async function openAccountMenuIfWide(page) {
+  const toggle = page.locator('#accountMenuButton');
+  if (await toggle.isVisible() && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+}
 async function openMenuIfPhone(page) {
   const toggle = page.locator('#menuToggle');
   if (await toggle.isVisible()) await toggle.click();
@@ -89,6 +94,7 @@ async function openMenuIfPhone(page) {
 /** Minimal in-memory moderation backend. */
 async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false } = {}) {
   const state = {
+    notes: [{ id: 'note_seed', riderId: 'rider_rex', authorId: 'rider_maya', body: 'Warned about speeding reports in September.', createdAt: Date.now() - 3 * 86_400_000 }],
     reports: [{ ...OPEN_REPORT, reportedRiderSuspended: suspended, assignedTo: null, assignedAt: null }],
     assignmentEvents: [],
     staffLogins: [],
@@ -491,6 +497,25 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
         actions: can('view_audit') ? state.actions.filter((action) => action.targetRiderId === rider.riderId) : null,
         devices: can('account_help') ? [{ id: 'd1', deviceName: 'iPhone', createdAt: new Date(Date.now() - 86_400_000).toISOString(), lastSeenAt: new Date(Date.now() - 60_000).toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString() }] : null,
         securityEvents: can('account_help') ? [{ id: 's1', riderId: rider.riderId, event: 'login_failed', sessionId: null, device: 'iPhone', createdAt: Date.now() - 120_000 }] : null,
+        notes: state.notes.filter((note) => note.riderId === rider.riderId),
+        canAddNote: can('account_help') || can('moderate'),
+      });
+    }
+    const riderNote = url.pathname.match(/^\/admin\/riders\/(rider_[a-z0-9]+)\/notes$/);
+    if (riderNote && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      state.posts.push({ path: url.pathname, body });
+      const note = { id: `note_${state.notes.length + 1}`, riderId: riderNote[1], authorId: ADMIN_ID, body: body.body.trim(), createdAt: Date.now() };
+      state.notes.unshift(note);
+      return json(201, { note });
+    }
+    if (url.pathname === '/admin/safety/performance') {
+      const days = url.searchParams.get('days') === '30' ? 30 : 7;
+      return json(200, {
+        days, generatedAt: Date.now(), received: 14, resolved: 11, openNow: 2, decisions: 12,
+        medianHoursToDecision: 3.4, p90HoursToDecision: 26,
+        backlog: { days: DAYS.slice(-days), open: DAYS.slice(-days).map((_, i) => 2 + (i % 4)) },
+        byStaff: ROLE_PERMISSIONS[role].includes('view_audit') ? [{ riderId: ADMIN_ID, decisions: 9 }, { riderId: 'rider_maya', decisions: 3 }] : null,
       });
     }
     const riderAction = url.pathname.match(/^\/moderation\/riders\/([^/]+)\/(suspend|sign-out|password-reset)$/);
@@ -800,6 +825,7 @@ test.describe('staff dashboard', () => {
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('rider-comms-staff-session-v1')));
     expect(stored.riderId).toBe(ADMIN_ID);
     await openMenuIfPhone(page);
+    await openAccountMenuIfWide(page);
     const signout = page.getByRole('button', { name: 'Sign out of Staff' });
     await signout.click();
     await expect(heading).toBeVisible();
@@ -1460,8 +1486,9 @@ test.describe('staff dashboard', () => {
     await expect(page).toHaveURL(/#cases$/);
     await expect(page.getByRole('combobox', { name: 'Ownership' })).toHaveValue('unassigned');
     await openSection(page, 'Insights');
-    await expect(page.locator('.kpi')).toHaveCount(8);
-    await expect(page.locator('.chart-card')).toHaveCount(4);
+    // The headline figures and trend charts (trust and safety has its own below).
+    await expect(page.locator('.kpis').first().locator('.kpi')).toHaveCount(8);
+    await expect(page.locator('.charts .chart-card')).toHaveCount(4);
     // Live and queue figures stay on the Overview.
     await expect(page.locator('.kpi-label', { hasText: /^Live now$/ })).toHaveCount(0);
     await expect(page.locator('.kpi-label', { hasText: /^Open reports$/ })).toHaveCount(0);
@@ -1760,7 +1787,7 @@ test.describe('staff dashboard', () => {
     await signIn(page);
     await mockModerationApi(page);
     await page.goto('/admin.html#insights');
-    const charts = page.locator('.chart-card');
+    const charts = page.locator('.charts .chart-card');
     await expect(charts).toHaveCount(4);
 
     const signups = charts.filter({ hasText: 'New riders' }).first();
@@ -2779,6 +2806,7 @@ test('two-step sign-in: staff set it up from Account security and see recovery c
   await page.goto('/admin.html#overview');
   await expect(page.locator('.page-title')).toHaveText('Overview');
   await openMenuIfPhone(page);
+  await openAccountMenuIfWide(page);
   await page.getByRole('button', { name: 'Account security' }).click();
   const dialog = page.getByRole('dialog', { name: 'Account security' });
   await dialog.getByRole('button', { name: 'Set up two-step sign-in' }).click();
@@ -2795,6 +2823,7 @@ test('email alerts: staff turn on their own morning summary and urgent-case emai
   await page.goto('/admin.html#overview');
   await expect(page.locator('.page-title')).toHaveText('Overview');
   await openMenuIfPhone(page);
+  await openAccountMenuIfWide(page);
   await page.getByRole('button', { name: 'Account security' }).click();
   const alerts = page.getByRole('dialog', { name: 'Account security' }).getByRole('group', { name: 'Email alerts' });
   const digest = alerts.getByRole('checkbox', { name: /Morning summary/ });
@@ -3076,4 +3105,187 @@ test('partners: the two filters share the row evenly, and take the full width on
   expect(Math.abs(a.width - b.width)).toBeLessThan(2);
   if ((page.viewportSize()?.width ?? 0) <= 600) expect(b.x).toBeCloseTo(a.x, 0);
   else expect(b.y).toBeCloseTo(a.y, 0);
+});
+
+test.describe('staff workspace tools', () => {
+  test('wide screens keep account actions in a menu under the avatar', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#overview');
+    const toggle = page.getByRole('button', { name: 'Account menu' });
+    await expect(page.getByRole('button', { name: 'Sign out of Staff' })).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#accountPanel')).toContainText('Ali');
+    await expect(page.getByRole('button', { name: 'Sign out of Staff' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
+    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+  });
+
+  test('keyboard shortcuts open pages, and never fire while typing', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#overview');
+    await expect(page.locator('.page-title')).toHaveText('Overview');
+    await page.keyboard.press('g');
+    await page.keyboard.press('i');
+    await expect(page.locator('.page-title')).toHaveText('Action inbox');
+    await page.keyboard.press('Shift+?');
+    const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(dialog).toContainText('Open Riders');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await openSection(page, 'Riders');
+    const search = page.getByRole('searchbox', { name: 'Search riders' });
+    await search.fill('');
+    await search.press('g');
+    await search.press('o');
+    await expect(page.locator('.page-title')).toHaveText('Riders');
+    await expect(search).toHaveValue('go');
+  });
+
+  test('the bell lists new reports, opens them and clears the count', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#overview');
+    const count = page.locator('#notifyCount');
+    await expect(count).toHaveText('2');
+    await expect(page.getByRole('button', { name: 'Notifications, 2 new' })).toBeVisible();
+    await page.locator('#notifyButton').click();
+    const panel = page.getByRole('region', { name: 'Notifications' });
+    await expect(panel).toContainText('2 new reports to review');
+    await expect(panel).toContainText('partner applications to review');
+    await panel.getByRole('button', { name: /new reports to review/ }).click();
+    await expect(page.locator('.page-title')).toHaveText('Action inbox');
+    await expect(count).toBeHidden();
+    await page.reload();
+    await expect(page.locator('.page-title')).toHaveText('Action inbox');
+    await page.locator('#notifyButton').click();
+    await expect(panel).toContainText('waiting in the action inbox');
+    await expect(count).toBeHidden();
+  });
+
+  test('new inbox arrivals wait behind a banner instead of moving rows', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#inbox');
+    await expect(page.locator('.inbox-item')).toHaveCount(2);
+    state.reports.push({ ...state.reports[0], id: 'report-new', createdAt: Date.now() });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const banner = page.getByRole('status').filter({ hasText: '1 new item has arrived' });
+    await expect(banner).toBeVisible();
+    await expect(page.locator('.inbox-item')).toHaveCount(2);
+    await banner.getByRole('button', { name: 'Show them' }).click();
+    await expect(page.locator('.inbox-item')).toHaveCount(3);
+  });
+
+  test('roles without queues get no bell', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'analyst' });
+    await page.goto('/admin.html#overview');
+    await expect(page.locator('.page-title')).toHaveText('Overview');
+    await expect(page.locator('#notify')).toBeHidden();
+  });
+
+  test('rider and staff tables sort by column and export what is loaded', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#riders');
+    const reports = page.getByRole('columnheader', { name: 'Reports' });
+    await reports.getByRole('button').click();
+    await expect(reports).toHaveAttribute('aria-sort', 'descending');
+    await expect(page.locator('.only-desktop tbody tr').first()).toHaveAttribute('data-rider-id', 'rider_rex');
+    await reports.getByRole('button').click();
+    await expect(reports).toHaveAttribute('aria-sort', 'ascending');
+    await expect(page.locator('.only-desktop tbody tr').first()).toHaveAttribute('data-rider-id', 'rider_maya');
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^rider-comms-riders-\d{4}-\d{2}-\d{2}\.csv$/);
+    const text = (await import('node:fs')).readFileSync(await file.path(), 'utf8');
+    expect(text.split('\r\n')[0]).toBe('Rider ID,Name,Username,Status,Joined (UTC),Last active (UTC),Friends,Reports about them');
+    expect(text).toContain('rider_rex,<b>Rex</b>,rex,Suspended');
+    expect(text).not.toContain('@example.com');
+    await openSection(page, 'Staff');
+    await expect(page.getByRole('columnheader', { name: 'Last active' }).getByRole('button')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  });
+
+  test('detail pages show where they sit with a breadcrumb back to the list', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#rider/rider_maya');
+    const trail = page.getByRole('navigation', { name: 'Breadcrumb' });
+    await expect(trail.getByRole('link', { name: 'Riders' })).toHaveAttribute('href', '#riders');
+    await expect(trail.locator('[aria-current="page"]')).toHaveText('Maya');
+    await trail.getByRole('link', { name: 'Riders' }).click();
+    await expect(page.locator('.page-title')).toHaveText('Riders');
+  });
+
+  test('a moderation decision confirms itself in a toast', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#moderation');
+    const card = page.locator('[data-report-id="report-1"]');
+    await card.getByRole('textbox', { name: /Note/ }).fill('Not a breach of the rules.');
+    await card.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Report dismissed' })).toBeVisible();
+  });
+});
+
+test.describe('rider notes and safety performance', () => {
+  test('staff read and add internal notes on a rider, newest first', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#rider/rider_rex');
+    const notes = page.locator('.notes-card');
+    await expect(notes).toContainText('Warned about speeding reports in September.');
+    const box = page.getByRole('textbox', { name: 'New internal note' });
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await expect(notes.getByRole('alert')).toHaveText('Write the note first.');
+    await box.fill('  Called about the suspension; explained the appeal route.  ');
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await expect(notes.locator('.note-item').first()).toContainText('Called about the suspension; explained the appeal route.');
+    await expect(notes.locator('.note-item').first()).toContainText('You');
+    await expect(box).toHaveValue('');
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_rex/notes', body: { body: 'Called about the suspension; explained the appeal route.' } });
+    await expect(page.getByRole('status').filter({ hasText: 'Note added' })).toBeVisible();
+  });
+
+  test('support staff read and add notes too', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'support' });
+    await page.goto('/admin.html#rider/rider_rex');
+    await expect(page.locator('.notes-card')).toContainText('Warned about speeding reports');
+    await expect(page.getByRole('textbox', { name: 'New internal note' })).toBeVisible();
+  });
+
+  test('Insights shows trust and safety speed, backlog and decisions by staff member', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#insights');
+    await expect(page.getByRole('heading', { name: 'Trust & safety performance' })).toBeVisible();
+    const kpi = (label) => page.locator('.safety-kpis .kpi', { hasText: label });
+    await expect(kpi('Median time to decision').locator('.kpi-value')).toHaveText('3.4 h');
+    await expect(kpi('90% decided within').locator('.kpi-value')).toHaveText('26 h');
+    await expect(kpi('Reports received').locator('.kpi-value')).toHaveText('14');
+    await expect(page.getByRole('region', { name: 'Open reports' })).toBeVisible();
+    const byStaff = page.locator('.card', { has: page.getByRole('heading', { name: 'Decisions by staff member' }) });
+    await expect(byStaff.locator('li').first()).toContainText('You');
+    await expect(byStaff.locator('li').first()).toContainText('9');
+  });
+
+  test('analysts see the safety figures but not who made each decision', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'analyst' });
+    await page.goto('/admin.html#insights');
+    await expect(page.getByRole('heading', { name: 'Trust & safety performance' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Decisions by staff member' })).toHaveCount(0);
+  });
 });

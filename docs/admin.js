@@ -135,6 +135,8 @@
   let renderGeneration = 0;
   const isCurrentRender = (generation) => generation === renderGeneration;
   let displayedKey = null;
+  /** Inbox items on screen, so a background check can offer the new ones. */
+  let shownInboxIds = null;
   let focusHeadingOnNextRender = false;
   let focusReportingWindowAfterNextRender = false;
   const renderKey = () => JSON.stringify([view, detailRiderId, detailCaseId,
@@ -441,6 +443,9 @@
     wifiOff: ['M2 2l12 12', 'M8 12.5v.01', 'M5.5 10a3.5 3.5 0 0 1 5 0'],
     signOut: ['M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3', 'M10.5 11 13.5 8l-3-3', 'M13.5 8H6.5'],
     device: ['M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z', 'M7 12.5h2'],
+    keyboard: ['M2 4.5h12v7H2z', 'M4.5 7h.01M7 7h.01M9 7h.01M11.5 7h.01', 'M5 9.5h6'],
+    bell: ['M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z', 'M6.5 14a1.6 1.6 0 0 0 3 0'],
+    download: ['M8 2.5v8', 'M4.5 7 8 10.5 11.5 7', 'M2.5 13.5h11'],
   };
   function icon(name) {
     const node = svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
@@ -1170,7 +1175,37 @@
     );
   }
 
-  function renderInsights(data) {
+  /** How quickly reports are decided, how many arrive and how the queue moves. */
+  function safetyPerformancePanel(stats) {
+    const hours = (value) => value === null ? '—' : value < 1 ? `${Math.max(1, Math.round(value * 60))} min` : value < 48 ? `${value.toFixed(value < 10 ? 1 : 0)} h` : `${Math.round(value / 24)} days`;
+    const kpis = el('div', { class: 'kpis safety-kpis' }, [
+      kpiCard({ label: 'Reports received', value: formatNumber(stats.received), foot: `Last ${stats.days} days` }),
+      kpiCard({ label: 'Decisions made', value: formatNumber(stats.decisions), foot: 'Dismissals, suspensions and post decisions' }),
+      kpiCard({ label: 'Median time to decision', value: hours(stats.medianHoursToDecision), foot: `${formatNumber(stats.resolved)} reports closed` }),
+      kpiCard({ label: '90% decided within', value: hours(stats.p90HoursToDecision), foot: `Open now: ${formatNumber(stats.openNow)}` }),
+    ]);
+    const backlog = areaChart({ title: 'Open reports', days: stats.backlog.days, values: stats.backlog.open,
+      previous: null, unit: 'Reports waiting at the end of each day', aggregate: 'average' });
+    const byStaff = Array.isArray(stats.byStaff) ? el('section', { class: 'card' }, [
+      el('div', { class: 'card-header' }, [el('div', {}, [
+        el('h3', { class: 'card-title', text: 'Decisions by staff member' }),
+        el('p', { class: 'card-description', text: `Last ${stats.days} days · from the audit log` }),
+      ])]),
+      stats.byStaff.length
+        ? el('ul', { class: 'stat-list' }, stats.byStaff.map((row) => el('li', {}, [
+          el('span', { class: 'stat-name' }, [el('a', { href: `#rider/${encodeURIComponent(row.riderId)}`, dataset: { riderLink: row.riderId }, text: row.riderId === session.riderId ? 'You' : riderLabel(row.riderId).name })]),
+          el('span', { class: 'stat-value', text: formatNumber(row.decisions) }),
+        ])))
+        : el('p', { class: 'funnel-empty', text: 'No decisions in this period.' }),
+    ]) : null;
+    return { nodes: [
+      el('h2', { class: 'section-title', text: 'Trust & safety performance' }),
+      kpis,
+      el('div', { class: 'panels safety-panels' }, [backlog, byStaff].filter(Boolean)),
+    ], charts: [backlog] };
+  }
+
+  function renderInsights(data, safetyStats = null) {
     const days = period;
     const { riders, activity, social, content, safety, series, previous } = data;
     const slice = (values) => values.slice(-days);
@@ -1215,6 +1250,7 @@
       el('ul', { class: 'stat-list' }, rows.map(([name, value]) => el('li', {}, [el('span', { class: 'stat-name', text: name }), el('span', { class: 'stat-value', text: value })]))),
     ]);
 
+    const safetySection = safetyStats ? safetyPerformancePanel(safetyStats) : null;
     pageEl.replaceChildren(
       pageHeader('Insights', null),
       el('p', { class: 'overview-snapshot', text: snapshotTimestamp(data.generatedAt) + '. Reporting dates use UTC; each metric specifies its coverage.' }),
@@ -1238,8 +1274,9 @@
           ['Hideouts', formatNumber(content.hideouts)],
         ]),
       ]),
+      ...(safetySection ? safetySection.nodes : []),
     );
-    requestAnimationFrame(() => { for (const chart of charts) chart.redraw(); });
+    requestAnimationFrame(() => { for (const chart of [...charts, ...(safetySection?.charts ?? [])]) chart.redraw(); });
   }
 
   // ------------------------------------------------------------ Riders
@@ -1358,13 +1395,15 @@
           el('div', { class: 'trail' }, [riderBadges(rider), el('div', {}, [timeEl(rider.lastSeenAt, 'Inactive')])]),
           riderRowActions(rider),
         ])))]),
-        el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [el('table', { class: 'table' }, [
-          el('thead', {}, [el('tr', {}, [
-            el('th', { text: 'Rider' }), el('th', { text: 'Status' }),
-            el('th', { text: 'Joined' }), el('th', { text: 'Last active' }), el('th', { class: 'num', text: 'Friends' }), el('th', { class: 'num', text: 'Reports' }),
-            el('th', { class: 'actions-col' }, [el('span', { class: 'visually-hidden', text: 'Actions' })]),
-          ])]),
-          el('tbody', {}, riders.map((rider) => el('tr', { dataset: { riderId: rider.riderId } }, [
+        el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [sortableTable([
+          { label: 'Rider', sort: (rider) => displayName(rider).toLowerCase() },
+          { label: 'Status', sort: (rider) => (rider.suspended ? 0 : rider.emailVerified ? 2 : 1) },
+          { label: 'Joined', sort: (rider) => rider.createdAt, descendingFirst: true },
+          { label: 'Last active', sort: (rider) => rider.lastSeenAt, descendingFirst: true },
+          { label: 'Friends', className: 'num', sort: (rider) => rider.friends, descendingFirst: true },
+          { label: 'Reports', className: 'num', sort: (rider) => rider.reportsAgainst, descendingFirst: true },
+          { className: 'actions-col', hiddenLabel: 'Actions' },
+        ], riders, (rider) => el('tr', { dataset: { riderId: rider.riderId } }, [
             // Email sits under the name, as on phones, leaving room for the actions column.
             el('td', {}, [person(displayName(rider), [rider.handle, rider.email].filter(Boolean).join(' · '), rider.riderId)]),
             el('td', {}, [riderBadges(rider)]),
@@ -1373,8 +1412,8 @@
             el('td', { class: 'num', text: numberFormat.format(rider.friends) }),
             el('td', { class: 'num', text: numberFormat.format(rider.reportsAgainst) }),
             el('td', { class: 'actions-col' }, [riderRowActions(rider)]),
-          ]))),
-        ])])]),
+          ]))]),
+        ]),
       ];
     const recentlyJoined = riders.filter((rider) => inReportingWindow(rider.createdAt, 7)).length;
     const shown = `${riders.length}${nextOffset !== null ? '+' : ''}`;
@@ -1401,7 +1440,13 @@
       }
     });
     pageEl.replaceChildren(
-      pageHeader('Riders', subtitle),
+      pageHeader('Riders', subtitle, riders.length ? [csvExportButton('Export CSV', () => downloadCsv('riders', [
+        ['Rider ID', 'Name', 'Username', 'Status', 'Joined (UTC)', 'Last active (UTC)', 'Friends', 'Reports about them'],
+        // Email addresses stay out of exports; open the rider to see them.
+        ...riders.map((rider) => [rider.riderId, displayName(rider), (rider.handle ?? rider.username ?? '').replace(/^@/, ''),
+          rider.suspended ? 'Suspended' : rider.emailVerified ? 'Active' : 'Unverified',
+          iso(rider.createdAt), iso(rider.lastSeenAt), rider.friends ?? '', rider.reportsAgainst ?? '']),
+      ]))] : []),
       form,
       ...[].concat(content),
       ...(loadMore ? [el('div', { class: 'load-more-row' }, [loadMore])] : []),
@@ -1489,6 +1534,9 @@
       try {
         await run(text);
         await render();
+        const done = { dismiss: 'Report dismissed', suspend: 'Rider suspended', unsuspend: 'Suspension lifted',
+          remove: 'Post removed', restore: 'Post restored' }[button.dataset.action];
+        if (done) flash(`${done}. The decision and your note are in the audit log.`);
       } catch (error) {
         errorEl.textContent = actionErrorMessage(error);
         for (const other of card.querySelectorAll('button')) other.disabled = false;
@@ -1840,6 +1888,7 @@
       renderAndFocus('[aria-label="Action inbox ownership"] [aria-pressed="true"]');
     }, 'Action inbox ownership');
 
+    shownInboxIds = new Set(validItems.map((item) => item.id));
     const content = visibleItems.length
       ? el('div', { class: 'inbox-items' }, [inboxHead(), ...visibleItems.map(inboxRow)])
       : el('div', { class: 'card' }, [emptyState('inbox', validItems.length
@@ -2663,6 +2712,47 @@
 
   // ------------------------------------------------------------ Rider
 
+  /** Staff-only context about a rider, newest first, with a box to add one. */
+  function riderNotesSection(riderId, notes, canAdd) {
+    const noteItem = (note) => el('li', { class: 'note-item' }, [
+      el('div', { class: 'note-meta' }, [
+        el('strong', { text: note.authorId === session.riderId ? 'You' : riderLabel(note.authorId).name }),
+        el('span', { 'aria-hidden': 'true', text: '·' }),
+        timeEl(note.createdAt),
+      ]),
+      el('p', { class: 'note-body', text: note.body }),
+    ]);
+    const list = el('ul', { class: 'note-list' }, notes.map(noteItem));
+    const empty = emptyState('inbox', 'No notes yet', 'Notes are for staff only. The rider never sees them.');
+    const body = [notes.length ? list : empty];
+    if (canAdd) {
+      const input = el('textarea', { class: 'input note-input', rows: 3, maxlength: 2000, 'aria-label': 'New internal note',
+        placeholder: 'Context for whoever helps this rider next. Staff only; never shown to the rider.' });
+      const add = el('button', { type: 'button', class: 'button button-primary', text: 'Add note' });
+      const error = el('p', { class: 'error-text', role: 'alert' });
+      add.addEventListener('click', async () => {
+        const text = input.value.trim();
+        if (!text) { error.textContent = 'Write the note first.'; input.focus(); return; }
+        add.disabled = true;
+        error.textContent = '';
+        try {
+          const { note } = await api('POST', `/admin/riders/${encodeURIComponent(riderId)}/notes`, { body: text });
+          input.value = '';
+          if (!list.isConnected) empty.replaceWith(list);
+          list.prepend(noteItem(note));
+          flash('Note added. Other staff will see it on this rider.');
+        } catch (failure) {
+          error.textContent = actionErrorMessage(failure);
+        } finally { add.disabled = false; }
+      });
+      body.unshift(el('div', { class: 'note-compose' }, [input, el('div', { class: 'note-compose-actions' }, [error, add])]));
+    }
+    return [
+      el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-internal-notes', tabindex: '-1', text: 'Internal notes' }),
+      el('section', { class: 'card notes-card' }, body),
+    ];
+  }
+
   async function renderRiderDetail(riderId, generation) {
     const detail = await api('GET', `/admin/riders/${encodeURIComponent(riderId)}`).catch((error) => {
       if (error instanceof ApiError && error.status === 404) return null;
@@ -2678,6 +2768,7 @@
       ...(detail.reportsAgainst ?? []).flatMap((report) => [report.reporterId, report.resolvedBy]),
       ...(detail.reportsFiled ?? []).map((report) => report.reportedRiderId),
       ...(detail.actions ?? []).map((action) => action.moderatorId),
+      ...(detail.notes ?? []).map((note) => note.authorId),
     ].filter((id) => id && id !== 'system'));
     if (!isCurrentRender(generation)) return;
     const name = rider.displayName || rider.username;
@@ -2743,6 +2834,7 @@
     ];
     const availableSections = [
       ['Account details', true],
+      ['Internal notes', Array.isArray(detail.notes)],
       ['Reports about them', detail.reportsAgainst !== null],
       ['Reports they filed', detail.reportsFiled !== null],
       ['Staff history', detail.actions !== null],
@@ -2761,7 +2853,7 @@
       }));
 
     pageEl.replaceChildren(
-      el('a', { class: 'back-link', href: '#riders', text: '← Riders' }),
+      crumbs('Riders', '#riders', name, 'back-link'),
       el('div', { class: 'page-header rider-header' }, [
         el('div', { class: 'person' }, [
           avatar(name, rider.riderId),
@@ -2776,6 +2868,7 @@
       recordNavigation,
       el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-account-details', tabindex: '-1', text: 'Account details' }),
       el('section', { class: 'card' }, [el('dl', { class: 'facts' }, facts.map(([label, value]) => el('div', { class: 'fact' }, [el('dt', { text: label }), el('dd', { text: value })])))]),
+      ...(Array.isArray(detail.notes) ? riderNotesSection(rider.riderId, detail.notes, detail.canAddNote === true) : []),
       ...section('Reports about them', detail.reportsAgainst && detail.reportsAgainst.map((report) => reportRow(report, `From ${riderLabel(report.reporterId).name}`)), 'No reports about this rider.'),
       ...section('Reports they filed', detail.reportsFiled && detail.reportsFiled.map((report) => reportRow(report, `About ${riderLabel(report.reportedRiderId).name}`)), 'They haven’t reported anyone.'),
       ...section('Staff history', detail.actions && detail.actions.map(actionCard), 'No staff decisions about this rider.'),
@@ -2814,6 +2907,75 @@
     // Leading = + - @ would run as a formula in spreadsheet apps.
     const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  }
+
+  /** "Riders / Rex": where a detail page sits, with a link back to its list. */
+  function crumbs(parentLabel, parentHash, current, linkClass) {
+    return el('nav', { class: 'breadcrumbs', 'aria-label': 'Breadcrumb' }, [el('ol', {}, [
+      el('li', {}, [el('a', { class: linkClass, href: parentHash, text: parentLabel })]),
+      el('li', {}, [el('span', { 'aria-current': 'page', text: current })]),
+    ])]);
+  }
+
+  /** Saves rows as a CSV file. Cells are guarded against spreadsheet formulas. */
+  function downloadCsv(name, rows) {
+    const blob = new Blob([rows.map((row) => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const link = el('a', { href: URL.createObjectURL(blob), download: `rider-comms-${name}-${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+  const iso = (ms) => (Number.isFinite(Number(ms)) && ms ? new Date(Number(ms)).toISOString() : '');
+  function csvExportButton(label, onExport, disabled = false) {
+    const button = el('button', { type: 'button', class: 'button', disabled }, [icon('download'), el('span', { text: label })]);
+    button.addEventListener('click', onExport);
+    return button;
+  }
+
+  /** A table whose column headers sort the rows already loaded. Columns with
+   *  a sort key get a header button; the current order is in aria-sort. */
+  function sortableTable(columns, rows, renderRow) {
+    const tbody = el('tbody');
+    let sortIndex = -1;
+    let direction = 1;
+    const rank = (value) => (value === null || value === undefined || value === '' ? null : value);
+    const compare = (a, b) => {
+      const x = rank(a); const y = rank(b);
+      if (x === y) return 0;
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return typeof x === 'string' && typeof y === 'string' ? x.localeCompare(y, undefined, { sensitivity: 'base' }) : (x < y ? -1 : 1);
+    };
+    const headers = columns.map((column, index) => {
+      const th = el('th', { class: column.className, scope: 'col' });
+      if (!column.sort) {
+        th.append(column.label ? column.label : el('span', { class: 'visually-hidden', text: column.hiddenLabel || '' }));
+        return th;
+      }
+      const button = el('button', { type: 'button', class: 'sort-button' }, [column.label, el('span', { class: 'sort-icon', 'aria-hidden': 'true' })]);
+      button.addEventListener('click', () => {
+        direction = sortIndex === index ? -direction : (column.descendingFirst ? -1 : 1);
+        sortIndex = index;
+        draw();
+      });
+      th.append(button);
+      return th;
+    });
+    function draw() {
+      const sorted = sortIndex < 0 ? rows : [...rows].sort((a, b) => {
+        const order = compare(columns[sortIndex].sort(a), columns[sortIndex].sort(b));
+        // Empty values stay last whichever way the column is sorted.
+        return rank(columns[sortIndex].sort(a)) === null || rank(columns[sortIndex].sort(b)) === null ? order : order * direction;
+      });
+      headers.forEach((th, i) => {
+        if (i === sortIndex) th.setAttribute('aria-sort', direction > 0 ? 'ascending' : 'descending');
+        else th.removeAttribute('aria-sort');
+      });
+      tbody.replaceChildren(...sorted.map(renderRow));
+    }
+    draw();
+    return el('table', { class: 'table' }, [el('thead', {}, [el('tr', {}, headers)]), tbody]);
   }
 
   function downloadAuditCsv(actions) {
@@ -3041,7 +3203,11 @@
       } finally { more.disabled = false; }
     });
     pageEl.replaceChildren(
-      pageHeader('Case desk', null, [create]),
+      pageHeader('Case desk', null, [csvExportButton('Export CSV', () => downloadCsv('cases', [
+        ['Case ID', 'Workstream', 'Title', 'Status', 'Priority', 'Owner', 'Created (UTC)', 'Updated (UTC)'],
+        ...loadedCases.map((item) => [item.id, CASE_KIND_LABELS[item.kind] || item.kind, item.title, CASE_STATUS_LABELS[item.status] || item.status,
+          CASE_PRIORITY_LABELS[item.priority] || item.priority, item.assignedTo ? riderLabel(item.assignedTo).name : 'Unassigned', iso(item.createdAt), iso(item.updatedAt)]),
+      ]), loadedCases.length === 0), create]),
       el('section', { class: 'case-workspace' }, [
         workloadPanel,
         caseActivity,
@@ -3076,7 +3242,7 @@
     await loadNames([item.assignedTo, item.subjectRiderId, ...events.map((event) => event.actorId)].filter((id) => id && id !== 'system'));
     if (!isCurrentRender(generation)) return;
     const nameOf = (riderId) => riderLabel(riderId).name;
-    const back = el('a', { class: 'case-back', href: '#cases', text: '← All cases' });
+    const back = crumbs('Case desk', '#cases', item.title, 'case-back');
     const note = el('textarea', { class: 'input case-description', rows: 4, maxlength: 2000,
       'aria-label': 'Case update reason', placeholder: 'A concise internal note is required for every update.' });
     const message = el('p', { class: 'error-text', role: 'alert' });
@@ -3295,7 +3461,11 @@
       description ? el('div', { class: 'case-workload-description', text: description }) : null,
     ]);
     pageEl.replaceChildren(
-      pageHeader('Partners', null, [formLink]),
+      pageHeader('Partners', null, [csvExportButton('Export CSV', () => downloadCsv('partners', [
+        ['Reference', 'Business', 'Type', 'Category', 'Country', 'Status', 'Owner', 'Updated (UTC)'],
+        ...items.map((item) => [item.reference, item.businessName, PARTNER_KIND_LABELS[item.kind] || item.kind, item.category, item.country,
+          PARTNER_STATUS_LABELS[item.status] || item.status, item.assignedTo ?? 'Unassigned', iso(item.updatedAt)]),
+      ]), items.length === 0), formLink]),
       el('section', { class: 'case-workload', 'aria-label': 'Partner applications' }, [
         tile('Awaiting review', summary.awaitingReview),
         tile('Info requested', summary.infoRequested),
@@ -3396,7 +3566,7 @@
       ])))
       : el('p', { class: 'case-empty-history', text: 'No history yet.' });
     pageEl.replaceChildren(
-      el('a', { class: 'case-back', href: '#partners', text: '← All applications' }),
+      crumbs('Partners', '#partners', item.businessName, 'case-back'),
       pageHeader(item.businessName, `${PARTNER_KIND_LABELS[item.kind]} application · ${item.reference}`),
       el('div', { class: 'case-detail-meta' }, [
         caseBadge(item.kind, PARTNER_KIND_LABELS),
@@ -3665,21 +3835,30 @@
         el('summary', { text: 'Add a staff member' }),
         addStaffForm(),
       ]),
-      el('h2', { class: 'section-title', text: 'Team' }),
+      el('div', { class: 'section-head' }, [
+        el('h2', { class: 'section-title', text: 'Team' }),
+        csvExportButton('Export CSV', () => downloadCsv('staff', [
+          ['Rider ID', 'Name', 'Role', 'Last active (UTC)'],
+          ...staff.map((member) => [member.riderId, name(member), ROLE_LABELS[member.role] || member.role, iso(member.lastSeenAt)]),
+        ])),
+      ]),
       el('div', { class: 'card only-mobile' }, [el('ul', { class: 'list' }, staff.map((member) => el('li', { class: 'list-row staff-row', dataset: { riderId: member.riderId } }, [
         person(name(member), sub(member), member.riderId),
         el('div', { class: 'trail' }, [roleBadge(member.role), staffActions(member)]),
       ])))]),
-      el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [el('table', { class: 'table' }, [
-        el('thead', {}, [el('tr', {}, [el('th', { text: 'Member' }), el('th', { text: 'Role' }), el('th', { text: 'Added' }), el('th', { text: 'Last active' }), el('th', { text: 'Manage' })])]),
-        el('tbody', {}, staff.map((member) => el('tr', { dataset: { riderId: member.riderId } }, [
-          el('td', {}, [person(name(member), sub(member), member.riderId)]),
-          el('td', {}, [roleBadge(member.role)]),
-          el('td', { class: 'muted' }, [granted(member)]),
-          el('td', { class: 'muted' }, [timeEl(member.lastSeenAt, 'Over 30 days')]),
-          el('td', {}, [staffActions(member)]),
-        ]))),
-      ])])]),
+      el('div', { class: 'card table-card only-desktop' }, [el('div', { class: 'table-scroll' }, [sortableTable([
+        { label: 'Member', sort: (member) => name(member).toLowerCase() },
+        { label: 'Role', sort: (member) => ROLE_LABELS[member.role] || member.role },
+        { label: 'Added', sort: (member) => member.grantedAt ?? null, descendingFirst: true },
+        { label: 'Last active', sort: (member) => member.lastSeenAt, descendingFirst: true },
+        { label: 'Manage' },
+      ], staff, (member) => el('tr', { dataset: { riderId: member.riderId } }, [
+        el('td', {}, [person(name(member), sub(member), member.riderId)]),
+        el('td', {}, [roleBadge(member.role)]),
+        el('td', { class: 'muted' }, [granted(member)]),
+        el('td', { class: 'muted' }, [timeEl(member.lastSeenAt, 'Over 30 days')]),
+        el('td', {}, [staffActions(member)]),
+      ]))])]),
       ...signInHistory(events),
       el('details', { class: 'workspace-disclosure staff-roles-details' }, [
         el('summary', { text: 'Role permissions' }),
@@ -4063,7 +4242,7 @@
     setBusy(true);
     try {
       if (['overview', 'insights', 'company'].includes(view)) {
-        const [overview, caseWorkload, partnerWorkload, decisionInbox] = await Promise.all([
+        const [overview, caseWorkload, partnerWorkload, decisionInbox, safetyStats] = await Promise.all([
           api('GET', '/admin/overview'),
           // The Overview is a work queue: it also needs the case workload.
           view === 'overview' && allowed('view_cases')
@@ -4084,6 +4263,12 @@
               return null;
             })
             : null,
+          view === 'insights'
+            ? api('GET', `/admin/safety/performance?days=${period}`).catch((error) => {
+              if (error instanceof ApiError && error.status === 401) throw error;
+              return null;
+            })
+            : null,
         ]);
         if (!isCurrentRender(generation)) return;
         const decisions = Array.isArray(decisionInbox?.items)
@@ -4096,7 +4281,11 @@
         }
         overviewCache = overview;
         updateReportCount(overviewCache.safety.openReports + (overviewCache.safety.openSocialPosts ?? 0));
-        if (view === 'insights') renderInsights(overviewCache);
+        if (view === 'insights' && safetyStats?.byStaff?.length) {
+          await loadNames(safetyStats.byStaff.map((row) => row.riderId));
+          if (!isCurrentRender(generation)) return;
+        }
+        if (view === 'insights') renderInsights(overviewCache, safetyStats);
         else if (view === 'company') renderCompany(overviewCache);
         else renderOverview(overviewCache, caseWorkload, partnerWorkload, decisions);
       } else if (view === 'inbox') {
@@ -4403,6 +4592,51 @@
       event.preventDefault();
       openCommandSearch(innerWidth < 900 ? mobileSearchTrigger : desktopSearchTrigger);
     }
+  });
+
+  // Keyboard shortcuts: "g" then a letter opens a page; r refreshes; ? lists them.
+  const GO_KEYS = { o: 'overview', i: 'inbox', r: 'riders', m: 'moderation', c: 'cases', n: 'insights', a: 'audit', p: 'partners', s: 'staff', y: 'system' };
+  function openShortcuts() {
+    const rows = [
+      ...Object.entries(GO_KEYS).filter(([, target]) => allowed(VIEW_PERMISSIONS[target]))
+        .map(([key, target]) => [['g', key], `Open ${VIEW_TITLES[target]}`]),
+      [['/'], 'Search pages and riders'],
+      [['Ctrl', 'K'], 'Search, from anywhere'],
+      [['r'], 'Refresh this page'],
+      [['?'], 'Show these shortcuts'],
+    ];
+    const dialog = el('dialog', { class: 'dialog shortcuts-dialog', 'aria-labelledby': 'shortcutsTitle' });
+    const close = el('button', { type: 'button', class: 'button', text: 'Close' });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.append(el('div', { class: 'dialog-body' }, [
+      el('h2', { id: 'shortcutsTitle', class: 'card-title', text: 'Keyboard shortcuts' }),
+      el('dl', { class: 'shortcut-list' }, rows.flatMap(([keys, label]) => [
+        el('dt', {}, keys.flatMap((key, i) => [i ? el('span', { class: 'shortcut-then', text: key === 'K' ? '+' : 'then' }) : null, el('kbd', { text: key })]).filter(Boolean)),
+        el('dd', { text: label }),
+      ])),
+      el('div', { class: 'actions' }, [close]),
+    ]));
+    document.body.append(dialog);
+    dialog.showModal();
+    close.focus();
+  }
+  let goPressedAt = 0;
+  document.addEventListener('keydown', (event) => {
+    if (!me || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+    if (document.querySelector('dialog[open]') || appEl.classList.contains('menu-open')) return;
+    if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    const key = event.key.toLowerCase();
+    if (goPressedAt && Date.now() - goPressedAt < 1500) {
+      goPressedAt = 0;
+      const target = GO_KEYS[key];
+      if (target && allowed(VIEW_PERMISSIONS[target])) { event.preventDefault(); selectView(target); }
+      return;
+    }
+    goPressedAt = 0;
+    if (key === 'g') goPressedAt = Date.now();
+    else if (event.key === '?') { event.preventDefault(); openShortcuts(); }
+    else if (key === 'r' && !event.shiftKey) { event.preventDefault(); void render(); }
   });
 
   refreshMobile.addEventListener('click', () => void render());
@@ -4736,14 +4970,41 @@
   const footerInstall = installButton();
   // Account row: who is signed in and their role, then compact icon actions
   // in DOM (and tab) order: open the installable app, then sign out.
+  // Icon actions carry a visible label too; it shows only in the wide-screen account menu.
+  const actionLabel = (text) => el('span', { class: 'action-label', 'aria-hidden': 'true', text });
   const legacyInstallLink = el('a', { class: 'staff-footer-icon-action staff-footer-install-link', href: './staff/',
-    'aria-label': 'Open installable Staff app', title: 'Open installable Staff app' }, [icon('device')]);
+    'aria-label': 'Open installable Staff app', title: 'Open installable Staff app' }, [icon('device'), actionLabel('Open the Staff app')]);
   const securityButton = el('button', { type: 'button', class: 'staff-footer-icon-action',
-    'aria-label': 'Account security', title: 'Account security' }, [icon('lock')]);
-  securityButton.addEventListener('click', () => void openSecurityDialog());
+    'aria-label': 'Account security', title: 'Account security' }, [icon('lock'), actionLabel('Account security')]);
+  securityButton.addEventListener('click', () => { setAccountMenu(false); void openSecurityDialog(); });
+  const shortcutsButton = el('button', { type: 'button', class: 'staff-footer-icon-action account-shortcuts',
+    'aria-label': 'Keyboard shortcuts', title: 'Keyboard shortcuts' }, [icon('keyboard'), actionLabel('Keyboard shortcuts')]);
+  shortcutsButton.addEventListener('click', () => { setAccountMenu(false); openShortcuts(); });
   const signOutButton = el('button', { type: 'button', class: 'staff-footer-icon-action staff-signout',
-    'aria-label': 'Sign out of Staff', title: 'Sign out of Staff' }, [icon('signOut')]);
+    'aria-label': 'Sign out of Staff', title: 'Sign out of Staff' }, [icon('signOut'), actionLabel('Sign out')]);
+  // Wide screens: the account row and its actions sit in a menu under the
+  // avatar. Phones show them as the drawer's footer row, as before.
+  const accountToggle = el('button', { type: 'button', class: 'account-toggle', id: 'accountMenuButton',
+    'aria-label': 'Account menu', 'aria-expanded': 'false', 'aria-controls': 'accountPanel' });
+  function setAccountMenu(open, { restoreFocus = false } = {}) {
+    footerEl.classList.toggle('is-open', open);
+    accountToggle.setAttribute('aria-expanded', String(open));
+    if (open) footerEl.querySelector('.account-panel :is(button, a[href]):not([hidden])')?.focus();
+    else if (restoreFocus) accountToggle.focus();
+  }
+  accountToggle.addEventListener('click', () => setAccountMenu(!footerEl.classList.contains('is-open')));
+  document.addEventListener('click', (event) => {
+    if (footerEl.classList.contains('is-open') && !footerEl.contains(event.target)) setAccountMenu(false);
+  });
+  footerEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && footerEl.classList.contains('is-open')) {
+      event.stopPropagation();
+      setAccountMenu(false, { restoreFocus: true });
+    }
+  });
   const footerIdentity = (name, handle = '') => footerEl.replaceChildren(
+    (accountToggle.replaceChildren(el('span', { class: 'staff-footer-avatar', 'aria-hidden': 'true', text: initials(name) })), accountToggle),
+    el('div', { class: 'account-panel', id: 'accountPanel' }, [
     el('div', { class: 'staff-footer-account' }, [
       el('span', { class: 'staff-footer-avatar', 'aria-hidden': 'true', text: initials(name) }),
       el('div', { class: 'staff-footer-who' }, [
@@ -4756,7 +5017,8 @@
         el('span', { class: 'staff-footer-meta' }, [footerRole]),
       ]),
     ]),
-    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, signOutButton]),
+    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, shortcutsButton, signOutButton]),
+    ]),
   );
   signOutButton.addEventListener('click', async () => {
     signOutButton.disabled = true;
@@ -4844,6 +5106,102 @@
     }
     navEl.hidden = false;
     void render();
+    startNotifications();
+  }
+
+  // ------------------------------------------------------------ Notifications
+  // A background check every minute while the page is visible. It reads only
+  // queue summaries this role may already see; nothing is stored but the time
+  // the panel was last opened, on this device.
+  const notifyEl = document.getElementById('notify');
+  const notifyButton = document.getElementById('notifyButton');
+  const notifyPanel = document.getElementById('notifyPanel');
+  const notifyCount = document.getElementById('notifyCount');
+  const seenKey = () => `rider-comms-staff-notify-seen-${session?.riderId ?? ''}`;
+  const readSeen = () => { try { return Number(localStorage.getItem(seenKey())) || 0; } catch { return 0; } };
+  let notifyItems = [];
+  let notifyTimer = null;
+  function setNotifyPanel(open, { restoreFocus = false } = {}) {
+    notifyPanel.hidden = !open;
+    notifyButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      try { localStorage.setItem(seenKey(), String(Date.now())); } catch { /* Per-device only. */ }
+      notifyCount.hidden = true;
+      notifyPanel.querySelector('button')?.focus();
+    } else if (restoreFocus) notifyButton.focus();
+  }
+  notifyButton.addEventListener('click', () => setNotifyPanel(notifyPanel.hidden));
+  document.addEventListener('click', (event) => { if (!notifyPanel.hidden && !notifyEl.contains(event.target)) setNotifyPanel(false); });
+  notifyEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !notifyPanel.hidden) { event.stopPropagation(); setNotifyPanel(false, { restoreFocus: true }); }
+  });
+  function drawNotifications(newCount) {
+    const entry = ({ title, detail, tone, target, prepare }) => {
+      const button = el('button', { type: 'button', class: 'notify-item', dataset: { tone } }, [
+        el('span', { class: 'notify-item-title', text: title }),
+        detail ? el('span', { class: 'notify-item-detail', text: detail }) : null,
+      ]);
+      button.addEventListener('click', () => { setNotifyPanel(false); prepare?.(); selectView(target); });
+      return button;
+    };
+    notifyPanel.replaceChildren(
+      el('div', { class: 'notify-head' }, [el('strong', { text: 'Notifications' }), el('span', { class: 'notify-updated', text: 'Checked ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })]),
+      ...(notifyItems.length ? notifyItems.map(entry) : [el('p', { class: 'notify-empty', text: 'You’re all caught up.' })]),
+    );
+    notifyCount.hidden = !newCount;
+    notifyCount.textContent = newCount > 9 ? '9+' : String(newCount);
+    notifyButton.setAttribute('aria-label', newCount ? `Notifications, ${newCount} new` : 'Notifications');
+  }
+  async function checkNotifications() {
+    if (!me || document.visibilityState !== 'visible') return;
+    const quiet = (promise) => promise.catch((error) => {
+      if (error instanceof ApiError && error.status === 401) throw error;
+      return null;
+    });
+    let inbox, cases, partners;
+    try {
+      [inbox, cases, partners] = await Promise.all([
+        allowed('moderate') ? quiet(api('GET', '/admin/action-inbox?type=all&limit=50')) : null,
+        allowed('view_cases') ? quiet(api('GET', '/admin/cases/summary')) : null,
+        allowed('review_partners') ? quiet(api('GET', '/admin/partners/summary')) : null,
+      ]);
+    } catch { return; }
+    const seen = readSeen();
+    const items = Array.isArray(inbox?.items) ? inbox.items : [];
+    const fresh = items.filter((item) => Number(item.eventAt) > seen);
+    const unseenOnScreen = shownInboxIds && view === 'inbox' ? items.filter((item) => !shownInboxIds.has(item.id)) : [];
+    notifyItems = [
+      fresh.length ? { title: `${formatNumber(fresh.length)} new ${fresh.length === 1 ? 'report' : 'reports'} to review`,
+        detail: 'Rider reports and Social posts since you last looked', tone: 'danger', target: 'inbox',
+        prepare: () => { inboxFilter = 'all'; inboxOwnerFilter = 'all'; } } : null,
+      items.length && !fresh.length ? { title: `${formatNumber(items.length)} ${items.length === 1 ? 'item' : 'items'} waiting in the action inbox`, tone: 'neutral', target: 'inbox' } : null,
+      cases?.totals?.mine ? { title: `${formatNumber(cases.totals.mine)} ${cases.totals.mine === 1 ? 'case is' : 'cases are'} assigned to you`, tone: 'accent', target: 'cases',
+        prepare: () => { caseOwner = 'mine'; } } : null,
+      cases?.totals?.urgent ? { title: `${formatNumber(cases.totals.urgent)} urgent ${cases.totals.urgent === 1 ? 'case' : 'cases'}`, tone: 'warning', target: 'cases' } : null,
+      partners?.awaitingReview ? { title: `${formatNumber(partners.awaitingReview)} partner ${partners.awaitingReview === 1 ? 'application' : 'applications'} to review`, tone: 'neutral', target: 'partners',
+        prepare: () => { partnerStatus = 'open'; } } : null,
+    ].filter(Boolean);
+    drawNotifications(fresh.length);
+    showNewItemsBanner(unseenOnScreen.length);
+  }
+  /** On the inbox, offer new arrivals instead of moving rows under the cursor. */
+  function showNewItemsBanner(count) {
+    document.querySelector('.new-items-banner')?.remove();
+    if (!count || view !== 'inbox') return;
+    const show = el('button', { type: 'button', class: 'button button-small', text: 'Show them' });
+    show.addEventListener('click', () => void render());
+    pageEl.querySelector('.inbox-triage-toolbar, .page-header')?.after(el('div', { class: 'new-items-banner', role: 'status' }, [
+      el('span', { text: `${formatNumber(count)} new ${count === 1 ? 'item has' : 'items have'} arrived` }), show,
+    ]));
+  }
+  function startNotifications() {
+    if (!['moderate', 'view_cases', 'review_partners'].some(allowed)) return;
+    notifyEl.hidden = false;
+    drawNotifications(0);
+    void checkNotifications();
+    clearInterval(notifyTimer);
+    notifyTimer = setInterval(() => void checkNotifications(), 60_000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void checkNotifications(); });
   }
   void start();
 })();

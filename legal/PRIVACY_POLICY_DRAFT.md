@@ -113,6 +113,9 @@ Summary of our retention schedule:
   the other rider deletes your account.
 - **Friendships, profile and account data**, and **subscription details**,
   are kept until you delete your account.
+- **Notes our support and safety team keep about your account** (for example,
+  what you asked us and what we did) are only seen by staff, and are kept until
+  you delete your account.
 - **Safety reports and moderation decisions** are kept while a report is
   open, then for 2 years after it's closed. They're kept for those 2 years
   even if either rider deletes their account, so we can deal with repeated

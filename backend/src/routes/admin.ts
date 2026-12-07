@@ -13,6 +13,8 @@ import type { StaffPermission } from '../staffRoles.ts';
 import { NOT_HANDLED, refuseWithoutRecentReauth, refuseWithoutStaffCode } from './context.ts';
 import { RETENTION_GRACE_MS, RETENTION_SWEEP_LATE_MS, retentionReport } from '../retentionPolicy.ts';
 import { RetentionStore } from '../retentionStore.ts';
+import { MAX_RIDER_NOTE_LENGTH, riderNotes } from '../riderNotes.ts';
+import { safetyPerformance } from '../safetyPerformance.ts';
 import { staffMfa } from '../staffMfa.ts';
 import { getStaffAlertPrefs, setStaffAlertPrefs } from '../staffAlerts.ts';
 import { BROADCAST_COOLDOWN_MS, broadcastStore, parseBroadcast } from '../staffBroadcasts.ts';
@@ -333,11 +335,12 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     const riderId = decodeURIComponent(s[2]);
     const rider = await adminStatsStore.riderSummary(riderId);
     if (!rider) return sendJson(res, 404, { error: 'not_found' });
-    const [reports, actions, devices, securityEvents] = await Promise.all([
+    const [reports, actions, devices, securityEvents, notes] = await Promise.all([
       roleCan(role, 'moderate') ? moderationStore.reportsForRider(riderId) : null,
       roleCan(role, 'view_audit') ? moderationStore.listActions(riderId, 50) : null,
       roleCan(role, 'account_help') ? authStore.listSessions(riderId, '') : null,
       roleCan(role, 'account_help') ? authStore.listSecurityEvents({ riderId, limit: 50 }) : null,
+      riderNotes.list(riderId),
     ]);
     return sendJson(res, 200, {
       rider,
@@ -346,7 +349,27 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
       actions,
       devices: devices?.map(({ current: _current, ...device }) => device) ?? null,
       securityEvents,
+      notes,
+      canAddNote: roleCan(role, 'account_help') || roleCan(role, 'moderate'),
     });
+  }
+  // Internal notes: support and moderators leave context for whoever helps
+  // this rider next. Append-only; never shown to the rider.
+  if (req.method === 'POST' && s[1] === 'riders' && s[2] && s[3] === 'notes' && s.length === 4) {
+    if (lacks('account_help') && lacks('moderate')) return refuse('account_help');
+    const body = await readJsonBody(req);
+    const text = typeof body.body === 'string' ? body.body.trim() : '';
+    if (!text || text.length > MAX_RIDER_NOTE_LENGTH) {
+      return sendJson(res, 400, { error: `a note of 1-${MAX_RIDER_NOTE_LENGTH} characters is required` });
+    }
+    const riderId = decodeURIComponent(s[2]);
+    if (!(await adminStatsStore.riderSummary(riderId))) return sendJson(res, 404, { error: 'not_found' });
+    return sendJson(res, 201, { note: await riderNotes.add(riderId, actorId, text) });
+  }
+  if (req.method === 'GET' && url.pathname === '/admin/safety/performance') {
+    if (lacks('view_overview')) return refuse('view_overview');
+    const days = url.searchParams.get('days') === '30' ? 30 : 7;
+    return sendJson(res, 200, await safetyPerformance(getPool(), days, { withStaff: roleCan(role, 'view_audit') }));
   }
   // A data access request answered by staff: needs a reason and is recorded.
   if (req.method === 'POST' && s[1] === 'riders' && s[2] && s[3] === 'export' && s.length === 4) {

@@ -1608,4 +1608,17 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    name: '0087_rider_staff_notes',
+    sql: `
+      CREATE TABLE IF NOT EXISTS rider_staff_notes (
+        id TEXT PRIMARY KEY,
+        rider_id TEXT NOT NULL,
+        author_id TEXT NOT NULL,
+        body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 2000),
+        created_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS rider_staff_notes_rider_idx ON rider_staff_notes (rider_id, created_at DESC);
+    `,
+  },
 ];
