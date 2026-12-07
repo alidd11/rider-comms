@@ -2727,7 +2727,8 @@ test('date controls appear only where reporting changes, not on operational queu
   await expect(page.getByText(/loaded rider accounts joined in the last 7 days/)).toBeVisible();
   await openSection(page, 'Audit log');
   await expect(page.getByRole('combobox', { name: 'Reporting period' })).toHaveValue('30');
-  await expect(page.getByText(/latest 200 returned actions/)).toBeVisible();
+  // The sample's limit is explained behind the info button.
+  await expect(page.locator('.info-bubble')).toContainText('latest 200 returned');
   await openSection(page, 'Staff');
   await expect(page.getByRole('combobox', { name: 'Reporting period' })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Staff sign-in period' })).toHaveValue('30');
@@ -3306,6 +3307,26 @@ test.describe('staff workspace tools', () => {
     await page.goto('/admin.html#audit');
     await expect(page.locator('.page-subtitle')).toHaveText(/decisions? in the last 7 days$/);
     await expect(page.getByRole('button', { name: 'About Audit log' })).toBeVisible();
+  });
+
+  test('typed text is not lost silently when changing page', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#rider/rider_maya');
+    await page.getByRole('textbox', { name: 'New internal note' }).fill('Called about a refund; promised a reply by Friday.');
+    await page.goto('/admin.html#riders');
+    const ask = page.getByRole('dialog', { name: 'Discard what you’ve typed?' });
+    await expect(ask).toBeVisible();
+    await ask.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(page).toHaveURL(/#rider\/rider_maya$/);
+    await expect(page.getByRole('textbox', { name: 'New internal note' })).toHaveValue(/promised a reply/);
+    await page.goto('/admin.html#riders');
+    await page.getByRole('dialog', { name: 'Discard what you’ve typed?' }).getByRole('button', { name: 'Discard' }).click();
+    await expect(page.locator('.page-title')).toHaveText('Riders');
+    // Nothing typed: no question.
+    await page.goto('/admin.html#overview');
+    await expect(page.locator('.decision-panel')).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 
   test('the page and the bell share one request for the same summary', async ({ page }) => {
