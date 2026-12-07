@@ -386,3 +386,29 @@ test('a toll toggle before its saved list loads cannot overwrite stored exemptio
     AsyncStorage.getItem = originalGet;
   }
 });
+
+test('keeps device navigation preferences local and syncs account notification choices', async () => {
+  await seedCache({ notifyUpdates: false });
+  const client = {
+    getProfile: jest.fn(async () => fakeProfile({ notifyUpdates: false })),
+    updateProfile: jest.fn(async (id, changes) => {
+      expect(id).toBe(RIDER_ID);
+      return fakeProfile(changes);
+    }),
+  };
+  const { result } = await renderSettings(client);
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  await act(() => {
+    result.current.setSpokenDirections(false);
+    result.current.setRiderVehicle('car');
+  });
+  expect(result.current.spokenDirections).toBe(false);
+  expect(result.current.riderVehicle).toBe('car');
+  expect(client.updateProfile).not.toHaveBeenCalled();
+  await act(() => result.current.setNotifyInvites(true));
+  await waitFor(() => expect(client.updateProfile).toHaveBeenCalledWith(RIDER_ID, { notifyInvites: true }));
+  await act(() => result.current.setNotifyChat(true));
+  await waitFor(() => expect(client.updateProfile).toHaveBeenCalledWith(RIDER_ID, { notifyChat: true }));
+  await act(() => result.current.setNotifyUpdates(true));
+  await waitFor(() => expect(client.updateProfile).toHaveBeenCalledWith(RIDER_ID, { notifyUpdates: true }));
+});
