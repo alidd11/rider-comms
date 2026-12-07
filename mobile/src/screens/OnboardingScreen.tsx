@@ -135,6 +135,9 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.
   const stepCount = ios ? 4 : 2;
   const tourStep = ios ? IPHONE_TOUR[step - 1] : undefined;
   const continuing = React.useRef(false);
+  const advanceFrom = (expected: number) => {
+    setStep(current => current === expected ? current + 1 : current);
+  };
 
   const handleContinue = React.useCallback(async () => {
     if (continuing.current) return;
@@ -156,9 +159,11 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.
   return (
     <View style={styles.container}>
       {step === 0 ? (
-        <ValuePropStep onNext={() => setStep(1)} />
+        <ValuePropStep onNext={() => advanceFrom(0)} />
       ) : tourStep ? (
-        <IPhoneTourStep step={tourStep} onNext={() => setStep(step + 1)} />
+        // Mount a fresh native button/accessibility node for each tour page.
+        // A delayed press from the previous page must not advance this one.
+        <IPhoneTourStep key={tourStep.nextId} step={tourStep} onNext={() => advanceFrom(step)} />
       ) : (
         <LocationPrimingStep onContinue={handleContinue} />
       )}

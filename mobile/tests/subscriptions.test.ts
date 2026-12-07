@@ -5,6 +5,7 @@ import { PLAN_INFO, isPaidTier, planOptions, renewalLabel } from '../src/setting
 import {
   linkedElsewhereMessage,
   PRODUCT_IDS,
+  productIdsFor,
   purchaseToReplace,
   restoreMessage,
   restorePurchases,
@@ -138,6 +139,19 @@ describe('purchase verification', () => {
 });
 
 describe('restore purchases', () => {
+  it('restores iOS annual subscriptions without treating them as Google Play products', async () => {
+    const annual = purchase({ productId: 'premium_annual' });
+    const invalid = purchase({ platform: 'google', productId: 'premium_annual', purchaseToken: 'token' });
+    const store = fakeStore([annual, invalid]);
+    const api = fakeApi(() => PREMIUM);
+    const result = await restorePurchases(store, api);
+    assert.equal(result.restored, 1);
+    assert.deepEqual(store.finished, [annual]);
+    assert.deepEqual(api.requests, [{ platform: 'apple', transactionId: '1000' }]);
+    assert.deepEqual(productIdsFor('google'), PRODUCT_IDS);
+    assert.deepEqual(productIdsFor('apple'), [...PRODUCT_IDS, 'premium_annual', 'premium_plus_annual']);
+  });
+
   it('re-links every subscription the store account owns', async () => {
     const store = fakeStore([purchase(), purchase({ productId: 'coins' })]);
     const api = fakeApi(() => PREMIUM);

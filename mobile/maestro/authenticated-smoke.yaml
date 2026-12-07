@@ -144,28 +144,23 @@ appId: com.ridercomms.app
       platform: iOS
     commands:
       - assertVisible: "Find your way"
-      - retry:
-          maxRetries: 4
-          commands:
-            - tapOn:
-                id: onboarding-map-next
-                optional: true
-            - extendedWaitUntil:
-                visible:
-                  id: onboarding-ride-next
-                timeout: 5000
-      - assertVisible: "Ride and talk together"
-      - retry:
-          maxRetries: 4
-          commands:
-            - tapOn:
-                id: onboarding-ride-next
-                optional: true
-            - extendedWaitUntil:
-                visible:
-                  id: onboarding-continue
-                timeout: 5000
-      - assertVisible: "Your location"
+      - waitForAnimationToEnd
+      - tapOn:
+          id: ^onboarding-map-next$
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible: "Ride and talk together"
+          timeout: 15000
+      - assertVisible: "Nearby Voice"
+      - waitForAnimationToEnd
+      - tapOn:
+          id: ^onboarding-ride-next$
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible: "Your location"
+          timeout: 15000
+      - assertVisible:
+          id: ^onboarding-continue$
 - retry:
     maxRetries: 4
     commands:

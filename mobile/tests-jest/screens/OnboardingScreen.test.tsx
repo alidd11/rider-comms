@@ -129,3 +129,32 @@ it('walks iPhone riders through map, group ride and sharing without asking for l
   expect(onDone).toHaveBeenCalledTimes(1);
   expect(await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)).toBe('true');
 });
+
+
+it('ignores a delayed press from an iPhone tour page after that page has changed', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const onDone = jest.fn();
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <OnboardingScreen onDone={onDone} />
+    </SafeAreaProvider>,
+  );
+  // Capture the accessibility click callback from the native control, just
+  // as an already queued event can arrive after React replaces that control.
+  const buttonHandler = (testID: string): (() => void) => {
+    const onClick = screen.getByTestId(testID).props.onClick as (event: object) => void;
+    return () => onClick({ nativeEvent: {}, currentTarget: testID, target: testID });
+  };
+  const getStarted = buttonHandler('onboarding-get-started');
+  await act(async () => { getStarted(); });
+  const goFromMap = buttonHandler('onboarding-map-next');
+  await act(async () => { goFromMap(); });
+  expect(screen.getByLabelText('Step 3 of 4')).toBeTruthy();
+  await act(async () => { goFromMap(); getStarted(); });
+  expect(screen.getByRole('header', { name: 'Ride and talk together' })).toBeTruthy();
+  expect(screen.queryByTestId('onboarding-map-next')).toBeNull();
+  expect(screen.queryByTestId('onboarding-continue')).toBeNull();
+  await fireEvent.press(screen.getByTestId('onboarding-ride-next'));
+  expect(screen.getByLabelText('Step 4 of 4')).toBeTruthy();
+  expect(onDone).not.toHaveBeenCalled();
+});

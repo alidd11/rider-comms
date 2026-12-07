@@ -4,7 +4,10 @@ import { colors, spacing, radii, type, MIN_TOUCH_TARGET } from '../theme';
 export const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   myProfileEdit: { minHeight: MIN_TOUCH_TARGET + 4, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent },
+  myProfileEditPressed: { backgroundColor: colors.accentPressed },
+  myProfileEditSaving: { backgroundColor: colors.surfaceRaised },
   myProfileEditText: { ...type.button, color: colors.accentText },
+  myProfileEditSavingText: { color: colors.textSecondary },
   myProfileHero: { gap: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.lg },
   myProfileIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   myProfileIdentityCopy: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 4 },

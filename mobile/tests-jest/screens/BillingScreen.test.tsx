@@ -97,6 +97,27 @@ describe('BillingScreen', () => {
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.privacy);
   });
 
+  it('uses real annual prices and permits monthly-to-annual changes at the same tier', async () => {
+    mockClient.getBilling.mockResolvedValue(PREMIUM);
+    const { store, fail } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_plus_monthly', displayPrice: '£4.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'main' } },
+        { id: 'premium_plus_annual', displayPrice: '£39.99', appleTerms: { period: 'year' as const, groupId: 'other' } },
+      ]),
+    });
+    await renderScreen(store);
+    const change = await screen.findByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' });
+    expect(screen.queryByText('£39.99 / year')).toBeNull();
+    expect(screen.getByText('Current')).toBeTruthy();
+    await fireEvent.press(change);
+    await waitFor(() => expect(store.purchase).toHaveBeenCalledWith(expect.objectContaining({ id: 'premium_annual' }), expect.objectContaining({ replacing: null, upgrade: false })));
+    await act(async () => { fail({ cancelled: true, message: 'Cancelled' }); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' })).toBeEnabled();
+  });
+
   it('keeps the paywall title accessible and returns with one back tap', async () => {
     const { store } = fakeStore();
     const goBack = jest.fn();

@@ -1,13 +1,14 @@
 import * as React from 'react';
 import { AppState } from 'react-native';
-import type { BillingStatus, PaidZoneTier } from '@rider-comms/shared';
-import { SUBSCRIPTION_PRODUCT_IDS, compareTiers } from '@rider-comms/shared';
+import type { BillingStatus, PaidZoneTier, SubscriptionPeriod } from '@rider-comms/shared';
+import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, compareTiers } from '@rider-comms/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useSettings } from '../settings/SettingsContext';
 import { createStoreAdapter } from './storeAdapter';
 import {
   linkedElsewhereMessage,
-  PRODUCT_IDS,
+  confirmedAnnualProduct,
+  productIdsFor,
   purchaseToReplace,
   restoreMessage,
   restorePurchases,
@@ -28,7 +29,7 @@ interface BillingContextValue {
   busy: 'purchase' | 'restore' | null;
   message: string | null;
   clearMessage: () => void;
-  subscribe: (tier: PaidZoneTier) => Promise<void>;
+  subscribe: (tier: PaidZoneTier, period?: SubscriptionPeriod) => Promise<void>;
   restore: () => Promise<void>;
   manage: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -100,7 +101,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     const load = async () => {
       const request = ++lookup;
       try {
-        const loaded = await store.loadProducts(PRODUCT_IDS);
+        const loaded = await store.loadProducts(productIdsFor(store.platform));
         if (!cancelled && lookup === request) setProducts(loaded);
       } catch {
         // An unavailable store can be queried again on the next foreground.
@@ -128,18 +129,24 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     };
   }, [store, riderId, refresh]);
 
-  const subscribe = React.useCallback(async (tier: PaidZoneTier) => {
+  const subscribe = React.useCallback(async (tier: PaidZoneTier, period: SubscriptionPeriod = 'month') => {
     setMessage(null);
-    const productId = SUBSCRIPTION_PRODUCT_IDS[tier];
+    if (period === 'year' && store.platform !== 'apple') return;
+    const productId = (period === 'year' ? APPLE_ANNUAL_PRODUCT_IDS : SUBSCRIPTION_PRODUCT_IDS)[tier];
     setBusy('purchase');
     try {
-      let product = products.find((candidate) => candidate.id === productId);
+      let loaded = products;
+      let product = loaded.find((candidate) => candidate.id === productId);
       if (!product) {
-        const loaded = await store.loadProducts(PRODUCT_IDS);
+        loaded = await store.loadProducts(productIdsFor(store.platform));
         setProducts(loaded);
         product = loaded.find((candidate) => candidate.id === productId);
       }
       if (!product) throw new Error('product unavailable');
+      if (period === 'year' && !confirmedAnnualProduct(productId,
+        Object.fromEntries(loaded.map((candidate) => [candidate.id, candidate.displayPrice])),
+        Object.fromEntries(loaded.map((candidate) => [candidate.id, candidate.appleTerms])),
+      )) throw new Error('annual product unavailable');
       const current = status ?? await api.getBilling();
       const replacing = store.platform === 'google' ? purchaseToReplace(await store.availablePurchases(), tier) : null;
       await store.purchase(product, {

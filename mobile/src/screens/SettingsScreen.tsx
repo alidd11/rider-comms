@@ -819,12 +819,16 @@ function EditProfilePage(): React.JSX.Element {
       ) : null}
       <Pressable
         accessibilityRole="button"
+        accessibilityState={{ disabled: saving, busy: saving }}
         disabled={saving}
-        style={({ pressed }) => [styles.myProfileEdit, (pressed || saving) && styles.sheetActionDisabled]}
+        style={({ pressed }) => [
+          styles.myProfileEdit,
+          saving ? styles.myProfileEditSaving : pressed && styles.myProfileEditPressed,
+        ]}
         onPress={save}
         testID="save-profile"
       >
-        <Text style={styles.myProfileEditText}>{saving ? 'Saving…' : 'Save changes'}</Text>
+        <Text style={[styles.myProfileEditText, saving && styles.myProfileEditSavingText]}>{saving ? 'Saving…' : 'Save changes'}</Text>
       </Pressable>
 
       <AvatarPickerModal visible={pickerOpen} currentId={avatarId} onSelect={setAvatarId} onClose={() => setPickerOpen(false)} />

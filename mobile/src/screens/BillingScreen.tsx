@@ -7,8 +7,10 @@ import { menuChrome } from '../components/menuChrome';
 import { SettingsHeader } from './SettingsListUi';
 import { useSettings } from '../settings/SettingsContext';
 import { isPaidTier, planOptions, renewalLabel, type PlanOption } from '../settings/plans';
-import { SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES } from '@rider-comms/shared';
+import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES } from '@rider-comms/shared';
+import type { SubscriptionPeriod } from '@rider-comms/shared';
 import { useBilling } from '../billing/BillingContext';
+import { confirmedAnnualProduct } from '../billing/subscriptionFlow';
 import { LEGAL_LINKS } from '../legalLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { RideSafeSurface } from '../safety/RideSafeSurface';
@@ -19,6 +21,7 @@ const ACTION_LABEL: Record<PlanOption['action'], string> = {
   upgrade: 'Upgrade',
   downgrade: 'Switch plan',
   manage: 'Cancel in subscription settings',
+  switch_period: 'Change billing period',
 };
 
 function PlanCard({
@@ -41,6 +44,7 @@ function PlanCard({
   onChoose: () => void;
 }) {
   const current = option.action === 'current';
+  const isManage = option.action === 'manage';
   const terms = trialDays ? `2-week free trial, then ${option.priceLabel}` : option.priceLabel;
   return (
     <View style={[styles.planCard, Platform.OS === 'ios' && menuChrome.card, current && styles.planCardCurrent]}>
@@ -68,13 +72,13 @@ function PlanCard({
           disabled={disabled}
           onPress={onChoose}
           style={({ pressed }) => [
-            option.action === 'manage' ? styles.secondaryButton : styles.primaryButton,
+            isManage ? styles.secondaryButton : styles.primaryButton,
             disabled && styles.buttonDisabled,
-            pressed && !disabled && styles.buttonPressed,
+            pressed && !disabled && (isManage ? styles.buttonPressed : styles.primaryButtonPressed),
           ]}
         >
-          {busy ? <ActivityIndicator color={colors.accentInk} /> : (
-            <Text style={option.action === 'manage' ? styles.secondaryButtonText : styles.primaryButtonText}>{ACTION_LABEL[option.action]}</Text>
+          {busy ? <ActivityIndicator color={colors.textPrimary} /> : (
+            <Text style={disabled || isManage ? styles.secondaryButtonText : styles.primaryButtonText}>{ACTION_LABEL[option.action]}</Text>
           )}
         </Pressable>
       )}
@@ -102,29 +106,52 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   const accountName = Platform.OS === 'android' ? 'Google Play account' : 'Apple Account';
   const unavailable = !billing.storeAvailable;
   const isAppleStore = billing.platform === 'apple';
-  const options = planOptions(tier, billing.prices).map((option) => {
-    if (!isPaidTier(option.tier)) return { option };
+  const appleTerms = billing.appleTerms;
+  const annualIsAvailable = (productId: string) => isAppleStore && confirmedAnnualProduct(productId, billing.prices, appleTerms);
+  const activeAppleProduct = billing.status?.subscriptions
+    .filter((sub) => sub.platform === 'apple' && sub.active && sub.tier === tier)
+    .sort((a, b) => b.expiresAt - a.expiresAt)[0]?.productId;
+  const options = planOptions(tier, billing.prices).flatMap((option): {
+    option: PlanOption; period: SubscriptionPeriod; disablePurchase?: boolean; trialDays?: 14;
+  }[] => {
+    if (!isPaidTier(option.tier)) return [{ option, period: 'month' }];
     const productId = SUBSCRIPTION_PRODUCT_IDS[option.tier];
-    const appleTerms = billing.appleTerms[productId];
+    const terms = appleTerms[productId];
     const priceUnavailable = isAppleStore
-      ? !appleTerms || !billing.prices[productId]
+      ? !terms || terms.period === 'year' || !billing.prices[productId]
       : unavailable && !billing.prices[productId];
-    return {
-      option: priceUnavailable ? { ...option, priceLabel: 'Price unavailable' } : option,
+    const annualId = APPLE_ANNUAL_PRODUCT_IDS[option.tier];
+    const currentAnnual = activeAppleProduct === annualId;
+    const monthlyOption = currentAnnual ? { ...option, action: 'switch_period' as const } : option;
+    const monthly = {
+      period: 'month' as const,
+      option: priceUnavailable ? { ...monthlyOption, priceLabel: 'Price unavailable' } : monthlyOption,
       disablePurchase: isAppleStore && priceUnavailable,
-      trialDays: !priceUnavailable && !unavailable && option.action === 'subscribe' ? appleTerms?.trialDays : undefined,
+      trialDays: !priceUnavailable && !unavailable && option.action === 'subscribe' ? terms?.trialDays : undefined,
     };
+    if (!annualIsAvailable(annualId) && !currentAnnual) return [monthly];
+    return [monthly, {
+      period: 'year',
+      option: {
+        ...option,
+        info: { ...option.info, name: `${option.info.name} Annual` },
+        priceLabel: annualIsAvailable(annualId) ? `${billing.prices[annualId]} / year` : 'Price unavailable',
+        action: currentAnnual ? 'current' : option.action === 'current' ? 'switch_period' : option.action,
+      },
+      disablePurchase: !annualIsAvailable(annualId),
+    }];
   });
   React.useEffect(() => { if (billing.busy === null) setChoosing(null); }, [billing.busy]);
 
-  const choose = (option: PlanOption) => {
+  const choose = (option: PlanOption, period: SubscriptionPeriod) => {
     if (option.action === 'manage') {
       void billing.manage();
       return;
     }
     if (!isPaidTier(option.tier)) return;
-    setChoosing(option.tier);
-    void billing.subscribe(option.tier);
+    setChoosing(`${option.tier}:${period}`);
+    if (period === 'year') void billing.subscribe(option.tier, period);
+    else void billing.subscribe(option.tier);
   };
 
   return (
@@ -158,17 +185,17 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
         ) : null}
 
         <View style={styles.plans}>
-          {options.map(({ option, disablePurchase, trialDays }) => (
+          {options.map(({ option, period, disablePurchase, trialDays }) => (
             <PlanCard
-              key={option.tier}
+              key={`${option.tier}:${period}`}
               option={option}
               disabled={billing.busy !== null}
               unavailable={option.action !== 'manage' && (unavailable || disablePurchase === true)}
               renewal={option.action === 'current' ? renewal : null}
               showPrice={!unavailable}
               trialDays={trialDays}
-              busy={billing.busy === 'purchase' && choosing === option.tier}
-              onChoose={() => choose(option)}
+              busy={billing.busy === 'purchase' && choosing === `${option.tier}:${period}`}
+              onChoose={() => choose(option, period)}
             />
           ))}
         </View>
@@ -191,7 +218,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
         </View>
 
         <Text style={styles.terms}>
-          Premium and Premium+ are monthly subscriptions. {isAppleStore ? 'The App Store shows when your first payment is due.' : `Payment is charged to your ${accountName} when you confirm the purchase.`} A subscription renews automatically at the same price each month unless it’s cancelled at least 24 hours before the end of the current period, and your account is charged for the renewal within 24 hours before that. You can manage or cancel it any time in your {storeName} account settings; cancelling keeps your plan until the end of the period you’ve paid for. Deleting your Rider Comms account doesn’t cancel a subscription.
+          {options.some(({ period }) => period === 'year') ? 'Premium and Premium+ offer monthly and annual subscriptions.' : 'Premium and Premium+ are monthly subscriptions.'} {isAppleStore ? 'The App Store shows when your first payment is due.' : `Payment is charged to your ${accountName} when you confirm the purchase.`} A subscription renews automatically {options.some(({ period }) => period === 'year') ? 'at the stated price each billing period' : 'at the same price each month'} unless it’s cancelled at least 24 hours before the end of the current period, and your account is charged for the renewal within 24 hours before that. You can manage or cancel it any time in your {storeName} account settings; cancelling keeps your plan until the end of the period you’ve paid for. Deleting your Rider Comms account doesn’t cancel a subscription.
         </Text>
         <View style={styles.legalLinks}>
           <Text accessibilityRole="link" style={styles.legalLink} onPress={() => void Linking.openURL(LEGAL_LINKS.terms)}>Terms of Use</Text>
@@ -244,7 +271,7 @@ const styles = StyleSheet.create({
   planName: { ...type.subheading },
   planPrice: { ...type.body, color: colors.textSecondary, marginTop: 2 },
   statusBadge: { minHeight: 28, justifyContent: 'center', paddingHorizontal: spacing.sm, borderRadius: radii.pill, backgroundColor: colors.accentSoft },
-  statusText: { ...type.caption, color: colors.accentText, fontWeight: '800' },
+  statusText: { ...type.caption, color: colors.accentInk, fontWeight: '800' },
   planRange: { ...type.caption, color: colors.textSecondary, marginTop: 3 },
   renewal: { ...type.caption, color: colors.textSecondary, marginTop: 3 },
   primaryButton: {
@@ -255,7 +282,8 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: colors.accent,
   },
-  primaryButtonText: { ...type.button, color: colors.accentInk },
+  primaryButtonText: { ...type.button, color: colors.accentText },
+  primaryButtonPressed: { backgroundColor: colors.accentPressed },
   secondaryButton: {
     minHeight: MIN_TOUCH_TARGET,
     alignItems: 'center',
@@ -265,7 +293,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
   },
   secondaryButtonText: { ...type.button, color: colors.textSecondary },
-  buttonDisabled: { opacity: 0.45 },
+  buttonDisabled: { backgroundColor: colors.surfaceRaised },
   buttonPressed: { opacity: 0.7 },
   actions: { marginTop: spacing.lg, gap: spacing.xs },
   linkButton: { minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
