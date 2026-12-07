@@ -1605,7 +1605,7 @@ th.num .sort-button { flex-direction: row-reverse; }
 .review-card .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .review-card .actions .error-text { margin: 0 auto 0 0; }
 .review-row-main { display: grid; gap: 2px; min-width: 0; font-size: 13.5px; }
-@media (max-width: 640px) { .records-control { width: 100%; } .records-control .select { flex: 1; } }
+@media (max-width: 640px) { .records-control { width: 100%; } .records-control .select { flex: 1 1 0; min-width: 0; } .records-control .button { flex: none; } }
 
 /* Consistency fixes from the all-pages review. */
 /* A row whose actions are one ⋯ menu keeps it on the row, like the table. */

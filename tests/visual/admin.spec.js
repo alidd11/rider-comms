@@ -3225,6 +3225,19 @@ test.describe('staff workspace tools', () => {
     await expect(search).toHaveValue('go');
   });
 
+  test('the page and the bell share one request for the same summary', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    const seen = [];
+    page.on('request', (request) => { const url = new URL(request.url()); if (url.pathname.startsWith('/admin/')) seen.push(url.pathname + url.search); });
+    await page.goto('/admin.html#overview');
+    await expect(page.locator('#notifyCount')).toHaveText('2');
+    await expect(page.locator('.decision-panel')).toBeVisible();
+    for (const path of ['/admin/cases/summary', '/admin/partners/summary', '/admin/action-inbox?type=all&limit=50']) {
+      expect(seen.filter((entry) => entry === path), path).toHaveLength(1);
+    }
+  });
+
   test('the bell lists new reports, opens them and clears the count', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);

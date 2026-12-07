@@ -212,9 +212,22 @@
   // backend asks, confirm it here and send the change again once.
   // Staff with two-step sign-in pass a code once per session; when the
   // backend asks, take it here and send the request again.
+  // Identical reads already on their way (the page and the bell often ask
+  // for the same summary at once) share one request; each caller gets its
+  // own copy of the answer, so neither can change the other's.
+  const readsInFlight = new Map();
+  function sharedRead(path) {
+    let pending = readsInFlight.get(path);
+    if (!pending) {
+      pending = request('GET', path).finally(() => readsInFlight.delete(path));
+      readsInFlight.set(path, pending);
+    }
+    return pending.then((data) => structuredClone(data));
+  }
+
   async function api(method, path, body, attempt = 0) {
     try {
-      return await request(method, path, body);
+      return await (method === 'GET' && attempt === 0 ? sharedRead(path) : request(method, path, body));
     } catch (error) {
       if (!(error instanceof ApiError) || attempt > 1) throw error;
       if (error.code === 'mfa_required') {
