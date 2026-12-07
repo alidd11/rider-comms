@@ -1621,4 +1621,18 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS rider_staff_notes_rider_idx ON rider_staff_notes (rider_id, created_at DESC);
     `,
   },
+  {
+    name: '0088_decision_reviews',
+    sql: `
+      CREATE TABLE IF NOT EXISTS decision_reviews (
+        id TEXT PRIMARY KEY,
+        action_id TEXT NOT NULL UNIQUE REFERENCES moderation_actions(id) ON DELETE CASCADE,
+        reviewer_id TEXT NOT NULL,
+        verdict TEXT NOT NULL CHECK (verdict IN ('agree', 'disagree')),
+        note TEXT NOT NULL DEFAULT '' CHECK (char_length(note) <= 1000),
+        created_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS decision_reviews_created_idx ON decision_reviews (created_at);
+    `,
+  },
 ];

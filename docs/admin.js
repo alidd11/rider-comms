@@ -14,9 +14,9 @@
   const PERIOD_KEY = 'rider-comms-admin-period';
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const VIEWS = ['overview', 'insights', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
-  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
-  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
+  const VIEWS = ['overview', 'insights', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
+  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
+  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
   /** Ready-made reasons staff can start a note from; they can edit before saving. */
   const NOTE_TEMPLATES = {
     dismiss: ['Checked the conversation: no rule broken.', 'Duplicate of an earlier report.', 'Not enough to act on; watching the account.'],
@@ -1177,6 +1177,94 @@
     );
   }
 
+  /** One month's safety record as a CSV, for the Online Safety Act record
+   *  keeping duty: what was reported, decided and how quickly (counts only). */
+  function safetyRecordsControl() {
+    const now = new Date();
+    const months = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)));
+    const select = el('select', { class: 'input select records-month', 'aria-label': 'Month for the safety record' },
+      months.map((date) => el('option', { value: date.toISOString().slice(0, 7),
+        text: date.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) })));
+    const download = csvExportButton('Monthly record', async () => {
+      download.disabled = true;
+      try {
+        const { month, rows } = await api('GET', `/admin/safety/records?month=${select.value}`);
+        downloadCsv(`safety-record-${month}`, [['Month (UTC)', 'Section', 'Item', 'Value'], ...rows.map((row) => [month, row.section, row.item, row.value])]);
+        flash(`Safety record for ${select.selectedOptions[0].textContent} downloaded.`);
+      } catch (error) {
+        flash(actionErrorMessage(error), 'danger');
+      } finally { download.disabled = false; }
+    });
+    return el('div', { class: 'records-control' }, [select, download]);
+  }
+
+  /** Second review: admins agree or disagree with a random sample of other
+   *  staff's recent decisions, so the team sees how consistently rules apply. */
+  async function renderDecisionReview(generation) {
+    const data = await api('GET', '/admin/decision-reviews');
+    if (!isCurrentRender(generation)) return;
+    await loadNames([...data.sample, ...data.recent].flatMap((item) => [item.moderatorId, item.targetRiderId, item.reviewerId]).filter(Boolean));
+    if (!isCurrentRender(generation)) return;
+    const rate = data.reviewed ? Math.round((data.agreed / data.reviewed) * 100) : null;
+    const decisionSummary = (item) => [
+      el('div', { class: 'review-top' }, [
+        badge(ACTION_LABELS[item.action] || item.action, item.action === 'suspend' || item.action === 'social_post_remove' ? 'danger' : null),
+        item.reason ? badge(REASON_LABELS[item.reason] || item.reason, null, true) : null,
+        el('span', { class: 'review-time' }, [timeEl(item.createdAt)]),
+      ]),
+      el('div', { class: 'report-people' }, [personBlock('Decided by', item.moderatorId), personBlock('About', item.targetRiderId)]),
+      item.details ? el('p', { class: 'report-details', text: splitReportSource(item.details).details || 'No details given.' }) : null,
+      el('p', { class: 'review-note' }, [el('strong', { text: 'Their note: ' }), item.note]),
+    ];
+    const reviewCard = (item) => {
+      const card = el('article', { class: 'card report review-card', dataset: { actionId: item.actionId } }, decisionSummary(item));
+      const note = el('textarea', { class: 'note', maxlength: 1000, 'aria-label': `Review note for decision ${item.actionId}`,
+        placeholder: 'Why (required if you disagree)' });
+      const agree = el('button', { type: 'button', class: 'button', text: 'Agree' });
+      const disagree = el('button', { type: 'button', class: 'button button-danger', text: 'Disagree' });
+      const error = el('p', { class: 'error-text', role: 'alert' });
+      const send = async (verdict) => {
+        if (verdict === 'disagree' && !note.value.trim()) { error.textContent = 'Say why you disagree, so the decider can learn from it.'; note.focus(); return; }
+        agree.disabled = true; disagree.disabled = true; error.textContent = '';
+        try {
+          await api('POST', '/admin/decision-reviews', { actionId: item.actionId, verdict, note: note.value.trim() });
+          await render();
+          flash(verdict === 'agree' ? 'Marked as agreed.' : 'Disagreement recorded with your note.');
+        } catch (failure) {
+          error.textContent = actionErrorMessage(failure);
+          agree.disabled = false; disagree.disabled = false;
+        }
+      };
+      agree.addEventListener('click', () => void send('agree'));
+      disagree.addEventListener('click', () => void send('disagree'));
+      card.append(note, el('div', { class: 'actions' }, [error, agree, disagree]));
+      return card;
+    };
+    pageEl.replaceChildren(
+      pageHeader('Decision review', 'A second look at a random sample of recent decisions by other staff. Nothing changes for the rider; it shows how consistently the rules are applied.'),
+      el('div', { class: 'kpis review-kpis' }, [
+        kpiCard({ label: 'Reviewed · 30 days', value: formatNumber(data.reviewed), foot: 'Second reviews by admins' }),
+        kpiCard({ label: 'Agreement rate', value: rate === null ? '—' : `${rate}%`, foot: rate === null ? 'No reviews yet' : `${formatNumber(data.agreed)} agreed` }),
+        kpiCard({ label: 'Disagreements', value: formatNumber(data.disagreed), foot: 'Worth discussing with the team' }),
+      ]),
+      el('h2', { class: 'section-title', text: 'To review' }),
+      data.sample.length
+        ? el('div', { class: 'reports' }, data.sample.map(reviewCard))
+        : el('div', { class: 'card' }, [emptyState('inbox', 'Nothing to review', 'No unreviewed decisions by other staff in the last 30 days.')]),
+      el('h2', { class: 'section-title', text: 'Recent reviews' }),
+      data.recent.length
+        ? el('div', { class: 'card' }, [el('ul', { class: 'list' }, data.recent.map((item) => el('li', { class: 'list-row review-row' }, [
+          el('div', { class: 'review-row-main' }, [
+            el('strong', { text: `${ACTION_LABELS[item.action] || item.action} by ${riderLabel(item.moderatorId).name}` }),
+            item.reviewNote ? el('span', { class: 'muted', text: item.reviewNote }) : null,
+          ]),
+          el('div', { class: 'trail' }, [badge(item.verdict === 'agree' ? 'Agreed' : 'Disagreed', item.verdict === 'agree' ? 'success' : 'danger'),
+            el('span', { class: 'muted' }, [` ${riderLabel(item.reviewerId).name} · `, timeEl(item.reviewedAt)])]),
+        ])))])
+        : el('div', { class: 'card' }, [emptyState('inbox', 'No reviews yet', 'Reviews you and other admins make appear here.')]),
+    );
+  }
+
   /** How quickly reports are decided, how many arrive and how the queue moves. */
   function safetyPerformancePanel(stats) {
     const hours = (value) => value === null ? '—' : value < 1 ? `${Math.max(1, Math.round(value * 60))} min` : value < 48 ? `${value.toFixed(value < 10 ? 1 : 0)} h` : `${Math.round(value / 24)} days`;
@@ -1200,8 +1288,9 @@
         ])))
         : el('p', { class: 'funnel-empty', text: 'No decisions in this period.' }),
     ]) : null;
+    const records = allowed('view_audit') ? safetyRecordsControl() : null;
     return { nodes: [
-      el('h2', { class: 'section-title', text: 'Trust & safety performance' }),
+      el('div', { class: 'section-head' }, [el('h2', { class: 'section-title', text: 'Trust & safety performance' }), records]),
       kpis,
       el('div', { class: 'panels safety-panels' }, [backlog, byStaff].filter(Boolean)),
     ], charts: [backlog] };
@@ -1596,10 +1685,11 @@
     spam: { label: 'Low', hours: 72, rank: 3 },
   };
   const priorityOf = (reason) => REPORT_PRIORITY[reason] ?? REPORT_PRIORITY.other;
+  const dueAt = (report) => report.createdAt + priorityOf(report.reason).hours * 3_600_000;
   /** "High · due in 5 h" or "Urgent · 2 days overdue", toned by how close it is. */
   function dueBadge(report) {
     const priority = priorityOf(report.reason);
-    const left = report.createdAt + priority.hours * 3_600_000 - Date.now();
+    const left = dueAt(report) - Date.now();
     const span = (ms) => (ms >= 48 * 3_600_000 ? `${Math.floor(ms / 86_400_000)} days` : ms >= 3_600_000 ? `${Math.floor(ms / 3_600_000)} h` : `${Math.max(1, Math.floor(ms / 60_000))} min`);
     const text = left < 0 ? `${priority.label} · ${span(-left)} overdue` : `${priority.label} · due in ${span(left)}`;
     const tone = left < 0 ? 'danger' : left < priority.hours * 3_600_000 / 4 ? 'warning' : null;
@@ -2083,6 +2173,9 @@
     if (!isCurrentRender(generation)) return;
     // The badge counts Social posts waiting too; their count comes from the last stats load.
     if (moderationView === 'open') updateReportCount(reports.length + (overviewCache?.safety?.openSocialPosts ?? 0));
+    // Open reports come in priority order: whichever is due soonest (or most
+    // overdue) first, so a fresh sexual-content report beats old spam.
+    if (moderationView === 'open') reports.sort((a, b) => dueAt(a) - dueAt(b) || a.createdAt - b.createdAt);
     const cards = reports.map(reportCard);
     pageEl.replaceChildren(header, tabs, ...(moderationView === 'open' && reports.length > 1 ? [bulkReportBar(cards)] : []), el('div', { class: 'reports' }, reports.length
       ? cards
@@ -4444,6 +4537,8 @@
         await renderPartnerDetail(generation);
       } else if (view === 'audit') {
         await renderAudit(generation);
+      } else if (view === 'quality') {
+        await renderDecisionReview(generation);
       } else if (view === 'staff') {
         await renderStaff(generation);
       } else if (view === 'rider') {

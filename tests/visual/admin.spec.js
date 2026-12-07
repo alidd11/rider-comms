@@ -98,6 +98,12 @@ async function openMenuIfPhone(page) {
 /** Minimal in-memory moderation backend. */
 async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false } = {}) {
   const state = {
+    recordMonths: [],
+    reviews: [],
+    reviewSample: [
+      { actionId: 'act-r1', moderatorId: 'rider_maya', targetRiderId: 'rider_rex', reportId: 'report-9', action: 'dismiss', note: 'Banter between friends.', createdAt: Date.now() - 86_400_000, reason: 'harassment', details: 'Reported from chat. Called me slow' },
+      { actionId: 'act-r2', moderatorId: 'rider_maya', targetRiderId: 'rider_rex', reportId: null, action: 'suspend', note: 'Repeated threats.', createdAt: Date.now() - 2 * 86_400_000, reason: null, details: null },
+    ],
     notes: [{ id: 'note_seed', riderId: 'rider_rex', authorId: 'rider_maya', body: 'Warned about speeding reports in September.', createdAt: Date.now() - 3 * 86_400_000 }],
     reports: [{ ...OPEN_REPORT, reportedRiderSuspended: suspended, assignedTo: null, assignedAt: null }],
     assignmentEvents: [],
@@ -512,6 +518,29 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       const note = { id: `note_${state.notes.length + 1}`, riderId: riderNote[1], authorId: ADMIN_ID, body: body.body.trim(), createdAt: Date.now() };
       state.notes.unshift(note);
       return json(201, { note });
+    }
+    if (url.pathname === '/admin/safety/records') {
+      if (!ROLE_PERMISSIONS[role].includes('view_audit')) return json(403, { error: 'permission_required', permission: 'view_audit' });
+      const month = url.searchParams.get('month');
+      state.recordMonths.push(month);
+      return json(200, { month, generatedAt: Date.now(), rows: [
+        { section: 'Rider reports received', item: 'harassment', value: 4 },
+        { section: 'Rider reports received', item: 'total', value: 4 },
+        { section: 'Time to decision (hours)', item: 'median', value: '3.4' },
+      ] });
+    }
+    if (url.pathname === '/admin/decision-reviews') {
+      if (!ROLE_PERMISSIONS[role].includes('manage_staff')) return json(403, { error: 'permission_required', permission: 'manage_staff' });
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        state.posts.push({ path: url.pathname, body });
+        const item = state.reviewSample.find((entry) => entry.actionId === body.actionId);
+        state.reviewSample = state.reviewSample.filter((entry) => entry.actionId !== body.actionId);
+        state.reviews.unshift({ ...item, reviewerId: ADMIN_ID, verdict: body.verdict, reviewNote: body.note, reviewedAt: Date.now() });
+        return json(201, { ok: true });
+      }
+      const agreed = state.reviews.filter((entry) => entry.verdict === 'agree').length;
+      return json(200, { sample: state.reviewSample, reviewed: state.reviews.length, agreed, disagreed: state.reviews.length - agreed, recent: state.reviews });
     }
     if (url.pathname === '/admin/safety/performance') {
       const days = url.searchParams.get('days') === '30' ? 30 : 7;
@@ -3333,5 +3362,73 @@ test.describe('review context, priority and reviewer wellbeing', () => {
     await media.getByRole('button', { name: /Show/ }).click();
     await expect(media).not.toHaveClass(/is-shielded/);
     await expect(media.getByRole('button', { name: /Show/ })).toHaveCount(0);
+  });
+});
+
+test.describe('priority order, safety records and decision review', () => {
+  test('open reports are ordered by when a decision is due, not only by age', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    state.reports.push(
+      { ...state.reports[0], id: 'report-spam', reason: 'spam', createdAt: Date.now() - 2 * 3_600_000 },
+      { ...state.reports[0], id: 'report-sexual', reason: 'sexual', createdAt: Date.now() - 3_600_000 },
+    );
+    state.reports[0].createdAt = Date.now() - 30 * 3_600_000;
+    await page.goto('/admin.html#moderation');
+    // Harassment 30 h ago (overdue), then sexual content (due in 3 h), then spam (due in 70 h).
+    await expect(page.locator('.reports [data-report-id]')).toHaveCount(3);
+    expect(await page.locator('.reports [data-report-id]').evaluateAll((cards) => cards.map((card) => card.dataset.reportId)))
+      .toEqual(['report-1', 'report-sexual', 'report-spam']);
+    await expect(page.locator('[data-report-id="report-sexual"] .due-badge')).toHaveText(/^Urgent · due in [23] h$/);
+  });
+
+  test('audit readers download a month of safety records as a CSV', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#insights');
+    const month = page.getByRole('combobox', { name: 'Month for the safety record' });
+    await expect(month.locator('option')).toHaveCount(12);
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Monthly record' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^rider-comms-safety-record-\d{4}-\d{2}-\d{4}-\d{2}-\d{2}\.csv$/);
+    const text = (await import('node:fs')).readFileSync(await file.path(), 'utf8');
+    expect(text.split('\r\n')[0]).toBe('Month (UTC),Section,Item,Value');
+    expect(text).toContain('Rider reports received,harassment,4');
+    expect(state.recordMonths).toEqual([await month.inputValue()]);
+  });
+
+  test('analysts see performance but no records download', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'analyst' });
+    await page.goto('/admin.html#insights');
+    await expect(page.getByRole('heading', { name: 'Trust & safety performance' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Monthly record' })).toHaveCount(0);
+  });
+
+  test('admins agree or disagree with a sample of other staff decisions', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#quality');
+    await expect(page.locator('.page-title')).toHaveText('Decision review');
+    const first = page.locator('[data-action-id="act-r1"]');
+    await expect(first).toContainText('Banter between friends.');
+    await first.getByRole('button', { name: 'Disagree' }).click();
+    await expect(first.getByRole('alert')).toContainText('Say why you disagree');
+    await first.getByRole('textbox').fill('Should have been a warning.');
+    await first.getByRole('button', { name: 'Disagree' }).click();
+    await expect(page.locator('[data-action-id="act-r1"]')).toHaveCount(0);
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/decision-reviews', body: { actionId: 'act-r1', verdict: 'disagree', note: 'Should have been a warning.' } });
+    await page.locator('[data-action-id="act-r2"]').getByRole('button', { name: 'Agree', exact: true }).click();
+    await expect(page.locator('.review-kpis .kpi', { hasText: 'Agreement rate' }).locator('.kpi-value')).toHaveText('50%');
+    await expect(page.locator('.review-row').first()).toContainText('Agreed');
+  });
+
+  test('moderators cannot open decision review', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'moderator' });
+    await page.goto('/admin.html#quality');
+    await expect(page.locator('.page-title')).not.toHaveText('Decision review');
+    await expect(page.locator('#nav [data-view="quality"]')).toHaveAttribute('hidden', '');
   });
 });

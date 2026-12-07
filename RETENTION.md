@@ -49,6 +49,7 @@ Deletion happens in three ways:
 | Message read markers | While their conversation has messages; markers for emptied conversations go after 12 months | 15-minute retention sweep; account deletion | `retentionStore.ts` |
 | Sign-in and security history (device name, sign-in times, events) | 90 days | 15-minute retention sweep; account deletion | `SECURITY_EVENT_RETENTION_MS`, `retentionStore.ts` |
 | Push notification addresses | Until the rider turns notifications off or signs out on that device, or 60 days without the app re-registering it (the apps do at every launch) | User action; sign-in clean-up; 15-minute retention sweep; account deletion | `PUSH_SUBSCRIPTION_IDLE_MS`, `retentionStore.ts` |
+| Second reviews of moderation decisions (agree or disagree, with a note) | As long as the decision they review: 2 years | Deleted with the decision (foreign key), by the 15-minute retention sweep | `decisionReviews.ts`, `retentionStore.ts` |
 | Internal staff notes about a rider (never shown to them) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
 | Subscription records (plan, store purchase reference, renewal date) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
 | Apple sign-in link (Apple user ID, refresh token) | Until account deletion; the token is then revoked with Apple | Account deletion; Apple revocation worker | `apple*` stores |

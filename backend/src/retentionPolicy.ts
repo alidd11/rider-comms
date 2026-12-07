@@ -78,6 +78,8 @@ export const RETENTION_RULES: readonly RetentionRule[] = [
     measure: { table: 'safety_reports', at: 'resolved_at', kind: 'age', where: "status <> 'open'" } },
   { key: 'moderationActions', data: 'Moderation decisions (audit log)', keptFor: '2 years (kept after account deletion)',
     deletedBy: '15-minute retention sweep', limitMs: MODERATION_RECORD_RETENTION_MS, measure: { table: 'moderation_actions', at: 'created_at', kind: 'age' } },
+  { key: 'decisionReviews', data: 'Second reviews of moderation decisions (agree or disagree, with a note)', keptFor: 'As long as the decision it reviews (2 years)',
+    deletedBy: 'With the decision, by the 15-minute retention sweep', limitMs: MODERATION_RECORD_RETENTION_MS, measure: { table: 'decision_reviews', at: 'created_at', kind: 'age' } },
   { key: 'staffNotes', data: 'Internal staff notes about a rider (never shown to them)', keptFor: 'Until the rider deletes their account',
     deletedBy: 'Account deletion', limitMs: null, measure: { table: 'rider_staff_notes', at: 'created_at', kind: 'age' } },
   { key: 'subscriptions', data: 'Subscription records (plan, store purchase reference, renewal date)', keptFor: 'Until the rider deletes their account',

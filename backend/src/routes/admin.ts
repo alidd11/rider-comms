@@ -15,6 +15,8 @@ import { RETENTION_GRACE_MS, RETENTION_SWEEP_LATE_MS, retentionReport } from '..
 import { RetentionStore } from '../retentionStore.ts';
 import { MAX_RIDER_NOTE_LENGTH, riderNotes } from '../riderNotes.ts';
 import { safetyPerformance } from '../safetyPerformance.ts';
+import { monthBounds, safetyRecords } from '../safetyRecords.ts';
+import { decisionReviews, MAX_REVIEW_NOTE_LENGTH } from '../decisionReviews.ts';
 import { staffMfa } from '../staffMfa.ts';
 import { getStaffAlertPrefs, setStaffAlertPrefs } from '../staffAlerts.ts';
 import { BROADCAST_COOLDOWN_MS, broadcastStore, parseBroadcast } from '../staffBroadcasts.ts';
@@ -365,6 +367,35 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     const riderId = decodeURIComponent(s[2]);
     if (!(await adminStatsStore.riderSummary(riderId))) return sendJson(res, 404, { error: 'not_found' });
     return sendJson(res, 201, { note: await riderNotes.add(riderId, actorId, text) });
+  }
+  // Second review of decisions (admins): a random sample of other staff's
+  // recent decisions to agree or disagree with, and the agreement rate.
+  if (url.pathname === '/admin/decision-reviews') {
+    if (lacks('manage_staff')) return refuse('manage_staff');
+    if (req.method === 'GET') {
+      const [sample, summary] = await Promise.all([decisionReviews.sample(actorId), decisionReviews.summary()]);
+      return sendJson(res, 200, { sample, ...summary });
+    }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+    const body = await readJsonBody(req);
+    const verdict = body.verdict === 'agree' || body.verdict === 'disagree' ? body.verdict : null;
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    const actionId = typeof body.actionId === 'string' ? body.actionId : '';
+    if (!actionId || !verdict) return sendJson(res, 400, { error: 'actionId and a verdict of agree or disagree are required' });
+    if (note.length > MAX_REVIEW_NOTE_LENGTH || (verdict === 'disagree' && !note)) {
+      return sendJson(res, 400, { error: `a disagreement needs a note of 1-${MAX_REVIEW_NOTE_LENGTH} characters` });
+    }
+    const result = await decisionReviews.record(actionId, actorId, verdict, note);
+    if (!result.ok) return sendJson(res, result.error === 'not_found' ? 404 : 409, { error: result.error });
+    return sendJson(res, 201, { ok: true });
+  }
+  // The month's safety record (counts only), for record keeping and review.
+  if (req.method === 'GET' && url.pathname === '/admin/safety/records') {
+    if (lacks('view_audit')) return refuse('view_audit');
+    const month = url.searchParams.get('month') ?? '';
+    const bounds = monthBounds(month);
+    if (!bounds) return sendJson(res, 400, { error: 'month must be YYYY-MM, this month or within the last two years' });
+    return sendJson(res, 200, { month, generatedAt: Date.now(), rows: await safetyRecords(getPool(), bounds.start, bounds.end) });
   }
   if (req.method === 'GET' && url.pathname === '/admin/safety/performance') {
     if (lacks('view_overview')) return refuse('view_overview');

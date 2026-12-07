@@ -2,6 +2,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
 import { safetyPerformance } from '../src/safetyPerformance.ts';
+import { monthBounds } from '../src/safetyRecords.ts';
 import { authenticatedFetch, postJson, startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
 
@@ -19,6 +20,7 @@ describe('rider notes and safety performance', { skip: !hasDatabase && 'DATABASE
   let ctx: TestServer;
   const cleanup = async () => {
     await getPool().query('DELETE FROM rider_staff_notes WHERE rider_id = ANY($1::text[])', [SEEDED]);
+    await getPool().query('DELETE FROM decision_reviews WHERE reviewer_id = ANY($1::text[])', [SEEDED]);
     await getPool().query('DELETE FROM moderation_actions WHERE moderator_id = ANY($1::text[])', [SEEDED]);
     await getPool().query('DELETE FROM safety_reports WHERE id = ANY($1::text[])', [REPORTS]);
     await getPool().query('DELETE FROM staff_roles WHERE rider_id = ANY($1::text[])', [SEEDED]);
@@ -116,5 +118,51 @@ describe('rider notes and safety performance', { skip: !hasDatabase && 'DATABASE
     assert.equal(admin.days, 7);
     assert.ok(Array.isArray(admin.byStaff));
     assert.equal((await authenticatedFetch(ctx, RIDER, '/admin/safety/performance')).status, 403);
+  });
+
+  it('exports a month of safety records as counts, for audit readers only', async () => {
+    assert.equal(monthBounds('2026-13'), null);
+    assert.equal(monthBounds('3026-01'), null);
+    const now = Date.now();
+    const month = new Date(now).toISOString().slice(0, 7);
+    await getPool().query(
+      `INSERT INTO safety_reports (id, reporter_id, reported_rider_id, reason, details, created_at, status, resolved_at) VALUES
+        ('perf-1', 'a', $1, 'harassment', 'private text', $2, 'dismissed', $2)`, [RIDER, now - 1000]);
+    assert.equal((await authenticatedFetch(ctx, ANALYST, `/admin/safety/records?month=${month}`)).status, 403);
+    assert.equal((await authenticatedFetch(ctx, ADMIN, '/admin/safety/records?month=May')).status, 400);
+    const response = await authenticatedFetch(ctx, ADMIN, `/admin/safety/records?month=${month}`);
+    assert.equal(response.status, 200);
+    const body = await response.json() as { month: string; rows: { section: string; item: string; value: unknown }[] };
+    assert.equal(body.month, month);
+    assert.ok(body.rows.some((row) => row.section === 'Rider reports received' && row.item === 'harassment' && Number(row.value) >= 1));
+    assert.ok(body.rows.some((row) => row.section === 'Rider reports closed' && row.item === 'total'));
+    assert.ok(!JSON.stringify(body).includes('private text'));
+  });
+
+  it('lets an admin agree or disagree with other staff decisions, once each, never their own', async () => {
+    const now = Date.now();
+    await getPool().query(
+      `INSERT INTO moderation_actions (id, moderator_id, target_rider_id, report_id, action, note, created_at) VALUES
+        ('perf-a1', $1, $3, NULL, 'dismiss', 'Not a breach', $4), ('perf-a2', $2, $3, NULL, 'suspend', 'Threats', $4),
+        ('perf-a3', $1, $3, NULL, 'app_switch_off', 'n', $4)`, [SUPPORT, ADMIN, RIDER, now - HOUR]);
+    const before = await (await authenticatedFetch(ctx, ADMIN, '/admin/decision-reviews')).json() as { sample: { actionId: string }[] };
+    const ids = before.sample.map((item) => item.actionId);
+    assert.ok(ids.includes('perf-a1'));
+    assert.ok(!ids.includes('perf-a2'), 'never your own decision');
+    assert.ok(!ids.includes('perf-a3'), 'only judgement calls');
+    assert.equal((await postJson(ctx, SUPPORT, '/admin/decision-reviews', { actionId: 'perf-a1', verdict: 'agree' })).status, 403);
+    assert.equal((await postJson(ctx, ADMIN, '/admin/decision-reviews', { actionId: 'perf-a1', verdict: 'disagree' })).status, 400);
+    assert.equal((await postJson(ctx, ADMIN, '/admin/decision-reviews', { actionId: 'perf-a2', verdict: 'agree' })).status, 409);
+    assert.equal((await postJson(ctx, ADMIN, '/admin/decision-reviews', { actionId: 'perf-a1', verdict: 'disagree', note: 'Should have been a warning.' })).status, 201);
+    assert.equal((await postJson(ctx, ADMIN, '/admin/decision-reviews', { actionId: 'perf-a1', verdict: 'agree' })).status, 409);
+    const after = await (await authenticatedFetch(ctx, ADMIN, '/admin/decision-reviews')).json() as {
+      sample: { actionId: string }[]; reviewed: number; disagreed: number; recent: { actionId: string; verdict: string; reviewNote: string }[];
+    };
+    assert.ok(!after.sample.some((item) => item.actionId === 'perf-a1'));
+    assert.ok(after.reviewed >= 1 && after.disagreed >= 1);
+    assert.deepEqual(after.recent.find((item) => item.actionId === 'perf-a1'), { ...after.recent.find((item) => item.actionId === 'perf-a1'), verdict: 'disagree', reviewNote: 'Should have been a warning.' });
+    // The review goes with the decision it reviews.
+    await getPool().query("DELETE FROM moderation_actions WHERE id = 'perf-a1'");
+    assert.equal((await getPool().query("SELECT 1 FROM decision_reviews WHERE action_id = 'perf-a1'")).rowCount, 0);
   });
 });

@@ -1592,3 +1592,16 @@ th.num .sort-button { flex-direction: row-reverse; }
 .social-media.is-shielded img, .social-media.is-shielded video { filter: blur(24px) grayscale(0.6); pointer-events: none; }
 .media-reveal { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); box-shadow: var(--shadow-lg); }
 .social-media:not(.is-shielded) .media-reveal { display: none; }
+
+/* Safety records download and decision review. */
+.records-control { display: flex; align-items: center; gap: 8px; }
+.records-control .select { width: auto; min-width: 160px; }
+.review-kpis { margin-bottom: 8px; }
+@media (min-width: 1024px) { .review-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.review-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.review-time { margin-left: auto; font-size: 12.5px; color: var(--muted-fg); }
+.review-note { margin: 0 0 12px; font-size: 13.5px; color: var(--fg-2); }
+.review-card .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.review-card .actions .error-text { margin: 0 auto 0 0; }
+.review-row-main { display: grid; gap: 2px; min-width: 0; font-size: 13.5px; }
+@media (max-width: 640px) { .records-control { width: 100%; } .records-control .select { flex: 1; } }
