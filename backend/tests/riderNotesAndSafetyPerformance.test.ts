@@ -62,6 +62,28 @@ describe('rider notes and safety performance', { skip: !hasDatabase && 'DATABASE
     assert.equal(detail.canAddNote, true);
   });
 
+  it('gives moderators the reported rider and reporter context with each open report', async () => {
+    const now = Date.now();
+    await getPool().query(
+      `INSERT INTO safety_reports (id, reporter_id, reported_rider_id, reason, details, created_at, status, resolved_at) VALUES
+        ('perf-1', $2, $1, 'abuse', '', $3, 'dismissed', $3),
+        ('perf-2', $2, $1, 'abuse', '', $3, 'dismissed', $3),
+        ('perf-3', $2, $1, 'harassment', 'Kept messaging me', $3, 'open', NULL)`,
+      [RIDER, SUPPORT, now - HOUR],
+    );
+    await getPool().query(
+      `INSERT INTO moderation_actions (id, moderator_id, target_rider_id, report_id, action, note, created_at)
+       VALUES ('perf-a1', $1, $2, NULL, 'suspend', 'n', $3)`, [ADMIN, RIDER, now - DAY]);
+    assert.equal((await postJson(ctx, ADMIN, `/admin/riders/${RIDER}/notes`, { body: 'Context.' })).status, 201);
+    const { report } = await (await authenticatedFetch(ctx, ADMIN, '/moderation/reports/perf-3')).json() as {
+      report: { id: string; context: Record<string, unknown> };
+    };
+    assert.equal(typeof report.context.reportedRiderJoinedAt, 'number');
+    assert.deepEqual({ ...report.context, reportedRiderJoinedAt: 0 }, {
+      reportedRiderJoinedAt: 0, reportedRiderVerified: true, priorSuspensions: 1, staffNotes: 1, reporterReports: 3, reporterDismissed: 2,
+    });
+  });
+
   it('measures volume, time to decision and backlog, with staff names only for audit readers', async () => {
     const now = Date.now();
     await getPool().query(

@@ -16,6 +16,10 @@ const OPEN_REPORT = {
   resolvedBy: null,
   reportsAgainstRider: 3,
   reportedRiderSuspended: false,
+  context: {
+    reportedRiderJoinedAt: Date.now() - 3 * 86_400_000, reportedRiderVerified: false,
+    priorSuspensions: 1, staffNotes: 2, reporterReports: 8, reporterDismissed: 7,
+  },
 };
 
 const DAYS = Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 7, 2 + i)).toISOString().slice(0, 10));
@@ -3300,5 +3304,34 @@ test.describe('rider notes and safety performance', () => {
     await page.goto('/admin.html#insights');
     await expect(page.getByRole('heading', { name: 'Trust & safety performance' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Decisions by staff member' })).toHaveCount(0);
+  });
+});
+
+test.describe('review context, priority and reviewer wellbeing', () => {
+  test('a report shows the rider and reporter context and its priority without leaving the queue', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#moderation');
+    const card = page.locator('[data-report-id="report-1"]');
+    const context = card.getByRole('region', { name: 'Context for this report' });
+    await expect(context).toContainText('Account age3 days');
+    await expect(context).toContainText('EmailNot verified');
+    await expect(context).toContainText('Earlier suspensions1');
+    await expect(context).toContainText('Staff notes2');
+    await expect(context).toContainText('8 reports, 7 dismissed');
+    // Harassment is high priority: a decision is due within 24 hours, so a 68-day-old report is overdue.
+    await expect(card.locator('.due-badge')).toHaveText(/^High · \d+ days overdue$/);
+  });
+
+  test('reported Social media stays blurred until a reviewer chooses to see it', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#moderation');
+    await page.getByRole('button', { name: 'Social posts' }).click();
+    const media = page.locator('.social-media').first();
+    await expect(media).toHaveClass(/is-shielded/);
+    await media.getByRole('button', { name: /Show/ }).click();
+    await expect(media).not.toHaveClass(/is-shielded/);
+    await expect(media.getByRole('button', { name: /Show/ })).toHaveCount(0);
   });
 });

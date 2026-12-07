@@ -38,6 +38,16 @@ export interface QueuedSafetyReport extends SafetyReport {
   /** Persistent assigned case owner, unlike the 30-minute quick claim. */
   assignedTo: string | null;
   assignedAt: number | null;
+  /** What a moderator needs without leaving the queue: who the reported
+   *  rider is, their history, and how often this reporter's reports hold up. */
+  context: {
+    reportedRiderJoinedAt: number | null;
+    reportedRiderVerified: boolean | null;
+    priorSuspensions: number;
+    staffNotes: number;
+    reporterReports: number;
+    reporterDismissed: number;
+  };
 }
 
 /** A moderator's claim on a report lapses after this long. */
@@ -126,6 +136,12 @@ interface QueuedReportRow {
   claimed_at: string | number | null;
   assigned_to: string | null;
   assigned_at: string | number | null;
+  reported_rider_joined_at?: string | number | null;
+  reported_rider_verified?: boolean | null;
+  prior_suspensions?: string | number;
+  staff_notes?: string | number;
+  reporter_reports?: string | number;
+  reporter_dismissed?: string | number;
 }
 
 function mapQueuedReport(row: QueuedReportRow): QueuedSafetyReport {
@@ -146,6 +162,14 @@ function mapQueuedReport(row: QueuedReportRow): QueuedSafetyReport {
     claimedAt: row.claimed_at === null || row.claimed_at === undefined ? null : Number(row.claimed_at),
     assignedTo: row.assigned_to ?? null,
     assignedAt: row.assigned_at === null || row.assigned_at === undefined ? null : Number(row.assigned_at),
+    context: {
+      reportedRiderJoinedAt: row.reported_rider_joined_at === null || row.reported_rider_joined_at === undefined ? null : Number(row.reported_rider_joined_at),
+      reportedRiderVerified: row.reported_rider_verified ?? null,
+      priorSuspensions: Number(row.prior_suspensions ?? 0),
+      staffNotes: Number(row.staff_notes ?? 0),
+      reporterReports: Number(row.reporter_reports ?? 0),
+      reporterDismissed: Number(row.reporter_dismissed ?? 0),
+    },
   };
 }
 
@@ -379,6 +403,14 @@ export class ModerationStore {
                 AS reports_against_rider,
               COALESCE(u.suspended_at IS NOT NULL, FALSE) AS reported_rider_suspended,
               u.suspended_until AS reported_rider_suspended_until,
+              (EXTRACT(EPOCH FROM u.created_at) * 1000)::bigint AS reported_rider_joined_at,
+              (u.email_verified_at IS NOT NULL) AS reported_rider_verified,
+              (SELECT count(*) FROM moderation_actions a
+                WHERE a.target_rider_id = report.reported_rider_id AND a.action = 'suspend') AS prior_suspensions,
+              (SELECT count(*) FROM rider_staff_notes n WHERE n.rider_id = report.reported_rider_id) AS staff_notes,
+              (SELECT count(*) FROM safety_reports mine WHERE mine.reporter_id = report.reporter_id) AS reporter_reports,
+              (SELECT count(*) FROM safety_reports mine
+                WHERE mine.reporter_id = report.reporter_id AND mine.status = 'dismissed') AS reporter_dismissed,
               CASE WHEN report.claimed_at > $3 THEN report.claimed_by END AS claimed_by,
               CASE WHEN report.claimed_at > $3 THEN report.claimed_at END AS claimed_at,
               report.assigned_to, report.assigned_at
@@ -410,6 +442,14 @@ export class ModerationStore {
                 AS reports_against_rider,
               COALESCE(u.suspended_at IS NOT NULL, FALSE) AS reported_rider_suspended,
               u.suspended_until AS reported_rider_suspended_until,
+              (EXTRACT(EPOCH FROM u.created_at) * 1000)::bigint AS reported_rider_joined_at,
+              (u.email_verified_at IS NOT NULL) AS reported_rider_verified,
+              (SELECT count(*) FROM moderation_actions a
+                WHERE a.target_rider_id = report.reported_rider_id AND a.action = 'suspend') AS prior_suspensions,
+              (SELECT count(*) FROM rider_staff_notes n WHERE n.rider_id = report.reported_rider_id) AS staff_notes,
+              (SELECT count(*) FROM safety_reports mine WHERE mine.reporter_id = report.reporter_id) AS reporter_reports,
+              (SELECT count(*) FROM safety_reports mine
+                WHERE mine.reporter_id = report.reporter_id AND mine.status = 'dismissed') AS reporter_dismissed,
               CASE WHEN report.claimed_at > $2 THEN report.claimed_by END AS claimed_by,
               CASE WHEN report.claimed_at > $2 THEN report.claimed_at END AS claimed_at,
               report.assigned_to, report.assigned_at

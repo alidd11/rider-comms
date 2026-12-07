@@ -1586,6 +1586,51 @@
     return button;
   }
 
+  // How quickly each kind of report should get a decision. Sexual content
+  // and harassment can put someone at risk now; spam can wait.
+  const REPORT_PRIORITY = {
+    sexual: { label: 'Urgent', hours: 4, rank: 0 },
+    harassment: { label: 'High', hours: 24, rank: 1 },
+    unsafe: { label: 'High', hours: 24, rank: 1 },
+    other: { label: 'Normal', hours: 48, rank: 2 },
+    spam: { label: 'Low', hours: 72, rank: 3 },
+  };
+  const priorityOf = (reason) => REPORT_PRIORITY[reason] ?? REPORT_PRIORITY.other;
+  /** "High · due in 5 h" or "Urgent · 2 days overdue", toned by how close it is. */
+  function dueBadge(report) {
+    const priority = priorityOf(report.reason);
+    const left = report.createdAt + priority.hours * 3_600_000 - Date.now();
+    const span = (ms) => (ms >= 48 * 3_600_000 ? `${Math.floor(ms / 86_400_000)} days` : ms >= 3_600_000 ? `${Math.floor(ms / 3_600_000)} h` : `${Math.max(1, Math.floor(ms / 60_000))} min`);
+    const text = left < 0 ? `${priority.label} · ${span(-left)} overdue` : `${priority.label} · due in ${span(left)}`;
+    const tone = left < 0 ? 'danger' : left < priority.hours * 3_600_000 / 4 ? 'warning' : null;
+    const node = badge(text, tone, !tone);
+    node.classList.add('due-badge');
+    node.title = `${priority.label} priority: decide within ${priority.hours} hours of the report.`;
+    return node;
+  }
+  /** Who the reported rider is and how often this reporter's reports hold up. */
+  function reportContext(report) {
+    const context = report.context;
+    if (!context) return null;
+    const joined = context.reportedRiderJoinedAt;
+    const ageDays = joined ? Math.floor((Date.now() - joined) / 86_400_000) : null;
+    const item = (label, value, tone) => el('div', { class: 'context-item', dataset: tone ? { tone } : {} }, [
+      el('dt', { text: label }), el('dd', { text: value }),
+    ]);
+    const plural = (n, word) => `${formatNumber(n)} ${word}${n === 1 ? '' : 's'}`;
+    return el('section', { class: 'report-context', 'aria-label': 'Context for this report' }, [
+      el('dl', {}, [
+        item('Account age', ageDays === null ? 'Unknown' : ageDays < 1 ? 'Joined today' : ageDays < 60 ? `${plural(ageDays, 'day')}` : `${plural(Math.floor(ageDays / 30), 'month')}`, ageDays !== null && ageDays < 7 ? 'warning' : null),
+        item('Email', context.reportedRiderVerified ? 'Verified' : 'Not verified', context.reportedRiderVerified ? null : 'warning'),
+        item('Earlier suspensions', formatNumber(context.priorSuspensions), context.priorSuspensions ? 'danger' : null),
+        item('Staff notes', formatNumber(context.staffNotes)),
+        item('Reporter’s record', context.reporterReports <= 1 ? 'First report'
+          : `${plural(context.reporterReports, 'report')}, ${formatNumber(context.reporterDismissed)} dismissed`,
+        context.reporterReports >= 3 && context.reporterDismissed / context.reporterReports >= 0.75 ? 'warning' : null),
+      ]),
+    ]);
+  }
+
   function reportCard(report) {
     const { source, details } = splitReportSource(report.details);
     const card = el('article', { class: 'card report', dataset: { reportId: report.id } }, [
@@ -1596,6 +1641,7 @@
           report.reportsAgainstRider > 1 ? badge(`${report.reportsAgainstRider} reports against this rider`, null, true) : null,
           report.reportedRiderSuspended ? badge(report.reportedRiderSuspendedUntil ? `Suspended until ${formatUntil(report.reportedRiderSuspendedUntil)}` : 'Suspended', 'danger') : null,
           report.status === 'open' ? waitingBadge(report.createdAt) : null,
+          report.status === 'open' ? dueBadge(report) : null,
           report.assignedTo
             ? badge(`Case owner: ${riderLabel(report.assignedTo).name}`, 'accent')
             : (report.status === 'open' ? badge('No permanent owner', null, true) : null),
@@ -1604,6 +1650,7 @@
       ]),
       el('div', { class: 'report-people' }, [personBlock('Reported rider', report.reportedRiderId), personBlock('Reported by', report.reporterId)]),
       el('p', { class: details ? 'report-details' : 'report-details empty', text: details || 'No details given.' }),
+      report.status === 'open' ? reportContext(report) : null,
       report.status !== 'open'
         ? el('p', { class: 'report-meta' }, [`${report.status === 'dismissed' ? 'Dismissed' : 'Actioned'} `, timeEl(report.resolvedAt), ` by ${riderLabel(report.resolvedBy).name}`])
         : null,
@@ -1782,9 +1829,15 @@
   function socialPostCard(entry) {
     const { post } = entry;
     const { name, sub } = riderLabel(post.authorId);
-    const media = el('div', { class: 'social-media' }, post.media.map((item, index) => item.kind === 'video'
+    const media = el('div', { class: 'social-media is-shielded' }, post.media.map((item, index) => item.kind === 'video'
       ? el('video', { src: `${API_BASE_URL}${item.url}`, poster: item.posterUrl ? `${API_BASE_URL}${item.posterUrl}` : null, controls: true, preload: 'metadata', 'aria-label': 'Reel' })
       : el('img', { src: `${API_BASE_URL}${item.url}`, alt: `Photo ${index + 1} of ${post.media.length}`, loading: 'lazy' })));
+    // Reviewer wellbeing: reported photos and Reels stay blurred until asked for.
+    if (post.media.length) {
+      const reveal = el('button', { type: 'button', class: 'button button-small media-reveal', text: post.media.length === 1 ? 'Show reported media' : `Show ${post.media.length} reported items` });
+      reveal.addEventListener('click', () => { media.classList.remove('is-shielded'); reveal.remove(); });
+      media.append(reveal);
+    }
     const card = el('article', { class: 'card report', dataset: { postId: post.id } }, [
       el('div', { class: 'report-head' }, [
         el('div', { class: 'badges' }, [
@@ -2918,8 +2971,11 @@
   let dropdownSeq = 0;
   let closeOpenDropdown = null;
   document.addEventListener('click', (event) => { if (closeOpenDropdown && !event.target.closest?.('.dropdown.is-open')) closeOpenDropdown(); });
+  // An open list follows its button when the page scrolls or resizes, and
+  // closes only once the button has left the screen.
+  let placeOpenDropdown = null;
   for (const type of ['resize', 'scroll']) window.addEventListener(type, (event) => {
-    if (closeOpenDropdown && !event.target?.closest?.('.dropdown-menu')) closeOpenDropdown();
+    if (closeOpenDropdown && !event.target?.closest?.('.dropdown-menu')) placeOpenDropdown?.();
   }, { capture: true, passive: true });
   function dropdownMenu({ label, ariaLabel, iconOnly = false, items, className = '' }) {
     const shown = items.filter(Boolean);
@@ -2935,13 +2991,14 @@
       menu.hidden = true;
       wrap.classList.remove('is-open');
       trigger.setAttribute('aria-expanded', 'false');
-      if (closeOpenDropdown === close) closeOpenDropdown = null;
+      if (closeOpenDropdown === close) { closeOpenDropdown = null; placeOpenDropdown = null; }
       if (focusTrigger) trigger.focus();
     };
     // Placed against the window, so a scrolling table can't clip it; it
     // opens upwards when there isn't room below.
     const place = () => {
       const rect = trigger.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > innerHeight) { close(); return; }
       const width = menu.offsetWidth;
       const height = menu.offsetHeight;
       const alignStart = wrap.closest('.rider-actions') !== null;
@@ -2958,6 +3015,7 @@
       wrap.classList.add('is-open');
       trigger.setAttribute('aria-expanded', 'true');
       closeOpenDropdown = close;
+      placeOpenDropdown = place;
       menu.querySelector('button:not([disabled]), a[href]')?.focus({ preventScroll: true });
     };
     trigger.addEventListener('click', () => (menu.hidden ? open() : close()));

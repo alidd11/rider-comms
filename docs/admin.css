@@ -1577,3 +1577,18 @@ th.num .sort-button { flex-direction: row-reverse; }
 .dropdown-menu > .button-danger { color: var(--danger); }
 .dropdown-menu > :is(button, a):disabled { opacity: 0.5; }
 @media (pointer: coarse) { .dropdown-menu > :is(button, a) { min-height: 44px; } .menu-trigger-icon { width: 44px; min-width: 44px; } }
+
+/* Review context inside a report card. */
+.report-context { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-2); }
+.report-context dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 16px; margin: 0; }
+.context-item dt { font-size: 11.5px; font-weight: 500; color: var(--muted-fg); }
+.context-item dd { margin: 2px 0 0; font-size: 13px; font-weight: 550; color: var(--fg); }
+.context-item[data-tone="warning"] dd { color: var(--warning); }
+.context-item[data-tone="danger"] dd { color: var(--danger); }
+.due-badge { font-variant-numeric: tabular-nums; }
+
+/* Reviewer wellbeing: reported media blurred until revealed. */
+.social-media { position: relative; }
+.social-media.is-shielded img, .social-media.is-shielded video { filter: blur(24px) grayscale(0.6); pointer-events: none; }
+.media-reveal { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); box-shadow: var(--shadow-lg); }
+.social-media:not(.is-shielded) .media-reveal { display: none; }
