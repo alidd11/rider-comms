@@ -4816,7 +4816,7 @@
   });
 
   // Keyboard shortcuts: "g" then a letter opens a page; r refreshes; ? lists them.
-  const GO_KEYS = { o: 'overview', i: 'inbox', r: 'riders', m: 'moderation', c: 'cases', n: 'insights', a: 'audit', p: 'partners', s: 'staff', y: 'system' };
+  const GO_KEYS = { o: 'overview', i: 'inbox', r: 'riders', m: 'moderation', c: 'cases', n: 'insights', a: 'audit', d: 'quality', p: 'partners', s: 'staff', y: 'system' };
   function openShortcuts() {
     const rows = [
       ...Object.entries(GO_KEYS).filter(([, target]) => allowed(VIEW_PERMISSIONS[target]))
