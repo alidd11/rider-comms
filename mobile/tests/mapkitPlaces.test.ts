@@ -131,3 +131,51 @@ test('a matching UK postcode without an Apple ID saves only the rider’s typed 
   assert.deepEqual(readSavedPlaceRecords(JSON.stringify({ home: { postcodeQuery: 'London' } })), initial);
   assert.deepEqual(JSON.parse(encodeSavedPlaceRecords(updateSavedPlaceRecords(saved, 'home', { ...place, appleIdentifier: 'official-id' }))), { home: { applePlaceId: 'official-id' } });
 });
+
+const longRoute = [a, { ...b, lon: 0.12 }];
+
+test('iOS keeps usable along-route results without retrying a partial failure', async () => {
+  const native = fakeNative();
+  let calls = 0;
+  native.searchRouteProbe = async () => {
+    calls += 1;
+    return calls === 1 ? { status: 'retryable' } : { status: 'ok', places: [sample] };
+  };
+  const { places } = await createMapKitPlaces(native).searchAlongRoute('petrol', longRoute);
+  assert.deepEqual(places.map(({ name }) => name), [sample.name]);
+  assert.equal(calls, 3, 'do not retry once there are results; deduplicate shared results');
+});
+
+test('iOS retries at most one temporary lookup when there are no usable stops', async () => {
+  const native = fakeNative();
+  let calls = 0;
+  native.searchRouteProbe = async () => ++calls <= 3
+    ? { status: 'retryable' }
+    : { status: 'ok', places: [sample] };
+  const provider = createMapKitPlaces(native);
+  assert.equal((await provider.searchAlongRoute('petrol', longRoute)).places[0]?.name, sample.name);
+  assert.equal(calls, 4);
+  calls = 0;
+  native.searchRouteProbe = async () => {
+    calls += 1;
+    return { status: 'retryable' };
+  };
+  await assert.rejects(provider.searchAlongRoute('petrol', longRoute), /apple_route_stop_search_unavailable/);
+  assert.equal(calls, 4);
+});
+
+test('iOS does not retry offline or throttled lookups, and preserves genuine empty results', async () => {
+  const native = fakeNative();
+  const provider = createMapKitPlaces(native);
+  let calls = 0;
+  native.searchRouteProbe = async () => {
+    calls += 1;
+    throw new Error('offline or throttled');
+  };
+  await assert.rejects(provider.searchAlongRoute('petrol', longRoute), /apple_route_stop_search_unavailable/);
+  assert.equal(calls, 3);
+  assert.deepEqual(await provider.searchAlongRoute('petrol', [a]), { places: [] });
+  native.searchRouteProbe = async () => ({ status: 'ok', places: [{ ...sample, lat: 55 }] });
+  assert.deepEqual(await provider.searchAlongRoute('petrol', longRoute), { places: [] });
+  await assert.rejects(createMapKitPlaces(null).searchAlongRoute('petrol', longRoute), /apple_maps_unavailable/);
+});

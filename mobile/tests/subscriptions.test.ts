@@ -161,6 +161,14 @@ describe('restore purchases', () => {
     assert.equal(restoreMessage(result), 'Your subscription is restored.');
   });
 
+  it('does not claim restoration when the verified receipt leaves the account on Free', async () => {
+    const store = fakeStore([purchase()]);
+    const result = await restorePurchases(store, fakeApi(() => FREE));
+    assert.equal(result.status?.tier, 'free');
+    assert.equal(store.finished.length, 1);
+    assert.match(restoreMessage(result) ?? '', /no active subscription to restore/);
+  });
+
   it('syncs before reading transactions and stays quiet on cancellation', async () => {
     const actions: string[] = [];
     const store = fakeStore();

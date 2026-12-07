@@ -6,40 +6,22 @@ public final class RiderMapKitModule: Module {
     Name("RiderMapKit")
 
     AsyncFunction("search") { (query: String, categories: [String], latitude: Double?, longitude: Double?, radius: Double) async throws -> [[String: Any]] in
-      guard radius.isFinite, (100...30000).contains(radius) else { throw MapInputError.invalid }
-      let region: MKCoordinateRegion?
-      switch (latitude, longitude) {
-      case let (.some(lat), .some(lon)):
-        let center = CLLocationCoordinate2D(latitude: lat, longitude: lon)
-        guard CLLocationCoordinate2DIsValid(center) else { throw MapInputError.invalid }
-        region = MKCoordinateRegion(center: center, latitudinalMeters: radius * 2, longitudinalMeters: radius * 2)
-      case (.none, .none):
-        region = nil
-      default:
-        throw MapInputError.invalid
-      }
-      let requestedCategories = categories.map { MKPointOfInterestCategory(rawValue: $0) }
-      let search: MKLocalSearch
-      if !requestedCategories.isEmpty {
-        guard let region = region else { throw MapInputError.invalid }
-        let request = MKLocalPointsOfInterestRequest(coordinateRegion: region)
-        request.pointOfInterestFilter = MKPointOfInterestFilter(including: requestedCategories)
-        search = MKLocalSearch(request: request)
-      } else {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (2...200).contains(trimmed.count) else { throw MapInputError.invalid }
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = trimmed
-        if let region = region { request.region = region }
-        search = MKLocalSearch(request: request)
-      }
+      try await Self.search(query, categories, latitude, longitude, radius)
+    }
+
+    AsyncFunction("searchRouteProbe") { (query: String, latitude: Double, longitude: Double, radius: Double) async throws -> [String: Any] in
       do {
-        let response = try await search.start()
-        return response.mapItems.prefix(20).compactMap { Self.place($0) }
-      } catch let error as NSError where error.domain == MKErrorDomain && error.code == MKError.Code.placemarkNotFound.rawValue {
-        return []
+        let places = try await Self.search(query, [], latitude, longitude, radius)
+        return ["status": "ok", "places": places]
+      } catch let error as NSError where
+        (error.domain == MKErrorDomain && error.code == MKError.Code.serverFailure.rawValue) ||
+        (error.domain == NSURLErrorDomain && error.code == NSURLErrorTimedOut) {
+        // Expo wraps thrown native errors. Return a narrow status for one
+        // bounded retry; do not retry throttling, cancellation or no internet.
+        return ["status": "retryable"]
       }
     }
+
     AsyncFunction("savedPlace") { (rawIdentifier: String) async throws -> [String: Any] in
       if #available(iOS 18.0, *) {
         guard let identifier = MKMapItem.Identifier(rawValue: rawIdentifier) else { throw MapInputError.invalid }
@@ -86,6 +68,42 @@ public final class RiderMapKitModule: Module {
       }
     }
 
+  }
+
+  private static func search(_ query: String, _ categories: [String], _ latitude: Double?, _ longitude: Double?, _ radius: Double) async throws -> [[String: Any]] {
+    guard radius.isFinite, (100...30000).contains(radius) else { throw MapInputError.invalid }
+    let region: MKCoordinateRegion?
+    switch (latitude, longitude) {
+    case let (.some(lat), .some(lon)):
+      let center = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+      guard CLLocationCoordinate2DIsValid(center) else { throw MapInputError.invalid }
+      region = MKCoordinateRegion(center: center, latitudinalMeters: radius * 2, longitudinalMeters: radius * 2)
+    case (.none, .none):
+      region = nil
+    default:
+      throw MapInputError.invalid
+    }
+    let requestedCategories = categories.map { MKPointOfInterestCategory(rawValue: $0) }
+    let search: MKLocalSearch
+    if !requestedCategories.isEmpty {
+      guard let region = region else { throw MapInputError.invalid }
+      let request = MKLocalPointsOfInterestRequest(coordinateRegion: region)
+      request.pointOfInterestFilter = MKPointOfInterestFilter(including: requestedCategories)
+      search = MKLocalSearch(request: request)
+    } else {
+      let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard (2...200).contains(trimmed.count) else { throw MapInputError.invalid }
+      let request = MKLocalSearch.Request()
+      request.naturalLanguageQuery = trimmed
+      if let region = region { request.region = region }
+      search = MKLocalSearch(request: request)
+    }
+    do {
+      let response = try await search.start()
+      return response.mapItems.prefix(20).compactMap { Self.place($0) }
+    } catch let error as NSError where error.domain == MKErrorDomain && error.code == MKError.Code.placemarkNotFound.rawValue {
+      return []
+    }
   }
 
   private static func place(_ item: MKMapItem) -> [String: Any]? {

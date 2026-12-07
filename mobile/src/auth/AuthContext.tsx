@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -158,11 +159,42 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   React.useEffect(() => {
     if (Platform.OS !== 'ios') return;
     let active = true;
+    let pending = false;
+    let resolved = false;
+    let retryScheduled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const client = new RiderCommsClient(API_BASE_URL);
-    void Promise.resolve().then(() => client.appleAvailability()).then((response) => {
-      if (active && response?.enabled === true) setAppleEnabled(true);
-    }).catch(() => { /* Older servers and unavailable Apple service leave email sign-in unchanged. */ });
-    return () => { active = false; appleActive.current?.cancel(); appleActive.current = null; };
+    const check = async () => {
+      if (!active || pending || resolved) return;
+      pending = true;
+      try {
+        const response = await client.appleAvailability();
+        resolved = true;
+        if (active) setAppleEnabled(response.enabled === true);
+      } catch (failure) {
+        // Do not repeatedly call disabled or older servers. A timeout or a
+        // brief loss of connectivity should not hide Apple login for the session.
+        if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500
+          && failure.status !== 408 && failure.status !== 429) resolved = true;
+        if (active && !resolved && !retryScheduled) {
+          retryScheduled = true;
+          retry = setTimeout(() => { void check(); }, 1_500);
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    void check();
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check();
+    });
+    return () => {
+      active = false;
+      if (retry !== undefined) clearTimeout(retry);
+      foreground.remove();
+      appleActive.current?.cancel();
+      appleActive.current = null;
+    };
   }, []);
 
 

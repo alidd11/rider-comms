@@ -361,7 +361,7 @@ describe('a report made with no signal', () => {
     const { result, announce } = await reportOffline(createHazard);
     expect(Alert.alert).not.toHaveBeenCalled();
     expect(result.current.queuedReportCount).toBe(1);
-    expect(announce).toHaveBeenLastCalledWith('No signal. Your police report will send when you’re back in signal.');
+    expect(announce).toHaveBeenLastCalledWith('Your police report is waiting to send. We’ll try again shortly.');
 
     // Still no signal on the first retry.
     await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_RETRY_MS); });
@@ -372,6 +372,22 @@ describe('a report made with no signal', () => {
     expect(createHazard).toHaveBeenLastCalledWith('police', 51.5, -0.1);
     expect(result.current.queuedReportCount).toBe(0);
     expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['sent']);
+    expect(announce).toHaveBeenLastCalledWith('Police report sent.');
+  });
+
+  test('preserves a report through a server outage and timeout until it is accepted', async () => {
+    const createHazard = jest.fn()
+      .mockRejectedValueOnce(new ApiError(503, {}))
+      .mockRejectedValueOnce(new ApiError(408, {}))
+      .mockResolvedValueOnce(fakeHazard('recovered'));
+    const { result, announce } = await reportOffline(createHazard);
+    expect(result.current.queuedReportCount).toBe(1);
+    expect(result.current.hazards).toEqual([]);
+    await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_RETRY_MS); });
+    expect(result.current.queuedReportCount).toBe(1);
+    await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_RETRY_MS); });
+    expect(result.current.queuedReportCount).toBe(0);
+    expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['recovered']);
     expect(announce).toHaveBeenLastCalledWith('Police report sent.');
   });
 
@@ -390,12 +406,12 @@ describe('a report made with no signal', () => {
     const { result, announce } = await reportOffline(createHazard);
     await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_MAX_AGE_MS + QUEUED_REPORT_RETRY_MS); });
     expect(result.current.queuedReportCount).toBe(0);
-    expect(announce).toHaveBeenLastCalledWith('Couldn’t send your earlier police report. There was no signal for too long.');
+    expect(announce).toHaveBeenLastCalledWith('Couldn’t send your earlier police report before it expired.');
   });
 
   test('the map text counts the waiting reports', () => {
-    expect(queuedReportsText(1)).toBe('Road report waiting for signal.');
-    expect(queuedReportsText(3)).toBe('3 road reports waiting for signal.');
+    expect(queuedReportsText(1)).toBe('Road report waiting to send.');
+    expect(queuedReportsText(3)).toBe('3 road reports waiting to send.');
   });
 });
 

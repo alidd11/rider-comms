@@ -51,7 +51,7 @@ import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { navigationProviderLabel } from '../navigationPreference';
 import { formatNavigationDistance } from '../navigationGuidance';
 import { RiderAvatar } from '../components/RiderAvatar';
-import { HazardMarker, NavigationPuckMarker, SmoothSelfMarker, SmoothRideMemberMarker } from './mapMarkers';
+import { HazardMarker, NavigationPuckMarker, SmoothSelfMarker, SmoothRideMemberMarker, riderPuckScale } from './mapMarkers';
 import { RegroupChip, RegroupMarker, isRegroupSpot, regroupTitle } from './RegroupPoint';
 import { AnnouncementBanner, useAnnouncement } from './AnnouncementBanner';
 import { RidingHud } from './RidingHud';
@@ -126,6 +126,7 @@ export function MapScreen(): React.JSX.Element {
   const [navigationSummaryHeight, setNavigationSummaryHeight] = React.useState(NAVIGATION_SUMMARY_BASE_HEIGHT);
   const [reduceMotionEnabled, setReduceMotionEnabled] = React.useState(false);
   const [mapReady, setMapReady] = React.useState(false);
+  const [puckScale, setPuckScale] = React.useState(() => Platform.OS === 'ios' ? riderPuckScale(DEFAULT_REGION.latitudeDelta) : 1);
   const rideProfiles = useRideProfiles(client, riderId, roster);
   const [markerNow, setMarkerNow] = React.useState(() => Date.now());
   const mapRef = React.useRef<MapView | null>(null);
@@ -744,10 +745,11 @@ export function MapScreen(): React.JSX.Element {
   }, [client, previewRoutes]);
   const previewHazards = React.useMemo(() => {
     const byId = new Map<string, HazardReport>();
-    [...hazards, ...routeHazardReports].forEach((report) => byId.set(report.id, report));
+    [...routeHazardReports, ...hazards].forEach((report) => byId.set(report.id, report));
     return [...byId.values()];
   }, [hazards, routeHazardReports]);
 
+  const canInspectMapHazards = !activeRoute && !routePreview && !lockedForSafety;
   const drawerVisible = segment === 'public' && !lockedForSafety && !activeRoute && !routePreview && !selectedDestination && !selectedHazard && !navigationArrival;
   // Moving off with the route preview open: go, on the route it shows.
   React.useEffect(() => {
@@ -784,6 +786,7 @@ export function MapScreen(): React.JSX.Element {
               stopFollowingRoute();
             }}
             onMapReady={() => setMapReady(true)}
+            onRegionChangeComplete={Platform.OS === 'ios' ? ({ latitudeDelta }) => setPuckScale(riderPuckScale(latitudeDelta)) : undefined}
             onLongPress={(event) => dropPin(event.nativeEvent.coordinate)}
           >
             {selfMapLocation && (activeRoute ? (
@@ -797,6 +800,7 @@ export function MapScreen(): React.JSX.Element {
                 displayName={displayName}
                 description={shareRideLocation ? 'Your live group-ride location' : 'Your location'}
                 reduceMotion={reduceMotionEnabled}
+                scale={puckScale}
               />
             ) : (
               // Turn-by-turn navigation already drives the marker above via
@@ -811,6 +815,7 @@ export function MapScreen(): React.JSX.Element {
                 displayName={displayName}
                 shareRideLocation={shareRideLocation}
                 status={selfMapStatus}
+                scale={puckScale}
               />
             ))}
             {rideLocations
@@ -981,8 +986,8 @@ export function MapScreen(): React.JSX.Element {
               <HazardMarker
                 key={hazard.id}
                 hazard={hazard}
-                selected={selectedHazardId === hazard.id}
-                onPress={() => setSelectedHazardId((current) => (current === hazard.id ? null : hazard.id))}
+                selected={canInspectMapHazards && selectedHazardId === hazard.id}
+                onPress={canInspectMapHazards ? () => setSelectedHazardId((current) => (current === hazard.id ? null : hazard.id)) : undefined}
               />
             ))}
           </MapView>
@@ -1180,7 +1185,7 @@ export function MapScreen(): React.JSX.Element {
         onReport={handleReport}
       />
 
-      {segment === 'public' && !activeRoute && selectedHazard && (
+      {segment === 'public' && canInspectMapHazards && selectedHazard && (
         <HazardDetailCard
           hazard={selectedHazard}
           bottomInset={insets.bottom + spacing.sm}

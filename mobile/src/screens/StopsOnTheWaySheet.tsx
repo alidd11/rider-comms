@@ -33,6 +33,7 @@ export function StopsOnTheWaySheet({
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [kind, setKind] = React.useState<(typeof STOP_KINDS)[number]['key']>('petrol');
+  const [attempt, setAttempt] = React.useState(0);
   const [status, setStatus] = React.useState<Status>('loading');
   const [stops, setStops] = React.useState<StopOnTheWay<PlaceAlongRoute>[]>([]);
   const findRef = React.useRef(findStops);
@@ -48,7 +49,7 @@ export function StopsOnTheWaySheet({
       .then((found) => { if (!cancelled) { setStops(found); setStatus('ready'); } })
       .catch(() => { if (!cancelled) setStatus('error'); });
     return () => { cancelled = true; };
-  }, [kind, visible]);
+  }, [kind, visible, attempt]);
 
   const label = STOP_KINDS.find((entry) => entry.key === kind)!.label.toLowerCase();
   return (
@@ -85,7 +86,18 @@ export function StopsOnTheWaySheet({
           })}
         </View>
         {status === 'loading' ? <ActivityIndicator style={styles.state} color={colors.accent} accessibilityLabel="Searching along the route" /> : null}
-        {status === 'error' ? <Text style={styles.state}>Couldn’t search along the route. Try again.</Text> : null}
+        {status === 'error' ? (
+          <View accessibilityLiveRegion="polite">
+            <Text style={styles.state}>Couldn’t search along the route.</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => { setStatus('loading'); setAttempt((current) => current + 1); }}
+              style={[styles.close, styles.retry]}
+            >
+              <Text style={styles.closeLabel}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {status === 'ready' && stops.length === 0 ? <Text style={styles.state}>No {label} found along the rest of the route.</Text> : null}
         {status === 'ready' && stops.length > 0 ? (
           <ScrollView style={styles.results} testID="stops-results" keyboardShouldPersistTaps="handled">
@@ -124,6 +136,7 @@ const styles = StyleSheet.create({
   sheet: { maxHeight: '70%', gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.md, borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg, backgroundColor: colors.surface },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   close: { minWidth: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.sm, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
+  retry: { alignSelf: 'center' },
   closeLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '800' },
   title: { ...type.subheading, flex: 1, color: colors.textPrimary, fontSize: 18, fontWeight: '800' },
   kinds: { flexDirection: 'row', gap: spacing.sm },

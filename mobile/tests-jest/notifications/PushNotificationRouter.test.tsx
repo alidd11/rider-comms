@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { act, render } from '@testing-library/react-native';
 import * as Notifications from 'expo-notifications';
+import { AppState } from 'react-native';
 import { PushNotificationRouter } from '../../src/notifications/PushNotificationRouter';
 
 const mockSyncPush = jest.fn(async () => undefined);
@@ -239,4 +240,30 @@ test('old notifications without a recipient do not route or take action', async 
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   expect(mockClient.acceptFriendRequest).not.toHaveBeenCalled();
   expect(navigation.navigate).not.toHaveBeenCalled();
+});
+
+test('recovers push registration after an offline launch without retrying after success', async () => {
+  let change: ((state: 'active' | 'background') => void) | undefined;
+  const remove = jest.fn();
+  const listener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
+    change = handler;
+    return { remove };
+  });
+  try {
+    mockSyncPush.mockRejectedValueOnce(new Error('no signal'));
+    mocked.addNotificationResponseReceivedListener.mockReturnValue({ remove: jest.fn() } as never);
+    const view = await render(<PushNotificationRouter navigationRef={fakeNavigation() as never} />);
+    expect(mockSyncPush).toHaveBeenCalledTimes(1);
+    await act(async () => { change?.('background'); });
+    expect(mockSyncPush).toHaveBeenCalledTimes(1);
+    await act(async () => { change?.('active'); change?.('active'); });
+    expect(mockSyncPush).toHaveBeenCalledTimes(2);
+    expect(mockSyncPush).toHaveBeenLastCalledWith(mockClient, 'me');
+    await act(async () => { change?.('active'); });
+    expect(mockSyncPush).toHaveBeenCalledTimes(2);
+    await view.unmount();
+    expect(remove).toHaveBeenCalledTimes(1);
+  } finally {
+    listener.mockRestore();
+  }
 });

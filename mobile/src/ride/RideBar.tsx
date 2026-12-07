@@ -220,6 +220,10 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
   const [roomStatus, setRoomStatus] = React.useState<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
   const [roomError, setRoomError] = React.useState<string | null>(null);
   const voiceConnected = connectVoice && Boolean(voice.token && voice.url && audioSession.ready);
+  const roomAttempt = React.useMemo(() => ({ token: voice.token, url: voice.url, version: voiceRetryVersion }), [voice.token, voice.url, voiceRetryVersion]);
+  const currentRoomAttempt = React.useRef<object | null>(null);
+  currentRoomAttempt.current = voiceConnected ? roomAttempt : null;
+  const isCurrentRoom = () => mounted.current && currentRoomAttempt.current === roomAttempt;
   React.useEffect(() => {
     if (!ownsVoice) return;
     reportConnected('ride', voiceConnected);
@@ -441,6 +445,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
       token={voice.token}
       connect={voiceConnected}
       onConnected={() => {
+        if (!isCurrentRoom()) return;
         if (voiceRetryTimer.current) {
           clearTimeout(voiceRetryTimer.current);
           voiceRetryTimer.current = undefined;
@@ -450,17 +455,21 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
         setRoomError(null);
       }}
       onDisconnected={() => {
+        if (!isCurrentRoom()) return;
         setRoomStatus('disconnected');
         setRemoteSpeakerIds(new Set());
         scheduleVoiceRetry();
       }}
       onError={(error) => {
+        if (!isCurrentRoom()) return;
         // The room's own error text is technical; a retry is already scheduled.
         void error;
         handleVoiceRuntimeError('Voice connection dropped. Reconnecting…');
         scheduleVoiceRetry();
       }}
-      onMediaDeviceFailure={() => handleVoiceRuntimeError('Microphone or audio device became unavailable.')}
+      onMediaDeviceFailure={() => {
+        if (isCurrentRoom()) handleVoiceRuntimeError('Microphone or audio device became unavailable.');
+      }}
     >
       {connectVoice && (
         <>

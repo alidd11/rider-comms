@@ -16,6 +16,9 @@ type MapKitResult = Omit<PlaceSummary, 'id'>;
 export interface MapKitPlaceBridge {
   savedPlace(identifier: string): Promise<MapKitResult>;
   drivingLeg(origin: [number, number], destination: [number, number], highways: boolean, tolls: boolean, alternatives: boolean): Promise<AppleRouteLeg[]>;
+  searchRouteProbe?(query: string, latitude: number, longitude: number, radius: number): Promise<
+    { status: 'ok'; places: MapKitResult[] } | { status: 'retryable' }
+  >;
   search(query: string, categories: string[], latitude: number | null, longitude: number | null, radius: number): Promise<MapKitResult[]>;
 }
 
@@ -33,6 +36,10 @@ async function appleSearch(
 ): Promise<PlaceSummary[]> {
   if (!bridge) throw new ApiError(503, { error: 'apple_maps_unavailable' });
   const places = await bridge.search(query, categories, near?.lat ?? null, near?.lon ?? null, radius);
+  return withMapKitPlaceIds(places);
+}
+
+function withMapKitPlaceIds(places: MapKitResult[]): PlaceSummary[] {
   const unique = new Map<string, PlaceSummary>();
   for (const place of places) {
     const id = `apple:${place.lat}:${place.lon}:${place.name}`;
@@ -75,11 +82,34 @@ export function createMapKitPlaces(bridge: MapKitPlaceBridge | null): NativeMaps
       if (!start || path.length < 2) return { places: [] };
       const length = remainingDistanceOnPathMeters(start, path);
       const probes = [0, 6_000, 12_000].filter((offset) => offset < length || offset === 0);
-      const nearby = (await Promise.all(probes.map((offset) =>
-        appleSearch(bridge, query, [], lookAheadCoordinateOnPath(start, path, offset), 4_000),
-      ))).flat();
-      const unique = new Map(nearby.map((place) => [place.id, place]));
-      return { places: [...unique.values()].filter((place) => distanceToPathMeters(place, path) <= 1_500).slice(0, 12) };
+      if (!bridge) throw new ApiError(503, { error: 'apple_maps_unavailable' });
+      const native = bridge;
+      const points = probes.map((offset) => lookAheadCoordinateOnPath(start, path, offset));
+      const searchProbe = async (point: RouteCoordinate) => {
+        if (native.searchRouteProbe) {
+          return native.searchRouteProbe(query, point.lat, point.lon, 4_000);
+        }
+        return { status: 'ok' as const, places: await native.search(query, [], point.lat, point.lon, 4_000) };
+      };
+      const finished = await Promise.allSettled(points.map(searchProbe));
+      const collect = () => {
+        const successful = finished.flatMap((outcome) =>
+          outcome.status === 'fulfilled' && outcome.value.status === 'ok' ? [outcome.value.places] : [],
+        );
+        return {
+          hadSuccess: successful.length > 0,
+          places: withMapKitPlaceIds(successful.flat()).filter((place) => distanceToPathMeters(place, path) <= 1_500).slice(0, 12),
+        };
+      };
+      let outcome = collect();
+      const retry = finished.findIndex((result) => result.status === 'fulfilled' && result.value.status === 'retryable');
+      if (!outcome.places.length && retry !== -1) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        [finished[retry]] = await Promise.allSettled([searchProbe(points[retry]!)]);
+        outcome = collect();
+      }
+      if (!outcome.hadSuccess) throw new ApiError(503, { error: 'apple_route_stop_search_unavailable' });
+      return { places: outcome.places };
     },
     async searchPlaces(query, near) {
       return { places: await appleSearch(bridge, query, [], near, 15_000) };

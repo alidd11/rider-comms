@@ -46,7 +46,13 @@ export function parseQueuedReports(raw: string | null): QueuedReport[] {
 
 /** Shown on the map while reports wait for signal (PWA: the same toast). */
 export function queuedReportsText(count: number): string {
-  return count === 1 ? 'Road report waiting for signal.' : `${count} road reports waiting for signal.`;
+  return count === 1 ? 'Road report waiting to send.' : `${count} road reports waiting to send.`;
+}
+
+function canRetryReport(error: unknown): boolean {
+  // Don't replay a report the service has actually rejected, including a
+  // rate limit. Network failure, request timeout and transient 5xx can recover.
+  return !(error instanceof ApiError) || error.status === 408 || error.status >= 500;
 }
 
 function apiErrorCode(error: unknown): string {
@@ -197,11 +203,11 @@ export function useHazardReports(
       setHazards((current) => [created, ...current.filter((hazard) => hazard.id !== created.id)]);
       setSelectedHazardId(created.id);
     } catch (error) {
-      if (!(error instanceof ApiError)) {
-        // No answer from the server: keep the report and send it once
-        // there's signal, rather than stopping the rider with an alert.
+      if (canRetryReport(error)) {
+        // Keep a temporary failure queued rather than interrupting the rider
+        // or showing a success that the server has not acknowledged.
         setQueuedReports((current) => [...current, { hazardType, lat: reportLocation.lat, lon: reportLocation.lon, queuedAt: Date.now() }]);
-        announceRef.current(`No signal. Your ${label.toLowerCase()} report will send when you’re back in signal.`);
+        announceRef.current(`Your ${label.toLowerCase()} report is waiting to send. We’ll try again shortly.`);
         return;
       }
       const code = apiErrorCode(error);
@@ -228,7 +234,7 @@ export function useHazardReports(
           for (const report of queuedReportsRef.current) {
             const label = HAZARD_TYPE_META[report.hazardType].label;
             if (Date.now() - report.queuedAt > QUEUED_REPORT_MAX_AGE_MS) {
-              announceRef.current(`Couldn’t send your earlier ${label.toLowerCase()} report. There was no signal for too long.`);
+              announceRef.current(`Couldn’t send your earlier ${label.toLowerCase()} report before it expired.`);
             } else {
               try {
                 const created = await client.createHazard(report.hazardType, report.lat, report.lon);
@@ -236,8 +242,8 @@ export function useHazardReports(
                 setHazards((current) => [created, ...current.filter((hazard) => hazard.id !== created.id)]);
                 announceRef.current(`${label} report sent.`);
               } catch (error) {
-                // Still no signal: try again on the next tick.
-                if (!(error instanceof ApiError)) break;
+                if (canRetryReport(error)) break;
+                announceRef.current(`Couldn’t send your earlier ${label.toLowerCase()} report. It wasn’t accepted.`);
               }
             }
             setQueuedReports((current) => current.filter((entry) => entry !== report));

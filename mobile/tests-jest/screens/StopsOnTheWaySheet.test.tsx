@@ -41,7 +41,7 @@ test('switches to cafés, says when nothing is found or the search fails, and cl
   });
   const onClose = jest.fn();
   const view = await render(sheet(findStops, jest.fn(), onClose));
-  expect(await view.findByText('Couldn’t search along the route. Try again.')).toBeTruthy();
+  expect(await view.findByText('Couldn’t search along the route.')).toBeTruthy();
   await fireEvent.press(view.getByRole('radio', { name: 'Cafés' }));
   expect(findStops).toHaveBeenLastCalledWith('cafe');
   expect(await view.findByText('No cafés found along the rest of the route.')).toBeTruthy();
@@ -78,4 +78,15 @@ test('keeps the stop list bounded and scrollable, while preserving an actual zer
   expect(within(list).getAllByRole('button', { name: /^Add stop/ })).toHaveLength(12);
   expect(view.getByRole('button', { name: 'Add stop, Station 1, On the way' })).toBeTruthy();
   expect(view.queryByText('Detour estimate unavailable')).toBeNull();
+});
+
+test('retries the selected category from the error panel without closing it', async () => {
+  const findStops = jest.fn<Promise<{ place: typeof bp; text: string; detourSeconds: null }[]>, [string]>()
+    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockResolvedValueOnce([{ place: bp, text: '', detourSeconds: null }]);
+  const view = await render(sheet(findStops));
+  await fireEvent.press(await view.findByRole('button', { name: 'Try again' }));
+  expect(findStops.mock.calls).toEqual([['petrol station'], ['petrol station']]);
+  expect(await view.findByRole('button', { name: /Add stop, BP/ })).toBeTruthy();
+  expect(view.queryByRole('button', { name: 'Try again' })).toBeNull();
 });

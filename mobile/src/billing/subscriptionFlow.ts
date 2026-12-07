@@ -176,7 +176,9 @@ export async function restorePurchases(store: StoreAdapter, api: BillingApi): Pr
 export function restoreMessage(result: RestoreResult): string | null {
   if (result.issue === 'cancelled') return null;
   if (result.issue === 'store') return 'We couldn’t reach the store to restore your purchase. Try again in a moment.';
-  if (result.restored > 0) return 'Your subscription is restored.';
+  if (result.restored > 0) return result.status?.tier === 'free'
+    ? 'Your past purchase was found, but there’s no active subscription to restore.'
+    : 'Your subscription is restored.';
   if (result.linkedElsewhere > 0) return 'This store account’s subscription belongs to another Rider Comms account. Sign in to that account to use it.';
   if (result.failed > 0) return 'The store found a purchase. Couldn’t verify it with your Rider Comms account yet. Try Restore purchases again later.';
   if (result.issue === 'account') return 'We couldn’t refresh your Rider Comms plan. Check your connection and try Restore purchases again.';

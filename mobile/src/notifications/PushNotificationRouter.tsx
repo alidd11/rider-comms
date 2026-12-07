@@ -1,5 +1,6 @@
 import * as React from 'react';
 import * as Notifications from 'expo-notifications';
+import { AppState } from 'react-native';
 import type { NavigationContainerRefWithCurrent } from '@react-navigation/native';
 import { useAuth } from '../auth/AuthContext';
 import { useFriends } from '../friends/FriendsContext';
@@ -35,7 +36,27 @@ export function PushNotificationRouter({ navigationRef }: {
   actionsRef.current = { client, refresh, refreshMessages, friends, loading, error };
 
   React.useEffect(() => {
-    void syncPush(client, riderId).catch(() => undefined);
+    let running = false;
+    let retryOnResume = false;
+    const refreshRegistration = async () => {
+      if (running) return;
+      running = true;
+      try {
+        await syncPush(client, riderId);
+        retryOnResume = false;
+      } catch {
+        // A launch without signal can leave an old registration on the
+        // server. Retry when the rider returns without polling or prompting.
+        retryOnResume = true;
+      } finally {
+        running = false;
+      }
+    };
+    void refreshRegistration();
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && retryOnResume) void refreshRegistration();
+    });
+    return () => foreground.remove();
   }, [client, riderId]);
 
   React.useEffect(() => {

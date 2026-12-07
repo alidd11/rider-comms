@@ -30,6 +30,16 @@ export function bearingDegrees(from: { lat: number; lon: number }, to: { lat: nu
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
+/**
+ * Use a few stable sizes at settled camera zoom levels. Keep the rider
+ * legible even on a country overview, not the same size as a street pin.
+ */
+export function riderPuckScale(latitudeDelta: number): number {
+  if (!Number.isFinite(latitudeDelta) || latitudeDelta <= 0) return 1;
+  if (latitudeDelta >= 0.18) return 0.68;
+  return latitudeDelta >= 0.045 ? 0.84 : 1;
+}
+
 export function HazardMarker({
   hazard,
   selected,
@@ -37,17 +47,20 @@ export function HazardMarker({
 }: {
   hazard: HazardReport;
   selected: boolean;
-  onPress: () => void;
+  onPress?: () => void;
 }): React.JSX.Element {
   const meta = HAZARD_TYPE_META[hazard.type];
   const size = selected ? 44 : 36;
   return (
     <Marker
       coordinate={{ latitude: hazard.lat, longitude: hazard.lon }}
-      title={meta.label}
-      description="Reported by a nearby rider"
+      accessibilityLabel={onPress ? meta.label : undefined}
+      tappable={Boolean(onPress)}
       onPress={onPress}
-      anchor={{ x: 0.5, y: 1 }}
+      anchor={{ x: 0.5, y: 62 / 64 }}
+      // The iPhone map anchors the view center by default. Put the artwork
+      // tip, not the middle of the badge, on the reported coordinate.
+      centerOffset={{ x: 0, y: size * (0.5 - 62 / 64) }}
       tracksViewChanges={selected}
       zIndex={selected ? 12 : 6}
     >
@@ -69,12 +82,14 @@ export function SmoothSelfMarker({
   displayName,
   shareRideLocation,
   status,
+  scale = 1,
 }: {
   location: { lat: number; lon: number };
   avatarId: string;
   displayName: string;
   shareRideLocation: boolean;
   status: RiderAvatarStatus;
+  scale?: number;
 }): React.JSX.Element {
   const directCoordinate = Platform.OS === 'ios';
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
@@ -102,7 +117,7 @@ export function SmoothSelfMarker({
       anchor={{ x: 0.5, y: 1 }}
       tracksViewChanges={false}
     >
-      <RiderAvatar avatarId={avatarId} size={44} mapMarker selected status={status} />
+      <RiderAvatar avatarId={avatarId} size={Math.round(44 * scale)} mapMarker selected status={status} />
     </Marker>
   );
 }
@@ -124,6 +139,7 @@ export function NavigationPuckMarker({
   displayName,
   description,
   reduceMotion = false,
+  scale = 1,
 }: {
   now: { lat: number; lon: number };
   target: { lat: number; lon: number };
@@ -133,19 +149,20 @@ export function NavigationPuckMarker({
   displayName: string;
   description: string;
   reduceMotion?: boolean;
+  scale?: number;
 }): React.JSX.Element {
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
   const [initialCoordinate] = React.useState(() => ({ latitude: now.lat, longitude: now.lon }));
   const isAppleMap = Platform.OS === 'ios';
   const [glideFrame, setGlideFrame] = React.useState<{ sample: typeof now; latitude: number; longitude: number } | null>(null);
   // Markers are drawn once as a bitmap; redraw briefly when the cone turns
-  // (it moves in 5 degree steps, so this is rare while riding straight).
+  // or the map settles at a different scale.
   const [redrawing, setRedrawing] = React.useState(true);
   React.useEffect(() => {
     setRedrawing(true);
     const timer = setTimeout(() => setRedrawing(false), 300);
     return () => clearTimeout(timer);
-  }, [coneDegrees]);
+  }, [coneDegrees, scale]);
 
   React.useEffect(() => {
     if (isAppleMap) return;
@@ -180,6 +197,7 @@ export function NavigationPuckMarker({
       : { latitude: now.lat, longitude: now.lon })
     : initialCoordinate;
 
+  const box = Math.round(PUCK_BOX_SIZE * scale);
   return (
     <Marker
       ref={markerRef}
@@ -189,12 +207,12 @@ export function NavigationPuckMarker({
       anchor={{ x: 0.5, y: 0.5 }}
       tracksViewChanges={redrawing}
     >
-      <View style={styles.navigationPuck}>
+      <View style={[styles.navigationPuck, { width: box, height: box }]}>
         {coneDegrees !== null && (
           <Svg
             testID="navigation-puck-cone"
-            width={PUCK_BOX_SIZE}
-            height={PUCK_BOX_SIZE}
+            width={box}
+            height={box}
             viewBox={`0 0 ${PUCK_BOX_SIZE} ${PUCK_BOX_SIZE}`}
             style={StyleSheet.absoluteFill}
           >
@@ -210,7 +228,7 @@ export function NavigationPuckMarker({
             </G>
           </Svg>
         )}
-        <RiderAvatar avatarId={avatarId} size={PUCK_AVATAR_SIZE} mapMarker={false} selected status="none" />
+        <RiderAvatar avatarId={avatarId} size={Math.round(PUCK_AVATAR_SIZE * scale)} mapMarker={false} selected status="none" />
       </View>
     </Marker>
   );
@@ -283,8 +301,6 @@ export function riderMapLabel(displayName: string): string {
 
 const styles = StyleSheet.create({
   navigationPuck: {
-    width: PUCK_BOX_SIZE,
-    height: PUCK_BOX_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
   },

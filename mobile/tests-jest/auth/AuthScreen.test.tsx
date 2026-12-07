@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Dimensions, Platform, StyleSheet, Text } from 'react-native';
+import { Alert, AppState, Dimensions, Platform, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AuthProvider } from '../../src/auth/AuthContext';
@@ -511,4 +511,46 @@ test('switching auth modes ignores a late native Apple result', async () => {
   });
   expect(mockClientImpl.completeAppleSignIn).not.toHaveBeenCalled();
   expect(screen.getByText('Sign up with Apple')).toBeTruthy();
+});
+
+test('Apple availability retries a temporary outage without changing password sign-in', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockClientImpl.appleAvailability.mockRejectedValueOnce(new ApiError(503, {})).mockResolvedValueOnce({ enabled: true });
+  await renderSignedOut();
+  expect(screen.queryByText('Sign in with Apple')).toBeNull();
+  expect(screen.getByTestId('auth-submit')).toBeTruthy();
+  await act(async () => { jest.advanceTimersByTime(1_500); });
+  expect(screen.getByText('Sign in with Apple')).toBeTruthy();
+  expect(mockClientImpl.appleAvailability).toHaveBeenCalledTimes(2);
+});
+
+test('Apple availability can recover on foreground after the automatic retry failed', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  let change: ((state: 'active' | 'background') => void) | undefined;
+  const remove = jest.fn();
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
+    change = handler;
+    return { remove };
+  });
+  mockClientImpl.appleAvailability
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ enabled: true });
+  await renderSignedOut();
+  await act(async () => { jest.advanceTimersByTime(1_500); });
+  await act(async () => { change?.('background'); });
+  expect(mockClientImpl.appleAvailability).toHaveBeenCalledTimes(2);
+  await act(async () => { change?.('active'); });
+  expect(screen.getByText('Sign in with Apple')).toBeTruthy();
+  await act(async () => { change?.('active'); });
+  expect(mockClientImpl.appleAvailability).toHaveBeenCalledTimes(3);
+});
+
+test('Apple availability does not retry an older server that has no endpoint', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockClientImpl.appleAvailability.mockRejectedValue(new ApiError(404, {}));
+  await renderSignedOut();
+  await act(async () => { jest.advanceTimersByTime(3_000); });
+  expect(mockClientImpl.appleAvailability).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('Sign in with Apple')).toBeNull();
 });
