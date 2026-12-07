@@ -141,11 +141,12 @@ export function CheckRow({ title, selected, first = false, onPress }: {
 }
 
 /** A row with a switch that acts in place. */
-export function SwitchRow({ title, value, first = false, disabled = false, onValueChange }: {
+export function SwitchRow({ title, value, first = false, disabled = false, busy = false, onValueChange }: {
   title: string;
   value: boolean;
   first?: boolean;
   disabled?: boolean;
+  busy?: boolean;
   onValueChange: (next: boolean) => void;
 }): React.JSX.Element {
   return (
@@ -154,6 +155,7 @@ export function SwitchRow({ title, value, first = false, disabled = false, onVal
       <Text style={ui.rowTitle}>{title}</Text>
       <Switch
         accessibilityLabel={title}
+        accessibilityState={{ busy, disabled }}
         disabled={disabled}
         value={value}
         onValueChange={(next) => {

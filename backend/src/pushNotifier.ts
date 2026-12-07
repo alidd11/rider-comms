@@ -74,7 +74,7 @@ export class PushNotifier {
       if (preference && (await this.options.getProfile(riderId))[preference] === false) return;
       const devices = await this.options.store.listForRider(riderId);
       if (devices.length === 0) return;
-      const gone = await this.deliver(devices, event, content);
+      const { gone } = await this.deliver(devices, event, content);
       await this.options.store.removeAddresses(gone);
     } catch (error) {
       log('error', 'push_failed', { riderId, kind: event, message: error instanceof Error ? error.message : String(error) });
@@ -84,7 +84,7 @@ export class PushNotifier {
   /**
    * A staff push to every rider who allows Rider Comms updates (or only to
    * `onlyRiderId`, for a test). Sends in batches; returns how many riders
-   * and devices it was sent to and how many devices accepted it.
+   * and devices targeted plus how many push services accepted it.
    */
   async broadcast(content: PushContent, onlyRiderId?: string): Promise<{ riders: number; devices: number; delivered: number }> {
     const audience = await this.options.store.listBroadcastAudience(onlyRiderId);
@@ -92,8 +92,8 @@ export class PushNotifier {
     for (let start = 0; start < audience.length; start += BROADCAST_BATCH) {
       const batch = audience.slice(start, start + BROADCAST_BATCH);
       try {
-        const gone = await this.deliver(batch, 'announcement', content);
-        delivered += batch.length - gone.length;
+        const { gone, accepted } = await this.deliver(batch, 'announcement', content, Boolean(onlyRiderId));
+        delivered += accepted;
         await this.options.store.removeAddresses(gone);
       } catch (error) {
         log('error', 'push_broadcast_batch_failed', { message: error instanceof Error ? error.message : String(error) });
@@ -102,8 +102,9 @@ export class PushNotifier {
     return { riders: new Set(audience.map((device) => device.riderId)).size, devices: audience.length, delivered };
   }
 
-  private async deliver(devices: PushSubscriptionRecord[], event: PushEvent, content: PushContent): Promise<string[]> {
+  private async deliver(devices: PushSubscriptionRecord[], event: PushEvent, content: PushContent, staffTest = false): Promise<{ gone: string[]; accepted: number }> {
     const gone: string[] = [];
+    let accepted = 0;
     const web = devices.filter((device) => device.kind === 'web' && device.p256dh && device.auth);
     const expo = devices.filter((device) => device.kind === 'expo');
     if (web.length > 0) {
@@ -112,11 +113,13 @@ export class PushNotifier {
       const results = await Promise.allSettled(web.map((device) =>
         sendWebPush({ endpoint: device.address, p256dh: device.p256dh!, auth: device.auth! }, payload, vapid, this.subject, this.fetchImpl)));
       results.forEach((result, index) => {
-        if (result.status === 'fulfilled' && result.value.gone) gone.push(web[index]!.address);
+        if (result.status !== 'fulfilled') return;
+        if (result.value.gone) gone.push(web[index]!.address);
+        if (result.value.ok) accepted += 1;
       });
     }
     if (expo.length > 0) {
-      const { goneTokens } = await sendExpoPush(
+      const result = await sendExpoPush(
         expo.map((device) => ({
           to: device.address,
           title: content.title,
@@ -132,9 +135,19 @@ export class PushNotifier {
         this.fetchImpl,
         this.options.expoAccessToken,
       );
-      gone.push(...goneTokens);
+      gone.push(...result.goneTokens);
+      accepted += result.accepted;
+      if (staffTest && result.receiptIds.length > 0) {
+        // Keep a trace for the staff member's explicit test only. These are
+        // delivery receipt IDs, not recipient tokens. No timer or extra send.
+        log('info', 'push_staff_test_receipts', { receiptIds: result.receiptIds });
+      }
+      if (Object.keys(result.failures).length) {
+        // Log known provider categories only, never tokens, IDs or message text.
+        log('warn', 'push_expo_ticket_rejected', { kind: event, failures: result.failures });
+      }
     }
-    return gone;
+    return { gone, accepted };
   }
 }
 

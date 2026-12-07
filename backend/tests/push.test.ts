@@ -211,3 +211,35 @@ test('message previews are short and on one line', () => {
   assert.equal(long.length, 140);
   assert.ok(long.endsWith('…'));
 });
+
+test('staff push counts accepted tickets and does not count provider errors as delivery', async () => {
+  const audience = Array.from({ length: 3 }, (_, index) => ({
+    kind: 'expo' as const, riderId: 'rider', address: `ExponentPushToken[fixture00${index}]`,
+  }));
+  const removed: string[][] = [];
+  const notifier = new PushNotifier({
+    store: {
+      listBroadcastAudience: async () => audience,
+      removeAddresses: async (tokens: string[]) => { removed.push(tokens); },
+    } as never,
+    getProfile: async () => ({}),
+    fetchImpl: async () => ({
+      status: 200, text: async () => JSON.stringify({ data: [
+        { status: 'ok', id: 'ba01d6be-1111-2222-3333-444444444444' }, { status: 'error', details: { error: 'InvalidCredentials' } },
+        { status: 'error', details: { error: 'DeviceNotRegistered' } },
+      ] }),
+    }),
+  });
+  assert.deepEqual(await notifier.broadcast({ title: 'Test', body: 'Test', route: '#map', tag: 'test' }, 'rider'),
+    { riders: 1, devices: 3, delivered: 1 });
+  assert.deepEqual(removed.flat(), [audience[2]!.address]);
+});
+
+test('an HTTP success with omitted tickets cannot count those devices as accepted', async () => {
+  const result = await sendExpoPush([{ to: 'ExponentPushToken[fixture]', title: 'T', body: 'B', data: {} }],
+    async () => ({ status: 200, text: async () => '{}' }));
+  assert.equal(result.accepted, 0);
+  assert.deepEqual(result.failures, { MissingTicket: 1 });
+  assert.deepEqual(result.receiptIds, []);
+  assert.deepEqual(result.goneTokens, []);
+});

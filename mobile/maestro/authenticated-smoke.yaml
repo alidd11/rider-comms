@@ -372,9 +372,11 @@ appId: com.ridercomms.app
                 timeout: 8000
             - waitForAnimationToEnd
             - scrollUntilVisible:
-                element: "Your plan(,.*)?"
+                element:
+                  id: menu-your-plan
                 direction: DOWN
-            - tapOn: "Your plan(,.*)?"
+            - tapOn:
+                id: menu-your-plan
       - extendedWaitUntil:
           visible:
             id: billing-screen-title

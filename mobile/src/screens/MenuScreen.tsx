@@ -34,19 +34,22 @@ export function menuRideStats(history: readonly RideHistoryEntry[], unit: 'mi' |
 /** The last Rider Social access answer for each signed-in client. */
 const socialAccess = new WeakMap<object, boolean>();
 
-function MenuRow({ icon, label, detail, divided = false, active = false, onPress }: {
+function MenuRow({ icon, label, detail, divided = false, active = false, onPress, testID }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   detail?: string;
   divided?: boolean;
   active?: boolean;
   onPress: () => void;
+  testID?: string;
 }): React.JSX.Element {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[label, detail].filter(Boolean).join(', ')}
       onPress={onPress}
+      testID={testID}
+      pointerEvents="box-only"
       style={({ pressed }) => [styles.row, active && styles.activeRow, pressed && styles.rowPressed]}
     >
       {divided ? <View style={styles.rowDivider} importantForAccessibility="no" pointerEvents="none" testID="menu-row-divider" /> : null}
@@ -178,7 +181,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Account &amp; support</Text>
             <View style={menuChrome.card}>
-              <MenuRow icon="card-outline" label="Your plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
+              <MenuRow icon="card-outline" label="Your plan" testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
               <MenuRow icon="settings-outline" label="Settings" divided onPress={() => navigation.navigate('Settings')} />
               <MenuRow icon="help-circle-outline" label="Help & Support" divided onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
             </View>

@@ -78,6 +78,7 @@ function YourRiderIdCard(): React.JSX.Element {
 function AddFriendCard(): React.JSX.Element {
   const { sendRequest } = useFriends();
   const [riderId, setRiderId] = React.useState('');
+  const sendingRef = React.useRef(false);
   const [sending, setSending] = React.useState(false);
   const [inlineError, setInlineError] = React.useState<string | null>(null);
   const [sentConfirmation, setSentConfirmation] = React.useState(false);
@@ -100,7 +101,8 @@ function AddFriendCard(): React.JSX.Element {
 
   const handleSend = React.useCallback(async () => {
     const entered = riderId.trim().replace(/^@+/, '');
-    if (!entered) return;
+    if (!entered || sendingRef.current) return;
+    sendingRef.current = true;
     // Handles are stored with an @ prefix; Rider IDs are opaque values such
     // as rider_123 and must remain unmodified.
     const target = entered.startsWith('rider_') ? entered : `@${entered}`;
@@ -115,6 +117,7 @@ function AddFriendCard(): React.JSX.Element {
     } catch (err) {
       setInlineError(err instanceof Error ? err.message : 'Couldn’t send that friend request.');
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }, [riderId, sendRequest]);
@@ -148,7 +151,7 @@ function AddFriendCard(): React.JSX.Element {
           disabled={!canSubmit}
           accessibilityRole="button"
           accessibilityLabel="Send friend request"
-          accessibilityState={{ disabled: !canSubmit }}
+          accessibilityState={{ disabled: !canSubmit, busy: sending }}
         >
           {sending ? (
             <ActivityIndicator color={colors.accentText} size="small" />
@@ -586,6 +589,7 @@ export function FriendsScreen(): React.JSX.Element {
   return (
     <View style={styles.container}>
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.md }]}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} tintColor={colors.accent} />}
       >

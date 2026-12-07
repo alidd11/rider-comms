@@ -224,3 +224,13 @@ test('stacks visible ride totals at accessibility text sizes instead of shrinkin
     await AsyncStorage.clear();
   }
 });
+
+test('Your plan navigates on the first tap even while another menu request is pending', async () => {
+  mockSocialBootstrap.mockReturnValue(new Promise(() => {}));
+  const nav = await renderMenu();
+  const entry = screen.getByTestId('menu-your-plan');
+  expect(entry.props.pointerEvents).toBe('box-only');
+  await fireEvent.press(entry);
+  expect(nav.navigate).toHaveBeenCalledTimes(1);
+  expect(nav.navigate).toHaveBeenCalledWith('Billing');
+});

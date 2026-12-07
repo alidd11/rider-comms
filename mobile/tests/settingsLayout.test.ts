@@ -2,9 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const settingsSource = await readFile(new URL('../src/screens/SettingsScreen.tsx', import.meta.url), 'utf8')
+const notificationSource = await readFile(new URL('../src/screens/NotificationsPage.tsx', import.meta.url), 'utf8');
+const settingsScreenSource = await readFile(new URL('../src/screens/SettingsScreen.tsx', import.meta.url), 'utf8')
   + await readFile(new URL('../src/screens/SettingsScreen.styles.ts', import.meta.url), 'utf8')
   + await readFile(new URL('../src/screens/SettingsListUi.tsx', import.meta.url), 'utf8');
+
+const settingsSource = settingsScreenSource.replace('/** What Ride Safe', () => notificationSource + '\n/** What Ride Safe');
+assert.match(settingsScreenSource, /page === 'notifications' \? <NotificationsPage/);
 
 describe('Settings mockup contract', () => {
   it('has a root of categories, each opening its own page', () => {

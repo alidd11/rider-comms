@@ -96,6 +96,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
   return (
     <View style={styles.container}>
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xxl }]}
         contentInsetAdjustmentBehavior="never"
         testID="scenic-routes-scroll"
@@ -111,6 +112,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
         />
 
         <ScrollView
+          keyboardShouldPersistTaps="handled"
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRow}
@@ -143,7 +145,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
               />
               {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} hitSlop={8}><Ionicons name="close-circle" size={18} color={colors.textMuted} /></Pressable> : null}
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.durationRow} style={styles.chipStrip}>
+            <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.durationRow} style={styles.chipStrip}>
               {RIDE_WINDOWS.map((filter) => (
                 <FilterChip
                   key={filter.value}

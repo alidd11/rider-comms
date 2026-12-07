@@ -47,7 +47,8 @@ const [
   nativeHazardReportsSource,
   nativeNavigationSummarySource,
   nativeInAppNavigationSource,
-  nativeSettingsSource,
+  nativeSettingsScreenSource,
+  nativeNotificationSettingsSource,
   nativeManeuverSource,
   nativeManeuverGlyphSource,
   nativeGuidanceSource,
@@ -67,6 +68,7 @@ const [
   readFile(new URL('../mobile/src/screens/useNavigationSummary.ts', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/screens/useInAppNavigation.ts', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/screens/SettingsScreen.tsx', import.meta.url), 'utf8'),
+  readFile(new URL('../mobile/src/screens/NotificationsPage.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/navigationManeuver.ts', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/components/NavigationManeuverGlyph.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/navigationGuidance.ts', import.meta.url), 'utf8'),
@@ -93,6 +95,7 @@ const nativeMapSource = nativeMapScreenSource + nativeMapScreenStylesSource + na
 // pages in openSheet()'s templates; native in SettingsScreen() and the
 // *Page components.
 const pwaSettingsList = pwaMapSource.slice(pwaMapSource.indexOf('const SETTINGS_CATEGORIES'));
+const nativeSettingsSource = nativeSettingsScreenSource.replace('/** What Ride Safe', () => nativeNotificationSettingsSource + '\n/** What Ride Safe');
 const nativeSettingsRoot = nativeSettingsSource.slice(nativeSettingsSource.indexOf('export function SettingsScreen()'));
 function assertSameOrder(labels, pwaSource, nativeSource, where) {
   let pwaCursor = -1;

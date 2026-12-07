@@ -32,7 +32,8 @@ import { PlaceSearchBar } from './PlaceSearchBar';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
-import { disablePush, enablePush, pushPermission, watchPushDeviceStatus, PushNotConfiguredError, type PushPermission } from '../notifications/pushNotifications';
+import { disablePush } from '../notifications/pushNotifications';
+import { NotificationsPage } from './NotificationsPage';
 
 const UNIT_LABELS: Record<UnitSystem, { name: string; blurb: string }> = {
   mi: { name: 'Miles', blurb: 'Use miles and mph.' },
@@ -536,76 +537,6 @@ function VehiclePage(): React.JSX.Element {
   );
 }
 
-/** Notifications: this phone on or off, then which kinds (PWA: the same
- * page, with Web Push). */
-function NotificationsPage(): React.JSX.Element {
-  const { notifyInvites, notifyChat, notifyUpdates, setNotifyInvites, setNotifyChat, setNotifyUpdates } = useSettings();
-  const { client, riderId } = useAuth();
-  const [deviceOn, setDeviceOn] = React.useState(false);
-  const [permission, setPermission] = React.useState<PushPermission>('undetermined');
-  const changingDevice = React.useRef(false);
-  const deviceStatus = React.useRef<ReturnType<typeof watchPushDeviceStatus> | null>(null);
-  useFocusEffect(React.useCallback(() => {
-    const watcher = watchPushDeviceStatus(riderId, ({ on, permission: status }) => {
-      if (changingDevice.current) return;
-      setDeviceOn(on);
-      setPermission(status);
-    });
-    deviceStatus.current = watcher;
-    return () => {
-      watcher.stop();
-      if (deviceStatus.current === watcher) deviceStatus.current = null;
-    };
-  }, [riderId]));
-
-  async function changeDevice(next: boolean) {
-    if (changingDevice.current) return;
-    changingDevice.current = true;
-    try {
-      if (next) {
-        const ok = await enablePush(client, riderId);
-        setDeviceOn(ok);
-        if (!ok) {
-          setPermission(await pushPermission());
-          Alert.alert('Notifications are off', 'Allow notifications for Rider Comms in your phone’s Settings, then try again.', [
-            { text: 'Not now', style: 'cancel' },
-            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
-          ]);
-        }
-      } else {
-        await disablePush(client, riderId, { requireServerAck: true });
-        setDeviceOn(false);
-      }
-    } catch (error) {
-      // 409: the server keeps a device with the rider still signed in on it (PWA: wirePushDeviceToggle).
-      Alert.alert('Couldn’t change notifications', error instanceof PushNotConfiguredError
-        ? error.message
-        : error instanceof ApiError && error.status === 409
-          ? 'These notifications are linked to another Rider Comms account that’s still signed in on this device. Sign out of it, then try again.'
-          : 'Check your connection and try again.');
-    } finally {
-      changingDevice.current = false;
-      void deviceStatus.current?.refresh();
-    }
-  }
-
-  const note = permission === 'denied'
-    ? 'Notifications are blocked for Rider Comms. Allow them in your phone’s Settings, then try again.'
-    : 'Get told about friend requests and messages, even when Rider Comms is closed.';
-  return (
-    <>
-      <SettingsGroup note={note}>
-        <SwitchRow first title="Notifications on this device" value={deviceOn} onValueChange={(next) => { void changeDevice(next); }} />
-      </SettingsGroup>
-      <SettingsGroup title="Notify me about" note="These apply on every device where notifications are on. Updates are occasional news from the Rider Comms team.">
-        <SwitchRow first title="Friend requests" value={notifyInvites} onValueChange={setNotifyInvites} />
-        <SwitchRow title="Messages" value={notifyChat} onValueChange={setNotifyChat} />
-        <SwitchRow title="Rider Comms updates" value={notifyUpdates} onValueChange={setNotifyUpdates} />
-      </SettingsGroup>
-    </>
-  );
-}
-
 /** What Ride Safe does while moving (PWA: RIDE_SAFE_SUMMARY). */
 const RIDE_SAFE_SUMMARY: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Locked while you’re moving', ['Messages and friends', 'Map search and Where to', 'Routes, Settings and the menu', 'Starting a new ride']],
@@ -953,8 +884,13 @@ function DevicesPage(): React.JSX.Element {
   const [sessions, setSessions] = React.useState<AccountSessionSummary[]>([]);
   const [sessionsError, setSessionsError] = React.useState<string | null>(null);
   const [sessionsLoading, setSessionsLoading] = React.useState(false);
+  const [revokingIds, setRevokingIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const pendingRevocations = React.useRef(new Set<string>());
+  const loadingSessions = React.useRef(false);
 
   const loadSessions = React.useCallback(async () => {
+    if (loadingSessions.current || pendingRevocations.current.size) return;
+    loadingSessions.current = true;
     setSessionsLoading(true);
     setSessionsError(null);
     try {
@@ -963,6 +899,7 @@ function DevicesPage(): React.JSX.Element {
     } catch {
       setSessionsError('Couldn’t load signed-in devices. Check your connection and try again.');
     } finally {
+      loadingSessions.current = false;
       setSessionsLoading(false);
     }
   }, [client]);
@@ -970,11 +907,17 @@ function DevicesPage(): React.JSX.Element {
   React.useEffect(() => { void loadSessions(); }, [loadSessions]);
 
   async function revokeSession(id: string) {
+    if (loadingSessions.current || pendingRevocations.current.has(id)) return;
+    pendingRevocations.current.add(id);
+    setRevokingIds(new Set(pendingRevocations.current));
     try {
       await client.revokeSession(id);
       setSessions((current) => current.filter((session) => session.id !== id));
     } catch {
       Alert.alert('Couldn’t sign out that device', 'Check your connection and try again.');
+    } finally {
+      pendingRevocations.current.delete(id);
+      setRevokingIds(new Set(pendingRevocations.current));
     }
   }
 
@@ -988,7 +931,7 @@ function DevicesPage(): React.JSX.Element {
               <Text style={styles.aboutLabel}>{session.deviceName}</Text>
               <Text style={styles.aboutValue}>{session.current ? 'This device' : 'Active ' + new Date(session.lastSeenAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</Text>
             </View>
-            {session.current ? <Text style={styles.settingRowValue}>Current</Text> : <Pressable accessibilityRole="button" accessibilityLabel={'Sign out ' + session.deviceName} onPress={() => void revokeSession(session.id)} style={({ pressed }) => [styles.sessionRevoke, pressed && pressedFeedback]}><Text style={styles.sessionRevokeText}>Sign out</Text></Pressable>}
+            {session.current ? <Text style={styles.settingRowValue}>Current</Text> : <Pressable accessibilityRole="button" accessibilityLabel={'Sign out ' + session.deviceName} disabled={sessionsLoading || revokingIds.has(session.id)} accessibilityState={{ disabled: sessionsLoading || revokingIds.has(session.id), busy: revokingIds.has(session.id) }} onPress={() => void revokeSession(session.id)} style={({ pressed }) => [styles.sessionRevoke, pressed && pressedFeedback]}><Text style={styles.sessionRevokeText}>{revokingIds.has(session.id) ? 'Signing out…' : 'Sign out'}</Text></Pressable>}
           </View>
         ))}
         {sessionsLoading && sessions.length === 0 ? (
@@ -999,7 +942,7 @@ function DevicesPage(): React.JSX.Element {
         ) : null}
         {!sessionsLoading && sessions.length === 0 ? <Text style={styles.sessionEmpty}>{sessionsError ?? 'No signed-in devices to show.'}</Text> : null}
         {sessionsError && sessions.length > 0 ? <Text style={styles.sessionEmpty}>{sessionsError}</Text> : null}
-        <Pressable accessibilityRole="button" disabled={sessionsLoading} style={[styles.sheetSecondaryAction, sessionsLoading && styles.sheetActionDisabled]} onPress={() => void loadSessions()}><Text style={styles.sheetSecondaryActionText}>{sessionsLoading ? 'Refreshing…' : 'Refresh devices'}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={sessionsLoading || revokingIds.size > 0} style={[styles.sheetSecondaryAction, (sessionsLoading || revokingIds.size > 0) && styles.sheetActionDisabled]} onPress={() => void loadSessions()}><Text style={styles.sheetSecondaryActionText}>{sessionsLoading ? 'Refreshing…' : 'Refresh devices'}</Text></Pressable>
       </PageSection>
 
     </>
