@@ -17,6 +17,7 @@ import { RETENTION_GRACE_MS, RETENTION_SWEEP_LATE_MS, retentionReport } from '..
 import { RetentionStore } from '../retentionStore.ts';
 import { MAX_RIDER_NOTE_LENGTH, riderNotes } from '../riderNotes.ts';
 import { safetyPerformance } from '../safetyPerformance.ts';
+import { revenueStats } from '../revenueStats.ts';
 import { monthBounds, safetyRecords } from '../safetyRecords.ts';
 import { decisionReviews, MAX_REVIEW_NOTE_LENGTH } from '../decisionReviews.ts';
 import { staffMfa } from '../staffMfa.ts';
@@ -398,6 +399,12 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     const bounds = monthBounds(month);
     if (!bounds) return sendJson(res, 400, { error: 'month must be YYYY-MM, this month or within the last two years' });
     return sendJson(res, 200, { month, generatedAt: Date.now(), rows: await safetyRecords(getPool(), bounds.start, bounds.end) });
+  }
+  // Subscriptions and estimated revenue (admins only).
+  if (req.method === 'GET' && url.pathname === '/admin/revenue') {
+    if (lacks('view_finance')) return refuse('view_finance');
+    const days = url.searchParams.get('days') === '30' ? 30 : 7;
+    return sendJson(res, 200, await revenueStats(getPool(), days));
   }
   if (req.method === 'GET' && url.pathname === '/admin/safety/performance') {
     if (lacks('view_overview')) return refuse('view_overview');
