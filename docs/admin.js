@@ -3060,7 +3060,7 @@
       ...section('Reports they filed', detail.reportsFiled && detail.reportsFiled.map((report) => reportRow(report, `About ${riderLabel(report.reportedRiderId).name}`)), 'They haven’t reported anyone.'),
       ...section('Staff history', detail.actions && detail.actions.map(actionCard), 'No staff decisions about this rider.'),
       ...section('Signed-in devices', detail.devices && detail.devices.map((device) => el('li', { class: 'list-row' }, [
-        person(device.deviceName || 'Unknown device', `Signed in ${new Date(device.createdAt).toLocaleDateString()}`, device.id, { link: false }),
+        person(device.deviceName || 'Unknown device', `Signed in ${new Date(device.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`, device.id, { link: false }),
         el('span', { class: 'trail' }, [timeEl(Date.parse(device.lastSeenAt))]),
       ])), 'Not signed in anywhere.'),
       ...section('Sign-in history', detail.securityEvents && detail.securityEvents.map((event) => el('li', { class: 'list-row' }, [
@@ -4088,7 +4088,7 @@
     const counts = staff.reduce((total, member) => ({ ...total, [member.role]: (total[member.role] ?? 0) + 1 }), {});
     const name = (member) => member.displayName || member.handle || member.riderId;
     const sub = (member) => [member.handle, member.email].filter(Boolean).join(' · ') || member.riderId;
-    const granted = (member) => member.grantedAt ? el('span', {}, [timeEl(member.grantedAt), ` by ${riderLabel(member.grantedBy).name}`]) : el('span', { class: 'muted', text: 'ADMIN_RIDER_IDS' });
+    const granted = (member) => member.grantedAt ? el('span', {}, [timeEl(member.grantedAt), ` by ${riderLabel(member.grantedBy).name}`]) : el('span', { class: 'muted', text: 'Server setting' });
     await loadNames(staff.map((member) => member.grantedBy).filter(Boolean));
     if (!isCurrentRender(generation)) return;
     pageEl.replaceChildren(
@@ -4372,8 +4372,9 @@
         retry,
       ])] : []),
       el('section', { class: 'card' }, [el('ul', { class: 'status-list' }, [
-        row('API', 'Backend process is running', health),
-        row('Database', 'Postgres reachable and migrations applied', ready),
+        // The description says what the check found, so it never contradicts the badge.
+        row('API', health.ok ? 'Backend process is running' : 'The backend is not answering', health),
+        row('Database', ready.ok ? 'Postgres reachable and migrations applied' : 'Postgres unreachable, or migrations not applied', ready),
       ])]),
       ...(setup.length ? [el('h2', { class: 'section-title', text: 'Setup' }), el('section', { class: 'card' }, [el('ul', { class: 'status-list' }, setup)])] : []),
       ...trafficSection(metrics),

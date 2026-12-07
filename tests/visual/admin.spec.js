@@ -2529,6 +2529,8 @@ test.describe('staff dashboard', () => {
     await expect(rows.nth(0).locator('.badge')).toHaveText('Operational');
     await expect(rows.nth(0).locator('.badge')).toHaveAttribute('data-state', 'ok');
     await expect(rows.nth(1).locator('.badge')).toHaveText('Down');
+    // The description matches the badge rather than claiming all is well.
+    await expect(rows.nth(1).locator('.status-desc')).toHaveText('Postgres unreachable, or migrations not applied');
     await expect(rows.nth(1).locator('.badge')).toHaveAttribute('data-state', 'down');
     await expect(rows.nth(2)).toContainText('Email delivery');
     await expect(rows.nth(2)).toContainText('Resend refused: You can only send testing emails');
