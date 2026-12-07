@@ -379,6 +379,8 @@ kbd { font: inherit; font-size: 11px; line-height: 18px; min-width: 20px; paddin
 /* ------------------------------------------------------------ Page frame */
 
 .page { max-width: var(--content-width); margin: 0 auto; padding: 28px 24px 64px; }
+/* Form pages stay at a readable width, left-aligned with the heading. */
+.page.page-form > * { max-width: 1040px; }
 @media (max-width: 899px) { .page { padding: 20px 16px calc(48px + env(safe-area-inset-bottom)); } }
 .page-header {
   display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px;

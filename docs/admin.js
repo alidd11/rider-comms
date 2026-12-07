@@ -14,6 +14,7 @@
   const PERIOD_KEY = 'rider-comms-admin-period';
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  const FORM_VIEWS = new Set(['notifications', 'announcements', 'switches', 'settings', 'social-brand']);
   const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
   const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
   const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
@@ -4635,6 +4636,8 @@
       else button.removeAttribute('aria-current');
     }
     updateSections();
+    // Settings-style pages are forms: they keep a readable width on wide screens.
+    pageEl.classList.toggle('page-form', FORM_VIEWS.has(view));
     setPageTitle(`${VIEW_TITLES[view]} · Rider Comms Operations Hub`);
     document.getElementById('brandSection').textContent = VIEW_TITLES[parentView(view)];
     document.getElementById('workspaceCurrentSection').textContent = VIEW_TITLES[parentView(view)];

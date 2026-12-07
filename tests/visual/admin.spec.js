@@ -3817,3 +3817,23 @@ test('the action inbox and Overview use the same priority order as the report qu
   await page.goto('/admin.html#overview');
   await expect(page.locator('.decision-panel .inbox-item').first()).toContainText('Sexual content');
 });
+
+test('form pages keep a readable width on a wide screen; tables still use the full width', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#settings');
+  await expect(page.locator('.page-title')).toHaveText('App settings');
+  const page$ = page.locator('#page');
+  await expect(page$).toHaveClass(/\bpage-form\b/);
+  const title = await page.locator('.page-title').boundingBox();
+  const formCard = await page.locator('#page > *').last().boundingBox();
+  expect(formCard.width).toBeLessThanOrEqual(1040);
+  // Left-aligned with the heading rather than centred in the space.
+  expect(Math.abs(formCard.x - title.x)).toBeLessThanOrEqual(24);
+  await page.goto('/admin.html#riders');
+  await expect(page.locator('.page-title')).toHaveText('Riders');
+  await expect(page$).not.toHaveClass(/\bpage-form\b/);
+  const table = await page.locator('.only-desktop').first().boundingBox();
+  expect(table.width).toBeGreaterThan(1200);
+});
