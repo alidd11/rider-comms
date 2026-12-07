@@ -1647,4 +1647,32 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS store_subscriptions_started_idx ON store_subscriptions (started_at) WHERE environment = 'production';
     `,
   },
+  {
+    name: '0092_store_finance_reports',
+    sql: `
+      CREATE TABLE IF NOT EXISTS store_finance_rows (
+        source TEXT NOT NULL CHECK (source IN ('apple-sales','apple-subscriptions','apple-financial','google-estimated','google-earnings')),
+        report_period TEXT NOT NULL CHECK (report_period ~ '^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$'),
+        report_date DATE NOT NULL,
+        product TEXT NOT NULL CHECK (product ~ '^[A-Za-z0-9_.-]{1,100}$'),
+        country TEXT NOT NULL CHECK (country ~ '^[A-Z]{2}$'),
+        currency TEXT NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+        buyer_currency TEXT NOT NULL CHECK (buyer_currency = '' OR buyer_currency ~ '^[A-Z]{3}$'),
+        units BIGINT,
+        active_paid BIGINT CHECK (active_paid >= 0),
+        buyer_gross_minor BIGINT CHECK (buyer_gross_minor >= 0),
+        buyer_refund_minor BIGINT CHECK (buyer_refund_minor >= 0),
+        proceeds_minor BIGINT CHECK (proceeds_minor >= 0),
+        refund_minor BIGINT CHECK (refund_minor >= 0),
+        fee_minor BIGINT,
+        tax_minor BIGINT,
+        adjustment_minor BIGINT,
+        imported_at BIGINT NOT NULL,
+        PRIMARY KEY (source, report_period, report_date, product, country, currency, buyer_currency),
+        CHECK (source NOT IN ('apple-subscriptions','google-estimated') OR (proceeds_minor IS NULL AND refund_minor IS NULL)),
+        CHECK (source = 'apple-subscriptions' OR active_paid IS NULL)
+      );
+      CREATE INDEX IF NOT EXISTS store_finance_rows_source_date_idx ON store_finance_rows (source, report_date);
+    `,
+  },
 ];

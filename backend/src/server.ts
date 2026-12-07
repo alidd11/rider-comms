@@ -17,6 +17,8 @@ import { DEFAULT_PUBLIC_APP_URL, sendOperationalEmail } from './email.ts';
 import { SITE_CHECK_INTERVAL_MS, SiteMonitor } from './siteMonitor.ts';
 import { createShutdown, errorMessage, installCrashHandlers, runMaintenance, scheduleMaintenance } from './processLifecycle.ts';
 import { onceAcrossReplicas } from './jobLease.ts';
+import { readStoreFinanceConfig } from './storeFinanceConfig.ts';
+import { createStoreFinanceImport, STORE_FINANCE_INTERVAL_MS } from './storeFinanceImport.ts';
 import { runStaffAlerts, STAFF_ALERT_INTERVAL_MS } from './staffAlerts.ts';
 import { fetchGooglePlaceDetails, fetchGooglePlaces, fetchGooglePlacesAlongRoute, fetchGooglePlaceSuggestions } from './placesProvider.ts';
 import type { PlaceAlongRoute, PlaceAlongRouteRequest, PlaceAutocompleteRequest, PlaceSearchRequest, PlaceSuggestion, PlaceSummary } from './placesProvider.ts';
@@ -542,7 +544,17 @@ async function startProductionServer(): Promise<void> {
     report: (summary) => reportOperationalError('web_app_down', summary),
     log: ({ level, event, ...fields }) => log(level === 'warn' ? 'warn' : 'info', String(event), fields),
   });
+  const financeSetup = readStoreFinanceConfig(process.env);
+  logInfo('store_finance_configured', { apple: financeSetup.apple.state, google: financeSetup.google.state });
+  const financeImport = createStoreFinanceImport(financeSetup, getPool(), {
+    repeatedFailure: ({ source, period }, code) => reportOperationalError('store_finance_import_failed', `${source} ${period}: ${code}`),
+  });
+  const runFinance = financeImport && onceAcrossReplicas('store_finance_import', STORE_FINANCE_INTERVAL_MS, async () => {
+    logInfo('store_finance_import_completed', await financeImport());
+  });
+  if (runFinance) void runMaintenance('store_finance_worker_failed', runFinance);
   const timers = [
+    ...(runFinance ? [scheduleMaintenance(STORE_FINANCE_INTERVAL_MS, 'store_finance_worker_failed', runFinance)] : []),
     ...(appleRuntime.revoke ? [scheduleMaintenance(15_000, 'apple_revocation_worker_failed', async () => {
       const outcome = await appleRuntime.revoke?.();
       if (outcome === 'retry') log('warn', 'apple_revocation_retry_scheduled', {});

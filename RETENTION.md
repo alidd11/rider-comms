@@ -92,3 +92,14 @@ Still open:
   until those backups expire.
 - **Hosting logs** include request paths and client addresses. Confirm the
   provider's log retention and state it in the privacy policy.
+
+### Store-finance aggregate rows
+
+The finance import does not store source archives, buyer/order identifiers,
+addresses, or secrets. It stores only normalised financial aggregates and
+import status. **Proposed BTS Labs retention: seven years, pending owner
+approval.** This PR does not activate automatic deletion of finance rows.
+[GOV.UK corporate accounting guidance](https://www.gov.uk/running-a-limited-company/company-and-accounting-records)
+generally requires six years from the end of the relevant financial year and
+identifies circumstances requiring longer retention. Confirm the start date,
+any higher obligations and deletion handling with the finance owner.

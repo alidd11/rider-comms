@@ -96,7 +96,7 @@ async function openMenuIfPhone(page) {
 }
 
 /** Minimal in-memory moderation backend. */
-async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false } = {}) {
+async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false, finance = null } = {}) {
   const state = {
     brand: { bio: 'Rides, routes and rider safety from the Rider Comms team.', revision: 1, posts: [] },
     recordMonths: [],
@@ -560,6 +560,7 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       const daily = Array.from({ length: days }, (_, index) => ({ day: new Date(Date.UTC(2026, 11, 7) - (days - 1 - index) * 86_400_000).toISOString().slice(0, 10), started: index % 3 === 0 ? 2 : 1, lapsed: index % 4 === 0 ? 1 : 0 }));
       return json(200, {
         days, generatedAt: Date.now(), active: 48, cancelling: 5, estimatedMonthlyPence: 31_402, started: days === 30 ? 40 : 10, lapsed: days === 30 ? 9 : 2, churnRate: days === 30 ? 0.18 : 0.05, daily,
+        ...(finance ? { finance } : {}),
         byProduct: [
           { productId: 'premium_monthly', tier: 'premium', platform: 'apple', active: 22, cancelling: 3, monthlyPence: 499 },
           { productId: 'premium_monthly', tier: 'premium', platform: 'google', active: 14, cancelling: 1, monthlyPence: 499 },
@@ -3396,6 +3397,35 @@ test.describe('staff workspace tools', () => {
     await page.getByRole('button', { name: 'Open revenue' }).click();
     await expect(page.locator('.page-title')).toHaveText('Revenue');
   });
+
+  for (const width of [375, 1280]) {
+    test(`staff store reports keep estimates, GBP and unconnected statuses distinct at ${width}px @viewport`, async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== 'viewport-desktop-chromium', 'Covered at both widths in Chromium');
+      const gbp = { currency: 'GBP', proceeds_minor: '1299', refund_minor: '200', reportedNetMinor: '1099' };
+      await page.setViewportSize({ width, height: 820 });
+      await signIn(page);
+      await mockModerationApi(page, { finance: {
+        apple: { status: 'connected', latestReportDate: '2026-12-05', totals: { byCurrency: [gbp], exactGbp: gbp },
+          daily: [{ day: '2026-12-05', currency: 'GBP', proceeds_minor: '1299' }] },
+        google: { status: 'not-connected', totals: { byCurrency: [], exactGbp: null }, daily: [] },
+      } });
+      await page.goto('/admin.html#revenue');
+      const appStore = page.getByRole('region', { name: 'App Store store reports' });
+      const google = page.getByRole('region', { name: 'Google Play store reports' });
+      await expect(appStore).toContainText('Connected');
+      await expect(appStore).toContainText('Reports up to');
+      await expect(appStore.getByRole('cell', { name: 'GBP 10.99' })).toBeVisible();
+      await expect(appStore.getByRole('region', { name: 'App Store daily proceeds' })).toBeVisible();
+      const reportDownload = page.waitForEvent('download');
+      await appStore.getByRole('button', { name: 'Export App Store reports CSV' }).click();
+      const downloaded = await reportDownload;
+      const csv = await (await import('node:fs/promises')).readFile(await downloaded.path(), 'utf8');
+      expect(csv).toContain('App Store,GBP,1299,200,1099');
+      await expect(google).toContainText('Not connected');
+      await expect(page.getByRole('region', { name: 'Subscriptions', exact: true })).toContainText('Estimated revenue');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    });
+  }
 
   test('moderators have no Revenue page', async ({ page }) => {
     await signIn(page);
