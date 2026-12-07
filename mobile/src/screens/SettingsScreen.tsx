@@ -21,7 +21,7 @@ import { useAccountConfirmation } from './useAccountConfirmation';
 import { useAuth } from '../auth/AuthContext';
 import { RiderAvatar } from '../components/RiderAvatar';
 import { menuChrome } from '../components/menuChrome';
-import { ApiError, type AccountSessionSummary } from '../api/client';
+import type { AccountSessionSummary } from '../api/client';
 import { NAVIGATION_PROVIDER_OPTIONS, navigationOptionsForPlatform, type NavigationProvider } from '../navigationPreference';
 import { TOLL_EXEMPTION_OPTIONS, TOLLS_EXEMPTIONS_RELEASED } from '../tollExemptionPreference';
 import { CategoryRow, CheckRow, InfoRow, PlainRow, SegmentedRow, SettingsGroup, SettingsHeader, SwitchRow, usesInsetSettings, useSettingsPalette } from './SettingsListUi';

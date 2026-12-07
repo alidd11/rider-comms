@@ -16,7 +16,7 @@ let mockDeviceHandler: (next: boolean) => void;
 let mockPublish: (p: { on: boolean; permission: string }) => void;
 
 jest.mock('@react-navigation/native', () => ({
-  useFocusEffect: (fn: Parameters<typeof React.useEffect>[0]) => require('react').useEffect(fn, [fn]),
+  useFocusEffect: (fn: Parameters<typeof React.useEffect>[0]) => jest.requireActual<typeof import('react')>('react').useEffect(fn, [fn]),
 }));
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: 'test-rider', client: mockClient }) }));
 jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({
@@ -24,7 +24,7 @@ jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({
   setNotifyInvites: jest.fn(), setNotifyChat: jest.fn(), setNotifyUpdates: jest.fn(),
 }) }));
 jest.mock('../../src/screens/SettingsListUi', () => {
-  const { Switch, Text, View } = require('react-native');
+  const { Switch, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     SettingsGroup: ({ note, children }: {note?: string; children: React.ReactNode}) => (
       <View>{children}{note ? <Text>{note}</Text> : null}</View>
