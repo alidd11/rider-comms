@@ -355,8 +355,8 @@ for (const [label, source, patterns] of [
   ['Native navigation', nativeMapSource, [
     /navigationFollowing/,
     /navigationMuted/,
-    /size=\{PUCK_AVATAR_SIZE\}/,
-    /size=\{44\}/,
+    /size=\{Math\.round\(PUCK_AVATAR_SIZE \* scale\)\}/,
+    /size=\{Math\.round\(44 \* scale\)\}/,
     /focusNavigationCamera/,
     /navigationPromptProgress/,
     /navigationPromptStageForDistance/,

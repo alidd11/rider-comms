@@ -109,8 +109,8 @@ assert.match(
 assert.ok(!pwaApp.includes('navigationPositionMapIcon('), 'PWA navigation must not reference a generic navigation chevron anywhere');
 assert.match(
   nativeMap + await readFile(new URL('../mobile/src/screens/mapMarkers.tsx', import.meta.url), 'utf8'),
-  /NavigationPuckMarker[\s\S]*size=\{PUCK_AVATAR_SIZE\}[\s\S]*mapMarker=\{false\}[\s\S]*selected/,
-  'native navigation must keep the rider-selected avatar as the enlarged tail-free live self marker',
+  /NavigationPuckMarker[\s\S]*size=\{Math\.round\(PUCK_AVATAR_SIZE \* scale\)\}[\s\S]*mapMarker=\{false\}[\s\S]*selected/,
+  'native navigation must keep the rider-selected avatar as the zoom-scaled tail-free live self marker',
 );
 assert.ok(!nativeMap.includes('navigationPositionMarker'), 'native navigation must not replace the selected rider avatar with a generic chevron');
 

@@ -18,6 +18,13 @@ appId: com.ridercomms.app
       - tapOn:
           id: auth-username
       - waitForAnimationToEnd
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - assertVisible:
+                id: auth-username
+                focused: true
       - eraseText: 30
       - inputText: ${TEST_USERNAME}
       - assertVisible: ${TEST_USERNAME}
@@ -29,13 +36,22 @@ appId: com.ridercomms.app
       - tapOn:
           id: auth-password
       - waitForAnimationToEnd
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - assertVisible:
+                id: auth-password
+                focused: true
       - eraseText: 40
       - inputText: ${TEST_PASSWORD}
       - waitForAnimationToEnd
       - assertNotVisible: "•"
+# A missed focus change must be caught before submitting, not reported
+# later as a missing onboarding screen. Do not capture credential entry.
+- assertVisible: "^${TEST_USERNAME}$"
 - hideKeyboard:
     optional: true
-- takeScreenshot: before-submit
 # Hiding the keyboard on iOS can send the password field's Go key, which
 # signs in on its own; tap Sign in only if the form is still showing.
 - runFlow:
@@ -58,6 +74,13 @@ appId: com.ridercomms.app
             - tapOn:
                 id: auth-password
             - waitForAnimationToEnd
+            - runFlow:
+                when:
+                  platform: iOS
+                commands:
+                  - assertVisible:
+                      id: auth-password
+                      focused: true
             - eraseText: 40
             - inputText: ${TEST_PASSWORD}
             - waitForAnimationToEnd
