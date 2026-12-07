@@ -14,9 +14,9 @@
   const PERIOD_KEY = 'rider-comms-admin-period';
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const VIEWS = ['overview', 'insights', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
-  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
-  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
+  const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
+  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
+  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
   /** Ready-made reasons staff can start a note from; they can edit before saving. */
   const NOTE_TEMPLATES = {
     dismiss: ['Checked the conversation: no rule broken.', 'Duplicate of an earlier report.', 'Not enough to act on; watching the account.'],
@@ -42,10 +42,10 @@
   ];
   const PERMISSION_LABELS = [
     ['view_overview', 'Overview'], ['view_riders', 'Rider lookup'], ['moderate', 'Moderation'],
-    ['verify_email', 'Verify email'], ['account_help', 'Password resets and devices'], ['view_cases', 'Company case desk'], ['view_audit', 'Audit log'], ['manage_staff', 'Staff'], ['review_partners', 'Seller and advertiser applications'], ['send_notifications', 'Push notifications and announcements'], ['manage_switches', 'App switches and settings'], ['manage_social_brand', 'Official Social page'], ['view_system', 'System'],
+    ['verify_email', 'Verify email'], ['account_help', 'Password resets and devices'], ['view_cases', 'Company case desk'], ['view_audit', 'Audit log'], ['manage_staff', 'Staff'], ['review_partners', 'Seller and advertiser applications'], ['send_notifications', 'Push notifications and announcements'], ['manage_switches', 'App switches and settings'], ['manage_social_brand', 'Official Social page'], ['view_finance', 'Revenue'], ['view_system', 'System'],
   ];
   const ROLE_MATRIX = {
-    admin: ['view_overview', 'view_riders', 'view_cases', 'moderate', 'verify_email', 'account_help', 'view_audit', 'manage_staff', 'review_partners', 'send_notifications', 'manage_switches', 'manage_social_brand', 'view_system'],
+    admin: ['view_overview', 'view_riders', 'view_cases', 'moderate', 'verify_email', 'account_help', 'view_audit', 'manage_staff', 'review_partners', 'send_notifications', 'manage_switches', 'manage_social_brand', 'view_finance', 'view_system'],
     moderator: ['view_overview', 'view_riders', 'view_cases', 'moderate', 'view_audit', 'view_system'],
     support: ['view_overview', 'view_riders', 'view_cases', 'verify_email', 'account_help', 'view_audit', 'view_system'],
     analyst: ['view_overview', 'view_system'],
@@ -919,7 +919,7 @@
         context,
       ]),
       el('div', { class: 'actions page-header-actions' }, [
-        ['insights', 'cases', 'audit'].includes(view)
+        ['insights', 'revenue', 'cases', 'audit'].includes(view)
           ? reportingWindow()
           : (({
             moderation: 'Live moderation queue',
@@ -1132,9 +1132,10 @@
             description: 'Track internal privacy requests, account data exports and audit trails. Deadline automation and identity verification workflows remain separate.',
             fact: 'Internal privacy case records · deadline automation pending',
             destination: 'cases', action: 'Open privacy cases', startKind: 'privacy', permittedRoles: ['admin'] }),
-          unit({ title: 'Commercial & billing', status: 'Not connected', unavailable: true,
-            description: 'Company revenue, subscriptions, refunds and payment reconciliation need an authorised reporting integration.',
-            fact: 'No financial totals shown until validated against the billing provider' }),
+          unit({ title: 'Commercial & billing', status: 'Partial',
+            description: 'Subscriptions by plan and store, new and ended, with estimated revenue at list price. Store payouts, refunds and tax need the App Store and Google Play finance reports.',
+            fact: 'Subscriptions · estimated revenue',
+            destination: 'revenue', action: 'Open revenue', permittedRoles: ['admin'] }),
         ]),
         el('p', { class: 'company-methodology', text:
           'Scope: Rider Comms accounts and activity share a backend with Rider Social. Social audience, customer messaging and response SLAs, finance reconciliation, privacy request deadline automation and company-wide revenue require dedicated, permission-scoped datasets before they can be reported here.' }),
@@ -1268,6 +1269,62 @@
 
   /** Second review: admins agree or disagree with a random sample of other
    *  staff's recent decisions, so the team sees how consistently rules apply. */
+  // ------------------------------------------------------------ Revenue
+  const PLAN_LABELS = { premium: 'Premium', premium_plus: 'Premium+' };
+  const STORE_LABELS = { apple: 'App Store', google: 'Google Play' };
+  const gbp = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' });
+  const productLabel = (row) => `${PLAN_LABELS[row.tier] || row.tier} ${/annual/.test(row.productId) ? 'annual' : 'monthly'}`;
+
+  /** Subscriptions and estimated revenue (admins only), from purchases the
+   *  server verified with Apple and Google. */
+  async function renderRevenue(generation) {
+    const data = await api('GET', `/admin/revenue?days=${period}`);
+    if (!isCurrentRender(generation)) return;
+    const about = 'Counted from purchases the server verified with Apple and Google; store test purchases are left out. Revenue is an estimate at UK list price including VAT, before Apple’s and Google’s commission. Actual payouts, refunds and tax come from the stores’ finance reports.';
+    const churn = `${(data.churnRate * 100).toFixed(1)}% churn`;
+    const kpis = el('section', { class: 'kpis', 'aria-label': 'Subscriptions' }, [
+      kpiCard({ label: 'Active subscriptions', value: formatNumber(data.active),
+        foot: data.cancelling ? `${formatNumber(data.cancelling)} set to end at renewal` : 'None set to end' }),
+      kpiCard({ label: 'Est. monthly revenue', value: gbp.format(data.estimatedMonthlyPence / 100), foot: 'At list price, before store fees' }),
+      kpiCard({ label: `New · ${data.days} days`, value: formatNumber(data.started), foot: 'Subscriptions started' }),
+      kpiCard({ label: `Ended · ${data.days} days`, value: formatNumber(data.lapsed), foot: data.lapsed ? churn : 'No subscriptions ended' }),
+    ]);
+    const days = data.daily.map((day) => day.day);
+    const charts = el('div', { class: 'charts' }, [
+      areaChart({ title: 'New subscriptions', days, values: data.daily.map((day) => day.started), previous: null, unit: 'Started each day' }),
+      areaChart({ title: 'Ended subscriptions', days, values: data.daily.map((day) => day.lapsed), previous: null, unit: 'Ended or refunded each day' }),
+    ]);
+    const exportPlans = csvExportButton('Export CSV', () => downloadCsv('revenue-by-plan', [
+      ['Plan', 'Store', 'Active', 'Set to end', 'Monthly value (GBP, list price)', 'Estimated monthly revenue (GBP)'],
+      ...data.byProduct.map((row) => [productLabel(row), STORE_LABELS[row.platform] || row.platform, row.active, row.cancelling,
+        row.monthlyPence === null ? '' : (row.monthlyPence / 100).toFixed(2), row.monthlyPence === null ? '' : (row.monthlyPence * row.active / 100).toFixed(2)]),
+    ]), data.byProduct.length === 0);
+    const plans = data.byProduct.length
+      ? el('div', { class: 'card table-card' }, [el('div', { class: 'table-scroll' }, [el('table', { class: 'table revenue-plans' }, [
+        el('thead', {}, [el('tr', {}, ['Plan', 'Store', 'Active', 'Set to end', 'Each per month', 'Per month'].map((label, index) =>
+          el('th', { scope: 'col', class: index > 1 ? 'num' : null, text: label })))]),
+        el('tbody', {}, data.byProduct.map((row) => el('tr', {}, [
+          el('td', { text: productLabel(row) }),
+          el('td', { class: 'muted', text: STORE_LABELS[row.platform] || row.platform }),
+          el('td', { class: 'num', text: formatNumber(row.active) }),
+          el('td', { class: 'num', text: formatNumber(row.cancelling) }),
+          el('td', { class: 'num', text: row.monthlyPence === null ? '—' : gbp.format(row.monthlyPence / 100) }),
+          el('td', { class: 'num', text: row.monthlyPence === null ? '—' : gbp.format(row.monthlyPence * row.active / 100) }),
+        ]))),
+      ])])])
+      : el('div', { class: 'card' }, [emptyState('inbox', 'No paid subscriptions yet', 'Subscriptions appear here once riders buy Premium or Premium+ in the app.')]);
+    pageEl.replaceChildren(
+      pageHeader('Revenue', `Snapshot ${new Date(data.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, [], about),
+      kpis,
+      el('h2', { class: 'section-title', text: 'Trend' }),
+      charts,
+      el('div', { class: 'section-head' }, [el('h2', { class: 'section-title', text: 'By plan and store' }), exportPlans]),
+      plans,
+    );
+    // Charts measure their width once they are on the page.
+    requestAnimationFrame(() => { for (const chart of charts.querySelectorAll('.chart-card')) chart.redraw?.(); });
+  }
+
   async function renderDecisionReview(generation) {
     const data = await api('GET', '/admin/decision-reviews');
     if (!isCurrentRender(generation)) return;
@@ -4634,6 +4691,8 @@
         await renderAudit(generation);
       } else if (view === 'quality') {
         await renderDecisionReview(generation);
+      } else if (view === 'revenue') {
+        await renderRevenue(generation);
       } else if (view === 'staff') {
         await renderStaff(generation);
       } else if (view === 'rider') {
@@ -5040,7 +5099,7 @@
     if (innerWidth >= 900 && appEl.classList.contains('menu-open')) setMenu(false);
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      if (view === 'insights') for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.();
+      for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.();
     }, 150);
   });
 

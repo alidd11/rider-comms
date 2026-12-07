@@ -28,6 +28,8 @@ export const STAFF_PERMISSIONS = [
   'send_notifications',
   // Pausing sign-ups, Social posting or Nearby Voice for everyone: admins only.
   'manage_switches',
+  // Subscription and revenue figures: admins only.
+  'view_finance',
 ] as const;
 export type StaffPermission = (typeof STAFF_PERMISSIONS)[number];
 

@@ -218,6 +218,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/admin/decision-reviews', 'Staff dashboard', 'staff', 'Agree or disagree with a decision (a disagreement needs a note)', { permission: 'manage_staff' }),
   e('GET', '/admin/safety/records', 'Staff dashboard', 'staff', 'One month of trust and safety records (counts only) for record keeping', { permission: 'view_audit' }),
   e('GET', '/admin/safety/performance', 'Staff dashboard', 'staff', 'Trust and safety volume, time to decision and backlog for 7 or 30 days', { permission: 'view_overview' }),
+  e('GET', '/admin/revenue', 'Staff dashboard', 'staff', 'Active subscriptions by plan and store, new and lapsed for 7 or 30 days, and estimated monthly revenue at list price', { permission: 'view_finance' }),
   e('POST', '/admin/riders/{riderId}/export', 'Staff dashboard', 'staff', 'Export a rider\'s data for an access request', { permission: 'manage_staff', reauth: true }),
   e('GET', '/admin/security-events', 'Staff dashboard', 'staff', 'Account security history', { permission: 'manage_staff' }),
   e('GET', '/admin/staff', 'Staff dashboard', 'staff', 'Staff and their roles', { permission: 'manage_staff' }),

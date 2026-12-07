@@ -62,7 +62,7 @@ async function signIn(page) {
 }
 
 const ROLE_PERMISSIONS = {
-  admin: ['view_overview', 'view_system', 'view_riders', 'view_cases', 'moderate', 'verify_email', 'account_help', 'view_audit', 'manage_staff', 'review_partners', 'send_notifications', 'manage_switches', 'manage_social_brand'],
+  admin: ['view_overview', 'view_system', 'view_riders', 'view_cases', 'moderate', 'verify_email', 'account_help', 'view_audit', 'manage_staff', 'review_partners', 'send_notifications', 'manage_switches', 'manage_social_brand', 'view_finance'],
   moderator: ['view_overview', 'view_system', 'view_riders', 'view_cases', 'moderate', 'view_audit'],
   support: ['view_overview', 'view_system', 'view_riders', 'view_cases', 'verify_email', 'account_help', 'view_audit'],
   analyst: ['view_overview', 'view_system'],
@@ -553,6 +553,20 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       }
       const agreed = state.reviews.filter((entry) => entry.verdict === 'agree').length;
       return json(200, { sample: state.reviewSample, reviewed: state.reviews.length, agreed, disagreed: state.reviews.length - agreed, recent: state.reviews });
+    }
+    if (url.pathname === '/admin/revenue') {
+      if (!ROLE_PERMISSIONS[role].includes('view_finance')) return json(403, { error: 'permission_required' });
+      const days = url.searchParams.get('days') === '30' ? 30 : 7;
+      const daily = Array.from({ length: days }, (_, index) => ({ day: new Date(Date.UTC(2026, 11, 7) - (days - 1 - index) * 86_400_000).toISOString().slice(0, 10), started: index % 3 === 0 ? 2 : 1, lapsed: index % 4 === 0 ? 1 : 0 }));
+      return json(200, {
+        days, generatedAt: Date.now(), active: 48, cancelling: 5, estimatedMonthlyPence: 31_402, started: days === 30 ? 40 : 10, lapsed: days === 30 ? 9 : 2, churnRate: days === 30 ? 0.18 : 0.05, daily,
+        byProduct: [
+          { productId: 'premium_monthly', tier: 'premium', platform: 'apple', active: 22, cancelling: 3, monthlyPence: 499 },
+          { productId: 'premium_monthly', tier: 'premium', platform: 'google', active: 14, cancelling: 1, monthlyPence: 499 },
+          { productId: 'premium_plus_monthly', tier: 'premium_plus', platform: 'apple', active: 9, cancelling: 1, monthlyPence: 999 },
+          { productId: 'premium_plus_annual', tier: 'premium_plus', platform: 'apple', active: 3, cancelling: 0, monthlyPence: 333 },
+        ],
+      });
     }
     if (url.pathname === '/admin/safety/performance') {
       const days = url.searchParams.get('days') === '30' ? 30 : 7;
@@ -1228,7 +1242,7 @@ test.describe('staff dashboard', () => {
   });
 
 
-  test('company areas is a directory: no figures duplicated from Insights, finance marked disconnected', async ({ page }) => {
+  test('company areas is a directory: no figures duplicated from Insights, finance partly connected', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);
     await page.goto('/admin.html#company');
@@ -1244,9 +1258,10 @@ test.describe('staff dashboard', () => {
     await expect(company).toContainText('Privacy & compliance');
     await expect(company).toContainText('Platform reliability');
     const billing = company.locator('.company-unit', { hasText: 'Commercial & billing' });
-    await expect(billing).toContainText('Not connected');
-    await expect(billing).toContainText('No financial totals shown');
-    await expect(billing.getByRole('button')).toHaveCount(0);
+    // Subscriptions are connected; store payouts are not yet.
+    await expect(billing).toContainText('Partial');
+    await expect(billing).toContainText('finance reports');
+    await expect(billing.getByRole('button', { name: 'Open revenue' })).toBeVisible();
     await company.getByRole('button', { name: 'Review Social queue' }).click();
     await expect(page).toHaveURL(/#inbox$/);
     await expect(page.locator('.page-title')).toHaveText('Action inbox');
@@ -2186,11 +2201,15 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('.staff-roles-details')).not.toHaveAttribute('open', '');
     await page.locator('.staff-roles-details > summary').click();
     // The Case Desk permission adds an actual row to the staff rights matrix.
-    await expect(page.locator('.matrix tbody tr')).toHaveCount(13);
+    await expect(page.locator('.matrix tbody tr')).toHaveCount(14);
     const editorial = page.locator('.matrix tbody tr').filter({ hasText: 'Official Social page' });
     await expect(editorial).toHaveCount(1);
     await expect(editorial.locator('td[aria-label="Social Media Team: yes"]')).toHaveCount(1);
-    await expect(page.locator('.matrix td[aria-label="Social Media Team: no"]')).toHaveCount(12);
+    await expect(page.locator('.matrix td[aria-label="Social Media Team: no"]')).toHaveCount(13);
+    // Revenue is for admins only.
+    const revenue = page.locator('.matrix tbody tr').filter({ hasText: 'Revenue' });
+    await expect(revenue.locator('td[aria-label="Admin: yes"]')).toHaveCount(1);
+    await expect(revenue.locator('td[aria-label$=": no"]')).toHaveCount(5);
     await expect(page.locator('.matrix tbody tr').filter({ hasText: 'Company case desk' })).toHaveCount(1);
     await expect(page.locator('.matrix tbody tr').filter({ hasText: 'Seller and advertiser applications' })).toHaveCount(1);
     await expect(page.locator('.matrix td[aria-label="Analyst: no"]').first()).toBeVisible();
@@ -3327,6 +3346,39 @@ test.describe('staff workspace tools', () => {
     await page.goto('/admin.html#overview');
     await expect(page.locator('.decision-panel')).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('admins see subscriptions and estimated revenue; other roles do not', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#revenue');
+    await expect(page.locator('.page-title')).toHaveText('Revenue');
+    const kpis = page.getByRole('region', { name: 'Subscriptions' });
+    await expect(kpis.locator('.kpi').nth(0)).toContainText('48');
+    await expect(kpis.locator('.kpi').nth(0)).toContainText('5 set to end at renewal');
+    await expect(kpis.locator('.kpi').nth(1)).toContainText('£314.02');
+    await expect(kpis.locator('.kpi').nth(3)).toContainText('5.0% churn');
+    // The trend charts draw once on the page.
+    await expect(page.locator('.chart-card').first().locator('path').first()).toBeAttached();
+    const rows = page.locator('.revenue-plans tbody tr');
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(3)).toContainText('Premium+ annual');
+    await expect(rows.nth(3)).toContainText('£3.33');
+    await expect(page.getByRole('button', { name: 'About Revenue' })).toBeVisible();
+    await page.getByRole('combobox', { name: 'Reporting period' }).selectOption('30');
+    await expect(kpis.locator('.kpi').nth(2)).toContainText('40');
+    // Company areas links here for admins.
+    await page.goto('/admin.html#company');
+    await page.getByRole('button', { name: 'Open revenue' }).click();
+    await expect(page.locator('.page-title')).toHaveText('Revenue');
+  });
+
+  test('moderators have no Revenue page', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'moderator' });
+    await page.goto('/admin.html#revenue');
+    await expect(page.locator('.page-title')).not.toHaveText('Revenue');
+    await expect(page.locator('[data-view="revenue"]')).toBeHidden();
   });
 
   test('the page and the bell share one request for the same summary', async ({ page }) => {
