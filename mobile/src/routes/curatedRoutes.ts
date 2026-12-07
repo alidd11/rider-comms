@@ -1418,3 +1418,13 @@ export function googleMapsDirectionsUrl(route: CuratedRoute): string {
   }
   return `https://www.google.com/maps/dir/?${params.toString()}`;
 }
+
+
+/** iOS keeps the complete ordered itinerary in its native MapKit preview.
+ * Do not offer an external preview that can drop stops on that platform. */
+export function externalScenicPreview(platform: string, route: CuratedRoute): { url: string; mayOmitWaypoints: boolean } | null {
+  return platform === 'android' ? {
+    url: googleMapsDirectionsUrl(route),
+    mayOmitWaypoints: route.waypoints.length > 3,
+  } : null;
+}

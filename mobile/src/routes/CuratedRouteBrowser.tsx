@@ -5,6 +5,7 @@ import {
   Linking,
   Modal,
   PixelRatio,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -22,7 +23,7 @@ import { styles } from './CuratedRouteBrowser.styles';
 import { useSettings } from '../settings/SettingsContext';
 import {
   CURATED_ROUTES,
-  googleMapsDirectionsUrl,
+  externalScenicPreview,
   routeMatchesCategory,
   routeMatchesVehicle,
   ROAD_TYPE_LABELS,
@@ -113,7 +114,7 @@ function RouteOverview({
 }) {
   const insets = useSafeAreaInsets();
   const { client } = useAuth();
-  const { routeAvoidance } = useSettings();
+  const { routeAvoidance: { highways, tolls, ferries } } = useSettings();
   const [roadPreview, setRoadPreview] = React.useState<InAppNavigationRoute | null>(null);
   const [previewStatus, setPreviewStatus] = React.useState<'loading' | 'ready' | 'unavailable'>('loading');
   const previewMapRef = React.useRef<MapView | null>(null);
@@ -144,7 +145,7 @@ function RouteOverview({
     void client.getDrivingRoute(
       route.start,
       route.end,
-      routeAvoidance,
+      { highways, tolls, ferries },
       undefined,
       route.waypoints,
     ).then((result) => {
@@ -159,7 +160,7 @@ function RouteOverview({
       if (active) setPreviewStatus('unavailable');
     });
     return () => { active = false; };
-  }, [client, route, routeAvoidance.highways, routeAvoidance.tolls, routeAvoidance.ferries]);
+  }, [client, route, highways, tolls, ferries]);
 
   if (!route) return null;
 
@@ -168,6 +169,7 @@ function RouteOverview({
     ? roadPreviewDiffersFromReviewedDistance(route.distanceMiles, roadPreview.distanceMeters)
     : false;
   const credit = `${route.image.author} · ${route.image.licenseName}`;
+  const externalPreview = externalScenicPreview(Platform.OS, route);
   const approach = riderLocation ? formatApproachDistance(distanceMilesToRouteStart(route, riderLocation)) : null;
 
   return (
@@ -326,15 +328,18 @@ function RouteOverview({
               <Ionicons name="flag-outline" size={19} color={colors.textPrimary} />
               <Text style={styles.secondaryButtonText}>Directions to starting point</Text>
             </Pressable>
-            <Pressable
-              style={({ pressed }) => [styles.secondaryButton, pressed && pressedFeedback]}
-              onPress={() => void openExternalUrl(googleMapsDirectionsUrl(route), 'Try opening your maps app manually.')}
-              accessibilityRole="button"
-            >
-              <MaterialCommunityIcons name="map-marker-path" size={19} color={colors.textPrimary} />
-              <Text style={styles.secondaryButtonText}>Preview in Google Maps</Text>
-            </Pressable>
-            <Text style={styles.estimateNote}>*Travel time is an estimate without stops or traffic.{route.waypoints.length > 3 ? ' Google Maps may omit some waypoints on mobile; confirm each stop before riding.' : ''}</Text>
+            {externalPreview && (
+              <Pressable
+                style={({ pressed }) => [styles.secondaryButton, pressed && pressedFeedback]}
+                onPress={() => void openExternalUrl(externalPreview.url, 'Try opening your maps app manually.')}
+                accessibilityRole="button"
+                accessibilityLabel="Preview in Google Maps"
+              >
+                <MaterialCommunityIcons name="map-marker-path" size={19} color={colors.textPrimary} />
+                <Text style={styles.secondaryButtonText}>Preview in Google Maps</Text>
+              </Pressable>
+            )}
+            <Text style={styles.estimateNote}>*Travel time is an estimate without stops or traffic.{externalPreview?.mayOmitWaypoints ? ' This preview may omit some waypoints on mobile; confirm each stop before riding.' : ''}</Text>
 
             <View style={styles.sourceBlock}>
               <Text style={styles.sectionTitle}>Sources & image rights</Text>
