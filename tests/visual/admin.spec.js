@@ -1742,7 +1742,8 @@ test.describe('staff dashboard', () => {
     const state = await mockModerationApi(page);
     await page.goto('/moderation.html');
     await expect(page).toHaveURL(/admin\.html#moderation$/);
-    await expect(page.locator('#navReportCount')).toHaveText('1');
+    // One open rider report plus one hidden Social post.
+    await expect(page.locator('#navReportCount')).toHaveText('2');
 
     const card = page.locator('.report[data-report-id="report-1"]');
     await expect(card.locator('.badge').first()).toHaveText('Harassment');
@@ -2399,12 +2400,13 @@ test.describe('staff dashboard', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 
-  test('moderators take a report, see how long it waited, and suspend for the chosen length', async ({ page }) => {
+  test('moderators take a report, see how overdue it is, and suspend for the chosen length', async ({ page }) => {
     await signIn(page);
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#moderation');
     const card = page.locator('.report[data-report-id="report-1"]');
-    await expect(card.locator('.badge', { hasText: /^Waiting/ })).toBeVisible();
+    await expect(card.locator('.badge', { hasText: /overdue$/ })).toBeVisible();
+    await expect(card.locator('.badge', { hasText: /^Waiting/ })).toHaveCount(0);
     await card.getByRole('button', { name: 'Take this report' }).click();
     await expect.poll(() => state.posts.at(-1)).toEqual({ path: '/moderation/reports/report-1/claim', body: {} });
     await expect(card.getByRole('button', { name: /You’re handling this/ })).toBeVisible();
@@ -3223,6 +3225,15 @@ test.describe('staff workspace tools', () => {
     await search.press('o');
     await expect(page.locator('.page-title')).toHaveText('Riders');
     await expect(search).toHaveValue('go');
+  });
+
+  test('the Moderation tab counts Social posts too when opened directly', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#moderation');
+    await expect(page.locator('.report')).toHaveCount(1);
+    // One open rider report and one hidden Social post, as on the Overview.
+    await expect(page.locator('#navReportCount')).toHaveText('2');
   });
 
   test('the page and the bell share one request for the same summary', async ({ page }) => {

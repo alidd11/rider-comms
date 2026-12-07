@@ -1757,7 +1757,7 @@
           source ? badge(`From ${source}`, null, true) : null,
           report.reportsAgainstRider > 1 ? badge(`${report.reportsAgainstRider} reports against this rider`, null, true) : null,
           report.reportedRiderSuspended ? badge(report.reportedRiderSuspendedUntil ? `Suspended until ${formatUntil(report.reportedRiderSuspendedUntil)}` : 'Suspended', 'danger') : null,
-          report.status === 'open' ? waitingBadge(report.createdAt) : null,
+          // One badge for time: how close to (or past) its response target.
           report.status === 'open' ? dueBadge(report) : null,
           report.assignedTo
             ? badge(`Case owner: ${riderLabel(report.assignedTo).name}`, 'accent')
@@ -2200,8 +2200,17 @@
     if (!isCurrentRender(generation)) return;
     await loadNames(reports.flatMap((report) => [report.reporterId, report.reportedRiderId, report.resolvedBy, report.claimedBy, report.assignedTo]));
     if (!isCurrentRender(generation)) return;
-    // The badge counts Social posts waiting too; their count comes from the last stats load.
-    if (moderationView === 'open') updateReportCount(reports.length + (overviewCache?.safety?.openSocialPosts ?? 0));
+    // The badge counts Social posts waiting too: from the last stats load, or
+    // (opened straight here) from the action inbox the bell also reads.
+    if (moderationView === 'open') {
+      let social = overviewCache?.safety?.openSocialPosts;
+      if (social === undefined) {
+        const inbox = await api('GET', '/admin/action-inbox?type=all&limit=50').catch(() => null);
+        if (!isCurrentRender(generation)) return;
+        social = (inbox?.items ?? []).filter((item) => item.type === 'social_post').length;
+      }
+      updateReportCount(reports.length + social);
+    }
     // Open reports come in priority order: whichever is due soonest (or most
     // overdue) first, so a fresh sexual-content report beats old spam.
     if (moderationView === 'open') reports.sort((a, b) => dueAt(a) - dueAt(b) || a.createdAt - b.createdAt);
