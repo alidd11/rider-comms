@@ -2056,9 +2056,15 @@ test.describe('staff dashboard', () => {
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#riders');
     const rex = page.locator('[data-rider-id="rider_rex"]:visible');
-    await expect(rex.getByRole('button', { name: "Mark rex's email verified" })).toBeVisible();
-    await expect(page.locator('[data-rider-id="rider_maya"]:visible').getByRole('button', { name: /email verified/ })).toHaveCount(0);
-
+    const maya = page.locator('[data-rider-id="rider_maya"]:visible');
+    // Row actions sit in a small menu on each row.
+    await maya.getByRole('button', { name: 'Actions for maya' }).click();
+    await expect(maya.getByRole('button', { name: "Export maya's data" })).toBeVisible();
+    await expect(maya.getByRole('button', { name: /email verified/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(maya.getByRole('button', { name: 'Actions for maya' })).toBeFocused();
+    await rex.getByRole('button', { name: 'Actions for rex' }).click();
+    await expect(rex.getByRole('button', { name: "Mark rex's email verified" })).toBeFocused();
     await rex.getByRole('button', { name: "Mark rex's email verified" }).click();
     const verify = page.getByRole('dialog', { name: /email verified/ });
     await verify.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Known tester');
@@ -2184,7 +2190,10 @@ test.describe('staff dashboard', () => {
       buttons.map((button) => button.textContent.replace(/\s+/g, ' ').trim()));
     expect(visibleSections).toEqual(['Overview', 'Insights', 'Riders', 'Audit log', 'Company areas', 'Case desk', 'System']);
     await expect(page.locator('#nav [data-view="moderation"]')).toBeHidden();
-    await expect(page.locator('[data-rider-id="rider_rex"]:visible').getByRole('button', { name: /email verified/ })).toBeVisible();
+    if (await page.locator('#menuToggle').isVisible()) await page.keyboard.press('Escape');
+    const rex = page.locator('[data-rider-id="rider_rex"]:visible');
+    await rex.getByRole('button', { name: 'Actions for rex' }).click();
+    await expect(rex.getByRole('button', { name: /email verified/ })).toBeVisible();
     await expect(page.getByRole('button', { name: /Export .* data/ })).toHaveCount(0);
   });
 
@@ -2259,6 +2268,7 @@ test.describe('staff dashboard', () => {
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#riders');
     const maya = page.locator('[data-rider-id="rider_maya"]:visible');
+    await maya.getByRole('button', { name: 'Actions for maya' }).click();
     await maya.getByRole('button', { name: "Export maya's data" }).click();
     const dialog = page.getByRole('dialog', { name: /Export maya’s account data/ });
     await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Access request, ticket 42');
@@ -2305,6 +2315,7 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('.section-title', { hasText: 'Reports about them' })).toHaveCount(0);
     await expect(page.locator('.section-title', { hasText: 'Sign-in history' })).toBeVisible();
 
+    await actions.getByRole('button', { name: 'More actions' }).click();
     await actions.getByRole('button', { name: 'Send password reset' }).click();
     const reset = page.getByRole('dialog', { name: /password reset link/ });
     await reset.getByRole('button', { name: 'Forgot password; identity confirmed.' }).click();
@@ -2312,12 +2323,14 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('.flash')).toHaveText('Password reset link sent.');
     expect(state.posts.at(-1)).toEqual({ path: '/moderation/riders/rider_maya/password-reset', body: { note: 'Forgot password; identity confirmed.' } });
 
+    await actions.getByRole('button', { name: 'More actions' }).click();
     await actions.getByRole('button', { name: 'Sign out everywhere' }).click();
     const out = page.getByRole('dialog', { name: /every device/ });
     await out.getByRole('textbox').fill('Lost phone at the meet');
     await out.getByRole('button', { name: 'Sign out everywhere' }).click();
     await expect(page.locator('.flash')).toHaveText('Signed out of 2 devices.');
 
+    await actions.getByRole('button', { name: 'More actions' }).click();
     await actions.getByRole('button', { name: 'Send password reset' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);

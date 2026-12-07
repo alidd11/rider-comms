@@ -446,6 +446,8 @@
     keyboard: ['M2 4.5h12v7H2z', 'M4.5 7h.01M7 7h.01M9 7h.01M11.5 7h.01', 'M5 9.5h6'],
     bell: ['M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z', 'M6.5 14a1.6 1.6 0 0 0 3 0'],
     download: ['M8 2.5v8', 'M4.5 7 8 10.5 11.5 7', 'M2.5 13.5h11'],
+    more: ['M3 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M7 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
+    chevron: ['M4.5 6.5 8 10l3.5-3.5'],
   };
   function icon(name) {
     const node = svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
@@ -1354,8 +1356,8 @@
   /** Quick account actions sit apart from the status badges, so a narrow
    *  row never squeezes the rider's name. Empty when none are permitted. */
   function riderRowActions(rider) {
-    const buttons = [verifyEmailButton(rider), exportButton(rider)].filter(Boolean);
-    return buttons.length ? el('div', { class: 'row-actions' }, buttons) : null;
+    const menu = dropdownMenu({ iconOnly: true, ariaLabel: `Actions for ${rider.username}`, items: [verifyEmailButton(rider), exportButton(rider)] });
+    return menu ? el('div', { class: 'row-actions' }, [menu]) : null;
   }
 
   const RIDER_FILTER_LABELS = {
@@ -2864,7 +2866,8 @@
         ]),
         el('div', { class: 'actions' }, [riderBadges(rider)]),
       ]),
-      el('div', { class: 'rider-actions' }, [suspend, unsuspend, verify, reset, signOut, exportData].filter(Boolean)),
+      el('div', { class: 'rider-actions' }, [suspend, unsuspend,
+        dropdownMenu({ label: 'More actions', items: [verify, reset, signOut, exportData] })].filter(Boolean)),
       recordNavigation,
       el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-account-details', tabindex: '-1', text: 'Account details' }),
       el('section', { class: 'card' }, [el('dl', { class: 'facts' }, facts.map(([label, value]) => el('div', { class: 'fact' }, [el('dt', { text: label }), el('dd', { text: value })])))]),
@@ -2907,6 +2910,71 @@
     // Leading = + - @ would run as a formula in spreadsheet apps.
     const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  }
+
+  /** A button that opens a short list of actions. Items stay ordinary
+   *  buttons (with their own names and handlers); the arrow keys move between
+   *  them, Escape or a click elsewhere closes the list, and only one is open. */
+  let dropdownSeq = 0;
+  let closeOpenDropdown = null;
+  document.addEventListener('click', (event) => { if (closeOpenDropdown && !event.target.closest?.('.dropdown.is-open')) closeOpenDropdown(); });
+  for (const type of ['resize', 'scroll']) window.addEventListener(type, (event) => {
+    if (closeOpenDropdown && !event.target?.closest?.('.dropdown-menu')) closeOpenDropdown();
+  }, { capture: true, passive: true });
+  function dropdownMenu({ label, ariaLabel, iconOnly = false, items, className = '' }) {
+    const shown = items.filter(Boolean);
+    if (!shown.length) return null;
+    const id = `dropdown${dropdownSeq += 1}`;
+    const trigger = el('button', {
+      type: 'button', class: iconOnly ? 'button menu-trigger menu-trigger-icon' : 'button menu-trigger',
+      'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-controls': id, 'aria-label': ariaLabel,
+    }, iconOnly ? [icon('more')] : [el('span', { text: label }), icon('chevron')]);
+    const menu = el('div', { class: 'dropdown-menu', id, hidden: true }, shown);
+    const wrap = el('div', { class: `dropdown ${className}`.trim() }, [trigger, menu]);
+    const close = ({ focusTrigger = false } = {}) => {
+      menu.hidden = true;
+      wrap.classList.remove('is-open');
+      trigger.setAttribute('aria-expanded', 'false');
+      if (closeOpenDropdown === close) closeOpenDropdown = null;
+      if (focusTrigger) trigger.focus();
+    };
+    // Placed against the window, so a scrolling table can't clip it; it
+    // opens upwards when there isn't room below.
+    const place = () => {
+      const rect = trigger.getBoundingClientRect();
+      const width = menu.offsetWidth;
+      const height = menu.offsetHeight;
+      const alignStart = wrap.closest('.rider-actions') !== null;
+      const left = Math.min(Math.max(8, alignStart ? rect.left : rect.right - width), innerWidth - width - 8);
+      const below = rect.bottom + 6;
+      const top = below + height > innerHeight - 8 && rect.top - 6 - height > 8 ? rect.top - 6 - height : below;
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+    };
+    const open = () => {
+      closeOpenDropdown?.();
+      menu.hidden = false;
+      place();
+      wrap.classList.add('is-open');
+      trigger.setAttribute('aria-expanded', 'true');
+      closeOpenDropdown = close;
+      menu.querySelector('button:not([disabled]), a[href]')?.focus({ preventScroll: true });
+    };
+    trigger.addEventListener('click', () => (menu.hidden ? open() : close()));
+    // An item's own handler runs first; then the list closes without taking
+    // focus back, so a dialog the item opened keeps it.
+    menu.addEventListener('click', (event) => { if (event.target.closest('button, a')) close(); });
+    wrap.addEventListener('keydown', (event) => {
+      if (menu.hidden) return;
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close({ focusTrigger: true }); return; }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const options = [...menu.querySelectorAll('button:not([disabled]), a[href]')];
+      const index = options.indexOf(document.activeElement);
+      const next = event.key === 'ArrowDown' ? (index + 1) % options.length : (index - 1 + options.length) % options.length;
+      event.preventDefault();
+      options[next]?.focus();
+    });
+    return wrap;
   }
 
   /** "Riders / Rex": where a detail page sits, with a link back to its list. */
