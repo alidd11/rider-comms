@@ -1874,6 +1874,9 @@ test.describe('staff dashboard', () => {
     await expect(active.locator('.chart-total')).toHaveText('257');
     await expect(active.locator('.card-description')).toHaveText('Riders active, daily average over the last 7 days');
     await expect(active.locator('.chart-untracked')).toHaveCount(1);
+    // The shaded stretch is explained in the legend; charts tracked throughout don't show the key.
+    await expect(active.locator('.legend-key.untracked')).toHaveText('Not tracked yet');
+    await expect(signups.locator('.legend-key.untracked')).toHaveCount(0);
 
     await signups.locator('svg.chart-svg').scrollIntoViewIfNeeded();
     const svgBox = await signups.locator('svg.chart-svg').boundingBox();

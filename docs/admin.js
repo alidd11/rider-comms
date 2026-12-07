@@ -702,6 +702,8 @@
       el('span', { class: 'legend-key', text: 'This period' }),
       previousTotal !== null ? el('span', { class: 'legend-key compare', text: 'Previous period' }) : null,
       el('span', { class: 'legend-key partial', text: 'Today (so far)' }),
+      // The shaded stretch at the start is days before this measure was collected.
+      tracked && values[0] === null ? el('span', { class: 'legend-key untracked', text: 'Not tracked yet' }) : null,
       toggle,
     ]));
     tableWrap.append(el('table', { class: 'table' }, [
