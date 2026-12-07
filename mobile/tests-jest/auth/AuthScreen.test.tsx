@@ -110,6 +110,21 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+test('iOS smoke selectors track actual login focus without changing accessibility labels', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  await renderSignedOut();
+  await fireEvent(screen.getByLabelText('Username'), 'focus');
+  expect(screen.getByTestId('auth-username-editing')).toBe(screen.getByLabelText('Username'));
+  expect(screen.getByTestId('auth-password')).toBe(screen.getByLabelText('Password'));
+  await fireEvent(screen.getByLabelText('Password'), 'focus');
+  await fireEvent(screen.getByLabelText('Username'), 'blur');
+  expect(screen.getByTestId('auth-password-editing')).toBe(screen.getByLabelText('Password'));
+  expect(screen.getByTestId('auth-username')).toBe(screen.getByLabelText('Username'));
+  await fireEvent(screen.getByLabelText('Password'), 'blur');
+  expect(screen.getByTestId('auth-password')).toBe(screen.getByLabelText('Password'));
+  expect(screen.queryByTestId('auth-password-editing')).toBeNull();
+});
+
 test('iOS login and signup avoid idle bounce without disabling overflow scrolling', async () => {
   const originalGetDimensions = Dimensions.get.bind(Dimensions);
   jest.spyOn(Dimensions, 'get').mockImplementation((key) => key === 'window'

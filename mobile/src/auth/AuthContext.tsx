@@ -152,6 +152,13 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [passwordVisible, setPasswordVisible] = React.useState(false);
+  // XCTest does not reliably expose focused on React Native text fields.
+  // Keep the normal selector as the prefix and expose actual native focus
+  // to the sign-in smoke test without altering the spoken label or layout.
+  const [editingAuthField, setEditingAuthField] = React.useState<'username' | 'password' | null>(null);
+  const endEditingAuthField = (field: 'username' | 'password') =>
+    setEditingAuthField((editing) => editing === field ? null : editing);
+
   const [rememberMe, setRememberMe] = React.useState(true);
   const [agreedToTerms, setAgreedToTerms] = React.useState(false);
   const [appleEnabled, setAppleEnabled] = React.useState(false);
@@ -376,7 +383,9 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <View style={styles.fieldWrap}>
                 <MaterialCommunityIcons name="account-outline" size={18} color={AUTH_MUTED} style={styles.fieldIcon} />
                 <TextInput
-                  testID="auth-username"
+                  testID={ios && editingAuthField === 'username' ? 'auth-username-editing' : 'auth-username'}
+                  onFocus={ios ? () => setEditingAuthField('username') : undefined}
+                  onBlur={ios ? () => endEditingAuthField('username') : undefined}
                   accessibilityLabel="Username"
                   autoFocus={false}
                   autoCapitalize="none"
@@ -417,7 +426,9 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <View style={styles.fieldWrap}>
                 <MaterialCommunityIcons name="lock-outline" size={18} color={AUTH_MUTED} style={styles.fieldIcon} />
                 <TextInput
-                  testID="auth-password"
+                  testID={ios && editingAuthField === 'password' ? 'auth-password-editing' : 'auth-password'}
+                  onFocus={ios ? () => setEditingAuthField('password') : undefined}
+                  onBlur={ios ? () => endEditingAuthField('password') : undefined}
                   accessibilityLabel="Password"
                   autoCapitalize="none"
                   autoCorrect={false}

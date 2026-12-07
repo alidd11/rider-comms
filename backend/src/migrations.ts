@@ -1637,4 +1637,14 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS safety_reports_reporter_idx ON safety_reports (reporter_id);
     `,
   },
+  {
+    // When each subscription began, for the Revenue page's "new" count.
+    // Rows from before this point take their last check as an estimate.
+    name: '0091_subscription_started_at',
+    sql: `
+      ALTER TABLE store_subscriptions ADD COLUMN IF NOT EXISTS started_at BIGINT;
+      UPDATE store_subscriptions SET started_at = verified_at WHERE started_at IS NULL;
+      CREATE INDEX IF NOT EXISTS store_subscriptions_started_idx ON store_subscriptions (started_at) WHERE environment = 'production';
+    `,
+  },
 ];

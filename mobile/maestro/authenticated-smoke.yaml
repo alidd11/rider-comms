@@ -16,15 +16,14 @@ appId: com.ridercomms.app
     maxRetries: 3
     commands:
       - tapOn:
-          id: auth-username
+          id: "^auth-username(-editing)?$"
       - waitForAnimationToEnd
       - runFlow:
           when:
             platform: iOS
           commands:
             - assertVisible:
-                id: auth-username
-                focused: true
+                id: auth-username-editing
       - eraseText: 30
       - inputText: ${TEST_USERNAME}
       - assertVisible: ${TEST_USERNAME}
@@ -34,15 +33,14 @@ appId: com.ridercomms.app
     maxRetries: 3
     commands:
       - tapOn:
-          id: auth-password
+          id: "^auth-password(-editing)?$"
       - waitForAnimationToEnd
       - runFlow:
           when:
             platform: iOS
           commands:
             - assertVisible:
-                id: auth-password
-                focused: true
+                id: auth-password-editing
       - eraseText: 40
       - inputText: ${TEST_PASSWORD}
       - waitForAnimationToEnd
@@ -72,15 +70,14 @@ appId: com.ridercomms.app
           maxRetries: 2
           commands:
             - tapOn:
-                id: auth-password
+                id: "^auth-password(-editing)?$"
             - waitForAnimationToEnd
             - runFlow:
                 when:
                   platform: iOS
                 commands:
                   - assertVisible:
-                      id: auth-password
-                      focused: true
+                      id: auth-password-editing
             - eraseText: 40
             - inputText: ${TEST_PASSWORD}
             - waitForAnimationToEnd
@@ -450,4 +447,4 @@ appId: com.ridercomms.app
       id: drawer-home
     timeout: 15000
 - assertNotVisible:
-    id: auth-username
+    id: "^auth-username(-editing)?$"

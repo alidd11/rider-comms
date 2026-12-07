@@ -31,7 +31,9 @@
   --toolbar-h: 56px;
   --mobile-bar: 60px;
   --control-h: 36px;
-  --content-width: 1200px;
+  /* Pages use the full window, with the top bar's 24px gutters, up to a
+     width where rows still scan easily. */
+  --content-width: 1680px;
   --chart-compare: #a3adb3;
   --grid: #edf1f3;
   --success-soft: #e7f4ee;
@@ -288,7 +290,7 @@ kbd { font: inherit; font-size: 11px; line-height: 18px; min-width: 20px; paddin
   }
   .button.desktop-refresh { display: inline-flex; }
 
-  .workspace-toolbar { display: none; top: var(--toolbar-h); height: 48px; padding: 0 max(24px, calc((100% - var(--content-width)) / 2 + 32px)); }
+  .workspace-toolbar { display: none; top: var(--toolbar-h); height: 48px; padding: 0 max(24px, calc((100% - var(--content-width)) / 2 + 24px)); }
   .main.has-subnav .workspace-toolbar { display: flex; }
   .workspace-crumbs, .workspace-command { display: none; }
   html:has(.main.has-subnav) { scroll-padding-top: calc(var(--toolbar-h) + 64px); }
@@ -326,6 +328,10 @@ kbd { font: inherit; font-size: 11px; line-height: 18px; min-width: 20px; paddin
   .brand { height: var(--mobile-bar); padding: 0 10px 0 14px; gap: 8px; }
   .brand-tag { display: none; }
   .brand-section:not(:empty)::before { content: "/"; margin-right: 8px; color: var(--border-strong); font-weight: 400; }
+  /* The page name joins the bar only once the page's own heading has
+     scrolled away, so it is never shown twice at the top of a page. */
+  .app:not(.title-scrolled) .brand-section { display: none; }
+  .app.title-scrolled .brand-section { animation: bar-title-in 0.15s ease-out; }
   .brand-actions .icon-button, .menu-toggle { width: 44px; height: 44px; }
   .workspace-toolbar { display: none; }
   .sidebar-panel {
@@ -364,14 +370,15 @@ kbd { font: inherit; font-size: 11px; line-height: 18px; min-width: 20px; paddin
   .button.desktop-refresh { display: none; }
 }
 @media (max-width: 420px) {
-  .brand:has(.brand-section:not(:empty)) .brand-name { display: none; }
+  .app.title-scrolled .brand:has(.brand-section:not(:empty)) .brand-name { display: none; }
   .brand-section:not(:empty)::before { content: none; }
 }
-@media (prefers-reduced-motion: reduce) { .sidebar-panel { transition: none !important; } }
+@keyframes bar-title-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .sidebar-panel { transition: none !important; } .app.title-scrolled .brand-section { animation: none; } }
 
 /* ------------------------------------------------------------ Page frame */
 
-.page { max-width: var(--content-width); margin: 0 auto; padding: 28px 32px 64px; }
+.page { max-width: var(--content-width); margin: 0 auto; padding: 28px 24px 64px; }
 @media (max-width: 899px) { .page { padding: 20px 16px calc(48px + env(safe-area-inset-bottom)); } }
 .page-header {
   display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px;
@@ -385,6 +392,22 @@ kbd { font: inherit; font-size: 11px; line-height: 18px; min-width: 20px; paddin
 .page-title { scroll-margin-top: 84px; }
 .page-header .page-title:focus { outline: none; }
 .page-header .page-title:focus-visible { outline: none; box-shadow: none; }
+/* Page background behind an ⓘ button beside the title, not a paragraph. */
+.page-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.info-wrap { position: relative; display: inline-flex; flex: none; }
+.info-tip {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--muted-fg); cursor: pointer;
+}
+.info-tip svg { width: 17px; height: 17px; }
+.info-tip:hover, .info-tip[aria-expanded="true"] { background: var(--surface-2); color: var(--fg); }
+.info-tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.info-bubble {
+  position: fixed; z-index: 30; width: max-content; max-width: min(340px, calc(100vw - 32px));
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-lg);
+  font-size: 13px; font-weight: 400; line-height: 19px; color: var(--fg-2);
+}
+@media (max-width: 899px) { .info-tip { width: 36px; height: 36px; } }
 .page-subtitle, .page .page-heading .page-subtitle { margin: 0; max-width: 72ch; font-size: 13.5px; line-height: 20px; color: var(--muted-fg); }
 .page-header-actions, .page-header > .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; max-width: 100%; }
 .page-header-actions > .scroll-row { max-width: 100%; }
@@ -563,6 +586,12 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 
 .person { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .person-text { min-width: 0; }
+/* In tables a long name or email truncates (full text on hover) instead of
+   pushing the other columns off the screen. */
+.table td > .person { max-width: min(380px, 36vw); }
+.report-details.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; line-clamp: 8; overflow: hidden; }
+.report-more { justify-self: start; margin-top: -4px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
+.report-more:hover { text-decoration: underline; text-underline-offset: 2px; }
 .person-name { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .person-sub { font-size: 12.5px; color: var(--muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .person-link { border-radius: 8px; color: inherit; text-decoration: none; }
@@ -1049,9 +1078,10 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
   .inbox-sample-count { margin-left: 0; }
 }
 
-/* Wide screens: inbox rows line up as a table under one header row. */
+/* Wide screens: inbox rows line up as a table under one header row.
+   Narrower desktops keep the stacked rows, so badges never collide. */
 .inbox-head { display: none; }
-@media (min-width: 900px) {
+@media (min-width: 1180px) {
   .inbox-head, .inbox-item, .inbox-item.card {
     display: grid; align-items: center; column-gap: 20px;
     grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.2fr) 150px 168px;
@@ -1574,6 +1604,13 @@ th.num .sort-button { flex-direction: row-reverse; }
   color: var(--fg); font-size: 13.5px; font-weight: 500; text-align: left; white-space: nowrap; text-decoration: none;
 }
 .dropdown-menu > :is(button, a):hover, .dropdown-menu > :is(button, a):focus-visible { background: var(--surface-3); }
+/* Report cards style their small buttons as links; inside a menu they are menu rows. */
+.page .report .dropdown-menu > :is(button, .button, .button-small, .case-history-toggle) {
+  flex: none; justify-content: flex-start; width: 100%; min-height: 34px; margin: 0; padding: 6px 10px;
+  color: var(--fg); font-weight: 500; text-decoration: none;
+}
+.page .report .dropdown-menu > :is(button, .button):hover { background: var(--surface-3); text-decoration: none; }
+@media (pointer: coarse) { .page .report .dropdown-menu > :is(button, .button) { min-height: 44px; } }
 .dropdown-menu > .button-danger { color: var(--danger); }
 .dropdown-menu > :is(button, a):disabled { opacity: 0.5; }
 @media (pointer: coarse) { .dropdown-menu > :is(button, a) { min-height: 44px; } .menu-trigger-icon { width: 44px; min-width: 44px; } }
@@ -1604,7 +1641,7 @@ th.num .sort-button { flex-direction: row-reverse; }
 .review-card .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .review-card .actions .error-text { margin: 0 auto 0 0; }
 .review-row-main { display: grid; gap: 2px; min-width: 0; font-size: 13.5px; }
-@media (max-width: 640px) { .records-control { width: 100%; } .records-control .select { flex: 1; } }
+@media (max-width: 640px) { .records-control { width: 100%; } .records-control .select { flex: 1 1 0; min-width: 0; } .records-control .button { flex: none; } }
 
 /* Consistency fixes from the all-pages review. */
 /* A row whose actions are one ⋯ menu keeps it on the row, like the table. */
