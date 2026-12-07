@@ -1149,7 +1149,8 @@
   function decisionPanel(items) {
     const open = el('button', { type: 'button', class: 'button button-small', text: 'Open action inbox' });
     open.addEventListener('click', () => { inboxFilter = 'all'; inboxOwnerFilter = 'all'; selectView('inbox'); });
-    const shown = items.slice(0, 5);
+    // The five most pressing, by the same priority order as the queues.
+    const shown = [...items].sort(byDue).slice(0, 5);
     return el('section', { class: 'card decision-panel', 'aria-labelledby': 'decisionTitle' }, [
       el('div', { class: 'card-header' }, [
         el('h2', { class: 'card-title', id: 'decisionTitle', text: 'Needs a decision' }),
@@ -1690,6 +1691,13 @@
   };
   const priorityOf = (reason) => REPORT_PRIORITY[reason] ?? REPORT_PRIORITY.other;
   const dueAt = (report) => report.createdAt + priorityOf(report.reason).hours * 3_600_000;
+  /** Inbox items as the queue sees them: when it arrived and its most serious reason. */
+  const inboxDue = (item) => {
+    const reasons = item.type === 'rider_report' ? [item.reason] : (item.reasons?.length ? item.reasons : ['other']);
+    const reason = reasons.reduce((best, next) => (priorityOf(next).rank < priorityOf(best).rank ? next : best));
+    return { createdAt: Number(item.eventAt), reason };
+  };
+  const byDue = (a, b) => dueAt(inboxDue(a)) - dueAt(inboxDue(b)) || Number(a.eventAt) - Number(b.eventAt);
   /** "High · due in 5 h" or "Urgent · 2 days overdue", toned by how close it is. */
   function dueBadge(report) {
     const priority = priorityOf(report.reason);
@@ -1980,7 +1988,7 @@
       el('div', { class: 'inbox-item-main' }, [
         el('div', { class: 'inbox-item-top' }, [
           el('h2', { class: 'inbox-item-title', text: title }),
-          waitingBadge(item.eventAt),
+          dueBadge(inboxDue(item)),
         ]),
         person(riderLabel(item.riderId).name, riderLabel(item.riderId).sub, item.riderId),
         el('div', { class: 'inbox-item-meta' }, [
@@ -2000,7 +2008,7 @@
   function inboxHead() {
     return el('div', { class: 'inbox-head', 'aria-hidden': 'true' }, [
       el('span', { text: 'Report' }), el('span', { text: 'Rider' }), el('span', { text: 'Owner' }),
-      el('span', { text: 'Waiting' }), el('span', {}),
+      el('span', { text: 'Due' }), el('span', {}),
     ]);
   }
 
@@ -2027,6 +2035,8 @@
     const validItems = items.filter((item) =>
       (item.type === 'rider_report' && typeof item.reportId === 'string') ||
       (item.type === 'social_post' && typeof item.postId === 'string'));
+    // Same order as the report queue: whichever is due soonest (or most overdue) first.
+    validItems.sort(byDue);
     const visibleItems = validItems.filter((item) => inboxOwnerFilter === 'all' ||
       (item.type === 'rider_report' && (inboxOwnerFilter === 'mine'
         ? item.assignedTo === session.riderId : item.assignedTo == null)));
@@ -2052,7 +2062,7 @@
       ? el('p', { class: 'inbox-limit-note', role: 'status',
         text: sampleText + ' This is a bounded sample of up to 50 items; additional work may be waiting in Moderation.' })
       : el('p', { class: 'inbox-limit-note',
-        text: sampleText + ' This is not a company-wide count or priority order.' });
+        text: sampleText + ' Sorted by response target: overdue and most serious first.' });
 
     pageEl.replaceChildren(
       pageHeader('Action inbox', null),
@@ -4488,7 +4498,7 @@
             })
             : null,
           view === 'overview' && allowed('moderate')
-            ? api('GET', '/admin/action-inbox?type=all&limit=5').catch((error) => {
+            ? api('GET', '/admin/action-inbox?type=all&limit=50').catch((error) => {
               if (error instanceof ApiError && error.status === 401) throw error;
               return null;
             })
@@ -4506,7 +4516,8 @@
             || (item.type === 'social_post' && typeof item.postId === 'string'))
           : null;
         if (decisions?.length) {
-          await loadNames(decisions.flatMap((item) => [item.riderId, item.claimedBy, item.assignedTo]));
+          // Names only for the five rows the Overview shows.
+          await loadNames([...decisions].sort(byDue).slice(0, 5).flatMap((item) => [item.riderId, item.claimedBy, item.assignedTo]));
           if (!isCurrentRender(generation)) return;
         }
         overviewCache = overview;
@@ -5415,6 +5426,7 @@
     const seen = readSeen();
     const items = Array.isArray(inbox?.items) ? inbox.items : [];
     const fresh = items.filter((item) => Number(item.eventAt) > seen);
+    const overdue = items.filter((item) => dueAt(inboxDue(item)) < Date.now()).length;
     // Only arrivals the current inbox filter would show count as new on screen.
     const unseenOnScreen = shownInboxIds && view === 'inbox'
       ? items.filter((item) => (inboxFilter === 'all' || item.type === inboxFilter) && !shownInboxIds.has(item.id)) : [];
@@ -5423,6 +5435,9 @@
         detail: 'Rider reports and Social posts since you last looked', tone: 'danger', target: 'inbox',
         prepare: () => { inboxFilter = 'all'; inboxOwnerFilter = 'all'; } } : null,
       items.length && !fresh.length ? { title: `${formatNumber(items.length)} ${items.length === 1 ? 'item' : 'items'} waiting in the action inbox`, tone: 'neutral', target: 'inbox' } : null,
+      overdue ? { title: `${formatNumber(overdue)} ${overdue === 1 ? 'report is' : 'reports are'} past the response target`,
+        detail: 'Oldest and most serious first in the action inbox', tone: 'danger', target: 'inbox',
+        prepare: () => { inboxFilter = 'all'; inboxOwnerFilter = 'all'; } } : null,
       cases?.totals?.mine ? { title: `${formatNumber(cases.totals.mine)} ${cases.totals.mine === 1 ? 'case is' : 'cases are'} assigned to you`, tone: 'accent', target: 'cases',
         prepare: () => { caseOwner = 'mine'; } } : null,
       cases?.totals?.urgent ? { title: `${formatNumber(cases.totals.urgent)} urgent ${cases.totals.urgent === 1 ? 'case' : 'cases'}`, tone: 'warning', target: 'cases' } : null,

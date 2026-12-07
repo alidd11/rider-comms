@@ -3221,6 +3221,8 @@ test.describe('staff workspace tools', () => {
     const panel = page.getByRole('region', { name: 'Notifications' });
     await expect(panel).toContainText('2 new reports to review');
     await expect(panel).toContainText('partner applications to review');
+    // The 68-day-old harassment report is well past its 24-hour target.
+    await expect(panel).toContainText('1 report is past the response target');
     await panel.getByRole('button', { name: /new reports to review/ }).click();
     await expect(page.locator('.page-title')).toHaveText('Action inbox');
     await expect(count).toBeHidden();
@@ -3554,4 +3556,21 @@ test('dropdowns, the account menu and the bell close when focus tabs away', asyn
   await page.getByRole('button', { name: 'Sign out of Staff' }).focus();
   await page.keyboard.press('Tab');
   await expect(account).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('the action inbox and Overview use the same priority order as the report queue', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  state.reports[0].createdAt = Date.now() - 2 * 3_600_000; // harassment: due in 22 h
+  state.reports.push({ ...state.reports[0], id: 'report-sexual', reason: 'sexual', createdAt: Date.now() - 3_600_000 }); // due in 3 h
+  await page.goto('/admin.html#inbox');
+  const rows = page.locator('.inbox-items .inbox-item');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText('Sexual content');
+  await expect(rows.first().locator('.due-badge')).toHaveText(/^Urgent · due in [23] h$/);
+  await expect(rows.nth(1)).toContainText('Harassment');
+  // The Social post (spam, just now) is due last.
+  await expect(rows.nth(2)).toContainText('Rider Social');
+  await page.goto('/admin.html#overview');
+  await expect(page.locator('.decision-panel .inbox-item').first()).toContainText('Sexual content');
 });

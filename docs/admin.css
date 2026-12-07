@@ -1049,9 +1049,10 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
   .inbox-sample-count { margin-left: 0; }
 }
 
-/* Wide screens: inbox rows line up as a table under one header row. */
+/* Wide screens: inbox rows line up as a table under one header row.
+   Narrower desktops keep the stacked rows, so badges never collide. */
 .inbox-head { display: none; }
-@media (min-width: 900px) {
+@media (min-width: 1180px) {
   .inbox-head, .inbox-item, .inbox-item.card {
     display: grid; align-items: center; column-gap: 20px;
     grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.2fr) 150px 168px;
