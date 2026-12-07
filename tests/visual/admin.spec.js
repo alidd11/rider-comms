@@ -3278,6 +3278,36 @@ test.describe('staff workspace tools', () => {
     await expect(page.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
   });
 
+  test('page background sits behind an info button: hover, keyboard or tap', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#quality');
+    await expect(page.locator('.page-title')).toHaveText('Decision review');
+    await expect(page.locator('.page-subtitle')).toHaveCount(0);
+    const info = page.getByRole('button', { name: 'About Decision review' });
+    const bubble = page.locator('.info-bubble');
+    await expect(bubble).toBeHidden();
+    await info.hover();
+    await expect(bubble).toContainText('A second look at a random sample');
+    await page.mouse.move(0, 400);
+    await expect(bubble).toBeHidden();
+    // Keyboard: focus opens it, Escape closes it.
+    await info.focus();
+    await expect(info).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(bubble).toBeHidden();
+    // Touch: a tap keeps it open until a tap elsewhere.
+    await info.click();
+    await page.mouse.move(0, 400);
+    await expect(bubble).toBeVisible();
+    await page.locator('.page-title').click();
+    await expect(bubble).toBeHidden();
+    // Live status stays visible: the audit log keeps its count under the title.
+    await page.goto('/admin.html#audit');
+    await expect(page.locator('.page-subtitle')).toHaveText(/decisions? in the last 7 days$/);
+    await expect(page.getByRole('button', { name: 'About Audit log' })).toBeVisible();
+  });
+
   test('the page and the bell share one request for the same summary', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);

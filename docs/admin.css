@@ -392,6 +392,22 @@ kbd { font: inherit; font-size: 11px; line-height: 18px; min-width: 20px; paddin
 .page-title { scroll-margin-top: 84px; }
 .page-header .page-title:focus { outline: none; }
 .page-header .page-title:focus-visible { outline: none; box-shadow: none; }
+/* Page background behind an ⓘ button beside the title, not a paragraph. */
+.page-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.info-wrap { position: relative; display: inline-flex; flex: none; }
+.info-tip {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--muted-fg); cursor: pointer;
+}
+.info-tip svg { width: 17px; height: 17px; }
+.info-tip:hover, .info-tip[aria-expanded="true"] { background: var(--surface-2); color: var(--fg); }
+.info-tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.info-bubble {
+  position: fixed; z-index: 30; width: max-content; max-width: min(340px, calc(100vw - 32px));
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-lg);
+  font-size: 13px; font-weight: 400; line-height: 19px; color: var(--fg-2);
+}
+@media (max-width: 899px) { .info-tip { width: 36px; height: 36px; } }
 .page-subtitle, .page .page-heading .page-subtitle { margin: 0; max-width: 72ch; font-size: 13.5px; line-height: 20px; color: var(--muted-fg); }
 .page-header-actions, .page-header > .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; max-width: 100%; }
 .page-header-actions > .scroll-row { max-width: 100%; }

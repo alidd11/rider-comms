@@ -457,6 +457,7 @@
     lock: ['M4 7.5h8v6H4z', 'M5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5'],
     users: ['M6 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', 'M1.5 13.5c.6-2.3 2.4-3.5 4.5-3.5s3.9 1.2 4.5 3.5'],
     wifiOff: ['M2 2l12 12', 'M8 12.5v.01', 'M5.5 10a3.5 3.5 0 0 1 5 0'],
+    info: ['M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z', 'M8 7.25v3.75', 'M8 5v.01'],
     alert: ['M7.13 2.5 1.6 12a1 1 0 0 0 .87 1.5h11.06a1 1 0 0 0 .87-1.5L8.87 2.5a1 1 0 0 0-1.74 0Z', 'M8 6.5v3', 'M8 11.5v.01'],
     signOut: ['M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3', 'M10.5 11 13.5 8l-3-3', 'M13.5 8H6.5'],
     device: ['M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z', 'M7 12.5h2'],
@@ -869,7 +870,41 @@
     return Number.isFinite(milliseconds) && milliseconds >= periodCutoff(days);
   }
 
-  function pageHeader(title, subtitle, actions = []) {
+  /** An ⓘ button with background on a page: shown on hover, keyboard focus
+   *  or a tap (touch screens have no hover); Escape or a tap elsewhere closes it. */
+  let infoTipCount = 0;
+  function infoTip(text, about) {
+    const id = `info-tip-${++infoTipCount}`;
+    const bubble = el('div', { class: 'info-bubble', id, role: 'note', hidden: true, text });
+    const button = el('button', { type: 'button', class: 'info-tip', 'aria-label': `About ${about}`, 'aria-expanded': 'false', 'aria-controls': id }, [icon('info')]);
+    const wrap = el('span', { class: 'info-wrap' }, [button, bubble]);
+    let pinned = false;
+    // Placed against the window, so it never runs off a narrow screen.
+    const place = () => {
+      if (bubble.hidden) return;
+      const rect = button.getBoundingClientRect();
+      const width = bubble.offsetWidth;
+      bubble.style.top = `${Math.round(rect.bottom + 6)}px`;
+      bubble.style.left = `${Math.round(Math.max(16, Math.min(rect.left - 8, window.innerWidth - width - 16)))}px`;
+    };
+    const show = (open) => {
+      bubble.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+      place();
+    };
+    window.addEventListener('scroll', place, { passive: true });
+    window.addEventListener('resize', place);
+    button.addEventListener('click', () => { pinned = !pinned || bubble.hidden; show(pinned); });
+    wrap.addEventListener('mouseenter', () => show(true));
+    wrap.addEventListener('mouseleave', () => { if (!pinned) show(false); });
+    button.addEventListener('focus', () => show(true));
+    wrap.addEventListener('focusout', (event) => { if (!wrap.contains(event.relatedTarget)) { pinned = false; show(false); } });
+    wrap.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !bubble.hidden) { event.stopPropagation(); pinned = false; show(false); } });
+    document.addEventListener('click', (event) => { if (!bubble.hidden && !wrap.contains(event.target)) { pinned = false; show(false); } });
+    return wrap;
+  }
+
+  function pageHeader(title, subtitle, actions = [], info = null) {
     const refresh = el('button', { type: 'button', class: 'button desktop-refresh', dataset: { refresh: '' }, text: 'Refresh' });
     refresh.addEventListener('click', () => void render());
     // The shell already identifies the Operations Hub and current section.
@@ -878,7 +913,9 @@
     const context = subtitle ? el('p', { class: 'page-subtitle', text: subtitle }) : null;
     return el('div', { class: 'page-header' }, [
       el('div', { class: 'page-heading' }, [
-        el('h1', { class: 'page-title', tabindex: '-1', text: title }),
+        info
+          ? el('div', { class: 'page-title-row' }, [el('h1', { class: 'page-title', tabindex: '-1', text: title }), infoTip(info, title)])
+          : el('h1', { class: 'page-title', tabindex: '-1', text: title }),
         context,
       ]),
       el('div', { class: 'actions page-header-actions' }, [
@@ -1272,7 +1309,7 @@
       return card;
     };
     pageEl.replaceChildren(
-      pageHeader('Decision review', 'A second look at a random sample of recent decisions by other staff. Nothing changes for the rider; it shows how consistently the rules are applied.'),
+      pageHeader('Decision review', null, [], 'A second look at a random sample of recent decisions by other staff. Nothing changes for the rider; it shows how consistently the rules are applied.'),
       el('div', { class: 'kpis review-kpis' }, [
         kpiCard({ label: 'Reviewed · 30 days', value: formatNumber(data.reviewed), foot: 'Second reviews by admins' }),
         kpiCard({ label: 'Agreement rate', value: rate === null ? '—' : `${rate}%`, foot: rate === null ? 'No reviews yet' : `${formatNumber(data.agreed)} agreed` }),
@@ -1374,8 +1411,7 @@
 
     const safetySection = safetyStats ? safetyPerformancePanel(safetyStats) : null;
     pageEl.replaceChildren(
-      pageHeader('Insights', null),
-      el('p', { class: 'overview-snapshot', text: snapshotTimestamp(data.generatedAt) + '. Reporting dates use UTC; each metric specifies its coverage.' }),
+      pageHeader('Insights', snapshotTimestamp(data.generatedAt), [], 'Reporting dates use UTC. Each metric says which period it covers.'),
       kpis,
       el('h2', { class: 'section-title', text: 'Trends' }),
       el('div', { class: 'charts' }, charts),
@@ -2416,7 +2452,7 @@
       ? emptyState('inbox', 'No hazards on the map', contentIncludeExpired ? null : 'Expired hazards are hidden; tick “Include expired” to see them.')
       : emptyState('inbox', 'No scenic routes', contentQuery ? `Nothing matches “${contentQuery}”.` : null);
     pageEl.replaceChildren(
-      pageHeader('Map content', contentKind === 'hazards' ? 'Hazards riders reported, most disputed first' : 'Scenic routes riders made, newest first'),
+      pageHeader('Map content', null, undefined, contentKind === 'hazards' ? 'Hazards riders reported, most disputed first.' : 'Scenic routes riders made, newest first.'),
       toolbar,
       el('div', { class: 'card' }, [items.length ? el('ul', { class: 'list' }, items.map(row)) : empty]),
       ...(loadMore ? [el('div', { class: 'load-more-row' }, [loadMore])] : []),
@@ -3905,10 +3941,9 @@
     const exportButton = el('button', { type: 'button', class: 'button', dataset: { action: 'export' }, disabled: shown.length === 0 }, [icon('download'), el('span', { text: 'Export CSV' })]);
     exportButton.addEventListener('click', () => downloadAuditCsv(shown));
 
-    const subtitle = `${shown.length} ${shown.length === 1 ? 'decision' : 'decisions'} in the last ${period} days${auditRider ? ` for ${auditRider}` : ''}. Based on at most 200 returned records, not all historical decisions.`;
+    const subtitle = `${shown.length} ${shown.length === 1 ? 'decision' : 'decisions'} in the last ${period} days${auditRider ? ` for ${auditRider}` : ''}`;
     pageEl.replaceChildren(
-      pageHeader('Audit log', subtitle, [exportButton]),
-      el('p', { class: 'period-context', text: 'Showing matching decisions from the latest 200 returned actions. The CSV contains what is shown.' }),
+      pageHeader('Audit log', subtitle, [exportButton], 'Shows matching decisions from the latest 200 returned, not the full history. The CSV contains what is shown.'),
       el('div', { class: 'audit-filters' }, [filters]),
       form,
       el('div', { class: 'card reports' }, shown.length
@@ -4447,7 +4482,7 @@
       return form;
     }
     pageEl.replaceChildren(
-      pageHeader('Official Social page', 'Manage the Rider Comms identity and editorial posts. Published changes are visible in the Social app.'),
+      pageHeader('Official Social page', null, [], 'Manage the Rider Comms identity and editorial posts. Published changes are visible in the Social app.'),
       editor({ title: 'Page biography', text: data.bio, max: 300, path: '/admin/social/brand/profile', revision: data.revision }),
       editor({ title: 'Create editorial post', text: '', max: 1000, path: '/admin/social/brand/posts', post: {}, create: true }),
       el('h2', { class: 'section-title', text: 'Published content and drafts' }),
