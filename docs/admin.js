@@ -677,7 +677,7 @@
     if (!tracked && emptyNote) body.append(el('div', { class: 'chart-empty' }, [el('p', { text: emptyNote })]));
     card.append(body);
 
-    const tableWrap = el('div', { class: 'table-scroll', hidden: true });
+    const tableWrap = el('div', { class: 'table-scroll', hidden: true, tabindex: '0', role: 'region', 'aria-label': `${title} by day` });
     const toggle = el('button', { type: 'button', class: 'chart-table-toggle', 'aria-expanded': 'false', text: 'View as table' });
     toggle.addEventListener('click', () => {
       tableWrap.hidden = !tableWrap.hidden;
@@ -1300,7 +1300,7 @@
         row.monthlyPence === null ? '' : (row.monthlyPence / 100).toFixed(2), row.monthlyPence === null ? '' : (row.monthlyPence * row.active / 100).toFixed(2)]),
     ]), data.byProduct.length === 0);
     const plans = data.byProduct.length
-      ? el('div', { class: 'card table-card' }, [el('div', { class: 'table-scroll' }, [el('table', { class: 'table revenue-plans' }, [
+      ? el('div', { class: 'card table-card' }, [el('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Subscriptions by plan and store' }, [el('table', { class: 'table revenue-plans' }, [
         el('thead', {}, [el('tr', {}, ['Plan', 'Store', 'Active', 'Set to end', 'Each per month', 'Per month'].map((label, index) =>
           el('th', { scope: 'col', class: index > 1 ? 'num' : null, text: label })))]),
         el('tbody', {}, data.byProduct.map((row) => el('tr', {}, [
@@ -1314,7 +1314,7 @@
       ])])])
       : el('div', { class: 'card' }, [emptyState('inbox', 'No paid subscriptions yet', 'Subscriptions appear here once riders buy Premium or Premium+ in the app.')]);
     pageEl.replaceChildren(
-      pageHeader('Revenue', `Snapshot ${new Date(data.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, [], about),
+      pageHeader('Revenue', snapshotTimestamp(data.generatedAt), [], about),
       kpis,
       el('h2', { class: 'section-title', text: 'Trend' }),
       charts,
@@ -5049,7 +5049,7 @@
   });
 
   // Keyboard shortcuts: "g" then a letter opens a page; r refreshes; ? lists them.
-  const GO_KEYS = { o: 'overview', i: 'inbox', r: 'riders', m: 'moderation', c: 'cases', n: 'insights', a: 'audit', d: 'quality', p: 'partners', s: 'staff', y: 'system' };
+  const GO_KEYS = { o: 'overview', i: 'inbox', r: 'riders', m: 'moderation', c: 'cases', n: 'insights', v: 'revenue', a: 'audit', d: 'quality', p: 'partners', s: 'staff', y: 'system' };
   function openShortcuts() {
     const rows = [
       ...Object.entries(GO_KEYS).filter(([, target]) => allowed(VIEW_PERMISSIONS[target]))
