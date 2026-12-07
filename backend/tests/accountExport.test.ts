@@ -16,6 +16,7 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
   const cleanup = async () => {
     const pool = getPool();
     await pool.query('DELETE FROM moderation_actions WHERE target_rider_id = ANY($1::text[])', [SEEDED]);
+    await pool.query('DELETE FROM rider_staff_notes WHERE rider_id = ANY($1::text[])', [SEEDED]);
     await pool.query('DELETE FROM safety_reports WHERE reporter_id = ANY($1::text[])', [SEEDED]);
     await pool.query('DELETE FROM direct_messages WHERE from_rider_id = ANY($1::text[])', [SEEDED]);
     await pool.query('DELETE FROM friendships WHERE rider_id = ANY($1::text[])', [SEEDED]);
@@ -54,6 +55,10 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
       `INSERT INTO moderation_actions (id, moderator_id, target_rider_id, report_id, action, note, created_at) VALUES ('a-exp-1', $1, $2, 'r-exp-1', 'dismiss', 'Internal staff note', 40)`,
       [ADMIN, RIDER],
     );
+    await pool.query(
+      `INSERT INTO rider_staff_notes (id, rider_id, author_id, body, created_at) VALUES ('note-exp-1', $1, $2, 'Private support context', 50)`,
+      [RIDER, ADMIN],
+    );
     ctx = startTestServer();
     await ctx.ready;
   });
@@ -68,7 +73,7 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-disposition') ?? '', /^attachment; filename="rider-comms-data-\d{4}-\d{2}-\d{2}\.json"$/);
     type Rows = Array<Record<string, unknown>>;
-    const data = await response.json() as { format: string; version: number; account: Record<string, unknown>; profile: Record<string, unknown>; friends: Rows; messages: Rows; safetyReportsAboutYou: Rows; staffActionsAboutYou: Rows };
+    const data = await response.json() as { format: string; version: number; account: Record<string, unknown>; profile: Record<string, unknown>; friends: Rows; messages: Rows; safetyReportsAboutYou: Rows; staffActionsAboutYou: Rows; staffNotesAboutYou: Rows };
     assert.equal(data.format, 'rider-comms-data-export');
     assert.equal(data.version, EXPORT_FORMAT_VERSION);
     assert.equal(data.account.email, 'export-me@example.com');
@@ -79,8 +84,9 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     assert.deepEqual(data.messages.map((message) => [message.direction, message.other_rider_id, message.text]), [['sent', FRIEND, 'Hello'], ['received', FRIEND, 'Hi back']]);
     assert.deepEqual(data.safetyReportsAboutYou, [{ reason: 'spam', status: 'open', created_at: 30, resolved_at: null }]);
     assert.deepEqual(data.staffActionsAboutYou, [{ action: 'dismiss', created_at: 40 }]);
+    assert.deepEqual(data.staffNotesAboutYou, [{ created_at: 50 }]);
     const text = JSON.stringify(data);
-    for (const hidden of ['secret-hash', 'Private words from the reporter', 'Internal staff note', 'reporter_id', 'token_hash']) {
+    for (const hidden of ['secret-hash', 'Private words from the reporter', 'Internal staff note', 'Private support context', 'reporter_id', 'token_hash']) {
       assert.equal(text.includes(hidden), false, hidden);
     }
   });

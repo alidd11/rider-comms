@@ -16,6 +16,10 @@ const OPEN_REPORT = {
   resolvedBy: null,
   reportsAgainstRider: 3,
   reportedRiderSuspended: false,
+  context: {
+    reportedRiderJoinedAt: Date.now() - 3 * 86_400_000, reportedRiderVerified: false,
+    priorSuspensions: 1, staffNotes: 2, reporterReports: 8, reporterDismissed: 7,
+  },
 };
 
 const DAYS = Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 7, 2 + i)).toISOString().slice(0, 10));
@@ -81,6 +85,11 @@ async function openSection(page, name) {
   if (!(await subtab.isVisible())) await page.locator(`#nav [data-group-tab="${group}"]`).click();
   await subtab.click();
 }
+/** Wide screens keep account actions in the avatar menu; phones show them in the drawer footer. */
+async function openAccountMenuIfWide(page) {
+  const toggle = page.locator('#accountMenuButton');
+  if (await toggle.isVisible() && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+}
 async function openMenuIfPhone(page) {
   const toggle = page.locator('#menuToggle');
   if (await toggle.isVisible()) await toggle.click();
@@ -89,6 +98,14 @@ async function openMenuIfPhone(page) {
 /** Minimal in-memory moderation backend. */
 async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false } = {}) {
   const state = {
+    brand: { bio: 'Rides, routes and rider safety from the Rider Comms team.', revision: 1, posts: [] },
+    recordMonths: [],
+    reviews: [],
+    reviewSample: [
+      { actionId: 'act-r1', moderatorId: 'rider_maya', targetRiderId: 'rider_rex', reportId: 'report-9', action: 'dismiss', note: 'Banter between friends.', createdAt: Date.now() - 86_400_000, reason: 'harassment', details: 'Reported from chat. Called me slow' },
+      { actionId: 'act-r2', moderatorId: 'rider_maya', targetRiderId: 'rider_rex', reportId: null, action: 'suspend', note: 'Repeated threats.', createdAt: Date.now() - 2 * 86_400_000, reason: null, details: null },
+    ],
+    notes: [{ id: 'note_seed', riderId: 'rider_rex', authorId: 'rider_maya', body: 'Warned about speeding reports in September.', createdAt: Date.now() - 3 * 86_400_000 }],
     reports: [{ ...OPEN_REPORT, reportedRiderSuspended: suspended, assignedTo: null, assignedAt: null }],
     assignmentEvents: [],
     staffLogins: [],
@@ -491,6 +508,59 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
         actions: can('view_audit') ? state.actions.filter((action) => action.targetRiderId === rider.riderId) : null,
         devices: can('account_help') ? [{ id: 'd1', deviceName: 'iPhone', createdAt: new Date(Date.now() - 86_400_000).toISOString(), lastSeenAt: new Date(Date.now() - 60_000).toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString() }] : null,
         securityEvents: can('account_help') ? [{ id: 's1', riderId: rider.riderId, event: 'login_failed', sessionId: null, device: 'iPhone', createdAt: Date.now() - 120_000 }] : null,
+        notes: state.notes.filter((note) => note.riderId === rider.riderId),
+        canAddNote: can('account_help') || can('moderate'),
+      });
+    }
+    const riderNote = url.pathname.match(/^\/admin\/riders\/(rider_[a-z0-9]+)\/notes$/);
+    if (riderNote && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      state.posts.push({ path: url.pathname, body });
+      const note = { id: `note_${state.notes.length + 1}`, riderId: riderNote[1], authorId: ADMIN_ID, body: body.body.trim(), createdAt: Date.now() };
+      state.notes.unshift(note);
+      return json(201, { note });
+    }
+    if (url.pathname === '/admin/social/brand') {
+      if (!ROLE_PERMISSIONS[role].includes('manage_social_brand')) return json(403, { error: 'permission_required', permission: 'manage_social_brand' });
+      return json(200, { bio: state.brand.bio, revision: state.brand.revision, posts: state.brand.posts });
+    }
+    if (url.pathname.startsWith('/admin/social/brand/') && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      state.posts.push({ path: url.pathname, body });
+      if (url.pathname === '/admin/social/brand/profile') { state.brand.bio = body.bio; state.brand.revision += 1; }
+      if (url.pathname === '/admin/social/brand/posts') state.brand.posts.unshift({ id: `brand-${state.brand.posts.length + 1}`, caption: body.caption, asset: body.asset, publishedAt: body.published ? Date.now() : null, revision: 1 });
+      return json(200, { ok: true });
+    }
+    if (url.pathname === '/admin/safety/records') {
+      if (!ROLE_PERMISSIONS[role].includes('view_audit')) return json(403, { error: 'permission_required', permission: 'view_audit' });
+      const month = url.searchParams.get('month');
+      state.recordMonths.push(month);
+      return json(200, { month, generatedAt: Date.now(), rows: [
+        { section: 'Rider reports received', item: 'harassment', value: 4 },
+        { section: 'Rider reports received', item: 'total', value: 4 },
+        { section: 'Time to decision (hours)', item: 'median', value: '3.4' },
+      ] });
+    }
+    if (url.pathname === '/admin/decision-reviews') {
+      if (!ROLE_PERMISSIONS[role].includes('manage_staff')) return json(403, { error: 'permission_required', permission: 'manage_staff' });
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        state.posts.push({ path: url.pathname, body });
+        const item = state.reviewSample.find((entry) => entry.actionId === body.actionId);
+        state.reviewSample = state.reviewSample.filter((entry) => entry.actionId !== body.actionId);
+        state.reviews.unshift({ ...item, reviewerId: ADMIN_ID, verdict: body.verdict, reviewNote: body.note, reviewedAt: Date.now() });
+        return json(201, { ok: true });
+      }
+      const agreed = state.reviews.filter((entry) => entry.verdict === 'agree').length;
+      return json(200, { sample: state.reviewSample, reviewed: state.reviews.length, agreed, disagreed: state.reviews.length - agreed, recent: state.reviews });
+    }
+    if (url.pathname === '/admin/safety/performance') {
+      const days = url.searchParams.get('days') === '30' ? 30 : 7;
+      return json(200, {
+        days, generatedAt: Date.now(), received: 14, resolved: 11, openNow: 2, decisions: 12,
+        medianHoursToDecision: 3.4, p90HoursToDecision: 26,
+        backlog: { days: DAYS.slice(-days), open: DAYS.slice(-days).map((_, i) => 2 + (i % 4)) },
+        byStaff: ROLE_PERMISSIONS[role].includes('view_audit') ? [{ riderId: ADMIN_ID, decisions: 9 }, { riderId: 'rider_maya', decisions: 3 }] : null,
       });
     }
     const riderAction = url.pathname.match(/^\/moderation\/riders\/([^/]+)\/(suspend|sign-out|password-reset)$/);
@@ -800,6 +870,7 @@ test.describe('staff dashboard', () => {
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('rider-comms-staff-session-v1')));
     expect(stored.riderId).toBe(ADMIN_ID);
     await openMenuIfPhone(page);
+    await openAccountMenuIfWide(page);
     const signout = page.getByRole('button', { name: 'Sign out of Staff' });
     await signout.click();
     await expect(heading).toBeVisible();
@@ -1460,8 +1531,9 @@ test.describe('staff dashboard', () => {
     await expect(page).toHaveURL(/#cases$/);
     await expect(page.getByRole('combobox', { name: 'Ownership' })).toHaveValue('unassigned');
     await openSection(page, 'Insights');
-    await expect(page.locator('.kpi')).toHaveCount(8);
-    await expect(page.locator('.chart-card')).toHaveCount(4);
+    // The headline figures and trend charts (trust and safety has its own below).
+    await expect(page.locator('.kpis').first().locator('.kpi')).toHaveCount(8);
+    await expect(page.locator('.charts .chart-card')).toHaveCount(4);
     // Live and queue figures stay on the Overview.
     await expect(page.locator('.kpi-label', { hasText: /^Live now$/ })).toHaveCount(0);
     await expect(page.locator('.kpi-label', { hasText: /^Open reports$/ })).toHaveCount(0);
@@ -1760,7 +1832,7 @@ test.describe('staff dashboard', () => {
     await signIn(page);
     await mockModerationApi(page);
     await page.goto('/admin.html#insights');
-    const charts = page.locator('.chart-card');
+    const charts = page.locator('.charts .chart-card');
     await expect(charts).toHaveCount(4);
 
     const signups = charts.filter({ hasText: 'New riders' }).first();
@@ -2029,9 +2101,15 @@ test.describe('staff dashboard', () => {
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#riders');
     const rex = page.locator('[data-rider-id="rider_rex"]:visible');
-    await expect(rex.getByRole('button', { name: "Mark rex's email verified" })).toBeVisible();
-    await expect(page.locator('[data-rider-id="rider_maya"]:visible').getByRole('button', { name: /email verified/ })).toHaveCount(0);
-
+    const maya = page.locator('[data-rider-id="rider_maya"]:visible');
+    // Row actions sit in a small menu on each row.
+    await maya.getByRole('button', { name: 'Actions for maya' }).click();
+    await expect(maya.getByRole('button', { name: "Export maya's data" })).toBeVisible();
+    await expect(maya.getByRole('button', { name: /email verified/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(maya.getByRole('button', { name: 'Actions for maya' })).toBeFocused();
+    await rex.getByRole('button', { name: 'Actions for rex' }).click();
+    await expect(rex.getByRole('button', { name: "Mark rex's email verified" })).toBeFocused();
     await rex.getByRole('button', { name: "Mark rex's email verified" }).click();
     const verify = page.getByRole('dialog', { name: /email verified/ });
     await verify.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Known tester');
@@ -2157,7 +2235,10 @@ test.describe('staff dashboard', () => {
       buttons.map((button) => button.textContent.replace(/\s+/g, ' ').trim()));
     expect(visibleSections).toEqual(['Overview', 'Insights', 'Riders', 'Audit log', 'Company areas', 'Case desk', 'System']);
     await expect(page.locator('#nav [data-view="moderation"]')).toBeHidden();
-    await expect(page.locator('[data-rider-id="rider_rex"]:visible').getByRole('button', { name: /email verified/ })).toBeVisible();
+    if (await page.locator('#menuToggle').isVisible()) await page.keyboard.press('Escape');
+    const rex = page.locator('[data-rider-id="rider_rex"]:visible');
+    await rex.getByRole('button', { name: 'Actions for rex' }).click();
+    await expect(rex.getByRole('button', { name: /email verified/ })).toBeVisible();
     await expect(page.getByRole('button', { name: /Export .* data/ })).toHaveCount(0);
   });
 
@@ -2232,6 +2313,7 @@ test.describe('staff dashboard', () => {
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#riders');
     const maya = page.locator('[data-rider-id="rider_maya"]:visible');
+    await maya.getByRole('button', { name: 'Actions for maya' }).click();
     await maya.getByRole('button', { name: "Export maya's data" }).click();
     const dialog = page.getByRole('dialog', { name: /Export maya’s account data/ });
     await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Access request, ticket 42');
@@ -2278,6 +2360,7 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('.section-title', { hasText: 'Reports about them' })).toHaveCount(0);
     await expect(page.locator('.section-title', { hasText: 'Sign-in history' })).toBeVisible();
 
+    await actions.getByRole('button', { name: 'More actions' }).click();
     await actions.getByRole('button', { name: 'Send password reset' }).click();
     const reset = page.getByRole('dialog', { name: /password reset link/ });
     await reset.getByRole('button', { name: 'Forgot password; identity confirmed.' }).click();
@@ -2285,12 +2368,14 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('.flash')).toHaveText('Password reset link sent.');
     expect(state.posts.at(-1)).toEqual({ path: '/moderation/riders/rider_maya/password-reset', body: { note: 'Forgot password; identity confirmed.' } });
 
+    await actions.getByRole('button', { name: 'More actions' }).click();
     await actions.getByRole('button', { name: 'Sign out everywhere' }).click();
     const out = page.getByRole('dialog', { name: /every device/ });
     await out.getByRole('textbox').fill('Lost phone at the meet');
     await out.getByRole('button', { name: 'Sign out everywhere' }).click();
     await expect(page.locator('.flash')).toHaveText('Signed out of 2 devices.');
 
+    await actions.getByRole('button', { name: 'More actions' }).click();
     await actions.getByRole('button', { name: 'Send password reset' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2779,6 +2864,7 @@ test('two-step sign-in: staff set it up from Account security and see recovery c
   await page.goto('/admin.html#overview');
   await expect(page.locator('.page-title')).toHaveText('Overview');
   await openMenuIfPhone(page);
+  await openAccountMenuIfWide(page);
   await page.getByRole('button', { name: 'Account security' }).click();
   const dialog = page.getByRole('dialog', { name: 'Account security' });
   await dialog.getByRole('button', { name: 'Set up two-step sign-in' }).click();
@@ -2795,6 +2881,7 @@ test('email alerts: staff turn on their own morning summary and urgent-case emai
   await page.goto('/admin.html#overview');
   await expect(page.locator('.page-title')).toHaveText('Overview');
   await openMenuIfPhone(page);
+  await openAccountMenuIfWide(page);
   await page.getByRole('button', { name: 'Account security' }).click();
   const alerts = page.getByRole('dialog', { name: 'Account security' }).getByRole('group', { name: 'Email alerts' });
   const digest = alerts.getByRole('checkbox', { name: /Morning summary/ });
@@ -3076,4 +3163,340 @@ test('partners: the two filters share the row evenly, and take the full width on
   expect(Math.abs(a.width - b.width)).toBeLessThan(2);
   if ((page.viewportSize()?.width ?? 0) <= 600) expect(b.x).toBeCloseTo(a.x, 0);
   else expect(b.y).toBeCloseTo(a.y, 0);
+});
+
+test.describe('staff workspace tools', () => {
+  test('wide screens keep account actions in a menu under the avatar', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#overview');
+    const toggle = page.getByRole('button', { name: 'Account menu' });
+    await expect(page.getByRole('button', { name: 'Sign out of Staff' })).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#accountPanel')).toContainText('Ali');
+    await expect(page.getByRole('button', { name: 'Sign out of Staff' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
+    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+  });
+
+  test('keyboard shortcuts open pages, and never fire while typing', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#overview');
+    await expect(page.locator('.page-title')).toHaveText('Overview');
+    await page.keyboard.press('g');
+    await page.keyboard.press('i');
+    await expect(page.locator('.page-title')).toHaveText('Action inbox');
+    await page.keyboard.press('Shift+?');
+    const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(dialog).toContainText('Open Riders');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await openSection(page, 'Riders');
+    const search = page.getByRole('searchbox', { name: 'Search riders' });
+    await search.fill('');
+    await search.press('g');
+    await search.press('o');
+    await expect(page.locator('.page-title')).toHaveText('Riders');
+    await expect(search).toHaveValue('go');
+  });
+
+  test('the bell lists new reports, opens them and clears the count', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#overview');
+    const count = page.locator('#notifyCount');
+    await expect(count).toHaveText('2');
+    await expect(page.getByRole('button', { name: 'Notifications, 2 new' })).toBeVisible();
+    await page.locator('#notifyButton').click();
+    const panel = page.getByRole('region', { name: 'Notifications' });
+    await expect(panel).toContainText('2 new reports to review');
+    await expect(panel).toContainText('partner applications to review');
+    await panel.getByRole('button', { name: /new reports to review/ }).click();
+    await expect(page.locator('.page-title')).toHaveText('Action inbox');
+    await expect(count).toBeHidden();
+    await page.reload();
+    await expect(page.locator('.page-title')).toHaveText('Action inbox');
+    await page.locator('#notifyButton').click();
+    await expect(panel).toContainText('waiting in the action inbox');
+    await expect(count).toBeHidden();
+  });
+
+  test('new inbox arrivals wait behind a banner instead of moving rows', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#inbox');
+    await expect(page.locator('.inbox-item')).toHaveCount(2);
+    state.reports.push({ ...state.reports[0], id: 'report-new', createdAt: Date.now() });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const banner = page.getByRole('status').filter({ hasText: '1 new item has arrived' });
+    await expect(banner).toBeVisible();
+    await expect(page.locator('.inbox-item')).toHaveCount(2);
+    await banner.getByRole('button', { name: 'Show them' }).click();
+    await expect(page.locator('.inbox-item')).toHaveCount(3);
+  });
+
+  test('a filtered inbox only announces arrivals that filter would show', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#inbox');
+    await page.getByRole('button', { name: 'Rider reports' }).click();
+    await expect(page.locator('.inbox-item')).toHaveCount(1);
+    // A newly hidden Social post is not a new rider report.
+    state.socialPosts.push({ ...state.socialPosts[0], post: { ...state.socialPosts[0].post, id: 'post-new' }, hiddenAt: Date.now() });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(page.locator('#notifyCount')).toBeVisible();
+    await expect(page.locator('.new-items-banner')).toHaveCount(0);
+  });
+
+  test('roles without queues get no bell', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'analyst' });
+    await page.goto('/admin.html#overview');
+    await expect(page.locator('.page-title')).toHaveText('Overview');
+    await expect(page.locator('#notify')).toBeHidden();
+  });
+
+  test('rider and staff tables sort by column and export what is loaded', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#riders');
+    const reports = page.getByRole('columnheader', { name: 'Reports' });
+    await reports.getByRole('button').click();
+    await expect(reports).toHaveAttribute('aria-sort', 'descending');
+    await expect(page.locator('.only-desktop tbody tr').first()).toHaveAttribute('data-rider-id', 'rider_rex');
+    await reports.getByRole('button').click();
+    await expect(reports).toHaveAttribute('aria-sort', 'ascending');
+    await expect(page.locator('.only-desktop tbody tr').first()).toHaveAttribute('data-rider-id', 'rider_maya');
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^rider-comms-riders-\d{4}-\d{2}-\d{2}\.csv$/);
+    const text = (await import('node:fs')).readFileSync(await file.path(), 'utf8');
+    expect(text.split('\r\n')[0]).toBe('Rider ID,Name,Username,Status,Joined (UTC),Last active (UTC),Friends,Reports about them');
+    expect(text).toContain('rider_rex,<b>Rex</b>,rex,Suspended');
+    expect(text).not.toContain('@example.com');
+    await openSection(page, 'Staff');
+    await expect(page.getByRole('columnheader', { name: 'Last active' }).getByRole('button')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  });
+
+  test('detail pages show where they sit with a breadcrumb back to the list', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#rider/rider_maya');
+    const trail = page.getByRole('navigation', { name: 'Breadcrumb' });
+    await expect(trail.getByRole('link', { name: 'Riders' })).toHaveAttribute('href', '#riders');
+    await expect(trail.locator('[aria-current="page"]')).toHaveText('Maya');
+    await trail.getByRole('link', { name: 'Riders' }).click();
+    await expect(page.locator('.page-title')).toHaveText('Riders');
+  });
+
+  test('a moderation decision confirms itself in a toast', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#moderation');
+    const card = page.locator('[data-report-id="report-1"]');
+    await card.getByRole('textbox', { name: /Note/ }).fill('Not a breach of the rules.');
+    await card.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Report dismissed' })).toBeVisible();
+  });
+});
+
+test.describe('rider notes and safety performance', () => {
+  test('staff read and add internal notes on a rider, newest first', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#rider/rider_rex');
+    const notes = page.locator('.notes-card');
+    await expect(notes).toContainText('Warned about speeding reports in September.');
+    const box = page.getByRole('textbox', { name: 'New internal note' });
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await expect(notes.getByRole('alert')).toHaveText('Write the note first.');
+    await box.fill('  Called about the suspension; explained the appeal route.  ');
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await expect(notes.locator('.note-item').first()).toContainText('Called about the suspension; explained the appeal route.');
+    await expect(notes.locator('.note-item').first()).toContainText('You');
+    await expect(box).toHaveValue('');
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_rex/notes', body: { body: 'Called about the suspension; explained the appeal route.' } });
+    await expect(page.getByRole('status').filter({ hasText: 'Note added' })).toBeVisible();
+  });
+
+  test('support staff read and add notes too', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'support' });
+    await page.goto('/admin.html#rider/rider_rex');
+    await expect(page.locator('.notes-card')).toContainText('Warned about speeding reports');
+    await expect(page.getByRole('textbox', { name: 'New internal note' })).toBeVisible();
+  });
+
+  test('Insights shows trust and safety speed, backlog and decisions by staff member', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#insights');
+    await expect(page.getByRole('heading', { name: 'Trust & safety performance' })).toBeVisible();
+    const kpi = (label) => page.locator('.safety-kpis .kpi', { hasText: label });
+    await expect(kpi('Median time to decision').locator('.kpi-value')).toHaveText('3.4 h');
+    await expect(kpi('90% decided within').locator('.kpi-value')).toHaveText('26 h');
+    await expect(kpi('Reports received').locator('.kpi-value')).toHaveText('14');
+    await expect(page.getByRole('region', { name: 'Open reports' })).toBeVisible();
+    const byStaff = page.locator('.card', { has: page.getByRole('heading', { name: 'Decisions by staff member' }) });
+    await expect(byStaff.locator('li').first()).toContainText('You');
+    await expect(byStaff.locator('li').first()).toContainText('9');
+  });
+
+  test('analysts see the safety figures but not who made each decision', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'analyst' });
+    await page.goto('/admin.html#insights');
+    await expect(page.getByRole('heading', { name: 'Trust & safety performance' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Decisions by staff member' })).toHaveCount(0);
+  });
+});
+
+test.describe('review context, priority and reviewer wellbeing', () => {
+  test('a report shows the rider and reporter context and its priority without leaving the queue', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#moderation');
+    const card = page.locator('[data-report-id="report-1"]');
+    const context = card.getByRole('region', { name: 'Context for this report' });
+    await expect(context).toContainText('Account age3 days');
+    await expect(context).toContainText('EmailNot verified');
+    await expect(context).toContainText('Earlier suspensions1');
+    await expect(context).toContainText('Staff notes2');
+    await expect(context).toContainText('8 reports, 7 dismissed');
+    // Harassment is high priority: a decision is due within 24 hours, so a 68-day-old report is overdue.
+    await expect(card.locator('.due-badge')).toHaveText(/^High · \d+ days overdue$/);
+  });
+
+  test('reported Social media stays blurred until a reviewer chooses to see it', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#moderation');
+    await page.getByRole('button', { name: 'Social posts' }).click();
+    const media = page.locator('.social-media').first();
+    await expect(media).toHaveClass(/is-shielded/);
+    await media.getByRole('button', { name: /Show/ }).click();
+    await expect(media).not.toHaveClass(/is-shielded/);
+    await expect(media.getByRole('button', { name: /Show/ })).toHaveCount(0);
+  });
+});
+
+test.describe('priority order, safety records and decision review', () => {
+  test('open reports are ordered by when a decision is due, not only by age', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    state.reports.push(
+      { ...state.reports[0], id: 'report-spam', reason: 'spam', createdAt: Date.now() - 2 * 3_600_000 },
+      { ...state.reports[0], id: 'report-sexual', reason: 'sexual', createdAt: Date.now() - 3_600_000 },
+    );
+    state.reports[0].createdAt = Date.now() - 30 * 3_600_000;
+    await page.goto('/admin.html#moderation');
+    // Harassment 30 h ago (overdue), then sexual content (due in 3 h), then spam (due in 70 h).
+    await expect(page.locator('.reports [data-report-id]')).toHaveCount(3);
+    expect(await page.locator('.reports [data-report-id]').evaluateAll((cards) => cards.map((card) => card.dataset.reportId)))
+      .toEqual(['report-1', 'report-sexual', 'report-spam']);
+    await expect(page.locator('[data-report-id="report-sexual"] .due-badge')).toHaveText(/^Urgent · due in [23] h$/);
+  });
+
+  test('audit readers download a month of safety records as a CSV', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#insights');
+    const month = page.getByRole('combobox', { name: 'Month for the safety record' });
+    await expect(month.locator('option')).toHaveCount(12);
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Monthly record' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^rider-comms-safety-record-\d{4}-\d{2}-\d{4}-\d{2}-\d{2}\.csv$/);
+    const text = (await import('node:fs')).readFileSync(await file.path(), 'utf8');
+    expect(text.split('\r\n')[0]).toBe('Month (UTC),Section,Item,Value');
+    expect(text).toContain('Rider reports received,harassment,4');
+    expect(state.recordMonths).toEqual([await month.inputValue()]);
+  });
+
+  test('analysts see performance but no records download', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'analyst' });
+    await page.goto('/admin.html#insights');
+    await expect(page.getByRole('heading', { name: 'Trust & safety performance' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Monthly record' })).toHaveCount(0);
+  });
+
+  test('admins agree or disagree with a sample of other staff decisions', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#quality');
+    await expect(page.locator('.page-title')).toHaveText('Decision review');
+    const first = page.locator('[data-action-id="act-r1"]');
+    await expect(first).toContainText('Banter between friends.');
+    await first.getByRole('button', { name: 'Disagree' }).click();
+    await expect(first.getByRole('alert')).toContainText('Say why you disagree');
+    await first.getByRole('textbox').fill('Should have been a warning.');
+    await first.getByRole('button', { name: 'Disagree' }).click();
+    await expect(page.locator('[data-action-id="act-r1"]')).toHaveCount(0);
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/decision-reviews', body: { actionId: 'act-r1', verdict: 'disagree', note: 'Should have been a warning.' } });
+    await page.locator('[data-action-id="act-r2"]').getByRole('button', { name: 'Agree', exact: true }).click();
+    await expect(page.locator('.review-kpis .kpi', { hasText: 'Agreement rate' }).locator('.kpi-value')).toHaveText('50%');
+    await expect(page.locator('.review-row').first()).toContainText('Agreed');
+  });
+
+  test('moderators cannot open decision review', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'moderator' });
+    await page.goto('/admin.html#quality');
+    await expect(page.locator('.page-title')).not.toHaveText('Decision review');
+    await expect(page.locator('#nav [data-view="quality"]')).toHaveAttribute('hidden', '');
+  });
+});
+
+test.describe('official Social page', () => {
+  test('the social media role edits the page bio and creates a draft post, each with a reason', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#social-brand');
+    await expect(page.locator('.page-title')).toHaveText('Official Social page');
+    await expect(page.getByText('No posts yet')).toBeVisible();
+    const bio = page.getByRole('textbox', { name: 'Official page bio' });
+    await expect(bio).toHaveValue('Rides, routes and rider safety from the Rider Comms team.');
+    await bio.fill('Rides and routes from the Rider Comms team.');
+    const bioForm = page.locator('form', { has: bio });
+    await bioForm.getByRole('textbox', { name: 'Reason for change' }).fill('Shorter bio');
+    await bioForm.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Page biography saved.' })).toBeVisible();
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/social/brand/profile', body: { bio: 'Rides and routes from the Rider Comms team.', revision: 1, note: 'Shorter bio' } });
+
+    const create = page.locator('form', { has: page.getByRole('button', { name: 'Create post' }) });
+    await create.getByRole('textbox', { name: 'Post caption' }).fill('Winter riding: check the hazard map before you set off.');
+    await create.getByRole('textbox', { name: 'Reason for change' }).fill('Seasonal tip');
+    await create.getByRole('button', { name: 'Create post' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Post created.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Draft post' })).toBeVisible();
+  });
+});
+
+test('case desk and partner applications export what is loaded as CSV', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  const read = async (file) => (await import('node:fs')).readFileSync(await file.path(), 'utf8').split('\r\n');
+  await page.goto('/admin.html#cases');
+  let download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  let lines = await read(await download);
+  expect(lines[0]).toBe('Case ID,Workstream,Title,Status,Priority,Owner,Created (UTC),Updated (UTC)');
+  expect(lines.length).toBeGreaterThan(1);
+  await page.goto('/admin.html#partners');
+  download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  lines = await read(await download);
+  expect(lines[0]).toBe('Reference,Business,Type,Category,Country,Status,Owner,Updated (UTC)');
+  expect(lines.some((line) => line.includes('Twisties Moto Gear'))).toBe(true);
 });
