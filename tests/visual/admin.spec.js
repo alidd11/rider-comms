@@ -3267,11 +3267,12 @@ test.describe('staff workspace tools', () => {
     // At the top the heading names the page; the bar shows the product.
     await expect(page.locator('#brandSection')).toBeHidden();
     await expect(page.locator('.brand-name')).toBeVisible();
-    await page.mouse.wheel(0, 900);
+    // Scroll the page itself: mobile WebKit has no mouse wheel.
+    await page.evaluate(() => window.scrollTo(0, 900));
     await expect(page.locator('#brandSection')).toBeVisible();
     await expect(page.locator('#brandSection')).toHaveText('Insights');
     await expect(page.locator('.brand-name')).toBeHidden();
-    await page.mouse.wheel(0, -2000);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page.locator('#brandSection')).toBeHidden();
   });
 
