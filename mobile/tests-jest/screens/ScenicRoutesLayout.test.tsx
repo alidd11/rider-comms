@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Alert, StyleSheet } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import { CURATED_ROUTES } from '../../src/routes/curatedRoutes';
 import type { CuratedRouteBrowser } from '../../src/routes/CuratedRouteBrowser';
@@ -81,4 +81,25 @@ test('handles denied and unavailable location, then lets the rider try again', a
   } finally {
     alert.mockRestore();
   }
+});
+
+
+test('late GPS cannot change a more recently selected route filter', async () => {
+  let resolvePosition!: (result: Location.LocationObject) => void;
+  jest.mocked(Location.requestForegroundPermissionsAsync).mockResolvedValue({ granted: true } as Location.PermissionResponse);
+  jest.mocked(Location.getCurrentPositionAsync).mockImplementationOnce(() => new Promise((resolve) => { resolvePosition = resolve; }));
+  await render(<ScenicRoutesScreen />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Near me' }));
+  expect(screen.getByRole('button', { name: 'Near me', busy: true, disabled: true })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Coastal' }));
+  await act(async () => { resolvePosition(position); });
+  expect(mockBrowser.category).toBe('coastal');
+  expect(screen.getByRole('button', { name: 'Near me', busy: false, disabled: false })).toBeTruthy();
+});
+
+test('failure to read the location permission still shows the normal catalog', async () => {
+  jest.mocked(Location.getForegroundPermissionsAsync).mockRejectedValueOnce(new Error('Unavailable'));
+  await render(<ScenicRoutesScreen />);
+  expect(mockBrowser).toMatchObject({ category: 'all', riderLocation: null });
+  expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
 });

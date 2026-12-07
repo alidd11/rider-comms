@@ -39,6 +39,7 @@ import type { HazardReport } from '@rider-comms/shared';
 import { simplifyRoutePath } from '../navigationRoadEvents';
 import { HazardDetailCard } from '../components/HazardDetailCard';
 import { useTripLiveActivity } from './useNavigationLiveActivity';
+import { NavigationTurnMarker } from './NavigationTurnMarker';
 import { isNavigationGpsNotice } from '../navigationGpsHealth';
 import { buildNavigationProviderUrl, navigationTargetFromValues, openNavigationUrl } from '../navigationLinks';
 import type { NavigationTarget } from '../navigationLinks';
@@ -550,7 +551,7 @@ export function MapScreen(): React.JSX.Element {
     [navigationRouteLine],
   );
   const maneuverArrowPath = React.useMemo(() => {
-    if (!activeRoute) return null;
+    if (!activeRoute || Platform.OS === 'ios') return null;
     const arrow = navigationManeuverArrow(
       activeRoute.steps[navigationStepIndex]?.coordinates ?? [],
       activeRoute.steps[navigationStepIndex + 1]?.coordinates,
@@ -863,7 +864,7 @@ export function MapScreen(): React.JSX.Element {
                   </React.Fragment>
                 );
               }) : null}
-            {/* Traffic on the chosen way, as Google Maps colours it. */}
+            {/* Traffic on the chosen route. */}
             {!activeRoute && routePreview ? routeTrafficLines(routePreview.routes[routePreview.index]!.coordinates, routePreview.routes[routePreview.index]!.traffic).map((stretch, index) => (
               <Polyline
                 key={`route-preview-traffic-${index}`}
@@ -875,7 +876,7 @@ export function MapScreen(): React.JSX.Element {
                 zIndex={6}
               />
             )) : null}
-            {/* Each way's time on its line, as in Google Maps; a tap chooses it. */}
+            {/* Travel time on each route; a tap chooses it. */}
             {!activeRoute && routePreview ? routePreview.choices.map((choice) => {
               const path = routePreview.routes[choice.index]!.coordinates;
               const point = path[Math.min(path.length - 1, Math.floor(path.length * ([0.5, 0.35, 0.65][choice.index] ?? 0.5)))];
@@ -911,8 +912,7 @@ export function MapScreen(): React.JSX.Element {
                     pinColor={colors.accent}
                   />
                 ))}
-                {/* Google Maps' line: wide blue on a darker edge, with slow
-                    and jammed stretches in orange and red (PWA: renderNavigationRouteLine). */}
+                {/* Blue route with a darker edge; orange and red show traffic. */}
                 <Polyline
                   coordinates={routeLineCoordinates}
                   strokeColor={ROUTE_LINE.chosen.casing}
@@ -941,8 +941,13 @@ export function MapScreen(): React.JSX.Element {
                     zIndex={7}
                   />
                 ))}
-                {/* The white turn arrow at the next maneuver (PWA: navArrowLine). */}
-                {maneuverArrowPath ? (
+                {Platform.OS === 'ios' ? (
+                  <NavigationTurnMarker
+                    step={upcomingNavigationStep}
+                    distanceMeters={distanceToCurrentStepEnd}
+                    gpsUnavailable={!currentLocation || isNavigationGpsNotice(navigationNotice)}
+                  />
+                ) : maneuverArrowPath ? (
                   <>
                     <Polyline coordinates={maneuverArrowPath} strokeColor="#0B1216" strokeWidth={13} lineCap="round" lineJoin="round" zIndex={8} />
                     <Polyline coordinates={maneuverArrowPath} strokeColor="#FFFFFF" strokeWidth={8} lineCap="round" lineJoin="round" zIndex={9} />
