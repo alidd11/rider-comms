@@ -4647,8 +4647,20 @@
         ]));
       }
     } finally {
-      if (isCurrentRender(generation)) setBusy(false);
+      if (isCurrentRender(generation)) { setBusy(false); watchPageTitle(); }
     }
+  }
+
+  /** Phones: the top bar names the page only after its heading scrolls away. */
+  let titleObserver = null;
+  function watchPageTitle() {
+    titleObserver?.disconnect();
+    const heading = pageEl.querySelector('.page-title');
+    if (!heading || typeof IntersectionObserver !== 'function') { appEl.classList.add('title-scrolled'); return; }
+    titleObserver = new IntersectionObserver(([entry]) => {
+      appEl.classList.toggle('title-scrolled', !entry.isIntersecting);
+    }, { rootMargin: '-64px 0px 0px 0px' });
+    titleObserver.observe(heading);
   }
 
   /** Why a page couldn't load, in words that point at the real cause: the

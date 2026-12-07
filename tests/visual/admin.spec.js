@@ -3238,6 +3238,23 @@ test.describe('staff workspace tools', () => {
     await expect(page.locator('#navReportCount')).toHaveText('2');
   });
 
+  test('on phones the top bar names the page only once its heading scrolls away', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#insights');
+    await expect(page.locator('.page-title')).toHaveText('Insights');
+    // At the top the heading names the page; the bar shows the product.
+    await expect(page.locator('#brandSection')).toBeHidden();
+    await expect(page.locator('.brand-name')).toBeVisible();
+    await page.mouse.wheel(0, 900);
+    await expect(page.locator('#brandSection')).toBeVisible();
+    await expect(page.locator('#brandSection')).toHaveText('Insights');
+    await expect(page.locator('.brand-name')).toBeHidden();
+    await page.mouse.wheel(0, -2000);
+    await expect(page.locator('#brandSection')).toBeHidden();
+  });
+
   test('the page and the bell share one request for the same summary', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);
