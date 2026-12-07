@@ -30,7 +30,8 @@ This section supersedes "pending CI", "no local verification" and "deferred" wor
 - Gate 3, test coverage:
   - `backend/tests/staffMfa.test.ts`, `staffMfaMigration.test.ts` and `staffPwaLogin.test.ts` pass, 18 of 18 with none skipped, on local disposable PostgreSQL 16.
   - The four two-step sign-in visual tests and the two new sign-in error tests in `tests/visual/admin.spec.js` pass in the Chromium projects.
-  - Exact-head CI passed on 1260cca7, before this documentation and sign-in message change; this push needs its own CI.
+  - Exact-head CI passed on 0dba03f6 (3 December 2026), which includes this documentation, the sign-in messages and the migration CLI's dropped-connection fix.
+  - On 7 December 2026 main was merged in again (the Staff Hub redesign, retention limits and the web app retirement). It merged without conflicts; the full backend suite passes against local PostgreSQL (1,014 tests plus 166, none skipped), and so do the Staff Hub visual tests, the two-step sign-in ones included. That merge needs its own CI run.
 
 **Not covered by tests.** The tests simulate a failed write inside the transaction but do not kill the process mid-apply. That case relies on PostgreSQL discarding the uncommitted transaction. Exercise it on a disposable database if independent QA wants it shown.
 
