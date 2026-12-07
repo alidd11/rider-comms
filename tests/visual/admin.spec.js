@@ -3242,6 +3242,19 @@ test.describe('staff workspace tools', () => {
     await expect(page.locator('.inbox-item')).toHaveCount(3);
   });
 
+  test('a filtered inbox only announces arrivals that filter would show', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#inbox');
+    await page.getByRole('button', { name: 'Rider reports' }).click();
+    await expect(page.locator('.inbox-item')).toHaveCount(1);
+    // A newly hidden Social post is not a new rider report.
+    state.socialPosts.push({ ...state.socialPosts[0], post: { ...state.socialPosts[0].post, id: 'post-new' }, hiddenAt: Date.now() });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(page.locator('#notifyCount')).toBeVisible();
+    await expect(page.locator('.new-items-banner')).toHaveCount(0);
+  });
+
   test('roles without queues get no bell', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page, { role: 'analyst' });

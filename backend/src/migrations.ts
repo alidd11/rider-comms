@@ -1633,6 +1633,8 @@ export const MIGRATIONS: Migration[] = [
         created_at BIGINT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS decision_reviews_created_idx ON decision_reviews (created_at);
+      -- The review queue shows each reporter's record, so look reports up by reporter.
+      CREATE INDEX IF NOT EXISTS safety_reports_reporter_idx ON safety_reports (reporter_id);
     `,
   },
 ];

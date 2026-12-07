@@ -3076,7 +3076,8 @@
     const id = `dropdown${dropdownSeq += 1}`;
     const trigger = el('button', {
       type: 'button', class: iconOnly ? 'button menu-trigger menu-trigger-icon' : 'button menu-trigger',
-      'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-controls': id, 'aria-label': ariaLabel,
+      // A disclosure: the list holds ordinary buttons, not ARIA menu items.
+      'aria-expanded': 'false', 'aria-controls': id, 'aria-label': ariaLabel,
     }, iconOnly ? [icon('more')] : [el('span', { text: label }), icon('chevron')]);
     const menu = el('div', { class: 'dropdown-menu', id, hidden: true }, shown);
     const wrap = el('div', { class: `dropdown ${className}`.trim() }, [trigger, menu]);
@@ -5392,7 +5393,9 @@
     const seen = readSeen();
     const items = Array.isArray(inbox?.items) ? inbox.items : [];
     const fresh = items.filter((item) => Number(item.eventAt) > seen);
-    const unseenOnScreen = shownInboxIds && view === 'inbox' ? items.filter((item) => !shownInboxIds.has(item.id)) : [];
+    // Only arrivals the current inbox filter would show count as new on screen.
+    const unseenOnScreen = shownInboxIds && view === 'inbox'
+      ? items.filter((item) => (inboxFilter === 'all' || item.type === inboxFilter) && !shownInboxIds.has(item.id)) : [];
     notifyItems = [
       fresh.length ? { title: `${formatNumber(fresh.length)} new ${fresh.length === 1 ? 'report' : 'reports'} to review`,
         detail: 'Rider reports and Social posts since you last looked', tone: 'danger', target: 'inbox',
