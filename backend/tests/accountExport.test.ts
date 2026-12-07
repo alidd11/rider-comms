@@ -15,7 +15,8 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
   let ctx: TestServer;
   const cleanup = async () => {
     const pool = getPool();
-    await pool.query('DELETE FROM company_cases WHERE subject_rider_id = ANY($1::text[])', [SEEDED]);
+    // By ID too: deleting the rider unlinks the case rather than deleting it.
+    await pool.query("DELETE FROM company_cases WHERE subject_rider_id = ANY($1::text[]) OR id = '00000000-0000-4000-8000-0000000e0001'", [SEEDED]);
     await pool.query('DELETE FROM moderation_actions WHERE target_rider_id = ANY($1::text[])', [SEEDED]);
     await pool.query('DELETE FROM rider_staff_notes WHERE rider_id = ANY($1::text[])', [SEEDED]);
     await pool.query('DELETE FROM safety_reports WHERE reporter_id = ANY($1::text[])', [SEEDED]);
@@ -191,5 +192,24 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     const data = await response.json() as { formalAccessRequest: { staffRecordsAboutYou: Array<Record<string, unknown>>; withheld: unknown[] } };
     assert.deepEqual(data.formalAccessRequest.staffRecordsAboutYou[0], { type: 'Report about you', createdAt: 30, topic: 'spam', text: 'Spam about [someone]', partlyWithheld: true });
     assert.deepEqual(data.formalAccessRequest.withheld, []);
+  });
+  it('lets an admin delete a rider\'s account for them, recorded with a reason', async () => {
+    const path = `/admin/riders/${RIDER}/delete`;
+    assert.equal((await postJson(ctx, FRIEND, path, { note: 'Asked by email', confirmUsername: 'tst_export_me' })).status, 403);
+    assert.equal((await postJson(ctx, ADMIN, path, { confirmUsername: 'tst_export_me' })).status, 400);
+    const wrongName = await postJson(ctx, ADMIN, path, { note: 'Asked by email', confirmUsername: 'someone_else' });
+    assert.deepEqual([wrongName.status, await wrongName.json()], [400, { error: 'confirm_username' }]);
+    assert.equal((await postJson(ctx, ADMIN, '/admin/riders/rider_no_such_export/delete', { note: 'x', confirmUsername: 'x' })).status, 404);
+    // Staff accounts lose their role first, and nobody deletes themselves here.
+    const self = await postJson(ctx, ADMIN, `/admin/riders/${ADMIN}/delete`, { note: 'x', confirmUsername: 'tst_export_admin' });
+    assert.deepEqual([self.status, await self.json()], [409, { error: 'is_staff' }]);
+
+    const response = await postJson(ctx, ADMIN, path, { note: 'Suspended rider asked by email to be deleted', confirmUsername: 'tst_export_me' });
+    assert.equal(response.status, 200);
+    assert.equal((await getPool().query('SELECT 1 FROM users WHERE id = $1', [RIDER])).rowCount, 0);
+    assert.equal((await getPool().query('SELECT 1 FROM rider_staff_notes WHERE rider_id = $1', [RIDER])).rowCount, 0);
+    const { rows } = await getPool().query("SELECT moderator_id, note FROM moderation_actions WHERE target_rider_id = $1 AND action = 'account_delete'", [RIDER]);
+    assert.deepEqual(rows, [{ moderator_id: ADMIN, note: 'Suspended rider asked by email to be deleted' }]);
+    assert.equal(await exportRiderData(RIDER), null);
   });
 });

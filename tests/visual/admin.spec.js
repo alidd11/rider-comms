@@ -714,6 +714,12 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       }
       return json(200, { dismissed, skipped });
     }
+    const deleteMatch = url.pathname.match(/^\/admin\/riders\/([^/]+)\/delete$/);
+    if (deleteMatch) {
+      state.posts.push({ path: url.pathname, body: request.postDataJSON() });
+      state.riders = state.riders.filter((rider) => rider.riderId !== decodeURIComponent(deleteMatch[1]));
+      return json(200, { ok: true });
+    }
     const exportMatch = url.pathname.match(/^\/admin\/riders\/([^/]+)\/export$/);
     if (exportMatch) {
       state.posts.push({ path: url.pathname, body: request.postDataJSON() });
@@ -2366,6 +2372,38 @@ test.describe('staff dashboard', () => {
       { kind: 'staff_action', id: 'a1', decision: 'include' },
     ] } });
     await expect(page.locator('.flash, .toast').first()).toContainText('Send it to the rider securely');
+  });
+
+  test('an admin deletes a rider\'s account at their request, typing the username to confirm', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#rider/rider_maya');
+    const actions = page.locator('.rider-actions');
+    await actions.getByRole('button', { name: 'More actions' }).click();
+    await actions.getByRole('button', { name: 'Delete account' }).click();
+    const dialog = page.getByRole('dialog', { name: /Delete .* account\?/ });
+    await dialog.getByRole('textbox', { name: 'Type maya to confirm' }).fill('mya');
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Suspended; asked by email to be deleted');
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(page.getByText('Not deleted: the username didn’t match.')).toBeVisible();
+    expect(state.posts.some((post) => post.path.endsWith('/delete'))).toBe(false);
+
+    await actions.getByRole('button', { name: 'More actions' }).click();
+    await actions.getByRole('button', { name: 'Delete account' }).click();
+    await dialog.getByRole('textbox', { name: 'Type maya to confirm' }).fill('maya');
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Suspended; asked by email to be deleted');
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(page).toHaveURL(/#riders$/);
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/delete', body: { note: 'Suspended; asked by email to be deleted', confirmUsername: 'maya' } });
+    await expect(page.locator('[data-rider-id="rider_maya"]')).toHaveCount(0);
+  });
+
+  test('staff accounts and other roles have no Delete account action', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'moderator' });
+    await page.goto('/admin.html#rider/rider_rex');
+    await expect(page.locator('.rider-actions').getByRole('button', { name: 'Suspend' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete account', includeHidden: true })).toHaveCount(0);
   });
 
   test('a data access request stops when the records changed during the review', async ({ page }) => {

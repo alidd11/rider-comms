@@ -53,7 +53,7 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
 
   beforeEach(async () => {
     await getPool().query(
-      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, decision_reviews, data_access_decisions, moderation_actions, retention_sweep_status',
+      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, decision_reviews, data_access_decisions, moderation_actions, company_case_events, company_cases, retention_sweep_status',
     );
     await getPool().query("DELETE FROM security_events WHERE rider_id = 'rider_retention'");
   });
@@ -173,6 +173,7 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
     assert.deepEqual(counts, {
       presence: 0, movementAnchors: 0, rideLocations: 0, rideCodes: 0, rides: 0, idleRides: 0, hazardReports: 0, clientErrorGroups: 0,
       directMessages: 0, messageReadMarkers: 0, securityEvents: 0, pushSubscriptions: 0, safetyReports: 0, moderationActions: 0,
+      supportCases: 0,
     });
     assert.equal(await count('rider_presence'), 1);
   });
@@ -237,6 +238,27 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
     assert.deepEqual(await ids('SELECT id FROM safety_reports'), ['closed-recent', 'open-old']);
     assert.equal(counts.moderationActions, 1);
     assert.deepEqual(await ids('SELECT id FROM moderation_actions'), ['decision-recent']);
+  });
+
+  it('removes support cases closed more than 2 years ago, with their history, and keeps open ones', async () => {
+    const old = NOW - MODERATION_RECORD_RETENTION_MS - 1;
+    const id = (n: number) => `00000000-0000-4000-8000-00000000c00${n}`;
+    await getPool().query(
+      `INSERT INTO company_cases (id, kind, title, description, status, created_by, created_at, updated_at) VALUES
+         ($1, 'support', 'Closed long ago', '', 'closed', 'staff', $5, $5),
+         ($2, 'privacy', 'Resolved long ago', '', 'resolved', 'staff', $5, $5),
+         ($3, 'support', 'Still open', '', 'open', 'staff', $5, $5),
+         ($4, 'support', 'Closed recently', '', 'closed', 'staff', $5, $6)`,
+      [id(1), id(2), id(3), id(4), old, NOW - 1_000],
+    );
+    await getPool().query(
+      "INSERT INTO company_case_events (id, case_id, actor_id, event, note, created_at) VALUES ($1, $2, 'staff', 'note', 'Old note', $3)",
+      [id(5), id(1), old],
+    );
+    const counts = await new RetentionStore().sweep(NOW);
+    assert.equal(counts.supportCases, 2);
+    assert.deepEqual(await ids('SELECT title AS id FROM company_cases'), ['Closed recently', 'Still open']);
+    assert.equal(await count('company_case_events'), 0);
   });
 
   it('records the last successful sweep and the last failure for the Staff Hub', async () => {

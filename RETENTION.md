@@ -50,6 +50,7 @@ Deletion happens in three ways:
 | Sign-in and security history (device name, sign-in times, events) | 90 days | 15-minute retention sweep; account deletion | `SECURITY_EVENT_RETENTION_MS`, `retentionStore.ts` |
 | Push notification addresses | Until the rider turns notifications off or signs out on that device, or 60 days without the app re-registering it (the apps do at every launch) | User action; sign-in clean-up; 15-minute retention sweep; account deletion | `PUSH_SUBSCRIPTION_IDLE_MS`, `retentionStore.ts` |
 | Second reviews of moderation decisions (agree or disagree, with a note) | As long as the decision they review: 2 years | Deleted with the decision (foreign key), by the 15-minute retention sweep | `decisionReviews.ts`, `retentionStore.ts` |
+| Support, appeal, privacy and incident cases, with their notes | While open, then 2 years after closing (last update); kept after account deletion, with the rider link removed | 15-minute retention sweep (history by foreign key) | `retentionStore.ts` |
 | Internal staff notes about a rider (in a formal access-request copy) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
 | What was removed from a data access request copy, and the exemption used | As long as the export's audit-log entry: 2 years | Deleted with the audit-log entry (foreign key), by the 15-minute retention sweep | `accessRequest.ts`, `retentionStore.ts` |
 | Subscription records (plan, store purchase reference, renewal date) | Until account deletion | Account deletion | `accountDeletionStore.ts` |

@@ -1652,4 +1652,17 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    // Admins delete an account for a rider who can't (right to erasure).
+    name: '0090_account_delete_action',
+    sql: `
+      ALTER TABLE moderation_actions DROP CONSTRAINT IF EXISTS moderation_actions_action_check;
+      ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_action_check
+        CHECK (action IN ('dismiss', 'suspend', 'unsuspend', 'verify_email', 'social_post_restore', 'social_post_remove',
+          'staff_grant', 'staff_revoke', 'data_export', 'sign_out_everywhere', 'password_reset_sent', 'staff_mfa_reset',
+          'push_broadcast', 'hazard_remove', 'scenic_route_remove', 'app_switch_on', 'app_switch_off',
+          'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change',
+          'account_delete'));
+    `,
+  },
 ];

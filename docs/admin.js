@@ -59,7 +59,7 @@
     sexual: 'Sexual content',
     other: 'Other',
   };
-  const ACTION_LABELS = { dismiss: 'Dismissed a report', suspend: 'Suspended rider', unsuspend: 'Unsuspended rider', verify_email: 'Verified email', social_post_restore: 'Restored a Social post', social_post_remove: 'Removed a Social post', staff_grant: 'Gave a staff role', staff_revoke: 'Removed a staff role', data_export: 'Exported data', sign_out_everywhere: 'Signed out everywhere', password_reset_sent: 'Sent a password reset', staff_mfa_reset: 'Reset two-step sign-in', push_broadcast: 'Sent a push notification', hazard_remove: 'Removed a hazard', scenic_route_remove: 'Removed a scenic route', app_switch_on: 'Turned on', app_switch_off: 'Turned off', announcement_publish: 'Published an announcement', announcement_end: 'Ended an announcement', scenic_route_edit: 'Edited a scenic route', hazard_expire: 'Took a hazard off the map', app_setting_change: 'Changed an app setting', social_brand_change: 'Changed official Social content' };
+  const ACTION_LABELS = { dismiss: 'Dismissed a report', suspend: 'Suspended rider', unsuspend: 'Unsuspended rider', verify_email: 'Verified email', social_post_restore: 'Restored a Social post', social_post_remove: 'Removed a Social post', staff_grant: 'Gave a staff role', staff_revoke: 'Removed a staff role', data_export: 'Exported data', account_delete: 'Deleted an account', sign_out_everywhere: 'Signed out everywhere', password_reset_sent: 'Sent a password reset', staff_mfa_reset: 'Reset two-step sign-in', push_broadcast: 'Sent a push notification', hazard_remove: 'Removed a hazard', scenic_route_remove: 'Removed a scenic route', app_switch_on: 'Turned on', app_switch_off: 'Turned off', announcement_publish: 'Published an announcement', announcement_end: 'Ended an announcement', scenic_route_edit: 'Edited a scenic route', hazard_expire: 'Took a hazard off the map', app_setting_change: 'Changed an app setting', social_brand_change: 'Changed official Social content' };
   const ACTION_GROUPS = [
     ['all', 'All actions', null],
     ['reports', 'Reports', ['dismiss', 'suspend', 'unsuspend']],
@@ -1557,6 +1557,8 @@
     if (error.code === 'already_suspended') return 'This rider is already suspended.';
     if (error.code === 'not_found') return 'That rider no longer exists.';
     if (error.code === 'reauth_cancelled') return 'Not changed: your password is needed for staff changes.';
+    if (error.code === 'is_staff') return 'Staff accounts can’t be deleted here. Remove their staff role first.';
+    if (error.code === 'confirm_username') return 'Not deleted: the username didn’t match.';
     if (error.code === 'review_changed' || error.code === 'review_incomplete') return 'Records about this rider changed while you were reviewing. Nothing was exported; start again.';
     if (error.status === 403) return 'Your account is no longer staff.';
     return `Failed: ${error.code || error.message}`;
@@ -3051,6 +3053,7 @@
     const reset = action('Send password reset', { show: allowed('account_help') && Boolean(rider.email) });
     const signOut = action('Sign out everywhere', { show: allowed('account_help') });
     const exportData = action('Export data', { show: allowed('manage_staff') });
+    const deleteAccount = action('Delete account', { danger: true, show: allowed('manage_staff') && !rider.isAdmin && !rider.staffRole && !isSelf });
     const path = (end) => `/moderation/riders/${encodeURIComponent(rider.riderId)}/${end}`;
     suspend?.addEventListener('click', () => run(suspend, { title: `Suspend ${name}?`, description: 'They are signed out everywhere and can’t sign in until it ends or someone unsuspends them. Open reports against them close as actioned.', confirmLabel: 'Suspend', danger: true, templates: NOTE_TEMPLATES.suspend, withLength: true },
       ({ note, days }) => api('POST', path('suspend'), days ? { note, days } : { note })));
@@ -3065,6 +3068,27 @@
       ({ note }) => api('POST', path('sign-out'), { note }),
       (result) => flash(`Signed out of ${result.sessions} ${result.sessions === 1 ? 'device' : 'devices'}.`, 'success')));
     exportData?.addEventListener('click', () => void answerAccessRequest(rider, name, exportData));
+    // Right to erasure for a rider who can't delete their own account
+    // (suspended, or locked out). The same deletion as in their Settings.
+    deleteAccount?.addEventListener('click', async () => {
+      const choice = await actionDialog({
+        title: `Delete ${name}’s account?`,
+        description: 'Only at the rider’s own verified request, when they can’t delete it in Settings. Everything is deleted straight away and can’t be undone. Reports and staff decisions about them are kept for 2 years.',
+        confirmLabel: 'Delete account', danger: true,
+        fields: [{ name: 'confirm', label: `Type ${rider.username} to confirm`, maxlength: 40 }],
+      });
+      if (!choice) return;
+      if (choice.fields.confirm !== rider.username) { flash('Not deleted: the username didn’t match.', 'danger'); return; }
+      deleteAccount.disabled = true;
+      try {
+        await api('POST', `/admin/riders/${encodeURIComponent(rider.riderId)}/delete`, { note: choice.note, confirmUsername: choice.fields.confirm });
+        location.hash = '#riders';
+        flash(`${name}’s account was deleted.`);
+      } catch (error) {
+        deleteAccount.disabled = false;
+        flash(actionErrorMessage(error), 'danger');
+      }
+    });
 
     const facts = [
       ['Username', rider.username],
@@ -3119,7 +3143,7 @@
         el('div', { class: 'actions' }, [riderBadges(rider)]),
       ]),
       el('div', { class: 'rider-actions' }, [suspend, unsuspend,
-        dropdownMenu({ label: 'More actions', items: [verify, reset, signOut, exportData] })].filter(Boolean)),
+        dropdownMenu({ label: 'More actions', items: [verify, reset, signOut, exportData, deleteAccount] })].filter(Boolean)),
       recordNavigation,
       el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-account-details', tabindex: '-1', text: 'Account details' }),
       el('section', { class: 'card' }, [el('dl', { class: 'facts' }, facts.map(([label, value]) => el('div', { class: 'fact' }, [el('dt', { text: label }), el('dd', { text: value })])))]),

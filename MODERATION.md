@@ -45,7 +45,21 @@ with their account, reports about and by them, staff history, signed-in
 devices and sign-in history, as far as the viewer's role allows
 (`GET /admin/riders/:riderId`). Its actions: suspend (with a length) or
 unsuspend (moderators), verify email, send a password reset link or sign
-out every device (support), export data (admins). Each needs a reason.
+out every device (support), export data or delete the account (admins).
+Each needs a reason.
+
+### Deleting an account for a rider (right to erasure)
+
+Riders delete their own account in Settings. When they can't (suspended,
+or locked out of their email), an admin can do it from the rider's page
+(**More actions → Delete account**, `POST /admin/riders/:riderId/delete`):
+log a Privacy case, check it is the rider asking, type their username to
+confirm and give the reason. It's the same deletion as in Settings, and it
+also disconnects voice and signs out every device. The `account_delete`
+audit entry is written on the same transaction, so it exists only if the
+deletion happened. Reports and staff decisions about the rider stay for
+2 years, as for any deleted account. Staff accounts can't be deleted
+here; remove the role first.
 
 ### Data access requests (UK GDPR article 15)
 
