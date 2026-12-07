@@ -3394,6 +3394,18 @@ test.describe('staff workspace tools', () => {
     await expect(page.locator('[data-view="revenue"]')).toBeHidden();
   });
 
+  test('relative times keep themselves up to date while a page stays open', async ({ page }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#staff');
+    const lastActive = page.locator('[data-rider-id="rider_maya"]:visible time').last();
+    await expect(lastActive).toHaveText('1h ago');
+    await page.clock.runFor(2 * 3_600_000);
+    await expect(lastActive).toHaveText('3h ago');
+  });
+
   test('the page and the bell share one request for the same summary', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);

@@ -511,8 +511,17 @@
   function timeEl(ms, fallback = '—') {
     const text = formatRelative(ms);
     if (!text) return document.createTextNode(fallback);
-    return el('time', { datetime: new Date(ms).toISOString(), title: new Date(ms).toLocaleString(), text });
+    return el('time', { datetime: new Date(ms).toISOString(), title: new Date(ms).toLocaleString(), text, dataset: { relative: String(ms) } });
   }
+  // "5m ago" stays true while a page is left open: relative times refresh
+  // every 30 seconds while the tab is visible.
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    for (const node of document.querySelectorAll('time[data-relative]')) {
+      const next = formatRelative(Number(node.dataset.relative));
+      if (next && node.textContent !== next) node.textContent = next;
+    }
+  }, 30_000);
   function sum(values) {
     return values.reduce((total, value) => total + (value ?? 0), 0);
   }
