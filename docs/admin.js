@@ -64,7 +64,7 @@
     ['all', 'All actions', null],
     ['reports', 'Reports', ['dismiss', 'suspend', 'unsuspend']],
     ['social', 'Social posts', ['social_post_restore', 'social_post_remove', 'social_brand_change']],
-    ['accounts', 'Accounts', ['verify_email', 'data_export', 'sign_out_everywhere', 'password_reset_sent']],
+    ['accounts', 'Accounts', ['verify_email', 'data_export', 'account_delete', 'sign_out_everywhere', 'password_reset_sent']],
     ['staff', 'Staff', ['staff_grant', 'staff_revoke', 'staff_mfa_reset']],
     ['app', 'App', ['push_broadcast', 'hazard_remove', 'hazard_expire', 'scenic_route_remove', 'scenic_route_edit', 'app_switch_on', 'app_switch_off', 'announcement_publish', 'announcement_end', 'app_setting_change']],
   ];
@@ -1061,16 +1061,16 @@
             description: 'Backend readiness, provider configuration, request performance and recovery runbooks.',
             fact: 'Health, traffic and database diagnostics',
             destination: 'system', action: 'Inspect platform' }),
-          unit({ title: 'Privacy & compliance', status: 'Partial',
-            description: 'Track internal privacy requests, account data exports and audit trails. Deadline automation and identity verification workflows remain separate.',
-            fact: 'Internal privacy case records · deadline automation pending',
+          unit({ title: 'Privacy & compliance', status: 'Connected',
+            description: 'Privacy requests as cases with the one-month legal deadline, reviewed data access copies, account deletion and the audit trail. Identity checks are done by staff.',
+            fact: 'Privacy cases · access requests · erasure',
             destination: 'cases', action: 'Open privacy cases', startKind: 'privacy', permittedRoles: ['admin'] }),
           unit({ title: 'Commercial & billing', status: 'Not connected', unavailable: true,
             description: 'Company revenue, subscriptions, refunds and payment reconciliation need an authorised reporting integration.',
             fact: 'No financial totals shown until validated against the billing provider' }),
         ]),
         el('p', { class: 'company-methodology', text:
-          'Scope: Rider Comms accounts and activity share a backend with Rider Social. Social audience, customer messaging and response SLAs, finance reconciliation, privacy request deadline automation and company-wide revenue require dedicated, permission-scoped datasets before they can be reported here.' }),
+          'Scope: Rider Comms accounts and activity share a backend with Rider Social. Social audience, customer messaging and response SLAs, finance reconciliation and company-wide revenue require dedicated, permission-scoped datasets before they can be reported here.' }),
       ])
     );
   }
@@ -4425,7 +4425,7 @@
           ]))),
         ])]),
       ]),
-      el('p', { class: 'page-subtitle', text: 'Limits come from the clean-up code itself. Account deletion removes a rider’s data straight away, except safety reports and moderation decisions, which are kept for 2 years as evidence. Backups keep a copy for 30 days.' }),
+      el('p', { class: 'page-subtitle', text: 'Limits come from the clean-up code itself. Account deletion removes a rider’s data straight away, except safety reports, moderation decisions and closed support cases, which are kept for 2 years as evidence. Backups keep a copy for 30 days.' }),
     ];
   }
 

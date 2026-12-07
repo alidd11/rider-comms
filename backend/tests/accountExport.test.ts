@@ -193,6 +193,24 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     assert.deepEqual(data.formalAccessRequest.staffRecordsAboutYou[0], { type: 'Report about you', createdAt: 30, topic: 'spam', text: 'Spam about [someone]', partlyWithheld: true });
     assert.deepEqual(data.formalAccessRequest.withheld, []);
   });
+  it('keeps incident cases out of the rider\'s own copy, but puts them up for review in a formal one', async () => {
+    const incident = '00000000-0000-4000-8000-0000000e0003';
+    await getPool().query(
+      `INSERT INTO company_cases (id, kind, title, description, subject_rider_id, created_by, created_at, updated_at)
+       VALUES ($1, 'incident', 'Stalking investigation', '', $2, $3, 80, 80)`,
+      [incident, RIDER, ADMIN],
+    );
+    try {
+      const own = await (await authenticatedFetch(ctx, RIDER, '/auth/export')).json() as { supportCasesAboutYou: Array<{ kind: string }> };
+      assert.deepEqual(own.supportCasesAboutYou.map((item) => item.kind), ['support']);
+      assert.equal(JSON.stringify(own).includes('Stalking'), false);
+      const { items } = await (await authenticatedFetch(ctx, ADMIN, `/admin/riders/${RIDER}/export-review`)).json() as { items: Array<{ id: string; label: string }> };
+      assert.ok(items.some((item) => item.id === incident && item.label === 'incident'));
+    } finally {
+      await getPool().query('DELETE FROM company_cases WHERE id = $1', [incident]);
+    }
+  });
+
   it('lets an admin delete a rider\'s account for them, recorded with a reason', async () => {
     const path = `/admin/riders/${RIDER}/delete`;
     assert.equal((await postJson(ctx, FRIEND, path, { note: 'Asked by email', confirmUsername: 'tst_export_me' })).status, 403);

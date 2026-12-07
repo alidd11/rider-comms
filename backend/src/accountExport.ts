@@ -100,7 +100,11 @@ export async function exportRiderData(riderId: string, now = Date.now()): Promis
     // Internal staff notes: when each was written, like staff actions above
     // (the staff member and their wording stay internal).
     staffNotesAboutYou: await many('SELECT created_at FROM rider_staff_notes WHERE rider_id = $1 ORDER BY created_at'),
-    supportCasesAboutYou: await many('SELECT kind, status, created_at, updated_at FROM company_cases WHERE subject_rider_id = $1 ORDER BY created_at'),
+    // Incident cases can be investigations, which a self-service copy must
+    // not reveal; a formal request lists them after staff review.
+    supportCasesAboutYou: await many(
+      "SELECT kind, status, created_at, updated_at FROM company_cases WHERE subject_rider_id = $1 AND kind <> 'incident' ORDER BY created_at",
+    ),
     devices: await many('SELECT device_name, created_at, last_seen_at, expires_at FROM account_sessions WHERE user_id = $1 ORDER BY created_at'),
     notificationDevices: await many('SELECT kind, created_at, updated_at FROM push_subscriptions WHERE rider_id = $1 ORDER BY created_at'),
     securityHistory: await many('SELECT event, device, created_at FROM security_events WHERE rider_id = $1 ORDER BY created_at'),
