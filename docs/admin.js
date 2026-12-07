@@ -906,7 +906,7 @@
 
   function pageHeader(title, subtitle, actions = [], info = null) {
     const refresh = el('button', { type: 'button', class: 'button desktop-refresh', dataset: { refresh: '' }, text: 'Refresh' });
-    refresh.addEventListener('click', () => void render());
+    refresh.addEventListener('click', () => void confirmLeaveDraft().then((go) => { if (go) void render(); }));
     // The shell already identifies the Operations Hub and current section.
     // Keep that context available, but avoid repeating an eyebrow and several
     // paragraphs above the working area on every screen.
@@ -4729,6 +4729,45 @@
     document.title = unseenForTitle ? `(${unseenForTitle > 9 ? '9+' : unseenForTitle}) ${title}` : title;
   }
 
+  // ---------------------------------------------------------------- Drafts
+  // Text a staff member has typed on the page (a note, a reason, a reply)
+  // is never thrown away silently by changing page or refreshing.
+  let draftFields = new WeakSet();
+  document.addEventListener('input', (event) => {
+    if (event.target?.matches?.('textarea') && pageEl.contains(event.target)) draftFields.add(event.target);
+  }, true);
+  function hasUnsavedDraft() {
+    return [...pageEl.querySelectorAll('textarea')]
+      .some((field) => draftFields.has(field) && field.value.trim() && field.getClientRects().length > 0);
+  }
+  /** Asks before discarding typed text; resolves true to go ahead. */
+  function confirmLeaveDraft() {
+    if (!hasUnsavedDraft()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const keep = el('button', { type: 'button', class: 'button button-primary', text: 'Keep editing' });
+      const discard = el('button', { type: 'button', class: 'button', text: 'Discard' });
+      const dialog = el('dialog', { class: 'dialog', 'aria-labelledby': 'draftTitle' }, [el('div', { class: 'dialog-body' }, [
+        el('h2', { class: 'card-title', id: 'draftTitle', text: 'Discard what you’ve typed?' }),
+        el('p', { class: 'card-description', text: 'Your note on this page hasn’t been saved.' }),
+        el('div', { class: 'actions' }, [discard, keep]),
+      ])]);
+      let result = false;
+      keep.addEventListener('click', () => dialog.close());
+      discard.addEventListener('click', () => { result = true; dialog.close(); });
+      dialog.addEventListener('close', () => {
+        dialog.remove();
+        if (result) draftFields = new WeakSet();
+        resolve(result);
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      keep.focus();
+    });
+  }
+  window.addEventListener('beforeunload', (event) => {
+    if (hasUnsavedDraft()) { event.preventDefault(); event.returnValue = ''; }
+  });
+
   function selectView(hash) {
     const next = parseHash(hash);
     if ((next.view === 'overview' && hash !== 'overview' && hash !== '')
@@ -4737,6 +4776,12 @@
       return;
     }
     if (next.view === view && next.riderId === detailRiderId && next.caseId === detailCaseId) return;
+    if (hasUnsavedDraft()) {
+      // Stay put (and keep the address) until the staff member decides.
+      history.replaceState(null, '', `#${viewHash()}`);
+      void confirmLeaveDraft().then((leave) => { if (leave) selectView(hash); });
+      return;
+    }
     if (next.view !== 'moderation') inboxFocusTarget = null;
     view = next.view;
     detailRiderId = next.riderId;
@@ -4989,7 +5034,7 @@
     else if (key === 'r' && !event.shiftKey) { event.preventDefault(); void render(); }
   });
 
-  refreshMobile.addEventListener('click', () => void render());
+  refreshMobile.addEventListener('click', () => void confirmLeaveDraft().then((go) => { if (go) void render(); }));
   let resizeTimer;
   window.addEventListener('resize', () => {
     if (innerWidth >= 900 && appEl.classList.contains('menu-open')) setMenu(false);
