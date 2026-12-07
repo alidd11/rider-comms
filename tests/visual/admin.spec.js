@@ -3255,6 +3255,29 @@ test.describe('staff workspace tools', () => {
     await expect(page.locator('#brandSection')).toBeHidden();
   });
 
+  test('long names and long reports never push the layout off the screen', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    const longEmail = 'a.very.long.email.address.for.testing@some-extremely-long-domain-name.example.co.uk';
+    state.riders[0] = { ...state.riders[0], displayName: 'Maximiliana Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh', email: longEmail };
+    state.reports[0] = { ...state.reports[0], details: 'He kept sending messages. '.repeat(60) };
+    await page.goto('/admin.html#riders');
+    const name = page.locator('.only-desktop [data-rider-id="rider_maya"] .person-name');
+    await expect(name).toHaveAttribute('title', /Maximiliana/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+    await expect(page.locator('.only-desktop thead th').last()).toBeInViewport();
+
+    await page.goto('/admin.html#moderation');
+    const details = page.locator('.report .report-details');
+    await expect(details).toHaveClass(/is-clamped/);
+    const more = page.getByRole('button', { name: 'Show the full report' });
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await more.click();
+    await expect(details).not.toHaveClass(/is-clamped/);
+    await expect(page.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
   test('the page and the bell share one request for the same summary', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);

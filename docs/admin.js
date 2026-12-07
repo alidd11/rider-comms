@@ -536,8 +536,8 @@
     const content = [
       avatar(name, key),
       el('div', { class: 'person-text' }, [
-        el('div', { class: 'person-name', text: name }),
-        sub ? el('div', { class: 'person-sub', text: sub }) : null,
+        el('div', { class: 'person-name', text: name, title: name }),
+        sub ? el('div', { class: 'person-sub', text: sub, title: sub }) : null,
       ]),
     ];
     // Anyone who can look riders up can open the rider's page from here.
@@ -545,6 +545,19 @@
     return canOpen
       ? el('a', { class: 'person person-link', href: `#rider/${key}`, dataset: { riderLink: key } }, content)
       : el('div', { class: 'person' }, content);
+  }
+  /** Long rider-written text starts at eight lines with a button to show
+   *  the rest, so the decision controls stay close. */
+  function longText(node, label) {
+    if ((node.textContent || '').length < 600) return [node];
+    node.classList.add('is-clamped');
+    const more = el('button', { type: 'button', class: 'report-more', 'aria-expanded': 'false', text: label });
+    more.addEventListener('click', () => {
+      const open = node.classList.toggle('is-clamped') === false;
+      more.setAttribute('aria-expanded', String(open));
+      more.textContent = open ? 'Show less' : label;
+    });
+    return [node, more];
   }
   function badge(text, tone, plain = false) {
     return el('span', { class: plain ? 'badge plain' : 'badge', dataset: tone ? { tone } : {}, text });
@@ -1766,7 +1779,7 @@
         el('span', { class: 'report-time' }, [timeEl(report.createdAt)]),
       ]),
       el('div', { class: 'report-people' }, [personBlock('Reported rider', report.reportedRiderId), personBlock('Reported by', report.reporterId)]),
-      el('p', { class: details ? 'report-details' : 'report-details empty', text: details || 'No details given.' }),
+      ...longText(el('p', { class: details ? 'report-details' : 'report-details empty', text: details || 'No details given.' }), 'Show the full report'),
       report.status === 'open' ? reportContext(report) : null,
       report.status !== 'open'
         ? el('p', { class: 'report-meta' }, [`${report.status === 'dismissed' ? 'Dismissed' : 'Actioned'} `, timeEl(report.resolvedAt), ` by ${riderLabel(report.resolvedBy).name}`])
