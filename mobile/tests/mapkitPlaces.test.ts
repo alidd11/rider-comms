@@ -57,6 +57,19 @@ test('missing native bridge fails closed; Android retains Google requests and ch
   assert.deepEqual(navigationOptionsForPlatform('ios').map(({ id }) => id), ['in_app', 'apple_maps']);
 });
 
+test('iOS typed search without a location sends no coordinates and never uses the server proxy', async () => {
+  const calls: Parameters<MapKitPlaceBridge['search']>[] = [];
+  const native = fakeNative();
+  native.search = async (...args) => { calls.push(args); return [sample]; };
+  const fetcher: typeof fetch = async () => { throw new Error('Unexpected server request'); };
+  const ios = new RiderCommsClient('https://example.net', fetcher, undefined, undefined, createMapKitPlaces(native));
+  const { suggestions } = await ios.suggestPlaces('London', null, 'no-gps');
+  assert.deepEqual(calls, [['London', [], null, null, 15_000]]);
+  assert.equal((await ios.placeDetails(suggestions[0]!.id, 'no-gps')).place.name, sample.name);
+  const android = new RiderCommsClient('https://example.net', fetcher);
+  assert.deepEqual(await android.suggestPlaces('London', null, 'no-gps'), { suggestions: [] });
+});
+
 test('a late search cannot replace the active suggestion set', async () => {
   const bridge = fakeNative();
   let late: (places: typeof sample[]) => void = () => {};

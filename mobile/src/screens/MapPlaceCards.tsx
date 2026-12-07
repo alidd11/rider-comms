@@ -169,11 +169,12 @@ const AVOID_CHIPS: ReadonlyArray<{ key: 'tolls' | 'ferries'; label: string }> = 
  * Back, route style (Fastest, Twisty, No motorways) and Avoid (tolls,
  * ferries). Tapping the destination goes back to search for another.
  */
-export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false, onBack, onChangeDestination, onStyle, onToggleAvoid, onAddStop }: {
+export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupported = true, replanning = false, onBack, onChangeDestination, onStyle, onToggleAvoid, onAddStop }: {
   top: number;
   preview: RoutePreview;
   /** Settings → Map & navigation's avoid choices, changeable here too. */
   avoidance: RouteAvoidance;
+  ferryAvoidanceSupported?: boolean;
   /** A route update is in progress: the options wait. */
   replanning?: boolean;
   onBack: () => void;
@@ -184,7 +185,8 @@ export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false
   onAddStop?: () => void;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
-  const avoiding = AVOID_CHIPS.filter(({ key }) => avoidance[key]).length;
+  const avoidChips = ferryAvoidanceSupported ? AVOID_CHIPS : AVOID_CHIPS.filter(({ key }) => key !== 'ferries');
+  const avoiding = avoidChips.filter(({ key }) => avoidance[key]).length;
   // The button counts what's changed from the plain fastest way.
   const changed = avoiding + (preview.style === 'fastest' ? 0 : 1);
   const styleName = STYLE_CHIPS.find(({ style }) => style === preview.style)?.label ?? 'Fastest';
@@ -224,7 +226,7 @@ export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false
           <Pressable
             testID="route-preview-options"
             accessibilityRole="button"
-            accessibilityLabel={`Route options, ${styleName}${avoiding ? ', avoiding tolls or ferries' : ''}`}
+            accessibilityLabel={`Route options, ${styleName}${avoiding ? ferryAvoidanceSupported ? ', avoiding tolls or ferries' : ', avoiding tolls' : ''}`}
             accessibilityState={{ expanded: open }}
             onPress={() => { haptics.select(); setOpen((value) => !value); }}
             style={({ pressed }) => [styles.routePreviewAvoidButton, open && styles.routePreviewAvoidButtonOpen, pressed && pressedFeedback]}
@@ -265,7 +267,7 @@ export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false
           </View>
           <Text style={styles.routePreviewOptionsTitle}>Avoid</Text>
           <View style={styles.routePreviewAvoidRow} accessibilityLabel="Avoid">
-            {AVOID_CHIPS.map(({ key, label }) => (
+            {avoidChips.map(({ key, label }) => (
               <Pressable
                 key={key}
                 testID={`route-preview-avoid-${key}`}

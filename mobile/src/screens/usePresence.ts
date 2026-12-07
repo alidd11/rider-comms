@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { ApiError } from '../api/client';
 import type { RiderCommsClient } from '../api/client';
@@ -12,7 +12,8 @@ const PRESENCE_UPDATE_INTERVAL_MS = 8000;
 export interface Presence {
   publicLive: boolean;
   ridersInZone: string[];
-  nearbyTogglePending: boolean;
+  nearbyJoinStatus: string | null;
+  nearbyResumeVersion: number;
   handleNearbyToggle: () => Promise<void>;
 }
 
@@ -39,12 +40,14 @@ export function usePresence(
     accuracy: Location.Accuracy,
     refreshMovementTracking: boolean,
     permissionMode?: 'request' | 'check',
+    preferRecentFix?: boolean,
   ) => Promise<{ lat: number; lon: number; accuracyMeters: number; recordedAt: number } | null>,
   setError: (value: string | null) => void,
 ): Presence {
   const [publicLive, setPublicLive] = React.useState(false);
   const [ridersInZone, setRidersInZone] = React.useState<string[]>([]);
-  const [nearbyTogglePending, setNearbyTogglePending] = React.useState(false);
+  const [nearbyJoinStatus, setNearbyJoinStatus] = React.useState<string | null>(null);
+  const [nearbyResumeVersion, setNearbyResumeVersion] = React.useState(0);
 
   // Serialize server presence mutations across session transitions. A late
   // POST must never recreate presence after a DELETE on leave.
@@ -78,10 +81,14 @@ export function usePresence(
     }
     let cancelled = false;
     let inFlight = false;
+    let resumeRequested = 0;
+    let resumePublished = 0;
+    let wasBackgrounded = AppState.currentState === 'background';
 
     async function tick() {
       if (cancelled || inFlight) return;
       inFlight = true;
+      const resumeAtStart = resumeRequested;
       try {
         // Nearby Voice authorisation is capped at <=100 m accuracy by the
         // backend. Ask for a high-accuracy fix while live.
@@ -99,6 +106,10 @@ export function usePresence(
         if (!cancelled && response) {
           setRidersInZone(response.inZoneWith);
           setError(null);
+          if (resumeAtStart > resumePublished) {
+            resumePublished = resumeAtStart;
+            setNearbyResumeVersion((version) => version + 1);
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -125,14 +136,24 @@ export function usePresence(
         }
       } finally {
         inFlight = false;
+        // A foreground return during a suspended request still needs a new fix.
+        if (!cancelled && resumeRequested > resumeAtStart) void tick();
       }
     }
 
     // The explicit Go Live action already submitted the first accepted fix.
     const interval = setInterval(tick, PRESENCE_UPDATE_INTERVAL_MS);
+    const foreground = Platform.OS === 'ios' ? AppState.addEventListener('change', (state) => {
+      if (state === 'background') wasBackgrounded = true;
+      if (state !== 'active' || !wasBackgrounded) return;
+      wasBackgrounded = false;
+      resumeRequested += 1;
+      void tick();
+    }) : null;
     return () => {
       cancelled = true;
       clearInterval(interval);
+      foreground?.remove();
       void enqueuePresence(() => client.leavePresence()).catch(() => {});
     };
   }, [client, enqueuePresence, publicLive, requestCurrentLocation, setError]);
@@ -145,7 +166,7 @@ export function usePresence(
       return;
     }
     toggleInFlight.current = true;
-    setNearbyTogglePending(true);
+    setNearbyJoinStatus('Checking your account…');
     try {
       if (lockedForSafety) {
         Alert.alert('Nearby Voice unavailable while moving', 'Stop safely before joining Nearby Voice. You can always leave or mute an active voice session while riding.');
@@ -162,6 +183,7 @@ export function usePresence(
         return;
       }
       try {
+        setNearbyJoinStatus('Checking microphone…');
         await preflightVoiceMicrophone();
       } catch (microphoneError) {
         Alert.alert('Microphone unavailable', microphoneErrorMessage(microphoneError));
@@ -173,7 +195,10 @@ export function usePresence(
       const canJoin = () => mounted.current && !eligibility.current.activeRide && !eligibility.current.lockedForSafety;
       try {
         if (!canJoin()) return;
-        const location = await requestCurrentLocation(false, Location.Accuracy.High, false);
+        setNearbyJoinStatus('Getting your location…');
+        const location = await (Platform.OS === 'ios'
+          ? requestCurrentLocation(false, Location.Accuracy.High, false, 'request', true)
+          : requestCurrentLocation(false, Location.Accuracy.High, false));
         if (!canJoin()) return;
         if (!location || !Number.isFinite(location.accuracyMeters) || location.accuracyMeters < 0 || location.accuracyMeters > 100) {
           Alert.alert('Nearby Voice unavailable', 'Waiting for an accurate GPS fix. Check location access and try again.');
@@ -181,6 +206,7 @@ export function usePresence(
         }
         // Persist consent before the first presence write. Do not display a
         // live session until the server has accepted an actual location fix.
+        setNearbyJoinStatus('Turning on Nearby Voice…');
         await client.updateProfile(riderId, { shareLocation: true });
         enabledSharing = !shareLocation;
         if (!canJoin()) throw new Error('nearby_join_cancelled');
@@ -214,9 +240,9 @@ export function usePresence(
       }
     } finally {
       toggleInFlight.current = false;
-      if (mounted.current) setNearbyTogglePending(false);
+      if (mounted.current) setNearbyJoinStatus(null);
     }
   }, [client, enqueuePresence, lockedForSafety, publicLive, requestCurrentLocation, riderId, setError, setShareLocation, shareLocation]);
 
-  return { publicLive, ridersInZone, nearbyTogglePending, handleNearbyToggle };
+  return { publicLive, ridersInZone, nearbyJoinStatus, nearbyResumeVersion, handleNearbyToggle };
 }

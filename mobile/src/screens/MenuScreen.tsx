@@ -131,9 +131,10 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
         showsVerticalScrollIndicator={menuNeedsScroll}
         testID="menu-content"
       >
-        <View style={[menuChrome.card, styles.profile]} testID="menu-profile-card">
+        <View style={[menuChrome.card, styles.profile]} testID="menu-profile-group">
           <Pressable
             accessibilityRole="button"
+            testID="menu-profile-card"
             accessibilityLabel={`View profile, ${displayName}, ${handle}`}
             onPress={() => navigation.navigate('SettingsPage', { page: 'myProfile' })}
             style={({ pressed }) => [styles.profileIdentity, pressed && styles.rowPressed]}

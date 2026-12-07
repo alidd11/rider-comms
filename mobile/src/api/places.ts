@@ -186,7 +186,7 @@ function validMapCoordinate(value: object): boolean {
 
 export async function suggestPlaces(
   query: string,
-  near: { lat: number; lon: number },
+  near: { lat: number; lon: number } | null,
   sessionToken: string,
   client: PlacesClient,
 ): Promise<PlaceSuggestResult> {

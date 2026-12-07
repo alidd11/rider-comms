@@ -113,6 +113,22 @@ export const styles = StyleSheet.create({
     elevation: 8,
   },
   mapLiveButtonActive: { backgroundColor: '#35E68A' },
+  nearbyJoinStatus: {
+    position: 'absolute',
+    right: 0,
+    left: 0,
+    bottom: BOTTOM_BAR_HEIGHT + spacing.sm,
+    alignItems: 'center',
+  },
+  nearbyJoinStatusText: {
+    ...type.body,
+    color: colors.textPrimary,
+    backgroundColor: colors.surfaceRaised,
+    borderRadius: radii.md,
+    overflow: 'hidden',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
   // Riding HUD: shown while Ride Safe has locked the map (moving, not navigating).
   hudChips: { position: 'absolute', left: spacing.md, right: spacing.md, zIndex: 10, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   hudChip: {

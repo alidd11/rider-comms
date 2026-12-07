@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -91,6 +92,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const [retryToken, setRetryToken] = React.useState(0);
   const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestRef = React.useRef(0);
+  const appleSearch = Platform.OS === 'ios';
+  const locationRequired = !near && (!appleSearch || activeCategory !== null);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -128,7 +131,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   React.useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const requestId = ++requestRef.current;
-    if ((!activeCategory && !isSearchQueryValid(query)) || !near) {
+    if (!open || locationRequired || (!activeCategory && !isSearchQueryValid(query))) {
       setResults([]);
       setSuggestions([]);
       setSearchError(null);
@@ -139,7 +142,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     setLoading(true);
     const category = CATEGORIES.find((item) => item.label === activeCategory);
     debounceRef.current = setTimeout(() => {
-      if (category) {
+      if (category && near) {
         cachedSearchNearbyPlaces({ includedTypes: category.types, query: category.query }, near, client)
           .then((result) => {
             if (requestId !== requestRef.current) return;
@@ -165,7 +168,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [query, activeCategory, near, client, retryToken]);
+  }, [open, query, activeCategory, near, client, retryToken, locationRequired]);
 
   const invalidateSearch = React.useCallback(() => {
     // Invalidate work synchronously, before React runs the next search effect.
@@ -192,9 +195,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         setQuery(options.initialQuery);
       }
       setOpen(true);
-      if (!near) void onRequestLocation();
+      if (!near && (!appleSearch || options?.category)) void onRequestLocation();
     },
-  }), [activeCategory, invalidateSearch, near, onRequestLocation]);
+  }), [activeCategory, appleSearch, invalidateSearch, near, onRequestLocation]);
 
   async function chooseSuggestion(suggestion: PlaceSuggestion): Promise<void> {
     if (pickingId) return;
@@ -253,6 +256,10 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
       setQuery('');
       return;
     }
+    if (appleSearch) {
+      Keyboard.dismiss();
+      if (!near) void onRequestLocation();
+    }
     setActiveCategory(category.label);
     setQuery(category.label);
   }
@@ -286,7 +293,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
           style={({ pressed }) => [styles.collapsed, elevation.raised, pressed && styles.pressed]}
           onPress={() => {
             setOpen(true);
-            if (!near) void onRequestLocation();
+            if (!near && !appleSearch) void onRequestLocation();
           }}
           accessibilityLabel="Where to?"
         >
@@ -313,7 +320,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                 onChangeText={updateQuery}
                 placeholder={saveAs ? `Your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
                 placeholderTextColor={colors.textMuted}
-                autoFocus
+                autoFocus={!appleSearch || !activeCategory}
                 returnKeyType="search"
                 autoCorrect={false}
                 clearButtonMode="while-editing"
@@ -422,11 +429,11 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                 </Pressable>
               )}
             />
-          ) : !near ? (
+          ) : locationRequired ? (
             <SearchState
               icon="location-outline"
               title="Location needed"
-              copy="Allow location to search nearby. Your position isn’t shared with other riders unless you turn sharing on."
+              copy={appleSearch ? "Allow location to see nearby results, or type a place or address instead." : "Allow location to search nearby. Your position isn’t shared with other riders unless you turn sharing on."}
               actionLabel="Try location again"
               onAction={() => void onRequestLocation()}
             />

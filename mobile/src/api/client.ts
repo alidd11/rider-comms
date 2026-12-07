@@ -205,8 +205,9 @@ export class RiderCommsClient {
     return this.request('POST', '/places/nearby', { includedTypes, near: { lat: near.lat, lon: near.lon } });
   }
   /** Search as you type: suggestions within one search session. */
-  suggestPlaces(input: string, near: RouteCoordinate, sessionToken: string): Promise<{ suggestions: PlaceSuggestionSummary[] }> {
+  suggestPlaces(input: string, near: RouteCoordinate | null, sessionToken: string): Promise<{ suggestions: PlaceSuggestionSummary[] }> {
     if (this.placesProvider) return this.placesProvider.suggestPlaces(input, near, sessionToken);
+    if (!near) return Promise.resolve({ suggestions: [] });
     return this.request('POST', '/places/autocomplete', { input, near: { lat: near.lat, lon: near.lon }, sessionToken });
   }
   /** The place a rider picked from suggestions; this ends the session. */

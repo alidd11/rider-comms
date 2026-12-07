@@ -162,6 +162,7 @@ export function MapScreen(): React.JSX.Element {
     accuracy: Location.Accuracy = Location.Accuracy.Balanced,
     refreshMovementTracking = true,
     permissionMode: 'request' | 'check' = 'request',
+    preferRecentFix = false,
   ): Promise<{ lat: number; lon: number; accuracyMeters: number; recordedAt: number } | null> => {
     try {
       // Passive refresh must not put up a system prompt if permission changed.
@@ -181,7 +182,10 @@ export function MapScreen(): React.JSX.Element {
         }
         return null;
       }
-      const result = await Location.getCurrentPositionAsync({ accuracy });
+      const recent = preferRecentFix
+        ? await Location.getLastKnownPositionAsync({ maxAge: 5_000, requiredAccuracy: 50 }).catch(() => null)
+        : null;
+      const result = recent ?? await Location.getCurrentPositionAsync({ accuracy });
       const next = {
         lat: result.coords.latitude,
         lon: result.coords.longitude,
@@ -219,7 +223,7 @@ export function MapScreen(): React.JSX.Element {
     focusCoordinate(currentLocation);
   }, [currentLocation, focusCoordinate, mapReady, navigationTarget, segment, selectedPlace]);
 
-  const { publicLive, ridersInZone, nearbyTogglePending, handleNearbyToggle } = usePresence(
+  const { publicLive, ridersInZone, nearbyJoinStatus, nearbyResumeVersion, handleNearbyToggle } = usePresence(
     client,
     activeRide,
     shareLocation,
@@ -229,6 +233,7 @@ export function MapScreen(): React.JSX.Element {
     requestCurrentLocation,
     setError,
   );
+  const nearbyTogglePending = nearbyJoinStatus !== null;
   // Dark basemap from sunset to sunrise, even with the phone in light mode
   // (PWA: isDarkOutside at map start). Re-checked each minute so the map
   // turns dark mid-ride. Without a fix, the time zone gives the longitude.
@@ -622,7 +627,11 @@ export function MapScreen(): React.JSX.Element {
     const target = selectedDestination;
     setDestinationEta(null);
     (async () => {
-      const origin = currentLocationRef.current ?? await requestCurrentLocation(true);
+      // Browsing an address on iOS must not turn a best-effort ETA into a
+      // permission prompt. Explicit turn-by-turn directions can still ask.
+      const origin = currentLocationRef.current ?? await (Platform.OS === 'ios'
+        ? requestCurrentLocation(false, Location.Accuracy.Balanced, false, 'check')
+        : requestCurrentLocation(true));
       if (!origin || requestId !== destinationEtaRequestId.current) return;
       try {
         const route = await client.getDrivingRoute({ lat: origin.lat, lon: origin.lon }, target, routeAvoidance);
@@ -1095,6 +1104,11 @@ export function MapScreen(): React.JSX.Element {
           >
             <MaterialCommunityIcons name="alert-outline" size={26} color="#1F1300" />
           </Pressable>
+          {Platform.OS === 'ios' && nearbyJoinStatus ? (
+            <View style={styles.nearbyJoinStatus} pointerEvents="none">
+              <Text accessibilityRole="text" style={styles.nearbyJoinStatusText}>{nearbyJoinStatus}</Text>
+            </View>
+          ) : null}
           <Pressable
             style={({ pressed }) => [styles.mapLiveButton, publicLive && styles.mapLiveButtonActive, pressed && styles.mapActionButtonPressed]}
             onPress={() => {
@@ -1105,6 +1119,7 @@ export function MapScreen(): React.JSX.Element {
             accessibilityState={{ checked: publicLive, busy: nearbyTogglePending, disabled: nearbyTogglePending }}
             accessibilityLabel={publicLive ? `Leave nearby${nearbyCount ? `, ${nearbyCount} ${nearbyCount === 1 ? 'rider' : 'riders'} nearby` : ''}` : 'Go live nearby'}
             accessibilityHint={publicLive ? 'Stops sharing your nearby presence' : 'Shows you to nearby riders and turns on Nearby Voice'}
+            accessibilityValue={nearbyJoinStatus ? { text: nearbyJoinStatus } : undefined}
             disabled={nearbyTogglePending}
             testID="go-live-button"
           >
@@ -1190,6 +1205,7 @@ export function MapScreen(): React.JSX.Element {
             top={insets.top + spacing.sm}
             preview={routePreview}
             avoidance={routeAvoidance}
+            ferryAvoidanceSupported={Platform.OS !== 'ios'}
             replanning={navigationLoading}
             onBack={closeRoutePreview}
             onChangeDestination={() => {
@@ -1319,6 +1335,7 @@ export function MapScreen(): React.JSX.Element {
       <ProximityVoice
         enabled={publicLive}
         peerIds={ridersInZone}
+        presenceResumeVersion={nearbyResumeVersion}
         showHeaderDetails={segment === 'public' && !lockedForSafety && !activeRoute && !routePreview}
         summary={segment === 'public' && !activeRoute && ridersInZone.length > 0 && !selectedPlace && !selectedHazard && !error ? (
           <View

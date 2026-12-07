@@ -289,15 +289,17 @@ function PageSection({ title, children, note }: { title?: string; children: Reac
 const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
 const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'help']);
 
-/** Full-screen settings page: a header (back, centred title, X),
- * then scrolling content. X closes back to Settings, or to the map for
- * pages opened from the avatar menu. iOS uses the shared card inset. */
+/** Full-screen detail page with shared header and inset cards.
+ * Direct iPhone menu pages have one way back; nested Settings still
+ * offers a shortcut back to its root. */
 function SettingsPageLayout({ title, page, children }: { title: string; page: SettingsPageKey; children: React.ReactNode }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const palette = useSettingsPalette();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const fullWidth = SETTINGS_CATEGORY_PAGES.has(page) || page === 'myProfile';
-  const close = MENU_PAGES.has(page) ? () => navigation.popToTop() : () => navigation.popTo('Settings');
+  const fromMenu = MENU_PAGES.has(page);
+  const close = usesInsetSettings && fromMenu ? undefined
+    : fromMenu ? () => navigation.popToTop() : () => navigation.popTo('Settings');
   return (
     <View style={[styles.container, { backgroundColor: usesInsetSettings ? colors.background : palette.page }]}>
       <SettingsHeader title={title} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
@@ -419,10 +421,19 @@ function MapNavigationPage(): React.JSX.Element {
         <PlainRow first title="Navigation app" value={navigationAppLabel} onPress={() => navigation.push('SettingsPage', { page: 'navigationApp' })} />
         {TOLLS_EXEMPTIONS_RELEASED ? <PlainRow title="Tolls & exemptions" onPress={() => navigation.push('SettingsPage', { page: 'tollsExemptions' })} /> : null}
       </SettingsGroup>
-      <SettingsGroup title="Route options" note="Route options apply to routes Rider Comms plans.">
+      <SettingsGroup title="Route options" note={usesInsetSettings
+        ? routeAvoidance.ferries
+          ? 'Ferry avoidance isn’t supported on iPhone. Turn it off if ferries are acceptable on your route.'
+          : 'Ferry avoidance isn’t supported on iPhone.'
+        : 'Route options apply to routes Rider Comms plans.'}>
         <SwitchRow first title="Avoid motorways" value={routeAvoidance.highways} onValueChange={(highways) => setRouteAvoidance({ ...routeAvoidance, highways })} />
         {!TOLLS_EXEMPTIONS_RELEASED ? <SwitchRow title="Avoid tolls" value={routeAvoidance.tolls} onValueChange={(tolls) => setRouteAvoidance({ ...routeAvoidance, tolls })} /> : null}
-        <SwitchRow title="Avoid ferries" value={routeAvoidance.ferries} onValueChange={(ferries) => setRouteAvoidance({ ...routeAvoidance, ferries })} />
+        {!usesInsetSettings || routeAvoidance.ferries ? (
+          <SwitchRow title="Avoid ferries" value={routeAvoidance.ferries} onValueChange={(ferries) => {
+            if (usesInsetSettings && ferries) return;
+            setRouteAvoidance({ ...routeAvoidance, ferries });
+          }} />
+        ) : null}
       </SettingsGroup>
       {adminBetaAllowed ? (
         <SettingsGroup title="Admin beta" note="Opens an experimental map-only preview in your browser. Classic Rider Comms remains responsible for navigation and live ride features.">

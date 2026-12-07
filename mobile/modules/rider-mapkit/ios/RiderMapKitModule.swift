@@ -5,15 +5,23 @@ public final class RiderMapKitModule: Module {
   public func definition() -> ModuleDefinition {
     Name("RiderMapKit")
 
-    AsyncFunction("search") { (query: String, categories: [String], latitude: Double, longitude: Double, radius: Double) async throws -> [[String: Any]] in
-      let center = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-      guard CLLocationCoordinate2DIsValid(center), radius.isFinite, (100...30000).contains(radius) else {
+    AsyncFunction("search") { (query: String, categories: [String], latitude: Double?, longitude: Double?, radius: Double) async throws -> [[String: Any]] in
+      guard radius.isFinite, (100...30000).contains(radius) else { throw MapInputError.invalid }
+      let region: MKCoordinateRegion?
+      switch (latitude, longitude) {
+      case let (.some(lat), .some(lon)):
+        let center = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        guard CLLocationCoordinate2DIsValid(center) else { throw MapInputError.invalid }
+        region = MKCoordinateRegion(center: center, latitudinalMeters: radius * 2, longitudinalMeters: radius * 2)
+      case (.none, .none):
+        region = nil
+      default:
         throw MapInputError.invalid
       }
-      let region = MKCoordinateRegion(center: center, latitudinalMeters: radius * 2, longitudinalMeters: radius * 2)
       let requestedCategories = categories.map { MKPointOfInterestCategory(rawValue: $0) }
       let search: MKLocalSearch
       if !requestedCategories.isEmpty {
+        guard let region = region else { throw MapInputError.invalid }
         let request = MKLocalPointsOfInterestRequest(coordinateRegion: region)
         request.pointOfInterestFilter = MKPointOfInterestFilter(including: requestedCategories)
         search = MKLocalSearch(request: request)
@@ -22,7 +30,7 @@ public final class RiderMapKitModule: Module {
         guard (2...200).contains(trimmed.count) else { throw MapInputError.invalid }
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = trimmed
-        request.region = region
+        if let region = region { request.region = region }
         search = MKLocalSearch(request: request)
       }
       do {

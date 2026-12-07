@@ -131,7 +131,8 @@ test('the rows go where they say, with Live and new counts', async () => {
   expect(nav.navigate).toHaveBeenCalledWith('Billing');
   await fireEvent.press(screen.getByLabelText('Help & Support'));
   expect(nav.navigate).toHaveBeenCalledWith('SettingsPage', { page: 'help' });
-  await fireEvent.press(screen.getByLabelText('View profile, Ali, @ali'));
+  expect(screen.getByTestId('menu-profile-card')).toBe(screen.getByRole('button', { name: 'View profile, Ali, @ali' }));
+  await fireEvent.press(screen.getByTestId('menu-profile-card'));
   expect(nav.navigate).toHaveBeenCalledWith('SettingsPage', { page: 'myProfile' });
   await fireEvent.press(screen.getByLabelText('Close menu'));
   expect(nav.goBack).toHaveBeenCalled();
@@ -154,8 +155,8 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
   await renderMenu();
   expect(screen.getByText('Menu')).toBeTruthy();
   expect(screen.getByText('Recent rides')).toBeTruthy();
-  expect(within(screen.getByTestId('menu-profile-card')).getByTestId('menu-profile-history')).toBeTruthy();
-  expect(within(screen.getByTestId('menu-profile-card')).queryByRole('button', { name: 'Edit profile' })).toBeNull();
+  expect(within(screen.getByTestId('menu-profile-group')).getByTestId('menu-profile-history')).toBeTruthy();
+  expect(within(screen.getByTestId('menu-profile-group')).queryByRole('button', { name: 'Edit profile' })).toBeNull();
 
   expect(screen.getByText('Ride & explore')).toBeTruthy();
   expect(screen.getByText('Account & support')).toBeTruthy();

@@ -16,7 +16,7 @@ type MapKitResult = Omit<PlaceSummary, 'id'>;
 export interface MapKitPlaceBridge {
   savedPlace(identifier: string): Promise<MapKitResult>;
   drivingLeg(origin: [number, number], destination: [number, number], highways: boolean, tolls: boolean, alternatives: boolean): Promise<AppleRouteLeg[]>;
-  search(query: string, categories: string[], latitude: number, longitude: number, radius: number): Promise<MapKitResult[]>;
+  search(query: string, categories: string[], latitude: number | null, longitude: number | null, radius: number): Promise<MapKitResult[]>;
 }
 
 const CATEGORY: Readonly<Record<string, string>> = {
@@ -29,10 +29,10 @@ const CATEGORY: Readonly<Record<string, string>> = {
 };
 
 async function appleSearch(
-  bridge: MapKitPlaceBridge | null, query: string, categories: string[], near: RouteCoordinate, radius: number,
+  bridge: MapKitPlaceBridge | null, query: string, categories: string[], near: RouteCoordinate | null, radius: number,
 ): Promise<PlaceSummary[]> {
   if (!bridge) throw new ApiError(503, { error: 'apple_maps_unavailable' });
-  const places = await bridge.search(query, categories, near.lat, near.lon, radius);
+  const places = await bridge.search(query, categories, near?.lat ?? null, near?.lon ?? null, radius);
   const unique = new Map<string, PlaceSummary>();
   for (const place of places) {
     const id = `apple:${place.lat}:${place.lon}:${place.name}`;

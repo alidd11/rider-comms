@@ -1,6 +1,6 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert, Platform } from 'react-native';
+import { Alert, Keyboard, Platform } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiError } from '../../src/api/client';
@@ -21,7 +21,7 @@ const SAFE_AREA_METRICS = {
 const mockClient = {
   searchPlaces: jest.fn<Promise<{ places: PlaceSummary[] }>, [string, { lat: number; lon: number }]>(),
   searchNearbyPlaces: jest.fn<Promise<{ places: PlaceSummary[] }>, [readonly string[], { lat: number; lon: number }]>(),
-  suggestPlaces: jest.fn<Promise<{ suggestions: PlaceSuggestionSummary[] }>, [string, { lat: number; lon: number }, string]>(),
+  suggestPlaces: jest.fn<Promise<{ suggestions: PlaceSuggestionSummary[] }>, [string, { lat: number; lon: number } | null, string]>(),
   placeDetails: jest.fn<Promise<{ place: PlaceSummary }>, [string, string]>(),
 };
 
@@ -217,15 +217,48 @@ test('shows a no-results state for a genuine empty search', async () => {
   expect(await screen.findByText('No matching places')).toBeTruthy();
 });
 
-test('asks for location instead of searching when none is known', async () => {
+test('iPhone supports typed destination search with location off', async () => {
+  const result = place('apple:no-gps', 'York Station');
+  mockClient.suggestPlaces.mockResolvedValue({ suggestions: [suggestion(result.id, result.name)] });
+  mockClient.placeDetails.mockResolvedValue({ place: result });
   const props = await renderSearchBar({ near: null });
   await openSearch();
+  expect(props.onRequestLocation).not.toHaveBeenCalled();
+  expect(screen.queryByText('Location needed')).toBeNull();
+  await typeQuery('York station');
+  expect(mockClient.suggestPlaces).toHaveBeenCalledWith('York station', null, expect.any(String));
+  await fireEvent.press(await screen.findByLabelText('York Station, York Station address'));
+  expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: result.id }));
+});
 
-  expect(props.onRequestLocation).toHaveBeenCalledTimes(1);
-  expect(screen.getByText('Location needed')).toBeTruthy();
+test('nearby categories still need location and dismiss the iPhone keyboard', async () => {
+  const dismiss = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {});
+  try {
+    const props = await renderSearchBar({ near: null });
+    await openSearch();
+    await fireEvent.press(screen.getByText('Petrol'));
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(props.onRequestLocation).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Location needed')).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS); });
+    expect(mockClient.searchNearbyPlaces).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByText('Try location again'));
+    expect(props.onRequestLocation).toHaveBeenCalledTimes(2);
+  } finally {
+    dismiss.mockRestore();
+  }
+});
 
-  await typeQuery('no location');
-  expect(mockClient.suggestPlaces).not.toHaveBeenCalled();
+test('the Petrol shortcut opens directly to nearby search without focusing the keyboard', async () => {
+  const ref = React.createRef<PlaceSearchHandle>();
+  mockClient.searchNearbyPlaces.mockResolvedValue({ places: [] });
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <PlaceSearchBar ref={ref} near={NEAR} onSelect={jest.fn()} onRequestLocation={async () => {}} />
+    </SafeAreaProvider>,
+  );
+  await act(async () => ref.current?.open({ category: 'Petrol' }));
+  expect(screen.getByLabelText('Search for a place').props.autoFocus).toBe(false);
 });
 
 test('lists and clears this rider’s recent places', async () => {
@@ -298,11 +331,18 @@ test('a generic search failure says so, and location can be retried', async () =
   expect(await screen.findByText('Place search failed')).toBeTruthy();
 });
 
-test('“Try location again” asks for location', async () => {
-  const props = await renderSearchBar({ near: null });
-  await openSearch();
-  await fireEvent.press(screen.getByText('Try location again'));
-  expect(props.onRequestLocation).toHaveBeenCalledTimes(2);
+test('Android keeps its existing location requirement', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'android' });
+  try {
+    const props = await renderSearchBar({ near: null });
+    await openSearch();
+    expect(props.onRequestLocation).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Location needed')).toBeTruthy();
+    await typeQuery('no location');
+    expect(mockClient.suggestPlaces).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'ios' });
+  }
 });
 
 test('Android shows its own clear button', async () => {

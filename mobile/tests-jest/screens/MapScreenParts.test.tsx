@@ -441,3 +441,17 @@ test('the route preview bar: back, another destination, and Route options', asyn
   await fireEvent.press(options());
   expect(view.queryByTestId('route-preview-style-twisty')).toBeNull();
 });
+
+test('route options do not advertise ferry avoidance on an unsupported map', async () => {
+  const onToggleAvoid = jest.fn();
+  const view = await render(
+    <RoutePreviewTopBar top={0} preview={PREVIEW} avoidance={{ highways: false, tolls: true, ferries: false }}
+      ferryAvoidanceSupported={false} onBack={jest.fn()} onChangeDestination={jest.fn()} onStyle={jest.fn()} onToggleAvoid={onToggleAvoid} />,
+  );
+  const options = view.getByTestId('route-preview-options');
+  expect(options.props.accessibilityLabel).toBe('Route options, Fastest, avoiding tolls');
+  await fireEvent.press(options);
+  expect(view.queryByRole('switch', { name: 'Avoid ferries' })).toBeNull();
+  await fireEvent.press(view.getByRole('switch', { name: 'Avoid tolls' }));
+  expect(onToggleAvoid).toHaveBeenCalledWith('tolls');
+});

@@ -79,11 +79,14 @@ function PeerPresenceBridge({ peerId, onPresenceChange }: {
 export function ProximityVoice({
   enabled,
   peerIds = [],
+  presenceResumeVersion = 0,
   showHeaderDetails,
   summary,
 }: {
   enabled: boolean;
   peerIds?: string[];
+  /** Fresh server presence has been confirmed after returning to iOS. */
+  presenceResumeVersion?: number;
   /** Only when the map also shows the rider avatar. */
   showHeaderDetails: boolean;
   /** Optional passive nearby count and privacy explanation, shown inside the riders sheet. */
@@ -282,6 +285,7 @@ export function ProximityVoice({
     client,
     hasAuthorized,
     peerRosterKey,
+    presenceResumeVersion,
     refreshVersion,
     resumeVersion,
     setManuallyMuted,

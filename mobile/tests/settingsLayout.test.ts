@@ -55,7 +55,8 @@ describe('Settings mockup contract', () => {
   assert.match(pages, /Account deletion is permanent\. See the Privacy Policy for details on what may be retained\./);
   assert.doesNotMatch(pages, /permanently removes it and its data straight away/);
     // Sub-pages have back and an X that closes every Settings level.
-    assert.match(settingsSource, /MENU_PAGES\.has\(page\) \? \(\) => navigation\.popToTop\(\) : \(\) => navigation\.popTo\('Settings'\)/);
+    assert.match(settingsSource, /const fromMenu = MENU_PAGES\.has\(page\)/);
+    assert.match(settingsSource, /usesInsetSettings && fromMenu \? undefined\s+: fromMenu \? \(\) => navigation\.popToTop\(\) : \(\) => navigation\.popTo\('Settings'\)/);
     assert.match(settingsSource, /onClose=\{close\}/);
     for (const old of ['Communication', 'Units & Preferences', 'accountHub', 'unitsPreferences']) {
       assert.ok(!settingsSource.includes(old), `Old Settings category still present: ${old}`);
