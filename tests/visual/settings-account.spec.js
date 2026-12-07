@@ -816,7 +816,7 @@ test('PWA signup requires agreeing to the Terms and sends the agreement', async 
   await page.locator('#createAccountLink').click();
   await page.locator('#signupUsername').fill('new_rider');
   await page.locator('#signupEmail').fill('new@example.com');
-  await page.locator('#signupPassword').fill('correct-horse');
+  await page.locator('#signupPassword').fill('correct-horse-1');
   await page.locator('#signupSubmit').click();
   await expect(page.locator('#signupError')).toHaveText('Confirm you’re 16 or older and agree to the Terms of Service and Community Guidelines to create an account.');
   expect(signup).toBeNull();

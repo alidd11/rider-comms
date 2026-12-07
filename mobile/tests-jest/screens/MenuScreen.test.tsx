@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Linking } from 'react-native';
+import { Dimensions, Linking, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { MenuScreen } from '../../src/screens/MenuScreen';
@@ -170,6 +170,14 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
   }
 });
 
+test('keeps the menu scannable without repeating the version or widening Social access', async () => {
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  await renderMenu();
+  expect(screen.getAllByTestId('menu-row-divider')).toHaveLength(4);
+  expect(screen.queryByText(/^Rider Comms v/)).toBeNull();
+  expect(screen.queryByLabelText(/Social\./)).toBeNull();
+});
+
 test('totals the rides kept on this device once there are some', async () => {
   mockSocialBootstrap.mockResolvedValue({ entitlement: 'none' });
   await AsyncStorage.setItem(rideHistoryStorageKey('rider_menu'), JSON.stringify([
@@ -178,15 +186,11 @@ test('totals the rides kept on this device once there are some', async () => {
   ]));
   await renderMenu();
   expect(screen.getByText(/^Today ·/)).toBeTruthy();
-  expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
-  expect(screen.queryByText(/^Yesterday ·/)).toBeNull();
-  await fireEvent.press(screen.getByLabelText('Show recent rides'));
   expect(screen.getByTestId('menu-ride-stats')).toBeTruthy();
   expect(screen.getByLabelText('Rides: 2')).toBeTruthy();
   expect(screen.getByText(/^Yesterday ·/)).toBeTruthy();
   expect(screen.queryByText('Saved on this device')).toBeNull();
-  await fireEvent.press(screen.getByLabelText('Hide recent rides'));
-  expect(screen.queryByText(/^Yesterday ·/)).toBeNull();
+  expect(screen.queryByLabelText(/^(Show|Hide) recent rides$/)).toBeNull();
   await AsyncStorage.clear();
 });
 
@@ -201,4 +205,32 @@ test('scroll stays off when the menu fits but enables when content needs it', as
   expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(true);
   await fireEvent(content, 'contentSizeChange', 320, 450);
   expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(false);
+});
+
+test('stacks visible ride totals at accessibility text sizes instead of shrinking them', async () => {
+  const original = Dimensions.get('window');
+  const size = jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ ...original, width: 390, fontScale: 1.6 }));
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'none' });
+  try {
+    await AsyncStorage.setItem(rideHistoryStorageKey('rider_menu'), JSON.stringify([
+      { endedAt: Date.now(), durationMs: 25_200_000, riders: 3, distanceMeters: 300_000 },
+    ]));
+    await renderMenu();
+    expect(StyleSheet.flatten(screen.getByTestId('menu-ride-stats').props.style).flexDirection).toBe('column');
+    expect(screen.getByText('7h 0m').props.adjustsFontSizeToFit).toBe(false);
+    expect(screen.getByText('Ride time').props.numberOfLines).toBeUndefined();
+  } finally {
+    size.mockRestore();
+    await AsyncStorage.clear();
+  }
+});
+
+test('Your plan navigates on the first tap even while another menu request is pending', async () => {
+  mockSocialBootstrap.mockReturnValue(new Promise(() => {}));
+  const nav = await renderMenu();
+  const entry = screen.getByTestId('menu-your-plan');
+  expect(entry.props.pointerEvents).toBe('box-only');
+  await fireEvent.press(entry);
+  expect(nav.navigate).toHaveBeenCalledTimes(1);
+  expect(nav.navigate).toHaveBeenCalledWith('Billing');
 });

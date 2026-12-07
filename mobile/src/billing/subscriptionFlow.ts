@@ -1,5 +1,5 @@
-import type { BillingPlatform, BillingStatus, PaidZoneTier } from '@rider-comms/shared';
-import { SUBSCRIPTION_PRODUCT_IDS, tierForProductId } from '@rider-comms/shared';
+import type { BillingPlatform, BillingStatus, PaidZoneTier, SubscriptionPeriod } from '@rider-comms/shared';
+import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, tierForProductId } from '@rider-comms/shared';
 
 /**
  * The purchase flow without React or the store SDK, so it can be tested on
@@ -10,8 +10,8 @@ export interface StoreProduct {
   id: string;
   /** Localised price from the store, e.g. "£4.99". */
   displayPrice: string;
-  /** Confirmed monthly App Store terms. Trial days are present only when eligible. */
-  appleTerms?: { trialDays?: 14 };
+  /** Confirmed App Store terms. Trial days are present only when eligible. */
+  appleTerms?: { trialDays?: 14; period?: SubscriptionPeriod; groupId?: string };
   /** Google Play needs the base plan's offer token to buy. */
   offerToken?: string | null;
 }
@@ -62,6 +62,25 @@ export type VerifyOutcome =
 
 export const PRODUCT_IDS: string[] = Object.values(SUBSCRIPTION_PRODUCT_IDS);
 
+export function productIdsFor(platform: StoreAdapter['platform']): string[] {
+  return platform === 'apple' ? [...PRODUCT_IDS, ...Object.values(APPLE_ANNUAL_PRODUCT_IDS)] : PRODUCT_IDS;
+}
+
+export function confirmedAnnualProduct(
+  productId: string,
+  prices: Record<string, string>,
+  terms: Record<string, StoreProduct['appleTerms']>,
+): boolean {
+  const group = terms[SUBSCRIPTION_PRODUCT_IDS.premium]?.groupId;
+  return Object.values(APPLE_ANNUAL_PRODUCT_IDS).includes(productId)
+    && Boolean(prices[productId]?.trim() && group
+      && terms[SUBSCRIPTION_PRODUCT_IDS.premium_plus]?.groupId === group
+      && terms[SUBSCRIPTION_PRODUCT_IDS.premium]?.period !== 'year'
+      && terms[SUBSCRIPTION_PRODUCT_IDS.premium_plus]?.period !== 'year'
+      && terms[productId]?.period === 'year'
+      && terms[productId]?.groupId === group);
+}
+
 export function verifyRequestFor(purchase: StorePurchase): VerifyRequest | null {
   if (purchase.platform === 'apple' && purchase.transactionId) return { platform: 'apple', transactionId: purchase.transactionId };
   if (purchase.platform === 'google' && purchase.purchaseToken) {
@@ -86,7 +105,7 @@ function errorStatus(error: unknown): number {
  * again, and Google refunds one that's never acknowledged.
  */
 export async function verifyAndFinish(store: StoreAdapter, api: BillingApi, purchase: StorePurchase): Promise<VerifyOutcome> {
-  if (!tierForProductId(purchase.productId)) return { kind: 'ignored' };
+  if (!tierForProductId(purchase.productId, purchase.platform)) return { kind: 'ignored' };
   const request = verifyRequestFor(purchase);
   if (!request) return { kind: 'failed', message: 'The store didn’t return a receipt for this purchase.' };
   try {
@@ -100,7 +119,7 @@ export async function verifyAndFinish(store: StoreAdapter, api: BillingApi, purc
       await finishQuietly(store, purchase);
       return { kind: 'linked_elsewhere' };
     }
-    if (errorStatus(error) === 503) return { kind: 'failed', message: 'Subscriptions aren’t available right now. You haven’t been charged for anything we couldn’t give you; try again later.' };
+    if (errorStatus(error) === 503) return { kind: 'failed', message: 'We couldn’t verify your purchase yet. If it appears in your store subscriptions, use Restore purchases when service returns.' };
     return { kind: 'failed', message: 'We couldn’t confirm your purchase yet. Check your connection; we’ll keep trying.' };
   }
 }
@@ -122,7 +141,7 @@ export interface RestoreResult {
 
 /** "Restore purchases": re-link every subscription the store account owns. */
 export async function restorePurchases(store: StoreAdapter, api: BillingApi): Promise<RestoreResult> {
-  const purchases = (await store.availablePurchases()).filter((purchase) => tierForProductId(purchase.productId));
+  const purchases = (await store.availablePurchases()).filter((purchase) => tierForProductId(purchase.productId, purchase.platform));
   const result: RestoreResult = { status: null, restored: 0, linkedElsewhere: 0, failed: 0 };
   for (const purchase of purchases) {
     const outcome = await verifyAndFinish(store, api, purchase);
@@ -153,7 +172,7 @@ export function restoreMessage(result: RestoreResult): string {
  */
 export function purchaseToReplace(purchases: StorePurchase[], target: PaidZoneTier): StorePurchase | null {
   return purchases.find((purchase) => {
-    const tier = tierForProductId(purchase.productId);
+    const tier = tierForProductId(purchase.productId, purchase.platform);
     return purchase.platform === 'google' && tier !== null && tier !== target;
   }) ?? null;
 }

@@ -258,7 +258,7 @@ test('asks for a location fix when none is known, and stops if none is available
 test.each([
   [
     new ApiError(503, { error: 'directions_not_configured' }),
-    'Rider Comms navigation isn’t available right now. Choose Google Maps, Waze or Apple Maps in Settings → Map & navigation.',
+    'Navigation isn’t available right now. Try again or open the destination in Apple Maps.',
   ],
   [new ApiError(404, { error: 'directions_no_route' }), 'No driving route was found for that destination.'],
   [
@@ -278,6 +278,22 @@ test.each([
   expect(result.current.navigationLoading).toBe(false);
   expect(props.setSelectedPlace).not.toHaveBeenCalled();
   expect(mockWatchNavigationLocation).not.toHaveBeenCalled();
+});
+
+test('keeps the existing Android fallback choices when directions are unavailable', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const client = {
+      getDrivingRoute: jest.fn(async () => { throw new ApiError(503, { error: 'directions_not_configured' }); }),
+    };
+    await startNavigation({ client });
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Couldn’t start navigation',
+      'Rider Comms navigation isn’t available right now. Choose Google Maps, Waze or Apple Maps in Settings → Map & navigation.',
+    );
+  } finally {
+    platform.restore();
+  }
 });
 
 test('a GPS fix updates location, accuracy and speed', async () => {

@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { HazardType } from '@rider-comms/shared';
 import { colors, spacing, radii, type, pressedFeedback, MIN_TOUCH_TARGET } from '../theme';
 import { HazardIcon } from '../components/HazardIcon';
-import { haptics } from '../haptics';
 import { SHEET_GRAB_ZONE, useDragToDismiss } from '../components/useDragToDismiss';
 
 export const HAZARD_TYPE_META: Record<HazardType, { label: string; color: string }> = {
@@ -79,10 +78,7 @@ export function HazardReportSheet({
                 <Pressable accessibilityRole="button"
                   key={type}
                   style={({ pressed }) => [styles.typeButton, narrowGrid && styles.typeButtonWide, pressed && styles.typeButtonPressed]}
-                  onPress={() => {
-                    haptics.success();
-                    onReport(type);
-                  }}
+                  onPress={() => onReport(type)}
                 >
                   <View style={styles.typeIcon}>
                     <HazardIcon type={type} size={40} />

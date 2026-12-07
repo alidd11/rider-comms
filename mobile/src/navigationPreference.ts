@@ -21,6 +21,18 @@ export function parseNavigationProvider(value: unknown): NavigationProvider {
     : DEFAULT_NAVIGATION_PROVIDER;
 }
 
+export function navigationProviderForPlatform(value: unknown, platform: string): NavigationProvider {
+  const provider = parseNavigationProvider(value);
+  if (platform !== 'ios' || provider === 'apple_maps') return provider;
+  return 'in_app';
+}
+
+export function navigationOptionsForPlatform(platform: string) {
+  return platform === 'ios'
+    ? NAVIGATION_PROVIDER_OPTIONS.filter(({ id }) => id === 'in_app' || id === 'apple_maps')
+    : NAVIGATION_PROVIDER_OPTIONS;
+}
+
 export function navigationProviderStorageKey(riderId: string): string {
   return `@rider-comms/settings/navigation-provider/${riderId}`;
 }

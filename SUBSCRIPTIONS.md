@@ -128,3 +128,27 @@ To check them after deploying, look for this line in the deploy logs:
 Sandbox renewals are fast: a monthly subscription renews every 5 minutes, up
 to 12 times. That's a quick way to watch renewals and expiry reach the
 server.
+
+
+### iOS annual plans (release setup and sandbox sign-off)
+
+| UK product | StoreKit ID | Target annual UK price |
+|---|---|---|
+| Premium Annual | `premium_annual` | £29.99 |
+| Premium+ Annual | `premium_plus_annual` | £39.99 |
+
+Create both as 1 Year auto-renewable subscriptions in the existing monthly
+subscription group. Place each annual product on the same service level as
+its matching monthly product, with Premium+ above Premium. Keep Google Play
+unchanged. Verify the tax-inclusive storefront pricing, localizations, review
+information and screenshots in App Store Connect. App pricing comes from
+StoreKit, not these target prices. No annual introductory offer is advertised.
+
+Test both purchases, restore after reinstall, monthly-to-annual and annual-to-
+monthly changes, cancellation before confirming a purchase, and turning off
+auto-renew on an active annual subscription. Confirm the old billing period
+remains current until Apple reports the new effective transaction, and the
+same tier stays active until the paid-through date if renewal is cancelled.
+Verify Apple server notifications refresh the linked purchase and sandbox
+purchases stay restricted to the authorised test accounts. Repeat until these
+are verified on the exact signed candidate before submitting annual products.

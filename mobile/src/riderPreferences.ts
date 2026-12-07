@@ -25,7 +25,12 @@ export const RIDER_VEHICLE_OPTIONS: ReadonlyArray<readonly [RiderVehicle, string
   ['van', 'Van or motorhome', 'Cars and vans'],
 ];
 export const RIDER_VEHICLE_GROUPS: readonly RiderVehicleGroup[] = ['Motorcycles', 'Cars and vans'];
-export function riderVehicleLabel(vehicle: RiderVehicle): string {
+export function riderVehicleLabel(vehicle: RiderVehicle, platform?: string): string {
+  // iOS presentation only. Stored IDs and route eligibility never depend on labels.
+  if (platform === 'ios') {
+    if (vehicle === 'motorcycle_large') return 'Motorcycle (over 125 cc)';
+    if (vehicle === 'motorcycle_small') return 'Motorcycle (up to 125 cc)';
+  }
   return RIDER_VEHICLE_OPTIONS.find(([option]) => option === vehicle)?.[1] ?? '';
 }
 export function riderVehicleStorageKey(riderId: string): string {

@@ -1,13 +1,13 @@
 import * as React from 'react';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ProfileUpdate, RiderProfile, SocialVisibility } from '@rider-comms/shared';
 import { DEFAULT_AVATAR_ID } from './avatars';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/client';
 import {
-  DEFAULT_NAVIGATION_PROVIDER,
   navigationProviderStorageKey,
-  parseNavigationProvider,
+  navigationProviderForPlatform,
   type NavigationProvider,
 } from '../navigationPreference';
 import { DEFAULT_RIDE_SAFE_ENABLED, parseRideSafeEnabled, rideSafeStorageKey } from '../rideSafePreference';
@@ -68,7 +68,7 @@ function validCached(raw: string | null): Partial<ProfileState> { try { return r
 export function SettingsProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { riderId, client } = useAuth();
   const [state, setState] = React.useState<ProfileState>(DEFAULTS); const [loaded, setLoaded] = React.useState(false);
-  const [navigationProvider, setNavigationProviderState] = React.useState<NavigationProvider>(DEFAULT_NAVIGATION_PROVIDER);
+  const [navigationProvider, setNavigationProviderState] = React.useState<NavigationProvider>(navigationProviderForPlatform(null, Platform.OS));
   const [routeAvoidance, setRouteAvoidanceState] = React.useState<RouteAvoidance>(DEFAULT_ROUTE_AVOIDANCE);
   const [tollExemptions, setTollExemptionsState] = React.useState<TollExemptionId[]>([]);
   const [tollExemptionsLoaded, setTollExemptionsLoaded] = React.useState(false);
@@ -87,10 +87,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
   React.useEffect(() => { const key = cacheKey(riderId); let cancelled = false; setLoaded(false); void AsyncStorage.removeItem(LEGACY_CACHE_KEY); AsyncStorage.getItem(key).then((raw) => { if (!cancelled) { setState({ ...DEFAULTS, ...validCached(raw) }); setLoaded(true); } }).catch(() => setLoaded(true)); client.getProfile(riderId).then((profile) => { if (!cancelled) { const { riderId: _id, updatedAt: _at, ...value } = profile; setState(value); void AsyncStorage.setItem(key, JSON.stringify(value)); setLoaded(true); } }).catch(() => {}); return () => { cancelled = true; }; }, [client, riderId]);
   React.useEffect(() => {
     let cancelled = false;
-    setNavigationProviderState(DEFAULT_NAVIGATION_PROVIDER);
+    setNavigationProviderState(navigationProviderForPlatform(null, Platform.OS));
     AsyncStorage.getItem(navigationProviderStorageKey(riderId))
-      .then((value) => { if (!cancelled) setNavigationProviderState(parseNavigationProvider(value)); })
-      .catch(() => { if (!cancelled) setNavigationProviderState(DEFAULT_NAVIGATION_PROVIDER); });
+      .then((value) => { if (!cancelled) setNavigationProviderState(navigationProviderForPlatform(value, Platform.OS)); })
+      .catch(() => { if (!cancelled) setNavigationProviderState(navigationProviderForPlatform(null, Platform.OS)); });
     return () => { cancelled = true; };
   }, [riderId]);
   React.useEffect(() => {
@@ -210,7 +210,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     setNotifyUpdates: (v: boolean) => update('notifyUpdates', v),
   }), [update]);
   const setNavigationProvider = React.useCallback((value: NavigationProvider) => {
-    const next = parseNavigationProvider(value);
+    const next = navigationProviderForPlatform(value, Platform.OS);
     setNavigationProviderState(next);
     void AsyncStorage.setItem(navigationProviderStorageKey(riderId), next);
   }, [riderId]);
@@ -242,7 +242,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
   const resetAll = React.useCallback(() => {
     stateRef.current = DEFAULTS;
     setState(DEFAULTS);
-    setNavigationProviderState(DEFAULT_NAVIGATION_PROVIDER);
+    setNavigationProviderState(navigationProviderForPlatform(null, Platform.OS));
     setRouteAvoidanceState(DEFAULT_ROUTE_AVOIDANCE);
     tollExemptionsStorage.current.invalidate();
     tollExemptionsReady.current = true;

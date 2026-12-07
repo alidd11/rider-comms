@@ -2,6 +2,7 @@ import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { HazardReport, HazardType } from '@rider-comms/shared';
+import { haptics } from '../../src/haptics';
 import { ApiError } from '../../src/api/client';
 import type { RiderCommsClient } from '../../src/api/client';
 import { QUEUED_REPORT_MAX_AGE_MS, QUEUED_REPORT_RETRY_MS, parseQueuedReports, queuedReportsStorageKey, queuedReportsText, useHazardReports } from '../../src/screens/useHazardReports';
@@ -179,7 +180,24 @@ test('reporting a hazard adds it to the list, selects it, and closes the sheet',
   expect(result.current.reportSheetOpen).toBe(false);
 });
 
+test('acknowledges only an accepted hazard and ignores a repeated tap', async () => {
+  const success = jest.spyOn(haptics, 'success');
+  let resolveReport!: (report: HazardReport) => void;
+  const createHazard = jest.fn(() => new Promise<HazardReport>((resolve) => { resolveReport = resolve; }));
+  const { result } = await renderHazards({ client: { createHazard } });
+  await act(async () => { await result.current.openReportSheet(); });
+  await act(async () => {
+    void result.current.handleReport('accident');
+    await result.current.handleReport('accident');
+  });
+  expect(createHazard).toHaveBeenCalledTimes(1);
+  expect(success).not.toHaveBeenCalled();
+  await act(async () => { resolveReport(fakeHazard('sent', 'accident')); });
+  expect(success).toHaveBeenCalledTimes(1);
+});
+
 test('surfaces the email-verification alert distinctly from a generic report failure', async () => {
+  const success = jest.spyOn(haptics, 'success');
   const client = {
     createHazard: jest.fn(async () => {
       throw new ApiError(403, { error: 'email_verification_required' });
@@ -195,6 +213,7 @@ test('surfaces the email-verification alert distinctly from a generic report fai
   });
 
   expect(Alert.alert).toHaveBeenCalledWith('Verify your email', expect.any(String));
+  expect(success).not.toHaveBeenCalled();
 });
 
 test('reporting without any known location is a no-op', async () => {

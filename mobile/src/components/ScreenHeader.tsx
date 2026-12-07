@@ -32,7 +32,36 @@ export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go bac
   );
 }
 
+type ScreenHeaderActionProps = {
+  open: boolean;
+  onPress: () => void;
+  label: string;
+  closeLabel: string;
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+};
+
+/** A tool toggle is not a primary button, even while its panel is open. */
+export function ScreenHeaderAction({ open, onPress, label, closeLabel, icon }: ScreenHeaderActionProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={open ? closeLabel : label}
+      accessibilityState={{ expanded: open }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.toolButton, open && styles.toolButtonOpen, pressed && pressedFeedback]}
+    >
+      <Ionicons name={open ? 'close' : icon} size={21} color={colors.textPrimary} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  toolButton: {
+    width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, borderRadius: MIN_TOUCH_TARGET / 2,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  toolButtonOpen: { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
   header: {
     flexDirection: 'row',
     alignItems: 'flex-start',

@@ -20,6 +20,8 @@ const mockClient = {
 };
 let mockVoiceConnected = false;
 
+jest.mock('../../src/screens/ApplePlaceResultsMap', () => ({ ApplePlaceResultsMap: () => null }));
+
 jest.mock('../../src/auth/AuthContext', () => ({
   useAuth: () => ({ riderId: 'rider-1', client: mockClient }),
 }));

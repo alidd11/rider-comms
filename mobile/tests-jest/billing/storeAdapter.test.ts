@@ -59,7 +59,7 @@ describe('store adapter', () => {
     ]);
     mocked.isEligibleForIntroOfferIOS.mockResolvedValueOnce(true);
     const products = await createStoreAdapter().loadProducts(['premium_monthly', 'premium_plus_monthly']);
-    expect(products.map((product) => product.appleTerms)).toEqual([{ trialDays: 14 }, { trialDays: 14 }]);
+    expect(products.map((product) => product.appleTerms)).toEqual([{ groupId: 'test-group', trialDays: 14 }, { groupId: 'test-group', trialDays: 14 }]);
     expect(mocked.isEligibleForIntroOfferIOS).toHaveBeenCalledTimes(1);
     expect(mocked.isEligibleForIntroOfferIOS).toHaveBeenCalledWith('test-group');
   });
@@ -75,7 +75,7 @@ describe('store adapter', () => {
       { ...monthlyProduct, subscriptionOffers: [{ ...freeTrial, ...offer }] },
     ]);
     const [product] = await createStoreAdapter().loadProducts(['premium_monthly']);
-    expect(product.appleTerms).toEqual({});
+    expect(product.appleTerms).toEqual({ groupId: 'test-group' });
     expect(mocked.isEligibleForIntroOfferIOS).not.toHaveBeenCalled();
   });
 
@@ -83,9 +83,19 @@ describe('store adapter', () => {
     mocked.fetchProducts.mockResolvedValue([monthlyProduct]);
     mocked.isEligibleForIntroOfferIOS.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('offline'));
     const store = createStoreAdapter();
-    expect((await store.loadProducts(['premium_monthly']))[0].appleTerms).toEqual({});
-    expect((await store.loadProducts(['premium_monthly']))[0].appleTerms).toEqual({});
+    expect((await store.loadProducts(['premium_monthly']))[0].appleTerms).toEqual({ groupId: 'test-group' });
+    expect((await store.loadProducts(['premium_monthly']))[0].appleTerms).toEqual({ groupId: 'test-group' });
     mocked.fetchProducts.mockResolvedValue([]);
+  });
+
+  it('accepts one-year terms but does not advertise an annual trial', async () => {
+    const annual = { ...monthlyProduct, id: 'premium_annual', displayPrice: '€32.99', subscriptionPeriodUnitIOS: 'year' };
+    mocked.fetchProducts.mockResolvedValueOnce([annual, { ...annual, id: 'premium_plus_annual', subscriptionPeriodNumberIOS: '2' }]);
+    const [valid, invalid] = await createStoreAdapter().loadProducts(['premium_annual', 'premium_plus_annual']);
+    expect(valid).toMatchObject({ displayPrice: '€32.99', appleTerms: { period: 'year', groupId: 'test-group' } });
+    expect(valid.appleTerms?.trialDays).toBeUndefined();
+    expect(invalid.appleTerms).toBeUndefined();
+    expect(mocked.isEligibleForIntroOfferIOS).not.toHaveBeenCalled();
   });
 
   it('buys the base plan on Google Play and replaces the current plan when changing', async () => {

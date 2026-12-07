@@ -254,7 +254,7 @@ test('connected ride announces remote speakers and preserves existing mute and m
   await app.rerender(<RideBar />);
   expect(screen.getByText('Offline')).toBeTruthy();
   await fireEvent.press(screen.getByLabelText('Open ride controls'));
-  await fireEvent.press(screen.getByLabelText('Unmute hands-free voice'));
+  await fireEvent.press(screen.getByLabelText('Unmute your microphone'));
   expect(mockSetMuted).toHaveBeenCalledWith(expect.any(Function));
   await fireEvent.press(screen.getByLabelText('Share my live location with this ride'));
   expect(mockSetSharing).toHaveBeenCalledWith(false);
@@ -380,6 +380,9 @@ test('read-only ride voice status distinguishes connection, failure and mute wit
   await fireEvent.press(screen.getByLabelText('Collapse ride controls'));
   await roomEvent('onConnected');
   expect(status()).toBe('Voice connected');
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  expect(screen.getByRole('button', { name: 'Mute your microphone' })).toHaveTextContent(/Mute microphone$/);
+  await fireEvent.press(screen.getByLabelText('Collapse ride controls'));
   const emitSpeakers = (ids: string[]) => act(async () => mockSpeakers.mock.lastCall?.[0].onSpeakerIdsChange(ids));
   await emitSpeakers(['remote-rider']);
   expect(screen.getByText('Rider speaking')).toBeTruthy();
@@ -402,7 +405,7 @@ test('read-only ride voice status distinguishes connection, failure and mute wit
     expect(screen.getByText('Mic muted').props.numberOfLines).toBe(1);
     expect(screen.getByLabelText('Leave ride')).toBeTruthy();
     expect(screen.queryByLabelText('Open ride controls')).toBeNull();
-    expect(screen.queryByLabelText('Unmute hands-free voice')).toBeNull();
+    expect(screen.queryByLabelText('Unmute your microphone')).toBeNull();
 
     await roomEvent('onDisconnected');
     expect(screen.getByText('Voice disconnected')).toBeTruthy();
@@ -469,6 +472,6 @@ test('retry voice never cancels an explicit local mute', async () => {
   await fireEvent.press(screen.getByLabelText('Retry voice connection'));
   expect(mockSetMuted).not.toHaveBeenCalledWith(false);
   await roomEvent('onConnected');
-  expect(screen.getByLabelText('Unmute hands-free voice')).toBeTruthy();
+  expect(screen.getByLabelText('Unmute your microphone')).toBeTruthy();
   expect(mockVox).not.toHaveBeenCalledWith(true);
 });

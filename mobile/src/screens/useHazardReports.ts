@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { HazardReport, HazardType } from '@rider-comms/shared';
 import { ApiError } from '../api/client';
 import type { RiderCommsClient } from '../api/client';
+import { haptics } from '../haptics';
 import { HAZARD_TYPE_META } from './HazardReportSheet';
 
 // Navigation updates GPS frequently; keep the hazard network refresh on a
@@ -169,13 +170,15 @@ export function useHazardReports(
   }, []);
 
   const handleReport = React.useCallback(async (hazardType: HazardType): Promise<void> => {
-    const reportLocation = pendingHazardReportLocation.current ?? currentLocationRef.current;
+    // Consume the sheet's location once so a second tap cannot resend the report.
+    const reportLocation = pendingHazardReportLocation.current;
     pendingHazardReportLocation.current = null;
     setReportSheetOpen(false);
     if (!reportLocation) return;
     const label = HAZARD_TYPE_META[hazardType].label;
     try {
       const created = await client.createHazard(hazardType, reportLocation.lat, reportLocation.lon);
+      haptics.success();
       // The server folds a report of the same hazard close by into the
       // existing one, counting this rider's sighting as a confirmation.
       const alreadyReported = hazardsRef.current.some((hazard) => hazard.id === created.id);
@@ -200,7 +203,7 @@ export function useHazardReports(
           : 'Couldn’t send that road report. Try again.',
       );
     }
-  }, [client, currentLocationRef]);
+  }, [client]);
 
   // Retry reports made with no signal. Each is sent once; one that the
   // server turns down, or that has waited too long, is dropped.
