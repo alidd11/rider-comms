@@ -321,7 +321,10 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
     style={{ flex: 1, backgroundColor: bg }}
     behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <ScrollView nativeID="social-auth-scroll" testID="social-auth-scroll"
-      keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      keyboardShouldPersistTaps="handled"
+      // On web, the ScrollView treats even focus-driven scrolling as a drag.
+      // Let the browser keep an invalid field focused when bringing it into view.
+      keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
       contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-start',
         paddingHorizontal: 23,
         paddingTop: Platform.OS === 'web' ? 30 : Math.max(28, insets.top + 18),
