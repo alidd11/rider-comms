@@ -317,10 +317,18 @@ appId: com.ridercomms.app
           commands:
             - tapOn:
                 id: open-menu
-      - tapOn: "Friends(,.*)?"
+      - runFlow:
+          when:
+            visible:
+              id: close-menu
+          commands:
+            - tapOn: "Friends(,.*)?"
+      # A slow transition may already be underway on retry. Wait for Friends’
+      # menu-specific back control without relying on the exposed label text.
       - extendedWaitUntil:
-          visible: "Back to menu(,.*)?"
-          timeout: 8000
+          visible:
+            id: friends-back-to-menu
+          timeout: 20000
 - takeScreenshot: authenticated-friends
 # Apple's first-launch Intelligence notification sometimes appears directly
 # above the app's top-left back control in iOS 26 simulators. Wait for that
@@ -333,7 +341,7 @@ appId: com.ridercomms.app
     maxRetries: 3
     commands:
       - tapOn:
-          text: "Back to menu(,.*)?"
+          id: friends-back-to-menu
           optional: true
       - extendedWaitUntil:
           visible:

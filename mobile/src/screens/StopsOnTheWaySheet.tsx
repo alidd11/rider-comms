@@ -17,9 +17,8 @@ export const STOP_KINDS = [
 type Status = 'loading' | 'ready' | 'error';
 
 /**
- * Petrol, cafés or food on the way, during navigation and only while parked
- * (Ride Safe hides the button that opens it). Each shows what it adds to the
- * trip; a tap routes through it, keeping the destination.
+ * Nearby categories or a typed stop, only while parked (Ride Safe hides
+ * the button). Show known detours; adding a stop keeps the destination.
  */
 export function StopsOnTheWaySheet({
   visible,
@@ -28,6 +27,7 @@ export function StopsOnTheWaySheet({
   findPlaceStops,
   includedStops = [],
   onChoose,
+  onConfirmStop,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -35,6 +35,7 @@ export function StopsOnTheWaySheet({
   findPlaceStops?: (query: string) => Promise<PlaceAlongRoute[]>;
   includedStops?: readonly { lat: number; lon: number }[];
   onChoose: (place: PlaceAlongRoute) => void;
+  onConfirmStop?: (place: PlaceAlongRoute) => Promise<boolean>;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [kind, setKind] = React.useState<(typeof STOP_KINDS)[number]['key']>('petrol');
@@ -47,6 +48,28 @@ export function StopsOnTheWaySheet({
   const findRef = React.useRef({ findStops, findPlaceStops });
   findRef.current = { findStops, findPlaceStops };
   const picked = React.useRef(false);
+  const version = React.useRef(0);
+  const [addingId, setAddingId] = React.useState<string | null>(null);
+  const [addFailed, setAddFailed] = React.useState(false);
+
+  React.useLayoutEffect(() => () => { version.current += 1; }, [visible]);
+
+  async function addStop(place: PlaceAlongRoute) {
+    if (picked.current) return;
+    picked.current = true;
+    if (!onConfirmStop) { onChoose(place); return; }
+    const attemptVersion = version.current;
+    setAddFailed(false);
+    setAddingId(place.id);
+    let applied = false;
+    try { applied = await onConfirmStop(place); } catch { /* Keep the results available if routing failed. */ }
+    if (attemptVersion !== version.current) return;
+    if (applied) { onClose(); return; }
+    picked.current = false;
+    setAddingId(null);
+    setAddFailed(true);
+  }
+
 
   React.useEffect(() => {
     if (!visible) {
@@ -55,6 +78,8 @@ export function StopsOnTheWaySheet({
       setCustom(false);
       setQueryText('');
       setSubmitted('');
+      setAddingId(null);
+      setAddFailed(false);
     }
   }, [visible]);
   React.useEffect(() => {
@@ -79,7 +104,8 @@ export function StopsOnTheWaySheet({
 
   const submitSearch = () => {
     const query = queryText.trim();
-    if (query.length < 2) return;
+    if (query.length < 2 || addingId !== null) return;
+    setAddFailed(false);
     Keyboard.dismiss();
     setStatus('loading');
     setStops([]);
@@ -110,8 +136,10 @@ export function StopsOnTheWaySheet({
               <Ionicons name="search" size={19} color={colors.textMuted} accessible={false} />
               <TextInput
                 value={queryText}
+                editable={addingId === null}
                 onChangeText={(value) => {
                   setQueryText(value);
+                  setAddFailed(false);
                   setCustom(Boolean(value.trim()));
                   setSubmitted('');
                   setStops([]);
@@ -127,7 +155,7 @@ export function StopsOnTheWaySheet({
                 style={placeSearchStyles.input}
               />
             </View>
-            <Pressable onPress={submitSearch} style={styles.close} accessibilityRole="button" disabled={queryText.trim().length < 2} accessibilityState={{ disabled: queryText.trim().length < 2 }}>
+            <Pressable onPress={submitSearch} style={styles.close} accessibilityRole="button" disabled={addingId !== null || queryText.trim().length < 2} accessibilityState={{ disabled: addingId !== null || queryText.trim().length < 2 }}>
               <Text style={styles.closeLabel}>Search</Text>
             </Pressable>
           </View>
@@ -139,7 +167,8 @@ export function StopsOnTheWaySheet({
               <Pressable
                 key={entry.key}
                 onPress={() => {
-                  if (selected) return;
+                  if (selected || addingId !== null) return;
+                  setAddFailed(false);
                   Keyboard.dismiss();
                   setKind(entry.key);
                   setCustom(false);
@@ -149,7 +178,8 @@ export function StopsOnTheWaySheet({
                   setStatus('loading');
                 }}
                 accessibilityRole="radio"
-                accessibilityState={{ selected }}
+                disabled={addingId !== null || undefined}
+                accessibilityState={addingId === null ? { selected } : { selected, disabled: true }}
                 accessibilityLabel={entry.label}
                 style={[styles.kind, selected && styles.kindSelected]}
               >
@@ -173,33 +203,39 @@ export function StopsOnTheWaySheet({
           </View>
         ) : null}
         {hasSearch && status === 'ready' && stops.length === 0 ? <Text style={styles.state}>{custom ? 'No matches. Try a street name or postcode.' : `No ${label} found along the rest of the route.`}</Text> : null}
+        {onConfirmStop ? (
+          <Text accessibilityLiveRegion="polite" style={styles.routeStatus}>
+            {addingId !== null ? 'Updating your route…' : addFailed
+              ? 'Couldn’t add that stop. Your route is unchanged. Tap a result to try again.'
+              : 'Add a stop without changing your destination.'}
+          </Text>
+        ) : null}
         {hasSearch && status === 'ready' && stops.length > 0 ? (
           <ScrollView style={styles.results} testID="stops-results" keyboardShouldPersistTaps="handled">
             {stops.map(({ place, text, detourSeconds }) => {
-              const detour = detourSeconds === null || !text ? 'Detour estimate unavailable' : text;
+              const detour = detourSeconds === null || !text
+                ? (custom && onConfirmStop ? null : 'Detour estimate unavailable') : text;
               const included = includedStops.some((stop) => stop.lat === place.lat && stop.lon === place.lon);
+              const adding = addingId === place.id;
+              const disabled = included || addingId !== null;
               return (
                 <Pressable
                   key={place.id}
-                  onPress={() => {
-                    if (picked.current || included) return;
-                    picked.current = true;
-                    onChoose(place);
-                  }}
+                  onPress={() => { if (!disabled) void addStop(place); }}
                   accessibilityRole="button"
-                  disabled={included}
-                  accessibilityState={{ disabled: included }}
-                  accessibilityLabel={[included ? 'Already on route' : 'Add stop', place.name, place.address, detour].filter(Boolean).join(', ')}
+                  disabled={disabled}
+                  accessibilityState={{ disabled, busy: adding }}
+                  accessibilityLabel={[included ? 'Already on route' : adding ? 'Adding stop' : 'Add stop', place.name, place.address, detour].filter(Boolean).join(', ')}
                   accessibilityHint="Keeps your destination"
                   style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
                 >
                   <View style={styles.rowText}>
                     <Text style={custom ? placeSearchStyles.resultName : styles.rowName} numberOfLines={2}>{place.name}</Text>
                     {place.address ? <Text style={custom ? placeSearchStyles.resultAddress : styles.rowAddress} numberOfLines={2}>{place.address}</Text> : null}
-                    <Text style={[styles.rowDetour, detourSeconds === null && styles.rowDetourUnknown]}>{detour}</Text>
+                    {detour ? <Text style={[styles.rowDetour, detourSeconds === null && styles.rowDetourUnknown]}>{detour}</Text> : null}
                   </View>
                   <View style={styles.add}>
-                    <Text style={styles.addLabel}>{included ? 'On route' : 'Add stop'}</Text>
+                    <Text style={styles.addLabel}>{included ? 'On route' : adding ? 'Adding…' : 'Add stop'}</Text>
                   </View>
                 </Pressable>
               );
@@ -227,6 +263,7 @@ const styles = StyleSheet.create({
   kindText: { ...type.caption, color: colors.textSecondary, fontWeight: '800' },
   kindTextSelected: { color: colors.accentText },
   state: { ...type.body, color: colors.textSecondary, paddingVertical: spacing.md, textAlign: 'center' },
+  routeStatus: { ...type.caption, color: colors.textSecondary },
   results: { flexGrow: 0, flexShrink: 1 },
   row: { minHeight: MIN_TOUCH_TARGET + 8, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   rowPressed: { opacity: 0.7 },

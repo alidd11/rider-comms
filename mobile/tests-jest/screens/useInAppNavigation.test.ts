@@ -471,7 +471,13 @@ test('shows the ways there before Start, and starts the one chosen', async () =>
   await act(async () => { result.current.chooseRoutePreview(5); });
   expect(result.current.routePreview?.index).toBe(0);
 
-  await act(async () => { result.current.startRoutePreview(); });
+  await act(async () => { result.current.chooseRoutePreview(1); });
+  expect(result.current.routePreview?.index).toBe(1);
+  // Start within the same render batch still follows the newly chosen route.
+  await act(async () => {
+    result.current.chooseRoutePreview(0);
+    result.current.startRoutePreview();
+  });
   expect(result.current.routePreview).toBeNull();
   expect(result.current.activeRoute?.steps).toEqual(twisty.steps);
   expect(result.current.activeRoute).not.toHaveProperty('alternatives');

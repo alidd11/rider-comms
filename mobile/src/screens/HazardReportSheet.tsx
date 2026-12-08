@@ -29,10 +29,12 @@ export const HAZARD_AUTO_CLOSE_SECONDS = 10;
 
 export function HazardReportSheet({
   visible,
+  stayOpenWhileParked = false,
   onClose,
   onReport,
 }: {
   visible: boolean;
+  stayOpenWhileParked?: boolean;
   onClose: () => void;
   onReport: (type: HazardType) => void;
 }): React.JSX.Element {
@@ -40,22 +42,38 @@ export function HazardReportSheet({
   const { width, height, fontScale } = useWindowDimensions();
   const narrowGrid = width < 350 || fontScale >= 1.45;
   const sheetDrag = useDragToDismiss(onClose);
-  // One tap to report; if nothing is picked the picker closes itself, so a
-  // rider never rides on with a sheet over the map. Same 10s as the PWA.
+  // Keep the timed picker when moving or movement is unknown. If a rider
+  // leaves a confirmed parked state, dismiss the parked picker immediately.
   const [remaining, setRemaining] = React.useState(HAZARD_AUTO_CLOSE_SECONDS);
+  const wasParked = React.useRef(false);
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
   React.useEffect(() => {
-    if (!visible) return undefined;
-    setRemaining(HAZARD_AUTO_CLOSE_SECONDS);
+    if (!visible) {
+      wasParked.current = false;
+      return undefined;
+    }
+    if (stayOpenWhileParked) {
+      wasParked.current = true;
+      return undefined;
+    }
+    if (wasParked.current) {
+      wasParked.current = false;
+      onCloseRef.current();
+      return undefined;
+    }
+    let seconds = HAZARD_AUTO_CLOSE_SECONDS;
+    setRemaining(seconds);
     const timer = setInterval(() => {
-      setRemaining((current) => Math.max(0, current - 1));
+      seconds -= 1;
+      setRemaining(seconds);
+      if (seconds === 0) {
+        clearInterval(timer);
+        onCloseRef.current();
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [visible]);
-  React.useEffect(() => {
-    if (visible && remaining === 0) onCloseRef.current();
-  }, [remaining, visible]);
+  }, [visible, stayOpenWhileParked]);
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable accessible={false} style={styles.backdrop} onPress={onClose}>
@@ -88,9 +106,11 @@ export function HazardReportSheet({
               );
             })}
           </ScrollView>
-          <Text style={styles.autoClose} accessibilityLiveRegion="none">
-            Closes in {remaining} seconds if you don’t pick one.
-          </Text>
+          {!stayOpenWhileParked ? (
+            <Text style={styles.autoClose} accessibilityLiveRegion="none">
+              Closes in {remaining} seconds if you don’t pick one.
+            </Text>
+          ) : null}
         </Pressable>
         </Animated.View>
       </Pressable>

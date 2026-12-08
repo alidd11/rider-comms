@@ -283,7 +283,7 @@ test('the route preview card: swipe sizes, the small card, twisty and group ride
   expect(view.getByText('Usual traffic')).toBeTruthy();
   // Twisty asked for, but nothing bendier than the fastest way.
   await view.rerender(sheet({ preview: { ...PREVIEW, style: 'twisty' } }));
-  expect(view.getByText('Also the twistiest way Google found')).toBeTruthy();
+  expect(view.getByText('Also the twistiest route found')).toBeTruthy();
   expect(view.queryByText('Fastest despite +8 min of traffic')).toBeNull();
 
   // While Google is asked again, Start can't be pressed.
@@ -357,6 +357,46 @@ test('the route preview card: what riders reported, along a line from you to the
   expect(view.getByTestId('route-hazard-road_closure', { includeHiddenElements: true })).toBeTruthy();
   await view.rerender(sheet([]));
   expect(view.queryByTestId('route-preview-hazards')).toBeNull();
+});
+
+test('iPhone keeps route comparison in view above the itinerary and starts the chosen route', async () => {
+  const stopEditor = { onMove: jest.fn(), onRemove: jest.fn() };
+  const onStart = jest.fn();
+  function Preview() {
+    const [index, setIndex] = React.useState(0);
+    return <RoutePreviewSheet bottom={0} preview={{ ...PREVIEW, index }} unitSystem="mi" stopEditor={stopEditor} onChoose={setIndex} onStart={() => onStart(index)} onShare={jest.fn()} />;
+  }
+  const view = await render(<Preview />);
+  const compare = view.getByRole('button', { name: 'Compare 2 routes' });
+  expect(compare.props.accessibilityState).toMatchObject({ expanded: false, disabled: false });
+  expect(within(view.getByTestId('route-preview-scroll')).queryByTestId('route-preview-more')).toBeNull();
+  await fireEvent.press(compare);
+  await fireEvent.press(view.getByTestId('route-preview-row-1'));
+  expect(view.getByTestId('route-preview-row-1').props.accessibilityState).toMatchObject({ selected: true });
+  await fireEvent.press(view.getByTestId('route-preview-start'));
+  expect(onStart).toHaveBeenCalledWith(1);
+  await fireEvent.press(view.getByRole('button', { name: 'Hide route choices' }));
+  expect(view.queryByTestId('route-preview-details')).toBeNull();
+});
+
+test('iPhone explains a single route, including after adding a stop, without leaving stale choices open', async () => {
+  const stopEditor = { onMove: jest.fn(), onRemove: jest.fn() };
+  const direct = { ...PREVIEW, routes: PREVIEW.routes.slice(0, 1), choices: PREVIEW.choices.slice(0, 1) };
+  const sheet = (preview: React.ComponentProps<typeof RoutePreviewSheet>['preview'] = PREVIEW, replanning = false) => <RoutePreviewSheet bottom={0} preview={preview} replanning={replanning} unitSystem="mi" stopEditor={stopEditor} onChoose={jest.fn()} onStart={jest.fn()} onShare={jest.fn()} />;
+  const view = await render(sheet());
+  await fireEvent.press(view.getByRole('button', { name: 'Compare 2 routes' }));
+  await view.rerender(sheet(PREVIEW, true));
+  expect(view.getByRole('button', { name: 'Hide route choices' }).props.accessibilityState.disabled).toBe(true);
+  expect(view.getByTestId('route-preview-row-1').props.accessibilityState.disabled).toBe(true);
+  await view.rerender(sheet(direct, true));
+  expect(view.getByText('Checking route options…')).toBeTruthy();
+  await view.rerender(sheet(direct));
+  expect(view.getByText('No alternative routes available')).toBeTruthy();
+  expect(view.queryByTestId('route-preview-details')).toBeNull();
+  await view.rerender(sheet({ ...direct, stops: [{ lat: 51.5, lon: -0.2, label: 'Fuel stop' }] }));
+  expect(view.getByText('One route through your stops')).toBeTruthy();
+  expect(view.queryByTestId('route-preview-more')).toBeNull();
+  expect(view.getByTestId('route-preview-start')).toBeTruthy();
 });
 
 test('the route preview card: a stop added before Start, and taking it out again', async () => {
@@ -483,6 +523,9 @@ test('the parked destination card says Directions, not Start, and does not imply
   const card = await render(<DestinationCard {...props} />);
   expect(card.getByText('Route estimate unavailable')).toBeTruthy();
   expect(card.queryByText('Calculating route…')).toBeNull();
+  expect(card.queryByText('+44 20 0000 0011')).toBeNull();
+  await card.rerender(<DestinationCard {...props} phone="+44 20 0000 0011" />);
+  expect(card.getByText('+44 20 0000 0011')).toBeTruthy();
   await fireEvent.press(card.getByRole('button', { name: 'Directions to Station' }));
   expect(onStartRoute).toHaveBeenCalledTimes(1);
 

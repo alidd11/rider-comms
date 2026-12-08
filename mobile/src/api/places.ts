@@ -30,6 +30,7 @@ export interface PlaceResult {
   lon: number;
   distanceMeters: number;
   appleIdentifier?: string;
+  phone?: string;
 }
 
 export type PlaceSearchFailure = 'unavailable' | 'rate-limited' | 'network-error' | 'provider-error';

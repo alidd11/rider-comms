@@ -55,6 +55,7 @@ export function DestinationCard({
   bottom,
   destination,
   subtitle,
+  phone,
   isRegroup,
   eta,
   etaUnavailable = false,
@@ -72,6 +73,7 @@ export function DestinationCard({
   bottom: number;
   destination: NavigationTarget;
   subtitle: string;
+  phone?: string;
   isRegroup: boolean;
   eta: { distanceMeters: number; durationSeconds: number } | null;
   etaUnavailable?: boolean;
@@ -100,6 +102,7 @@ export function DestinationCard({
         <View style={styles.destinationCardCopy}>
           <Text numberOfLines={2} style={styles.destinationCardTitle}>{name}</Text>
           <Text numberOfLines={2} style={styles.destinationCardCoords}>{subtitle}</Text>
+          {phone ? <Text style={styles.destinationCardCoords}>{phone}</Text> : null}
         </View>
         <Pressable
           accessibilityRole="button"
@@ -388,11 +391,10 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
   const choice = preview.choices.find((item) => item.index === preview.index) ?? preview.choices[0];
   const route = preview.routes[preview.index] ?? preview.routes[0]!;
   const traffic = routeTrafficDelayText(route.durationSeconds, route.typicalDurationSeconds);
-  // Twisty asked for, but the bendiest way Google had is also the quickest
-  // (often so in town): say so, rather than seem to ignore it.
+  // If the twistiest option is also quickest, explain why the route did not change.
   const twistyIsFastest = preview.style === 'twisty' && choice?.label === 'Fastest';
   const note = twistyIsFastest
-    ? 'Also the twistiest way Google found'
+    ? 'Also the twistiest route found'
     : routeTrafficNote(route.durationSeconds, route.typicalDurationSeconds, choice?.label === 'Fastest');
   // What riders have reported on each way (PWA: routeHazards).
   const reported = React.useMemo(
@@ -426,6 +428,29 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
   }), [step]);
   const meta = [`Arrive ${arrivalClock(route.durationSeconds)}`, route.summary ? `via ${route.summary}` : ''].filter(Boolean).join(' · ');
   const small = size === 'min';
+  const routesOpen = size === 'list' && others > 0;
+  const nativeRouteChoices = stopEditor ? (
+    others > 0 ? (
+      <Pressable
+        testID="route-preview-more"
+        accessibilityRole="button"
+        accessibilityLabel={routesOpen ? 'Hide route choices' : `Compare ${preview.choices.length} routes`}
+        accessibilityState={{ expanded: routesOpen, disabled: replanning }}
+        disabled={replanning}
+        onPress={() => setSize(routesOpen ? 'peek' : 'list')}
+        style={styles.routePreviewMore}
+      >
+        <Text style={styles.routePreviewMoreText}>{routesOpen ? 'Hide route choices' : `Compare ${preview.choices.length} routes`}</Text>
+        <Ionicons name={routesOpen ? 'chevron-down' : 'chevron-up'} size={18} color={colors.accentInk} />
+      </Pressable>
+    ) : (
+      <View style={styles.routePreviewMore}>
+        <Text style={styles.routePreviewMoreText} accessibilityLiveRegion="polite">
+          {replanning ? 'Checking route options…' : (preview.stops?.length ?? 0) > 0 ? 'One route through your stops' : 'No alternative routes available'}
+        </Text>
+      </View>
+    )
+  ) : null;
   const actions = (
     <View style={styles.routePreviewActions}>
       <Pressable
@@ -454,8 +479,8 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
         <Pressable
           testID="route-preview-handle"
           accessibilityRole="button"
-          accessibilityLabel={small ? 'Show the route details' : size === 'list' ? 'Hide the other routes' : others ? 'Show the other routes' : 'Make the card smaller'}
-          onPress={() => setSize(small ? 'peek' : size === 'list' ? 'peek' : others ? 'list' : 'min')}
+          accessibilityLabel={small ? 'Show the route details' : routesOpen ? 'Hide the other routes' : others ? 'Show the other routes' : 'Make the card smaller'}
+          onPress={() => setSize(small || routesOpen ? 'peek' : others ? 'list' : 'min')}
           style={styles.routePreviewHandle}
         >
           <View style={styles.routePreviewHandleBar} />
@@ -480,7 +505,8 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
           </>
         )}
       </View>
-      <ScrollView testID="route-preview-scroll" style={size === 'list' ? styles.routePreviewScrollOpen : stopEditor && (preview.stops?.length ?? 0) > 0 ? { maxHeight: 148 } : undefined} scrollEnabled={size === 'list' || Boolean(stopEditor)} showsVerticalScrollIndicator={false}>
+      {nativeRouteChoices}
+      <ScrollView testID="route-preview-scroll" style={routesOpen ? styles.routePreviewScrollOpen : stopEditor && (preview.stops?.length ?? 0) > 0 ? { maxHeight: 148 } : undefined} scrollEnabled={routesOpen || Boolean(stopEditor)} showsVerticalScrollIndicator={false}>
         {stopEditor && !small ? (
           <RouteStopList stops={preview.stops ?? []} busy={replanning} onMove={stopEditor.onMove} onRemove={stopEditor.onRemove} />
         ) : preview.stop && !small ? (
@@ -504,7 +530,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
           </View>
         ) : null}
         {stopEditor ? null : actions}
-        {others > 0 && !small ? (
+        {!stopEditor && others > 0 && !small ? (
           <Pressable
             testID="route-preview-more"
             accessibilityRole="button"
@@ -516,7 +542,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
             <Ionicons name={size === 'list' ? 'chevron-down' : 'chevron-up'} size={18} color={colors.accentInk} />
           </Pressable>
         ) : null}
-        {size === 'list' ? (
+        {routesOpen ? (
           <View testID="route-preview-details">
             <Text style={styles.routePreviewHeading} accessibilityRole="header">Routes</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel="Routes" style={styles.routePreviewList}>
@@ -533,7 +559,8 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
                     key={item.index}
                     testID={`route-preview-row-${item.index}`}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected }}
+                    accessibilityState={stopEditor ? { selected, disabled: replanning } : { selected }}
+                    disabled={stopEditor ? replanning : undefined}
                     accessibilityLabel={[item.text, arrive.toLowerCase(), distance, via, delay, hazardsOnWay?.label.toLowerCase() ?? ''].filter(Boolean).join(', ')}
                     onPress={() => { if (!selected) { haptics.select(); onChoose(item.index); } }}
                     style={({ pressed }) => [styles.routePreviewRow, selected && styles.routePreviewRowSelected, pressed && pressedFeedback]}

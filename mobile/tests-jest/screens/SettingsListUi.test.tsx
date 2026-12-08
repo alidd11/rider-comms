@@ -35,7 +35,7 @@ test('vehicle labels describe the selection without changing the stored option',
   );
   expect(screen.getByRole('header', { name: 'Motorcycles and scooters' })).toBeTruthy();
   expect(screen.getByText('Changes which rides appear in Routes.')).toBeTruthy();
-  expect(screen.getByText('Motorcycle · over 125 cc')).toBeTruthy();
+  expect(screen.getByText('Over 125 cc')).toBeTruthy();
   expect(screen.getByRole('radio', { name: large }).props.accessibilityState.selected).toBe(true);
   expect(screen.getByRole('radio', { name: small }).props.accessibilityState.selected).toBe(false);
   await fireEvent.press(screen.getByRole('radio', { name: small }));
@@ -56,7 +56,7 @@ test('iOS destructive labels use the theme danger colour and retain their action
 });
 
 test('iOS vehicle summaries retain all categories and fall back to existing Android wording', () => {
-  expect(riderVehicleSummary('motorcycle_small', 'ios')).toBe('Motorcycle · up to 125 cc');
+  expect(riderVehicleSummary('motorcycle_small', 'ios')).toBe('125 cc or less');
   expect(riderVehicleSummary('scooter', 'ios')).toBe('Scooter / moped');
   expect(riderVehicleSummary('van', 'ios')).toBe('Van / motorhome');
   expect(riderVehicleSummary('car', 'ios')).toBe('Car');

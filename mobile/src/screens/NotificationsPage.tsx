@@ -34,6 +34,12 @@ export function NotificationsPage(): React.JSX.Element {
     };
   }, [riderId]));
 
+  function openPhoneSettings() {
+    void Linking.openSettings().catch(() => {
+      Alert.alert('Couldn’t open Settings', 'Open your phone’s Settings and find Notifications for Rider Comms.');
+    });
+  }
+
   async function changeDevice(next: boolean) {
     if (deviceOn === null || changingDevice.current) return;
     changingDevice.current = true;
@@ -46,7 +52,7 @@ export function NotificationsPage(): React.JSX.Element {
           setPermission(await pushPermission());
           Alert.alert('Notifications are off', 'Allow notifications for Rider Comms in your phone’s Settings, then try again.', [
             { text: 'Not now', style: 'cancel' },
-            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+            { text: 'Open Settings', onPress: openPhoneSettings },
           ]);
         }
       } else {
@@ -67,6 +73,7 @@ export function NotificationsPage(): React.JSX.Element {
     }
   }
 
+  // Phone permission and saved registration don’t prove push delivery.
   const note = deviceChange !== null
     ? (deviceChange ? 'Turning on notifications…' : 'Turning off notifications…')
     : readFailed
@@ -75,18 +82,24 @@ export function NotificationsPage(): React.JSX.Element {
     ? 'Checking notifications on this device…'
     : permission === 'denied'
     ? 'Notifications are blocked for Rider Comms. Allow them in your phone’s Settings, then try again.'
-    : 'Get told about friend requests and messages, even when Rider Comms is closed.';
+    : deviceOn
+    ? 'This phone was registered for notifications. Delivery hasn’t been verified.'
+    : 'Notifications are off on this phone.';
   return (
     <>
       <SettingsGroup note={note}>
-        {deviceOn === null && readFailed ? (
-          <PlainRow first title="Retry notification check" onPress={() => {
+        {deviceOn !== null || !readFailed ? (
+          <SwitchRow first title="Notifications on this device" value={deviceOn ?? false} disabled={deviceOn === null || deviceChange !== null} busy={deviceOn === null || deviceChange !== null} onValueChange={(next) => { void changeDevice(next); }} />
+        ) : null}
+        {deviceChange === null && readFailed ? (
+          <PlainRow first={deviceOn === null} title="Retry notification check" onPress={() => {
             setReadFailed(false);
             void deviceStatus.current?.refresh();
           }} />
-        ) : (
-          <SwitchRow first title="Notifications on this device" value={deviceOn ?? false} disabled={deviceOn === null || deviceChange !== null} busy={deviceOn === null || deviceChange !== null} onValueChange={(next) => { void changeDevice(next); }} />
-        )}
+        ) : null}
+        {deviceChange === null && !readFailed && permission === 'denied' ? (
+          <PlainRow title="Open phone settings" onPress={openPhoneSettings} />
+        ) : null}
       </SettingsGroup>
       <SettingsGroup title="Notify me about" note="These apply on every device where notifications are on. Updates are occasional news from the Rider Comms team.">
         <SwitchRow first title="Friend requests" value={notifyInvites} onValueChange={setNotifyInvites} />

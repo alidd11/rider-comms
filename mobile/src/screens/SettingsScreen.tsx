@@ -542,12 +542,18 @@ function VehiclePage(): React.JSX.Element {
   const { riderVehicle, setRiderVehicle } = useSettings();
   return (
     <>
+      {ios ? (
+        <View style={styles.pageSection}>
+          <Text accessibilityRole="header" style={styles.pageSectionTitle}>Suggested rides</Text>
+          <Text style={styles.pageSectionNote}>Choose which vehicle to use for ride suggestions in Routes. This doesn’t change turn-by-turn directions.</Text>
+        </View>
+      ) : null}
       {RIDER_VEHICLE_GROUPS.map((group, groupIndex) => (
         <SettingsGroup
           key={group}
-          title={ios && group === 'Motorcycles' ? 'Motorcycles and scooters' : group}
-          note={groupIndex === RIDER_VEHICLE_GROUPS.length - 1
-            ? ios ? 'Changes which rides appear in Routes. It doesn’t change turn-by-turn directions.' : 'Routes only shows roads we’ve checked suit what you drive or ride.'
+          title={ios ? (group === 'Motorcycles' ? 'Motorcycles and scooters' : 'Cars, vans and motorhomes') : group}
+          note={!ios && groupIndex === RIDER_VEHICLE_GROUPS.length - 1
+            ? 'Routes only shows roads we’ve checked suit what you drive or ride.'
             : undefined}
         >
           {RIDER_VEHICLE_OPTIONS.filter(([, , optionGroup]) => optionGroup === group).map(([vehicle], index) => (

@@ -49,7 +49,7 @@ jest.mock('../../src/settings/SettingsContext', () => ({
     avatarId: 'ember', displayName: 'Ali', handle: '@ali', zoneTier: 'free',
     navigationProvider: 'in_app', setNavigationProvider: mockSetNavigation,
     unitSystem: 'mi', loaded: true, setUnitSystem: mockSetUnit,
-    riderVehicle: 'motorcycle', setRiderVehicle: mockSetVehicle,
+    riderVehicle: 'motorcycle_large', setRiderVehicle: mockSetVehicle,
     rideSafeEnabled: true, setRideSafeEnabled: mockRideSafe,
     shareLocation: true, setShareLocation: mockShare,
     spokenDirections: true, setSpokenDirections: mockSpoken,
@@ -201,6 +201,29 @@ test('nested preferences keep a route home and change units, voice and vehicle',
   await openPage('navigationApp');
   await fireEvent.press(screen.getByRole('radio', { name: /Rider Comms/ }));
   expect(mockSetNavigation).toHaveBeenCalledWith('in_app');
+});
+
+test('iPhone vehicle settings describe suggested rides before the choices and only update the saved vehicle', async () => {
+  await openPage('vehicle');
+  expect(screen.getAllByRole('header').map((node) => node.props.children)).toEqual([
+    'Vehicle details', 'Suggested rides', 'Motorcycles and scooters', 'Cars, vans and motorhomes',
+  ]);
+  expect(screen.getByText(/doesn’t change turn-by-turn directions/)).toBeTruthy();
+  const options = [
+    ['Motorcycle, over 125 cc', 'motorcycle_large'],
+    ['Motorcycle, 125 cc or less', 'motorcycle_small'],
+    ['Scooter or moped', 'scooter'],
+    ['Car', 'car'],
+    ['Van or motorhome', 'van'],
+  ] as const;
+  expect(screen.getAllByRole('radio').map((node) => node.props.accessibilityLabel)).toEqual(options.map(([label]) => label));
+  expect(screen.getByRole('radio', { name: 'Motorcycle, over 125 cc' })).toBeSelected();
+  for (const [label, value] of options) {
+    await fireEvent.press(screen.getByRole('radio', { name: label }));
+    expect(mockSetVehicle).toHaveBeenLastCalledWith(value);
+  }
+  expect(mockSetRouteAvoidance).not.toHaveBeenCalled();
+  expect(mockSetNavigation).not.toHaveBeenCalled();
 });
 
 test('protects turning Ride Safe off and saves Nearby visibility separately', async () => {

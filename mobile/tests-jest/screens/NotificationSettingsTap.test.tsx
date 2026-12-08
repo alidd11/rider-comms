@@ -78,6 +78,22 @@ test('device control waits for its real state and cannot start duplicate setup',
   expect(toggle()).not.toBeDisabled();
 });
 
+test('a saved phone registration does not claim that notifications are delivered', async () => {
+  await render(<NotificationsPage />);
+  expect(screen.getByText('Notifications are off on this phone.')).toBeTruthy();
+  expect(toggle()).not.toBeChecked();
+
+  await act(async () => mockPublish({ on: true, permission: 'granted' }));
+  expect(toggle()).toBeChecked();
+  expect(screen.getByText('This phone was registered for notifications. Delivery hasn’t been verified.')).toBeTruthy();
+  expect(mockEnable).not.toHaveBeenCalled();
+  expect(mockRefresh).not.toHaveBeenCalled();
+
+  await act(async () => mockPublish({ on: false, permission: 'denied' }));
+  expect(screen.getByText(/Notifications are blocked/)).toBeTruthy();
+  expect(screen.queryByText(/Delivery hasn’t been verified/)).toBeNull();
+});
+
 test('the first failed status check can be retried without assuming Off', async () => {
   mockDelayFirstRead = true;
   await render(<NotificationsPage />);
@@ -91,6 +107,8 @@ test('the first failed status check can be retried without assuming Off', async 
   await act(async () => mockReadError());
   expect(toggle()).toBeChecked();
   expect(toggle()).not.toBeDisabled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry notification check' }));
+  expect(mockRefresh).toHaveBeenCalledTimes(2);
 });
 
 test('first tap shows registration is running and does not claim notifications are on', async () => {
@@ -138,6 +156,21 @@ test('denied permission keeps notifications off and offers to open iOS Settings'
     alert.mock.calls[0]?.[2]?.find(button => button.text === 'Open Settings')?.onPress?.();
     expect(open).toHaveBeenCalledTimes(1);
   } finally { alert.mockRestore(); open.mockRestore(); }
+});
+
+test('blocked notifications have a direct Settings action and recover if that cannot open', async () => {
+  const open = jest.spyOn(Linking, 'openSettings').mockRejectedValueOnce(new Error('unavailable'));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    mockInitial = { on: false, permission: 'denied' };
+    await render(<NotificationsPage />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Open phone settings' }));
+    expect(alert).toHaveBeenCalledWith('Couldn’t open Settings', expect.stringContaining('Rider Comms'));
+    expect(mockEnable).not.toHaveBeenCalled();
+    await act(async () => mockPublish({ on: false, permission: 'granted' }));
+    expect(screen.queryByRole('button', { name: 'Open phone settings' })).toBeNull();
+    expect(toggle()).not.toBeChecked();
+  } finally { open.mockRestore(); alert.mockRestore(); }
 });
 
 test.each([

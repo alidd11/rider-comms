@@ -31,8 +31,8 @@ test('vehicle type falls back to a motorcycle for anything unknown', () => {
   assert.deepEqual(RIDER_VEHICLE_GROUPS, ['Motorcycles', 'Cars and vans']);
   assert.ok(RIDER_VEHICLE_OPTIONS.every(([, , group]) => RIDER_VEHICLE_GROUPS.includes(group)));
   assert.equal(riderVehicleLabel('car'), 'Car');
-  assert.equal(riderVehicleLabel('motorcycle_large', 'ios'), 'Motorcycle (over 125 cc)');
-  assert.equal(riderVehicleLabel('motorcycle_small', 'ios'), 'Motorcycle (up to 125 cc)');
+  assert.equal(riderVehicleLabel('motorcycle_large', 'ios'), 'Motorcycle, over 125 cc');
+  assert.equal(riderVehicleLabel('motorcycle_small', 'ios'), 'Motorcycle, 125 cc or less');
   assert.equal(riderVehicleLabel('motorcycle_small', 'android'), 'Small motorcycle (up to 125cc)');
   assert.equal(parseRiderVehicle('motorcycle_small'), 'motorcycle_small');
   assert.equal(riderVehicleLabel('nope' as never), '');
@@ -51,7 +51,7 @@ test('routes suit only the vehicles they were reviewed for', () => {
 
 test('iOS Settings summaries distinguish the sizes without changing Android labels', () => {
   assert.deepEqual(RIDER_VEHICLE_OPTIONS.map(([vehicle]) => riderVehicleSummary(vehicle, 'ios')),
-    ['Motorcycle · over 125 cc', 'Motorcycle · up to 125 cc', 'Scooter / moped', 'Car', 'Van / motorhome']);
+    ['Over 125 cc', '125 cc or less', 'Scooter / moped', 'Car', 'Van / motorhome']);
   assert.ok(RIDER_VEHICLE_OPTIONS.every(([vehicle]) => riderVehicleSummary(vehicle, 'android') === riderVehicleLabel(vehicle, 'android')));
   assert.equal(riderVehicleSummary('nope' as never, 'ios'), '');
 });

@@ -77,6 +77,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [activeCategory, setActiveCategory] = React.useState<string | null>(null);
+  const [categoryViewportWidth, setCategoryViewportWidth] = React.useState(0);
+  const [categoryContentWidth, setCategoryContentWidth] = React.useState(0);
   const [focusTypedSearch, setFocusTypedSearch] = React.useState(false);
   const searchInputRef = React.useRef<TextInputInstance>(null);
   const [saveAs, setSaveAs] = React.useState<SavedPlaceSlot | null>(null);
@@ -463,10 +465,18 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               </Pressable>
             </View>
           ) : null}
+          {!saveAs && categoryViewportWidth > 0 && categoryContentWidth > categoryViewportWidth + 1 ? (
+            <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.categoryBrowseHint}>
+              Swipe to browse categories
+            </Text>
+          ) : null}
           <ScrollView
             horizontal
-            showsHorizontalScrollIndicator={false}
+            testID="search-category-strip"
+            showsHorizontalScrollIndicator
             keyboardShouldPersistTaps="handled"
+            onLayout={(event) => setCategoryViewportWidth(event.nativeEvent.layout.width)}
+            onContentSizeChange={(width) => setCategoryContentWidth(width)}
             contentContainerStyle={styles.categories}
             style={saveAs ? styles.hidden : styles.categoryStrip}
           >

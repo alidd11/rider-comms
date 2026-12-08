@@ -40,7 +40,7 @@ test('lists the most recent rider first with their voice status', async () => {
   await renderSheet();
   const names = screen.getAllByText(/^(Maya|Jay)$/).map((node) => node.props.children);
   expect(names).toEqual(['Jay', 'Maya']);
-  expect(screen.getByRole('header', { name: 'Recent on voice' })).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'Nearby voice controls' })).toBeTruthy();
   expect(screen.getByText('Muted')).toBeTruthy();
   expect(screen.getByText('On voice')).toBeTruthy();
 });
@@ -102,4 +102,17 @@ test('taps inside the sheet don’t close it', async () => {
   await fireEvent.press(screen.getByText('Nearby riders'), { stopPropagation });
   expect(stopPropagation).toHaveBeenCalled();
   expect(props.onClose).not.toHaveBeenCalled();
+});
+
+test('post-session reporting shows only allowed riders and no live voice controls', async () => {
+  const props = await renderSheet({ reportOnly: true, canReport: (id) => id === 'rider-2' });
+  expect(screen.getByRole('header', { name: 'Report a nearby rider' })).toBeTruthy();
+  expect(screen.getByText('Connected on voice')).toBeTruthy();
+  expect(screen.getByText('Report')).toBeTruthy();
+  expect(screen.queryByLabelText('Report Jay')).toBeNull();
+  expect(screen.queryByLabelText('Mute Maya')).toBeNull();
+  expect(screen.queryByLabelText('Block Maya')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Report Maya' }));
+  lastButtons().find((button) => button.text === 'Unsafe behaviour')?.onPress?.();
+  expect(props.client.reportRider).toHaveBeenCalledWith('rider-2', 'unsafe', 'Reported from Nearby Voice');
 });

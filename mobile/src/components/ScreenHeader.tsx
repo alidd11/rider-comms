@@ -12,15 +12,16 @@ type ScreenHeaderProps = {
   onBack?: () => void;
   /** What the back chevron says to screen readers. */
   backLabel?: string;
+  backTestID?: string;
 };
 
 /** Shared hierarchy for every non-map root screen. */
-export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go back' }: ScreenHeaderProps): React.JSX.Element {
+export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go back', backTestID }: ScreenHeaderProps): React.JSX.Element {
   const ios = Platform.OS === 'ios';
   return (
     <View style={[styles.header, ios && styles.iosHeader, style]}>
       {onBack ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={ios ? undefined : 8} style={({ pressed }) => [styles.back, ios && styles.iosBack, pressed && pressedFeedback]}>
+        <Pressable testID={backTestID} accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={ios ? undefined : 8} style={({ pressed }) => [styles.back, ios && styles.iosBack, pressed && pressedFeedback]}>
           <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
         </Pressable>
       ) : null}

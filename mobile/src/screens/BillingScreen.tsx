@@ -45,9 +45,10 @@ function PlanCard({
 }) {
   const current = option.action === 'current';
   const isManage = option.action === 'manage';
+  const ios = Platform.OS === 'ios';
   const terms = trialDays ? `2-week free trial, then ${option.priceLabel}` : option.priceLabel;
   return (
-    <View style={[styles.planCard, Platform.OS === 'ios' && menuChrome.card, current && styles.planCardCurrent]}>
+    <View style={[styles.planCard, ios && menuChrome.card, ios && styles.iosPlanCard, current && styles.planCardCurrent]}>
       <View style={styles.planHeading}>
         <View style={styles.planCopy}>
           <Text style={styles.planName}>{option.info.name}</Text>
@@ -73,6 +74,7 @@ function PlanCard({
           onPress={onChoose}
           style={({ pressed }) => [
             isManage ? styles.secondaryButton : styles.primaryButton,
+            ios && styles.iosPlanButton,
             disabled && styles.buttonDisabled,
             pressed && !disabled && (isManage ? styles.buttonPressed : styles.primaryButtonPressed),
           ]}
@@ -97,6 +99,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   const { zoneTier } = useSettings();
   const billing = useBilling();
   const insets = useSafeAreaInsets();
+  const ios = Platform.OS === 'ios';
   const [periodChoice, setPeriodChoice] = React.useState<SubscriptionPeriod | null>(null);
   const [choosing, setChoosing] = React.useState<string | null>(null);
   // The server's answer is the truth; the profile copy covers the moment
@@ -178,7 +181,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      {Platform.OS === 'ios' ? (
+      {ios ? (
         <SettingsHeader title="Your plan" titleTestID="billing-screen-title" topInset={insets.top} onBack={navigation.goBack} />
       ) : (
       <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
@@ -190,12 +193,14 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
       </View>
       )}
 
-      <ScrollView contentContainerStyle={[styles.scroll, Platform.OS === 'ios' && menuChrome.insetContent, { paddingBottom: insets.bottom + spacing.xl }]} showsVerticalScrollIndicator={false}>
-        {Platform.OS === 'ios' ? (
-          <View style={styles.introBlock}>
-            <Text accessibilityRole="header" style={styles.introTitle}>Ride together. Talk farther.</Text>
-            <Text style={styles.introCopy}>Navigation, road alerts and voice chat in group rides are included. Paid plans extend your Nearby voice range.</Text>
-          </View>
+      <ScrollView
+        testID="billing-scroll"
+        contentContainerStyle={[styles.scroll, ios && menuChrome.insetContent, ios && styles.iosContent, { paddingBottom: insets.bottom + (ios ? spacing.sm : spacing.xl) }]}
+        alwaysBounceVertical={!ios}
+        showsVerticalScrollIndicator={ios}
+      >
+        {ios ? (
+          <Text style={styles.iosIntro}>Every plan includes navigation, road alerts and group ride voice. Paid plans extend your Nearby voice range.</Text>
         ) : (
           <Text style={styles.intro}>Every plan includes group rides at any distance with a host code, voice chat, navigation and road alerts. Upgrading extends your Nearby voice range.</Text>
         )}
@@ -214,7 +219,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
         ) : null}
 
         {showPeriodPicker ? (
-          <View style={styles.planChooser}>
+          <View style={[styles.planChooser, ios && styles.iosPlanChooser]}>
             {currentOption ? renderOption(currentOption) : null}
             <Text accessibilityRole="header" style={styles.sectionTitle}>Billing period</Text>
             <View style={styles.periodPicker}>
@@ -235,29 +240,35 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
             </View>
           </View>
         ) : null}
-        <View style={styles.plans}>{displayedOptions.map(renderOption)}</View>
+        <View style={[styles.plans, ios && styles.iosPlans]}>{displayedOptions.map(renderOption)}</View>
 
-        <View style={styles.actions}>
+        <View style={[styles.actions, ios && styles.iosActions]}>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: billing.busy !== null, busy: billing.busy === 'restore' }}
             disabled={billing.busy !== null}
             onPress={() => void billing.restore()}
-            style={({ pressed }) => [styles.linkButton, pressed && styles.buttonPressed]}
+            style={({ pressed }) => [styles.linkButton, ios && styles.iosLinkButton, pressed && styles.buttonPressed]}
           >
             {billing.busy === 'restore' ? <ActivityIndicator color={colors.textPrimary} /> : <Text style={styles.linkButtonText}>Restore purchases</Text>}
           </Pressable>
           {isPaidTier(tier) ? (
-            <Pressable accessibilityRole="button" onPress={() => void billing.manage()} style={({ pressed }) => [styles.linkButton, pressed && styles.buttonPressed]}>
+            <Pressable accessibilityRole="button" onPress={() => void billing.manage()} style={({ pressed }) => [styles.linkButton, ios && styles.iosLinkButton, pressed && styles.buttonPressed]}>
               <Text style={styles.linkButtonText}>Manage subscription</Text>
             </Pressable>
           ) : null}
         </View>
 
+        {ios && isAppleStore ? (
+          <Text style={[styles.terms, styles.iosTerms]}>
+            Your subscription renews automatically {hasAnnual ? 'at the stated price each billing period' : 'at the same price each month'} unless you cancel at least 24 hours before it ends. Renewal is charged within those last 24 hours. Cancel in Apple Account settings and keep access until the period ends. Deleting your Rider Comms account doesn’t cancel a subscription.
+          </Text>
+        ) : (
         <Text style={styles.terms}>
           {options.some(({ period }) => period === 'year') ? 'Premium and Premium+ offer monthly and annual subscriptions.' : 'Premium and Premium+ are monthly subscriptions.'} {isAppleStore ? 'The App Store shows when your first payment is due.' : `Payment is charged to your ${accountName} when you confirm the purchase.`} A subscription renews automatically {options.some(({ period }) => period === 'year') ? 'at the stated price each billing period' : 'at the same price each month'} unless it’s cancelled at least 24 hours before the end of the current period, and your account is charged for the renewal within 24 hours before that. You can manage or cancel it any time in your {storeName} account settings; cancelling keeps your plan until the end of the period you’ve paid for. Deleting your Rider Comms account doesn’t cancel a subscription.
         </Text>
-        <View style={styles.legalLinks}>
+        )}
+        <View style={[styles.legalLinks, ios && styles.iosLegalLinks]}>
           <Text accessibilityRole="link" style={styles.legalLink} onPress={() => void Linking.openURL(LEGAL_LINKS.terms)}>Terms of Use</Text>
           <Text style={styles.legalDot}>·</Text>
           <Text accessibilityRole="link" style={styles.legalLink} onPress={() => void Linking.openURL(LEGAL_LINKS.privacy)}>Privacy Policy</Text>
@@ -283,9 +294,16 @@ const styles = StyleSheet.create({
   headerSpacer: { width: MIN_TOUCH_TARGET },
   scroll: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.lg },
   intro: { ...type.body, color: colors.textSecondary, marginBottom: spacing.lg },
-  introBlock: { gap: spacing.xs, marginBottom: spacing.lg },
-  introTitle: { ...type.heading, color: colors.textPrimary },
-  introCopy: { ...type.body, color: colors.textSecondary },
+  iosContent: { paddingHorizontal: spacing.md, paddingTop: spacing.sm },
+  iosIntro: { ...type.caption, color: colors.textSecondary, marginBottom: spacing.sm },
+  iosPlanChooser: { gap: spacing.xs, marginBottom: spacing.sm },
+  iosPlans: { gap: spacing.sm },
+  iosPlanCard: { padding: spacing.sm },
+  iosPlanButton: { marginTop: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  iosActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: spacing.md, rowGap: 0, marginTop: spacing.xs },
+  iosLinkButton: { minWidth: MIN_TOUCH_TARGET, maxWidth: '100%' },
+  iosTerms: { marginTop: spacing.xs },
+  iosLegalLinks: { marginTop: spacing.xs },
   planChooser: { gap: spacing.sm, marginBottom: spacing.md },
   sectionTitle: { ...type.subheading, color: colors.textPrimary, marginTop: spacing.xs },
   periodPicker: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, padding: spacing.xs, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },

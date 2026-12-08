@@ -28,8 +28,8 @@ export const RIDER_VEHICLE_GROUPS: readonly RiderVehicleGroup[] = ['Motorcycles'
 export function riderVehicleLabel(vehicle: RiderVehicle, platform?: string): string {
   // iOS presentation only. Stored IDs and route eligibility never depend on labels.
   if (platform === 'ios') {
-    if (vehicle === 'motorcycle_large') return 'Motorcycle (over 125 cc)';
-    if (vehicle === 'motorcycle_small') return 'Motorcycle (up to 125 cc)';
+    if (vehicle === 'motorcycle_large') return 'Motorcycle, over 125 cc';
+    if (vehicle === 'motorcycle_small') return 'Motorcycle, 125 cc or less';
   }
   return RIDER_VEHICLE_OPTIONS.find(([option]) => option === vehicle)?.[1] ?? '';
 }
@@ -37,8 +37,8 @@ export function riderVehicleLabel(vehicle: RiderVehicle, platform?: string): str
 export function riderVehicleSummary(vehicle: RiderVehicle, platform?: string): string {
   if (platform !== 'ios') return riderVehicleLabel(vehicle, platform);
   switch (vehicle) {
-    case 'motorcycle_large': return 'Motorcycle · over 125 cc';
-    case 'motorcycle_small': return 'Motorcycle · up to 125 cc';
+    case 'motorcycle_large': return 'Over 125 cc';
+    case 'motorcycle_small': return '125 cc or less';
     case 'scooter': return 'Scooter / moped';
     case 'van': return 'Van / motorhome';
     default: return riderVehicleLabel(vehicle, platform);

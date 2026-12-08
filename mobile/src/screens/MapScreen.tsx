@@ -73,6 +73,7 @@ import { IOS_ROUTE_STOP_LIMIT } from './navigationStopPolicy';
 import { RouteStopPins } from './RouteStopPins';
 import { haptics } from '../haptics';
 import { canDropPin, droppedPinPlace } from '../search/droppedPin';
+import { mapFeaturePlace } from '../search/mapPlaceSelection';
 import { CURATED_ROUTES } from '../routes/curatedRoutes';
 
 const RIDE_MARKER_REFRESH_MS = 10_000;
@@ -104,7 +105,7 @@ export function MapScreen(): React.JSX.Element {
   const [regroupError, setRegroupError] = React.useState(false);
   const [regroupSaving, setRegroupSaving] = React.useState(false);
   const { shareLocation, setShareLocation, unitSystem, navigationProvider, routeAvoidance, setRouteAvoidance, spokenDirections, avatarId, displayName } = useSettings();
-  const { lockedForSafety, speedMps, refreshTracking } = useMovementSafety();
+  const { lockedForSafety, movementState, speedMps, refreshTracking } = useMovementSafety();
   const announcement = useAnnouncement(React.useCallback(() => client.getCurrentAnnouncement(), [client]));
   const { muted: voiceMuted, toggleMuted: toggleVoiceMuted, voiceConnected } = useVoiceMute();
   const [rideBarHeight, setRideBarHeight] = React.useState(0);
@@ -818,6 +819,10 @@ export function MapScreen(): React.JSX.Element {
 
   const canInspectMapHazards = !activeRoute && !routePreview && !lockedForSafety;
   const showMapHeader = segment === 'public' && !lockedForSafety && !activeRoute && !routePreview;
+  const canOpenMapPlace = Platform.OS === 'ios' && mapFocused && showMapHeader
+    && !drawerOpen && !reportSheetOpen && !selectedHazard && !navigationArrival && !navigationLoading;
+  const hideMapPlaceWhileMoving = lockedForSafety && Boolean(selectedPlace?.id.startsWith('map-feature:'));
+
   const inlineMapWarnings = Platform.OS === 'ios' && mapFocused && showMapHeader;
   const mapHeaderTop = insets.top + spacing.sm;
   const showAnnouncement = segment === 'public' && !lockedForSafety && !activeRoute && !selectedDestination && !selectedHazard;
@@ -858,6 +863,14 @@ export function MapScreen(): React.JSX.Element {
             showsTraffic={Boolean(activeRoute)}
             showsBuildings={Platform.OS !== 'ios' || !activeRoute}
             showsPointsOfInterests={Platform.OS !== 'ios' || !activeRoute}
+            {...(Platform.OS === 'ios' ? { iosPlaceSelectionEnabled: canOpenMapPlace } : {})}
+            onPoiClick={Platform.OS === 'ios' ? (event) => {
+              if (!canOpenMapPlace) return;
+              const place = mapFeaturePlace(event.nativeEvent);
+              if (!place) return;
+              haptics.select();
+              selectPlace(place);
+            } : undefined}
             toolbarEnabled={false}
             rotateEnabled={Boolean(activeRoute)}
             pitchEnabled={Boolean(activeRoute)}
@@ -953,8 +966,8 @@ export function MapScreen(): React.JSX.Element {
                       lineCap="round"
                       lineJoin="round"
                       zIndex={chosen ? 6 : 5}
-                      tappable={!chosen}
-                      onPress={() => chooseRoutePreview(index)}
+                      tappable={!chosen && !navigationLoading && !lockedForSafety}
+                      onPress={navigationLoading || lockedForSafety ? undefined : () => chooseRoutePreview(index)}
                     />
                   </React.Fragment>
                 );
@@ -986,7 +999,7 @@ export function MapScreen(): React.JSX.Element {
                   zIndex={chosen ? 8 : 7}
                   tracksViewChanges={false}
                   accessibilityLabel={`${choice.text}${chosen ? ', chosen' : ''}`}
-                  onPress={() => chooseRoutePreview(choice.index)}
+                  onPress={navigationLoading || lockedForSafety ? undefined : () => chooseRoutePreview(choice.index)}
                 >
                   <View style={[styles.routePreviewBubble, chosen && styles.routePreviewBubbleChosen]}>
                     <Text style={[styles.routePreviewBubbleText, chosen && styles.routePreviewBubbleTextChosen]}>{choice.time}</Text>
@@ -1277,6 +1290,10 @@ export function MapScreen(): React.JSX.Element {
         findStops={findStopsOnTheWay}
         findPlaceStops={Platform.OS === 'ios' ? findNamedStops : undefined}
         includedStops={Platform.OS === 'ios' ? manualStops : undefined}
+        onConfirmStop={Platform.OS === 'ios' ? (place) => {
+          if (!canAddRouteStop || !hasStopRoute || segment !== 'public') return Promise.resolve(false);
+          return addNavigationStop(place, { inlineFailure: true });
+        } : undefined}
         onChoose={(place) => {
           if (!canAddRouteStop || !hasStopRoute || segment !== 'public') return;
           setStopsSheetOpen(false);
@@ -1286,6 +1303,8 @@ export function MapScreen(): React.JSX.Element {
 
       <HazardReportSheet
         visible={reportSheetOpen}
+        stayOpenWhileParked={Platform.OS === 'ios' && !lockedForSafety
+          && movementState === 'stationary' && speedMps !== null && speedMps <= 0.5}
         onClose={closeReportSheet}
         onReport={handleReport}
       />
@@ -1309,7 +1328,7 @@ export function MapScreen(): React.JSX.Element {
         />
       )}
 
-      {segment === 'public' && !activeRoute && routePreview && (
+      {segment === 'public' && !activeRoute && !lockedForSafety && routePreview && (
         <>
           <RoutePreviewTopBar
             top={insets.top + spacing.sm}
@@ -1319,7 +1338,7 @@ export function MapScreen(): React.JSX.Element {
             replanning={navigationLoading}
             onBack={closeRoutePreview}
             onChangeDestination={() => {
-              // Another destination: back to search, as in Google Maps.
+              // Another destination: back to search.
               closeRoutePreview();
               setNavigationTarget(null);
               setSelectedPlace(null);
@@ -1356,11 +1375,12 @@ export function MapScreen(): React.JSX.Element {
         </>
       )}
 
-      {segment === 'public' && !activeRoute && !routePreview && selectedDestination && !selectedHazard && (
+      {segment === 'public' && !activeRoute && !routePreview && selectedDestination && !selectedHazard && !hideMapPlaceWhileMoving && (
         <DestinationCard
           bottom={insets.bottom + spacing.sm}
           destination={selectedDestination}
           subtitle={selectedDestinationSubtitle}
+          phone={selectedPlace?.phone}
           isRegroup={selectedIsRegroup}
           eta={destinationEta}
           etaUnavailable={destinationEtaUnavailable}
@@ -1466,6 +1486,7 @@ export function MapScreen(): React.JSX.Element {
       <ProximityVoice
         enabled={publicLive}
         peerIds={ridersInZone}
+        key={riderId ?? 'signed-out'}
         presenceResumeVersion={nearbyResumeVersion}
         showHeaderDetails={showMapHeader}
         onHeaderIssueTone={setVoiceNoticeTone}

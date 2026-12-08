@@ -29,6 +29,41 @@ describe('HazardReportSheet', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('gives a parked rider time to read and dismiss without a countdown', async () => {
+    const onClose = jest.fn();
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HazardReportSheet visible stayOpenWhileParked onClose={onClose} onReport={jest.fn()} />
+      </SafeAreaProvider>,
+    );
+    expect(screen.queryByText(/Closes in/)).toBeNull();
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+    expect(onClose).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close report sheet' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes an open parked picker as soon as parked evidence is lost', async () => {
+    const onClose = jest.fn();
+    const onReport = jest.fn();
+    function sheet(visible: boolean, parked: boolean) {
+      return (
+        <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+          <HazardReportSheet visible={visible} stayOpenWhileParked={parked} onClose={onClose} onReport={onReport} />
+        </SafeAreaProvider>
+      );
+    }
+    const { rerender } = await render(sheet(true, true));
+    await rerender(sheet(true, false));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await rerender(sheet(false, false));
+    await rerender(sheet(true, false));
+    expect(screen.getByText(/Closes in 10 seconds/)).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(10_000); });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onReport).not.toHaveBeenCalled();
+  });
+
   it('keeps one-tap category selection separate from dismissing the sheet', async () => {
     const onClose = jest.fn();
     const onReport = jest.fn();

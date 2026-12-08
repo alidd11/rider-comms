@@ -194,7 +194,7 @@ export interface InAppNavigation {
   moveRouteStop: (index: number, direction: -1 | 1) => Promise<boolean>;
   removeRouteStop: (index: number) => Promise<boolean>;
   findStopsOnTheWay: (query: string) => Promise<StopOnTheWay<PlaceAlongRoute>[]>;
-  addNavigationStop: (place: { lat: number; lon: number; name: string }) => Promise<boolean>;
+  addNavigationStop: (place: { lat: number; lon: number; name: string }, options?: { inlineFailure: boolean }) => Promise<boolean>;
   /** Drops the stop on the way (not wanted after all) and routes on from here. */
   skipNavigationStop: () => Promise<boolean>;
 }
@@ -769,6 +769,7 @@ export function useInAppNavigation(
   const editPreviewStops = React.useCallback(async (
     next: readonly NavigationStop[],
     failure: string,
+    inlineFailure = false,
   ): Promise<boolean> => {
     const planning = routePreviewRef.current;
     if (!planning || stopEditPending.current || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
@@ -776,7 +777,7 @@ export function useInAppNavigation(
     setEditingRouteStops(true);
     try {
       const applied = await planRoutePreviewRef.current(routeAvoidanceRef.current, planning.style, next);
-      if (!applied && routePreviewRef.current === planning && !stopEditingLocked.current) {
+      if (!applied && !inlineFailure && routePreviewRef.current === planning && !stopEditingLocked.current) {
         Alert.alert(failure, 'The route shown is unchanged. Try again.');
       }
       return applied;
@@ -786,7 +787,7 @@ export function useInAppNavigation(
     }
   }, []);
 
-  const addNavigationStop = React.useCallback((place: { lat: number; lon: number; name: string }): Promise<boolean> => {
+  const addNavigationStop = React.useCallback((place: { lat: number; lon: number; name: string }, options?: { inlineFailure: boolean }): Promise<boolean> => {
     const planning = !activeRoute && routePreviewRef.current;
     const existing = planning ? planning.stops ?? [] : navigationStopsRef.current;
     const stop = { lat: place.lat, lon: place.lon, label: place.name };
@@ -795,7 +796,7 @@ export function useInAppNavigation(
       return Promise.resolve(false);
     }
     const next = Platform.OS === 'ios' ? [...existing, stop] : [stop];
-    return planning ? editPreviewStops(next, 'Couldn’t add that stop')
+    return planning ? editPreviewStops(next, 'Couldn’t add that stop', options?.inlineFailure)
       : editNavigationStops(next, `Stop added: ${place.name}.`, 'Couldn’t add that stop. Try again.');
   }, [activeRoute, editNavigationStops, editPreviewStops]);
 
@@ -897,7 +898,12 @@ export function useInAppNavigation(
   }, [applyInAppRoute, clearPlaceCards, currentLocation, fitPreview, getRouteThroughStops, requestCurrentLocation, setNavigationStop, updateCuratedStops]);
 
   const chooseRoutePreview = React.useCallback((index: number) => {
-    setRoutePreview((current) => current && current.routes[index] ? { ...current, index } : current);
+    const current = routePreviewRef.current;
+    if (!current?.routes[index] || index === current.index) return;
+    // Start may be pressed before React commits the new selection.
+    const selected = { ...current, index };
+    routePreviewRef.current = selected;
+    setRoutePreview(selected);
   }, []);
 
   const closeRoutePreview = React.useCallback(() => {
@@ -953,14 +959,15 @@ export function useInAppNavigation(
   }, [planRoutePreview]);
 
   const startRoutePreview = React.useCallback(() => {
-    if (!routePreview) return;
-    const { routes, index, origin, target, stop, stops } = routePreview;
+    const current = routePreviewRef.current;
+    if (!current) return;
+    const { routes, index, origin, target, stop, stops } = current;
     closeRoutePreview();
     applyInAppRoute(routes[index]!, origin, target, false);
     // Reroutes keep going through the stop until the rider gets there.
     setNavigationStops(stops ?? (stop ? [stop] : []));
     clearPlaceCards();
-  }, [applyInAppRoute, clearPlaceCards, closeRoutePreview, routePreview, setNavigationStops]);
+  }, [applyInAppRoute, clearPlaceCards, closeRoutePreview, setNavigationStops]);
 
   /** Start the *complete* curated itinerary, including the start checkpoint,
    * not a route to its first coordinate. No external navigation handoff. */

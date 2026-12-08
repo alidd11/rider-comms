@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Linking, View, Text, Pressable, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
+import { Linking, Platform, View, Text, Pressable, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -90,8 +90,13 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const { avatarId, displayName, handle, zoneTier, unitSystem } = useSettings();
   const { riderId, client } = useAuth();
   const history = useRideHistory(riderId);
+  const compactHistory = Platform.OS === 'ios';
   const stats = menuRideStats(history, unitSystem);
   const historyNow = Date.now();
+  const latest = history[0];
+  const latestSummary = latest
+    ? rideHistoryLine(latest, unitSystem, historyNow).split(' · ').slice(0, 2).join(' · ')
+    : 'No recent rides yet.';
   const { activeRide } = useRide();
   const { incomingRequests, unreadMessageCount } = useFriends();
   const friendsCount = incomingRequests.length + unreadMessageCount;
@@ -144,19 +149,33 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           <Pressable
             accessibilityRole="button"
             testID="menu-profile-card"
-            accessibilityLabel={`View profile, ${displayName}, ${handle}`}
-            onPress={() => navigation.navigate('SettingsPage', { page: 'myProfile' })}
-            style={({ pressed }) => [styles.profileIdentity, pressed && styles.rowPressed]}
+            accessibilityLabel={compactHistory ? `Recent rides, ${displayName}, ${handle}, ${latestSummary}` : `View profile, ${displayName}, ${handle}`}
+            onPress={() => {
+              if (compactHistory) navigation.navigate('RideHistory');
+              else navigation.navigate('SettingsPage', { page: 'myProfile' });
+            }}
+            style={({ pressed }) => [styles.profileIdentity, compactHistory && styles.profileIdentityCompact, pressed && styles.rowPressed]}
           >
-            <RiderAvatar avatarId={avatarId} size={40} />
-            <View style={styles.profileCopy}>
-              <Text numberOfLines={1} style={menuChrome.profileName}>{displayName}</Text>
-              <Text numberOfLines={1} style={menuChrome.profileHandle}>{handle}</Text>
+            <View style={styles.identityRow}>
+              <RiderAvatar avatarId={avatarId} size={40} />
+              <View style={styles.profileCopy}>
+                <Text numberOfLines={1} style={menuChrome.profileName}>{displayName}</Text>
+                <Text numberOfLines={1} style={menuChrome.profileHandle}>{handle}</Text>
+              </View>
+              {!compactHistory && <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />}
             </View>
-            <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />
+            {compactHistory && (
+              <View style={styles.historyPreview} testID="menu-profile-history">
+                <View style={styles.profileCopy}>
+                  <Text style={styles.rideDate}>Recent rides</Text>
+                  <Text style={styles.rideDetails}>{latestSummary}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />
+              </View>
+            )}
           </Pressable>
 
-          <View style={styles.history} testID="menu-profile-history">
+          {!compactHistory && <View style={styles.history} testID="menu-profile-history">
             <Text style={styles.sectionTitle} accessibilityRole="header" accessibilityLabel="Recent rides, saved on this device">Recent rides</Text>
             {history.length === 0 ? (
               <Text style={styles.statsEmptyText} testID="menu-ride-stats-empty">No recent rides yet.</Text>
@@ -183,7 +202,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
                 })}
               </>
             )}
-          </View>
+          </View>}
         </View>
 
         <View style={styles.navigationSections}>
@@ -225,6 +244,9 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 1 },
   profile: { marginTop: spacing.sm },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 12, paddingHorizontal: 12, paddingVertical: spacing.xs },
+  profileIdentityCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingTop: spacing.sm, paddingBottom: 0 },
+  identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', flexGrow: 1 },
+  historyPreview: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },
   pastRide: { gap: 3, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   rideDate: { ...type.subheading, color: colors.textPrimary, fontSize: 14, lineHeight: 19 },

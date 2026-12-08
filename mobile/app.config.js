@@ -28,6 +28,7 @@ module.exports = ({ config }) => {
         plugin === 'react-native-maps' ? ['react-native-maps', { androidGoogleMapsApiKey }] : plugin,
       ),
       './plugins/withCompactNavigationIsland.cjs',
+      './plugins/withIosPlaceSelection.cjs',
     ],
   };
 };

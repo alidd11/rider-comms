@@ -35,6 +35,7 @@ export const styles = StyleSheet.create({
   // ScrollView fills the spare column height and stretches every chip into
   // a tall oval (Android, and taller than intended on iOS).
   categoryStrip: { flexGrow: 0, flexShrink: 0 },
+  categoryBrowseHint: { ...type.caption, color: colors.textSecondary, marginHorizontal: spacing.md, marginBottom: spacing.xs },
   categories: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: 3, paddingBottom: 12, alignItems: 'center' },
   category: {
     minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14,

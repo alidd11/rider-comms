@@ -13,8 +13,10 @@ export interface VoicePeopleSheetProps {
   voiceStatus?: React.ReactNode;
   speakerStatus?: React.ReactNode;
   client: Pick<RiderCommsClient, 'reportRider' | 'blockRider'>;
-  /** Riders heard this session, oldest first: riderId → display name. */
+  /** Riders listed in the current view, oldest first: riderId → display name. */
   peers: ReadonlyMap<string, string>;
+  reportOnly?: boolean;
+  canReport?: (peerId: string) => boolean;
   mutedPeers: ReadonlySet<string>;
   statusOf: (peerId: string) => string;
   onToggleMute: (peerId: string) => void;
@@ -22,7 +24,7 @@ export interface VoicePeopleSheetProps {
 }
 
 /** Mute, report and block for every rider heard on Nearby Voice (App Store guideline 1.2). */
-export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus, speakerStatus, client, peers, mutedPeers, statusOf, onToggleMute, onBlocked }: VoicePeopleSheetProps): React.JSX.Element {
+export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus, speakerStatus, client, peers, mutedPeers, statusOf, onToggleMute, onBlocked, reportOnly = false, canReport }: VoicePeopleSheetProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -30,8 +32,8 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
         <Pressable accessible={false} style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} onPress={(event) => event.stopPropagation()}>
           <View style={styles.sheetHeader}>
             <View style={styles.titleGroup}>
-              <Text accessibilityRole="header" style={styles.sheetTitle}>Nearby riders</Text>
-              <Text style={styles.headerSubtitle}>Voice and rider controls</Text>
+              <Text accessibilityRole="header" style={styles.sheetTitle}>{reportOnly ? 'Report a nearby rider' : 'Nearby riders'}</Text>
+              <Text style={styles.headerSubtitle}>{reportOnly ? 'Available briefly after you leave Nearby Voice' : 'Voice and rider controls'}</Text>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={({ pressed }) => [styles.iconButton, pressed && pressedFeedback]}>
               <Ionicons name="close" size={22} color={colors.textPrimary} />
@@ -53,8 +55,8 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
               </View>
             ) : (
               <View style={styles.sectionHeading}>
-                <Text accessibilityRole="header" style={styles.sectionTitle}>Recent on voice</Text>
-                <Text style={styles.headerSubtitle}>Mute for this session, or block to hide from each other in Nearby.</Text>
+                <Text accessibilityRole="header" style={styles.sectionTitle}>{reportOnly ? 'Connected on voice' : 'Nearby voice controls'}</Text>
+                {!reportOnly && <Text style={styles.headerSubtitle}>Mute for this session, or block to hide from each other in Nearby.</Text>}
               </View>
             )}
             {[...peers].reverse().map(([peerId, name]) => {
@@ -64,27 +66,27 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
                 <View key={peerId} style={styles.peerRow}>
                   <View style={styles.peerIdentity}>
                     <Text style={styles.peerName} numberOfLines={2}>{name}</Text>
-                    <Text style={styles.peerStatus}>{statusOf(peerId)}</Text>
+                    {!reportOnly && <Text style={styles.peerStatus}>{statusOf(peerId)}</Text>}
                   </View>
-                  <Pressable
+                  {!reportOnly && <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={muted ? `Unmute ${name}` : `Mute ${name}`}
                     onPress={() => onToggleMute(peerId)}
                     style={({ pressed }) => [styles.iconButton, pressed && pressedFeedback]}
                   >
                     <Ionicons name={muted ? 'volume-mute' : 'volume-high-outline'} size={20} color={colors.textSecondary} />
-                  </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Report ${name}`} onPress={() => openReportFlow(client, target)} style={({ pressed }) => [styles.iconButton, pressed && pressedFeedback]}>
-                    <Ionicons name="flag-outline" size={20} color={colors.textSecondary} />
-                  </Pressable>
-                  <Pressable
+                  </Pressable>}
+                  {(!canReport || canReport(peerId)) && <Pressable accessibilityRole="button" accessibilityLabel={`Report ${name}`} onPress={() => openReportFlow(client, target, canReport ? () => canReport(peerId) : undefined)} style={({ pressed }) => [styles.reportButton, pressed && pressedFeedback]}>
+                    <Text style={styles.reportLabel}>Report</Text>
+                  </Pressable>}
+                  {!reportOnly && <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Block ${name}`}
                     onPress={() => confirmBlock(client, target, () => onBlocked(peerId))}
                     style={({ pressed }) => [styles.iconButton, pressed && pressedFeedback]}
                   >
                     <Ionicons name="hand-left-outline" size={20} color={colors.danger} />
-                  </Pressable>
+                  </Pressable>}
                 </View>
               );
             })}
@@ -109,6 +111,8 @@ const styles = StyleSheet.create({
   emptyDescription: { ...type.caption, color: colors.textSecondary, marginTop: spacing.xs },
   sectionHeading: { paddingTop: spacing.sm, paddingBottom: spacing.md },
   sectionTitle: { ...type.subheading, color: colors.textPrimary },
+  reportButton: { minHeight: MIN_TOUCH_TARGET, paddingHorizontal: spacing.sm, justifyContent: 'center' },
+  reportLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '700' },
   iconButton: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   peerRow: { flexDirection: 'row', alignItems: 'center', minHeight: 56, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   peerIdentity: { flex: 1, minWidth: 0 },

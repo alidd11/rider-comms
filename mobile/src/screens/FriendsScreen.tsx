@@ -612,6 +612,7 @@ export function FriendsScreen(): React.JSX.Element {
             }
           }}
           backLabel={openedFromMenu ? 'Back to menu' : 'Back to map'}
+          backTestID={openedFromMenu ? 'friends-back-to-menu' : undefined}
           action={(
             <ScreenHeaderAction open={addOpen} onPress={() => setAddOpen((value) => !value)}
               label="Add friend" closeLabel="Close add friend" icon="person-add-outline" showLabel={fontScale < 1.35} />

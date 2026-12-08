@@ -97,6 +97,20 @@ describe('BillingScreen', () => {
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.privacy);
   });
 
+  it('keeps the compact iOS Plans page still when it fits and scrollable for overflow', async () => {
+    const { store } = fakeStore();
+    await renderScreen(store);
+    await screen.findByText('£4.49 / month');
+    const scroll = screen.getByTestId('billing-scroll');
+    expect(scroll.props.alwaysBounceVertical).toBe(false);
+    expect(scroll.props.scrollEnabled).not.toBe(false);
+    expect(screen.queryByText('Ride together. Talk farther.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
+    expect(screen.getByRole('link', { name: 'Terms of Use' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Privacy Policy' })).toBeTruthy();
+    expect(screen.getByText(/cancel at least 24 hours/)).toBeTruthy();
+  });
+
   it('uses real annual prices and permits monthly-to-annual changes at the same tier', async () => {
     mockClient.getBilling.mockResolvedValue(PREMIUM);
     const { store, fail } = fakeStore({

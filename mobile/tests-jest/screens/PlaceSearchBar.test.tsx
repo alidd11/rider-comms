@@ -159,6 +159,24 @@ test('a failed lookup of the picked suggestion says so and stays on search', asy
   expect(await screen.findByText('Can’t reach place search')).toBeTruthy();
 });
 
+test('the category strip shows the swipe cue only when the chips outgrow it', async () => {
+  await renderSearchBar();
+  await openSearch();
+  const strip = screen.getByTestId('search-category-strip');
+  const cue = 'Swipe to browse categories';
+
+  expect(screen.queryByText(cue, { includeHiddenElements: true })).toBeNull();
+  await fireEvent(strip, 'contentSizeChange', 500, 55);
+  expect(screen.queryByText(cue, { includeHiddenElements: true })).toBeNull();
+  await fireEvent(strip, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 55 } } });
+  expect(screen.queryByText(cue, { includeHiddenElements: true })).toBeNull();
+  await fireEvent(strip, 'contentSizeChange', 810, 70);
+  expect(screen.getByText(cue, { includeHiddenElements: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Repair' })).toBeTruthy();
+  await fireEvent(strip, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 900, height: 55 } } });
+  expect(screen.queryByText(cue, { includeHiddenElements: true })).toBeNull();
+});
+
 test('category chips run a nearby type search', async () => {
   mockClient.searchNearbyPlaces.mockResolvedValue({ places: [place('c1', 'Corner Coffee')] });
   await renderSearchBar();

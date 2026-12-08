@@ -148,3 +148,55 @@ test('marks an existing stop as on-route rather than allowing a silent duplicate
   await fireEvent.press(action);
   expect(onChoose).not.toHaveBeenCalled();
 });
+
+test('iPhone waits for the route, keeps the typed result on failure and retries the same stop', async () => {
+  let settle: (value: boolean) => void = () => {};
+  const confirm = jest.fn<Promise<boolean>, [typeof bp]>()
+    .mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(true);
+  const close = jest.fn();
+  const choose = jest.fn();
+  const findPlaceStops = jest.fn(async () => [bp]);
+  const view = await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <StopsOnTheWaySheet visible onClose={close} findStops={jest.fn(async () => [])} onChoose={choose} onConfirmStop={confirm} findPlaceStops={findPlaceStops} />
+    </SafeAreaProvider>,
+  );
+  await fireEvent.changeText(view.getByLabelText('Search for a stop'), 'GU1 4UT');
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
+  const add = await view.findByRole('button', { name: 'Add stop, BP' });
+  expect(view.queryByText('Detour estimate unavailable')).toBeNull();
+  await fireEvent.press(add);
+  expect(view.getByText('Updating your route…')).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Adding stop, BP' })).toBeDisabled();
+  expect(close).not.toHaveBeenCalled();
+  await act(async () => { settle(false); });
+  expect(view.getByText(/Your route is unchanged/)).toBeTruthy();
+  expect(view.getByLabelText('Search for a stop').props.value).toBe('GU1 4UT');
+  await fireEvent.press(view.getByRole('button', { name: 'Add stop, BP' }));
+  expect(view.getByText(/Your route is unchanged/)).toBeTruthy();
+  expect(close).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByRole('button', { name: 'Add stop, BP' }));
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(confirm.mock.calls).toEqual([[bp], [bp], [bp]]);
+  expect(findPlaceStops.mock.calls).toEqual([['GU1 4UT']]);
+  expect(choose).not.toHaveBeenCalled();
+});
+
+test('a late add cannot close or show an obsolete result after the sheet was dismissed', async () => {
+  let settle: (value: boolean) => void = () => {};
+  const confirm = jest.fn(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+  const close = jest.fn();
+  const findStops = jest.fn(async () => [{ place: shell, text: '+3 min', detourSeconds: 180 }]);
+  const renderSheet = (visible: boolean) => (
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <StopsOnTheWaySheet visible={visible} onClose={close} findStops={findStops} onChoose={jest.fn()} onConfirmStop={confirm} />
+    </SafeAreaProvider>
+  );
+  const view = await render(renderSheet(true));
+  await fireEvent.press(await view.findByRole('button', { name: /Add stop, Shell/ }));
+  await view.rerender(renderSheet(false));
+  await act(async () => { settle(true); });
+  expect(close).not.toHaveBeenCalled();
+});
