@@ -1,6 +1,6 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert, Keyboard, Platform } from 'react-native';
+import { Alert, Keyboard, Platform, TextInput } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiError } from '../../src/api/client';
@@ -251,14 +251,31 @@ test('nearby categories still need location and dismiss the iPhone keyboard', as
 
 test('the Petrol shortcut opens directly to nearby search without focusing the keyboard', async () => {
   const ref = React.createRef<PlaceSearchHandle>();
+  const dismiss = jest.spyOn(Keyboard, 'dismiss');
+  const focus = jest.spyOn(TextInput.State, 'focusTextInput');
   mockClient.searchNearbyPlaces.mockResolvedValue({ places: [] });
-  await render(
-    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
-      <PlaceSearchBar ref={ref} near={NEAR} onSelect={jest.fn()} onRequestLocation={async () => {}} />
-    </SafeAreaProvider>,
-  );
-  await act(async () => ref.current?.open({ category: 'Petrol' }));
+  try {
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <PlaceSearchBar ref={ref} near={NEAR} onSelect={jest.fn()} onRequestLocation={async () => {}} />
+      </SafeAreaProvider>,
+    );
+    await act(async () => ref.current?.open({ category: 'Petrol' }));
+    await fireEvent(screen.getByTestId('place-search-modal'), 'show');
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(focus).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Search for a place').props.autoFocus).toBe(false);
+  } finally {
+    dismiss.mockRestore();
+    focus.mockRestore();
+  }
+});
+
+test('iOS typed search does not request native autofocus before the sheet opens', async () => {
+  await renderSearchBar();
+  await openSearch();
   expect(screen.getByLabelText('Search for a place').props.autoFocus).toBe(false);
+  await fireEvent(screen.getByTestId('place-search-modal'), 'show');
 });
 
 test('lists and clears this rider’s recent places', async () => {

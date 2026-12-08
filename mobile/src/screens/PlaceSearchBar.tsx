@@ -16,6 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import type { TextInputInstance } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { ApplePlaceResultsMap } from './ApplePlaceResultsMap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -76,6 +77,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [activeCategory, setActiveCategory] = React.useState<string | null>(null);
+  const searchInputRef = React.useRef<TextInputInstance>(null);
   const [saveAs, setSaveAs] = React.useState<SavedPlaceSlot | null>(null);
   const [savedCurrent, setSavedCurrent] = React.useState<PlaceResult | null>(null);
   const [results, setResults] = React.useState<PlaceResult[]>([]);
@@ -212,6 +214,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
       setSaveAs(options?.saveAs ?? null);
       setSavedCurrent(options?.saveAs ? options.current ?? null : null);
       if (options?.category) {
+        if (appleSearch) Keyboard.dismiss();
         if (activeCategory !== options.category) invalidateSearch();
         setActiveCategory(options.category);
         setQuery(options.category);
@@ -360,7 +363,18 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         </Pressable>
       ) : null}
 
-      <Modal visible={open} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
+      <Modal
+        testID="place-search-modal"
+        visible={open}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={close}
+        onShow={() => {
+          // Native autofocus can race iOS sheet presentation. Focus only
+          // after it opens, and never for a nearby category shortcut.
+          if (appleSearch && open && !activeCategory) searchInputRef.current?.focus();
+        }}
+      >
         <KeyboardAvoidingView
           style={[styles.screen, { paddingTop: insets.top }]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -372,13 +386,14 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             <View style={styles.inputShell}>
               <Ionicons name="search" size={19} color={colors.textMuted} />
               <TextInput
+                ref={searchInputRef}
                 style={styles.input}
                 accessibilityLabel={saveAs ? `Search for your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
                 value={query}
                 onChangeText={updateQuery}
                 placeholder={saveAs ? `Your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
                 placeholderTextColor={colors.textMuted}
-                autoFocus={!appleSearch || !activeCategory}
+                autoFocus={!appleSearch}
                 returnKeyType="search"
                 autoCorrect={false}
                 clearButtonMode="while-editing"
