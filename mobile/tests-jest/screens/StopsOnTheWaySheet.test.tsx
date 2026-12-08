@@ -3,6 +3,7 @@ import { StyleSheet } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StopsOnTheWaySheet } from '../../src/screens/StopsOnTheWaySheet';
+import { styles as placeSearchStyles } from '../../src/screens/PlaceSearchBar.styles';
 
 const SAFE_AREA_METRICS = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } };
 
@@ -100,7 +101,11 @@ test('searches an exact place separately from categories and never invents a det
       <StopsOnTheWaySheet visible onClose={jest.fn()} findStops={findStops} onChoose={onChoose} findPlaceStops={findPlaceStops} />
     </SafeAreaProvider>,
   );
-  await fireEvent.changeText(view.getByLabelText('Search for a stop'), 'GU1 4UT');
+  const field = view.getByLabelText('Search for a stop');
+  expect(StyleSheet.flatten(field.props.style)).toEqual(StyleSheet.flatten(placeSearchStyles.input));
+  expect(field.props.clearButtonMode).toBe('while-editing');
+  expect(field.props.autoCorrect).toBe(false);
+  await fireEvent.changeText(field, 'GU1 4UT');
   expect(findPlaceStops).not.toHaveBeenCalled();
   await fireEvent.press(view.getByRole('button', { name: 'Search' }));
   expect(findPlaceStops).toHaveBeenCalledWith('GU1 4UT');
@@ -127,4 +132,19 @@ test('ignores a late typed search response after switching to a category', async
   await act(async () => { finish([shell]); });
   expect(view.queryByText('Shell')).toBeNull();
   expect(await view.findByText('No cafés found along the rest of the route.')).toBeTruthy();
+});
+
+test('marks an existing stop as on-route rather than allowing a silent duplicate', async () => {
+  const findStops = jest.fn(async () => [{ place: shell, text: 'On the way', detourSeconds: 0 }]);
+  const onChoose = jest.fn();
+  const view = await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <StopsOnTheWaySheet visible onClose={jest.fn()} findStops={findStops} onChoose={onChoose} includedStops={[shell]} />
+    </SafeAreaProvider>,
+  );
+  const action = await view.findByRole('button', { name: /Already on route, Shell/ });
+  expect(action).toBeDisabled();
+  expect(within(action).getByText('On route')).toBeTruthy();
+  await fireEvent.press(action);
+  expect(onChoose).not.toHaveBeenCalled();
 });

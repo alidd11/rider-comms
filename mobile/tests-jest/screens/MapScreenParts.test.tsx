@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import type { HazardType } from '@rider-comms/shared';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { RidingHud } from '../../src/screens/RidingHud';
 import { NavigationBanner, NavigationControls, NavigationRecentreButton, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
 import { ArrivalCard, DestinationCard, RoutePreviewSheet, RoutePreviewTopBar } from '../../src/screens/MapPlaceCards';
@@ -71,6 +71,7 @@ test('the banner shows the road large, the next road, and notices', async () => 
 });
 
 test('speed badge, trip summary and the control dock', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
   const onHeight = jest.fn();
   const onEnd = jest.fn();
   const onRecentre = jest.fn();
@@ -102,6 +103,7 @@ test('speed badge, trip summary and the control dock', async () => {
   await view.rerender(<NavigationControls bottom={0} canReport={false} muted={false} following={false} {...handlers} />);
   expect(view.queryByRole('button', { name: 'Report on the road' })).toBeNull();
   expect(view.getByRole('button', { name: 'Resume navigation follow mode' })).toBeTruthy();
+  platform.restore();
 });
 
 test('the voice button while navigating: tap to mute, hold for Leave Nearby Voice', async () => {
@@ -454,4 +456,18 @@ test('route options do not advertise ferry avoidance on an unsupported map', asy
   expect(view.queryByRole('switch', { name: 'Avoid ferries' })).toBeNull();
   await fireEvent.press(view.getByRole('switch', { name: 'Avoid tolls' }));
   expect(onToggleAvoid).toHaveBeenCalledWith('tolls');
+});
+
+
+test('preview Start stays outside the scrollable iPhone stop list', async () => {
+  const onStart = jest.fn();
+  const stops = Array.from({ length: 5 }, (_, index) => ({ lat: 51 + index / 100, lon: -0.1, label: `Stop ${index + 1}` }));
+  const view = await render(<RoutePreviewSheet bottom={0} preview={{ ...PREVIEW, stops }}
+    unitSystem="mi" onChoose={jest.fn()} onStart={onStart} onShare={jest.fn()}
+    stopEditor={{ onMove: jest.fn(), onRemove: jest.fn() }} />);
+  const list = within(view.getByTestId('route-preview-scroll'));
+  expect(list.getByTestId('route-stop-list')).toBeTruthy();
+  expect(list.queryByTestId('route-preview-start')).toBeNull();
+  await fireEvent.press(view.getByTestId('route-preview-start'));
+  expect(onStart).toHaveBeenCalledTimes(1);
 });

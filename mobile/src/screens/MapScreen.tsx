@@ -69,6 +69,8 @@ import { StopsOnTheWaySheet } from './StopsOnTheWaySheet';
 import { useNavigationSummary } from './useNavigationSummary';
 import { usePresence } from './usePresence';
 import { useInAppNavigation } from './useInAppNavigation';
+import { IOS_ROUTE_STOP_LIMIT } from './navigationStopPolicy';
+import { RouteStopPins } from './RouteStopPins';
 import { haptics } from '../haptics';
 import { canDropPin, droppedPinPlace } from '../search/droppedPin';
 import { CURATED_ROUTES } from '../routes/curatedRoutes';
@@ -310,6 +312,10 @@ export function MapScreen(): React.JSX.Element {
     addNavigationStop,
     skipNavigationStop,
     navigationStop,
+    navigationStops,
+    editingRouteStops,
+    moveRouteStop,
+    removeRouteStop,
   } = useInAppNavigation(
     client,
     mapRef,
@@ -330,6 +336,7 @@ export function MapScreen(): React.JSX.Element {
     setSelectedHazardId,
     routeAvoidance,
     spokenDirections,
+    lockedForSafety,
   );
 
   // Keep the map full bleed; adjust only the system icons for the night map.
@@ -341,6 +348,9 @@ export function MapScreen(): React.JSX.Element {
   );
 
   const hasStopRoute = Boolean(activeRoute || routePreview);
+  const manualStops = activeRoute ? navigationStops : routePreview?.stops ?? [];
+  const allowsExtraStops = Platform.OS !== 'ios' || manualStops.length < IOS_ROUTE_STOP_LIMIT;
+  const canAddRouteStop = allowsExtraStops && !editingRouteStops && !navigationLoading && !lockedForSafety;
   React.useEffect(() => {
     if (lockedForSafety || !hasStopRoute || segment !== 'public') setStopsSheetOpen(false);
   }, [hasStopRoute, lockedForSafety, segment]);
@@ -494,12 +504,19 @@ export function MapScreen(): React.JSX.Element {
     destinationLabel: navigationDestination?.label ?? '',
     onAddStop: () => setStopsSheetOpen(true),
     stopLabel: navigationStop?.label ?? null,
+    stopEditor: Platform.OS === 'ios' ? {
+      stops: navigationStops,
+      busy: editingRouteStops,
+      onMove: (index: number, direction: -1 | 1) => { void moveRouteStop(index, direction); },
+      onRemove: (index: number) => { void removeRouteStop(index); },
+      canAdd: canAddRouteStop,
+    } : undefined,
     onSkipStop: () => { void skipNavigationStop(); },
     onShareEta: () => {
       const message = navigationEtaShareText(navigationDestination?.label ?? '', navigationArrivalLabel, remainingNavigationMeters, unitSystem);
       void Share.share({ message }).then(() => haptics.success()).catch(() => undefined);
     },
-  } : undefined), [activeRoute, lockedForSafety, navigationStepIndex, navigationDestination, navigationArrivalLabel, navigationStop, remainingNavigationMeters, skipNavigationStop, unitSystem]);
+  } : undefined), [activeRoute, lockedForSafety, navigationStepIndex, navigationDestination, navigationArrivalLabel, navigationStop, navigationStops, editingRouteStops, canAddRouteStop, moveRouteStop, removeRouteStop, remainingNavigationMeters, skipNavigationStop, unitSystem]);
   useTripLiveActivity(
     activeRoute && currentNavigationStep
       ? {
@@ -957,6 +974,7 @@ export function MapScreen(): React.JSX.Element {
                 </Marker>
               );
             }) : null}
+            {Platform.OS === 'ios' ? <RouteStopPins stops={manualStops} /> : null}
             {activeRoute && routeLineCoordinates && (
               <>
                 {curatedRemainingStops.map((stop, index) => (
@@ -1205,11 +1223,11 @@ export function MapScreen(): React.JSX.Element {
           muted={navigationMuted}
           following={navigationFollowing}
           onReport={() => void openReportSheet()}
-          onFindStops={() => setStopsSheetOpen(true)}
+          onFindStops={canAddRouteStop ? () => setStopsSheetOpen(true) : undefined}
           onToggleMute={() => setNavigationMuted((current) => !current)}
           voice={voiceConnected || publicLive || activeRide ? { muted: voiceMuted, onToggleMute: toggleVoiceMuted, onMore: openNavigationVoiceOptions } : null}
           onOverviewOrFollow={() => {
-            if (navigationFollowing) fitRoute(activeRoute);
+            if (Platform.OS === 'ios' || navigationFollowing) fitRoute(activeRoute);
             else void centreOnCurrentLocation();
           }}
         />
@@ -1221,8 +1239,9 @@ export function MapScreen(): React.JSX.Element {
         onClose={() => setStopsSheetOpen(false)}
         findStops={findStopsOnTheWay}
         findPlaceStops={Platform.OS === 'ios' ? findNamedStops : undefined}
+        includedStops={Platform.OS === 'ios' ? manualStops : undefined}
         onChoose={(place) => {
-          if (lockedForSafety || !hasStopRoute || segment !== 'public') return;
+          if (!canAddRouteStop || !hasStopRoute || segment !== 'public') return;
           setStopsSheetOpen(false);
           void addNavigationStop(place);
         }}
@@ -1271,7 +1290,8 @@ export function MapScreen(): React.JSX.Element {
             }}
             onStyle={(style) => void chooseRoutePreviewStyle(style)}
             onToggleAvoid={(key) => void toggleRoutePreviewAvoid(key)}
-            onAddStop={() => setStopsSheetOpen(true)}
+            onAddStop={allowsExtraStops ? () => { if (canAddRouteStop) setStopsSheetOpen(true); } : undefined}
+            allowsMultipleStops={Platform.OS === 'ios'}
           />
           <RoutePreviewSheet
             bottom={0}
@@ -1288,6 +1308,10 @@ export function MapScreen(): React.JSX.Element {
             } : null}
             hazards={previewHazards}
             onRemoveStop={() => { void removeRoutePreviewStop(); }}
+            stopEditor={Platform.OS === 'ios' ? {
+              onMove: (index, direction) => { void moveRouteStop(index, direction); },
+              onRemove: (index) => { void removeRouteStop(index); },
+            } : undefined}
             onChoose={chooseRoutePreview}
             onStart={startRoutePreview}
             onShare={shareRoutePreview}
@@ -1333,10 +1357,10 @@ export function MapScreen(): React.JSX.Element {
             guidanceInstruction={navigationGuidanceInstruction}
             roadAlerts={navigationRoadAlerts}
             notice={navigationNotice}
+            queuedHazardNotice={Platform.OS === 'ios' && queuedReportCount > 0 ? queuedReportsText(queuedReportCount) : undefined}
             onHeight={setNavigationBannerHeight}
           />
-          {/* Bottom-left, as in Google Maps: Re-centre once the map has been
-              moved, otherwise the speedometer. */}
+          {/* Re-centre once the map has been moved, otherwise the speedometer. */}
           {!navigationFollowing ? (
             <NavigationRecentreButton
               bottom={navigationSummaryHeight + spacing.md}

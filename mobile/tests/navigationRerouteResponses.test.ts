@@ -27,6 +27,8 @@ function nativeHarness() {
   const source = `
     const React = { useRef: (current) => ({ current }), useCallback: (callback) => callback };
     ${slice(native, '  const navRerouting =', '  // A stop on the way')}
+    const navigationStopsRef = { current: [] };
+    const curatedStopsRef = { current: [] };
     function routeStops() { return [null, []]; }
     function getRouteThroughStops() { return new Promise((resolve, reject) => replies.push({ resolve, reject })); }
     function setNavigationNotice(notice) { notices.push(notice); }
@@ -37,6 +39,7 @@ function nativeHarness() {
       end: () => { ${finish.match(/\+\+navRouteUpdate\.current;\s+navRerouting\.current = false;/)?.[0] ?? 'throw Error("Missing End invalidation")'} },
       replace: () => { ${start.match(/\+\+navRouteUpdate\.current;\s+navRerouting\.current = false;/)?.[0] ?? 'throw Error("Missing Start invalidation")'} },
       busy: () => navRerouting.current,
+      advanceManualStop: () => { navigationStopsRef.current = []; },
     })
   `;
   const handlers = runInNewContext(stripTypeScriptTypes(source), { origin, applied, notices, replies });
@@ -83,4 +86,14 @@ test('native reports a current reroute failure and releases the progress lock', 
   assert.deepEqual(h.notices, ['Reroute failed']);
   assert.equal(h.busy(), false);
   assert.equal(h.applied.length, 0);
+});
+
+test('native ignores a reroute calculated before a manual stop was reached', async () => {
+  const h = nativeHarness();
+  const pending = h.reroute(oldTarget);
+  h.advanceManualStop();
+  h.replies[0].resolve({ name: 'through the passed stop' });
+  await pending;
+  assert.equal(h.applied.length, 0);
+  assert.equal(h.busy(), false);
 });

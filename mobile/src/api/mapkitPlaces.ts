@@ -1,5 +1,6 @@
 import type { PlacesClient } from './places';
 import { ApiError } from './client.ts';
+import { IOS_PETROL_SEARCH_RADIUS_METERS } from './places.ts';
 import type { PlaceSummary, RiderCommsClient } from './client.ts';
 import { distanceToPathMeters, lookAheadCoordinateOnPath, remainingDistanceOnPathMeters } from './directions.ts';
 import type { InAppNavigationRoute, NavigationRouteStep, RouteCoordinate } from './directions';
@@ -22,8 +23,14 @@ export interface MapKitPlaceBridge {
   search(query: string, categories: string[], latitude: number | null, longitude: number | null, radius: number): Promise<MapKitResult[]>;
 }
 
+const PETROL_CATEGORY = 'MKPOICategoryGasStation';
+const isPetrolQuery = (query: string): boolean => /^petrol station$/i.test(query.trim());
+// These labels explicitly describe a charging point, not a mixed-use forecourt.
+const describesChargingPoint = (name: string): boolean => !/\b(?:petrol|fuel|filling station|service station)\b/i.test(name)
+  && /\b(?:ev|electric(?: vehicle)?)\s+(?:(?:rapid|fast)\s+)?charg(?:ing|e|er)\b/i.test(name);
+
 const CATEGORY: Readonly<Record<string, string>> = {
-  gas_station: 'MKPOICategoryGasStation',
+  gas_station: PETROL_CATEGORY,
   electric_vehicle_charging_station: 'MKPOICategoryEVCharger',
   parking: 'MKPOICategoryParking',
   restaurant: 'MKPOICategoryRestaurant',
@@ -85,11 +92,12 @@ export function createMapKitPlaces(bridge: MapKitPlaceBridge | null): NativeMaps
       if (!bridge) throw new ApiError(503, { error: 'apple_maps_unavailable' });
       const native = bridge;
       const points = probes.map((offset) => lookAheadCoordinateOnPath(start, path, offset));
+      const petrol = isPetrolQuery(query);
       const searchProbe = async (point: RouteCoordinate) => {
         if (native.searchRouteProbe) {
           return native.searchRouteProbe(query, point.lat, point.lon, 4_000);
         }
-        return { status: 'ok' as const, places: await native.search(query, [], point.lat, point.lon, 4_000) };
+        return { status: 'ok' as const, places: await native.search(query, petrol ? [PETROL_CATEGORY] : [], point.lat, point.lon, 4_000) };
       };
       const finished = await Promise.allSettled(points.map(searchProbe));
       const collect = () => {
@@ -98,7 +106,7 @@ export function createMapKitPlaces(bridge: MapKitPlaceBridge | null): NativeMaps
         );
         return {
           hadSuccess: successful.length > 0,
-          places: withMapKitPlaceIds(successful.flat()).filter((place) => distanceToPathMeters(place, path) <= 1_500).slice(0, 12),
+          places: withMapKitPlaceIds(successful.flat()).filter((place) => (!petrol || !describesChargingPoint(place.name)) && distanceToPathMeters(place, path) <= 1_500).slice(0, 12),
         };
       };
       let outcome = collect();
@@ -121,7 +129,9 @@ export function createMapKitPlaces(bridge: MapKitPlaceBridge | null): NativeMaps
         return { places: await appleSearch(bridge, 'vehicle repair', [], near, 5_000) };
       }
       if (!categories.length) return { places: [] };
-      return { places: await appleSearch(bridge, '', categories, near, 5_000) };
+      const petrol = categories.length === 1 && categories[0] === PETROL_CATEGORY;
+      const places = await appleSearch(bridge, '', categories, near, petrol ? IOS_PETROL_SEARCH_RADIUS_METERS : 5_000);
+      return { places: petrol ? places.filter((place) => !describesChargingPoint(place.name)) : places };
     },
     async suggestPlaces(query, near, token) {
       const request = ++latestRequest;

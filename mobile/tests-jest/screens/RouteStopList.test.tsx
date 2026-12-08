@@ -1,0 +1,42 @@
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import { RouteStopList } from '../../src/screens/RouteStopList';
+import { RouteStopPins } from '../../src/screens/RouteStopPins';
+
+jest.mock('react-native-maps', () => ({ Marker: jest.requireActual<typeof import('react-native')>('react-native').View }));
+
+test('labels stops in the displayed order and exposes only valid edits', async () => {
+  const onMove = jest.fn();
+  const onRemove = jest.fn();
+  const stops = [
+    { lat: 51.5, lon: -0.1, label: 'Fuel' },
+    { lat: 51.6, lon: -0.2, label: 'Coffee' },
+  ];
+  const ui = await render(<RouteStopList stops={stops} busy={false} onMove={onMove} onRemove={onRemove} />);
+  expect(screen.getByLabelText('Stop 1: Fuel')).toBeTruthy();
+  expect(screen.getByLabelText('Stop 2: Coffee')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Move Fuel earlier' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Move Coffee later' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Move Coffee earlier' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remove Fuel' }));
+  expect(onMove).toHaveBeenCalledWith(1, -1);
+  expect(onRemove).toHaveBeenCalledWith(0);
+  await ui.rerender(<RouteStopList stops={[...stops].reverse()} busy onMove={onMove} onRemove={onRemove} />);
+  expect(screen.getByLabelText('Stop 1: Coffee')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Remove Fuel' })).toBeDisabled();
+});
+
+test('draws numbered map pins at each coordinate with the current stop order', async () => {
+  const a = { lat: 51.5, lon: -0.1, label: 'Fuel' };
+  const b = { lat: 51.6, lon: -0.2, label: 'Coffee' };
+  const ui = await render(<RouteStopPins stops={[a, b]} />);
+  expect(screen.getByTestId('navigation-route-stop-pin-1').props).toMatchObject({
+    coordinate: { latitude: a.lat, longitude: a.lon }, title: 'Stop 1: Fuel', zIndex: 11,
+  });
+  expect(screen.getByTestId('navigation-route-stop-pin-2').props).toMatchObject({
+    coordinate: { latitude: b.lat, longitude: b.lon }, title: 'Stop 2: Coffee',
+  });
+  await ui.rerender(<RouteStopPins stops={[b, a]} />);
+  expect(screen.getByTestId('navigation-route-stop-pin-1').props.title).toBe('Stop 1: Coffee');
+  await ui.rerender(<RouteStopPins stops={[b]} />);
+  expect(screen.queryByTestId('navigation-route-stop-pin-2')).toBeNull();
+});

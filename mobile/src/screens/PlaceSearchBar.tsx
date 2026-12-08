@@ -23,7 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, elevation, pressedFeedback } from '../theme';
 import { styles } from './PlaceSearchBar.styles';
-import { distanceBetweenMeters, formatPlaceDistance, isSearchQueryValid, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
+import { distanceBetweenMeters, formatPlaceDistance, isSearchQueryValid, IOS_PETROL_SEARCH_RADIUS_METERS, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
 import type { PlaceResult, PlaceSearchFailure, PlaceSuggestion } from '../api/places';
 import { nearbySearchCacheKey, PlacesCache, wrapPlacesSearchWithCache } from '../api/placesCache';
 import { useAuth } from '../auth/AuthContext';
@@ -171,7 +171,11 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     const category = CATEGORIES.find((item) => item.label === activeCategory);
     debounceRef.current = setTimeout(() => {
       if (category && near) {
-        cachedSearchNearbyPlaces({ includedTypes: category.types, query: category.query }, near, client)
+        cachedSearchNearbyPlaces({
+          includedTypes: category.types,
+          query: category.query,
+          ...(appleSearch && category.label === 'Petrol' ? { radiusMeters: IOS_PETROL_SEARCH_RADIUS_METERS } : {}),
+        }, near, client)
           .then((result) => {
             if (requestId !== requestRef.current) return;
             setResults(result.places);
@@ -196,7 +200,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [open, query, activeCategory, near, client, retryToken, locationRequired]);
+  }, [open, query, activeCategory, near, client, retryToken, locationRequired, appleSearch]);
 
   const invalidateSearch = React.useCallback(() => {
     // Invalidate work synchronously, before React runs the next search effect.

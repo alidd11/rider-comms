@@ -31,6 +31,7 @@ import {
 } from '../navigationCamera';
 import {
   NAV_GPS_CHECK_INTERVAL_MS,
+  NAV_GPS_STALE_AFTER_MS,
   NavigationGpsTracker,
   isNavigationGpsNotice,
   navigationGpsNotice,
@@ -69,6 +70,7 @@ import {
 import { bearingDegrees } from './mapMarkers';
 import type { UnitSystem } from '../settings/SettingsContext';
 import { DEFAULT_ROUTE_AVOIDANCE, type RouteAvoidance } from '../routeOptionsPreference';
+import { IOS_ROUTE_STOP_LIMIT } from './navigationStopPolicy';
 import type { CuratedRoute } from '../routes/curatedRoutes';
 import {
   advanceCuratedStops,
@@ -131,6 +133,8 @@ export interface RoutePreview {
   index: number;
   /** A stop added before Start (petrol, a café): every way goes through it. */
   stop?: NavigationStop | null;
+  /** Ordered rider-added stops, excluding the final destination. */
+  stops?: readonly NavigationStop[];
 }
 
 export interface InAppNavigation {
@@ -184,6 +188,10 @@ export interface InAppNavigation {
   resumeFollowingRoute: () => void;
   /** The stop on the way the route goes through, if any. */
   navigationStop: NavigationStop | null;
+  navigationStops: readonly NavigationStop[];
+  editingRouteStops: boolean;
+  moveRouteStop: (index: number, direction: -1 | 1) => Promise<boolean>;
+  removeRouteStop: (index: number) => Promise<boolean>;
   findStopsOnTheWay: (query: string) => Promise<StopOnTheWay<PlaceAlongRoute>[]>;
   addNavigationStop: (place: { lat: number; lon: number; name: string }) => Promise<boolean>;
   /** Drops the stop on the way (not wanted after all) and routes on from here. */
@@ -225,7 +233,12 @@ export function useInAppNavigation(
   setSelectedHazardId: (id: null) => void,
   routeAvoidance: RouteAvoidance = DEFAULT_ROUTE_AVOIDANCE,
   spokenDirections = true,
+  lockedForStopEditing = false,
 ): InAppNavigation {
+  const stopEditingLocked = React.useRef(lockedForStopEditing);
+  stopEditingLocked.current = lockedForStopEditing;
+  const stopEditPending = React.useRef(false);
+  const [editingRouteStops, setEditingRouteStops] = React.useState(false);
   // Settings → Voice and sound: each new route starts muted or not.
   const spokenDirectionsRef = React.useRef(spokenDirections);
   spokenDirectionsRef.current = spokenDirections;
@@ -239,10 +252,8 @@ export function useInAppNavigation(
   const routePreviewRef = React.useRef(routePreview);
   routePreviewRef.current = routePreview;
   // Set once planRoutePreview exists (below), for adding a stop before Start.
-  const planRoutePreviewRef = React.useRef<(avoidance: RouteAvoidance, style: RouteStyle, stop?: NavigationStop | null) => Promise<boolean>>(async () => false);
-  // The screen stays on while navigating, as in Google Maps, Waze and Apple
-  // Maps: a rider glancing down mustn't find a locked phone (PWA: Screen
-  // Wake Lock in 17-navigation.js).
+  const planRoutePreviewRef = React.useRef<(avoidance: RouteAvoidance, style: RouteStyle, stops?: readonly NavigationStop[]) => Promise<boolean>>(async () => false);
+  // Keep the screen awake for a rider glancing down while navigating.
   const navigating = activeRoute !== null;
   React.useEffect(() => {
     if (!navigating) return;
@@ -276,12 +287,16 @@ export function useInAppNavigation(
   }, []);
   // A stop on the way (petrol found along the route); every route asked for
   // goes through it until the rider gets there.
-  const navigationStopRef = React.useRef<NavigationStop | null>(null);
-  const [navigationStop, setNavigationStopState] = React.useState<NavigationStop | null>(null);
-  const setNavigationStop = React.useCallback((stop: NavigationStop | null) => {
-    navigationStopRef.current = stop;
-    setNavigationStopState(stop);
+  const navigationStopsRef = React.useRef<readonly NavigationStop[]>([]);
+  const [navigationStops, setNavigationStopsState] = React.useState<readonly NavigationStop[]>([]);
+  const setNavigationStops = React.useCallback((stops: readonly NavigationStop[]) => {
+    navigationStopsRef.current = stops;
+    setNavigationStopsState(stops);
   }, []);
+  const navigationStop = navigationStops[0] ?? null;
+  const setNavigationStop = React.useCallback((stop: NavigationStop | null) => {
+    setNavigationStops(stop ? [stop] : []);
+  }, [setNavigationStops]);
   // The stop, as the last argument of a route request, only when there is one.
   const curatedStopsRef = React.useRef<CuratedNavigationStop[]>([]);
   const [curatedRemainingStops, setCuratedRemainingStops] = React.useState<CuratedNavigationStop[]>([]);
@@ -291,20 +306,23 @@ export function useInAppNavigation(
   }, []);
   // A petrol stop comes before the remaining curated stops, without replacing
   // the itinerary. This is the backend's ordered `waypoints` contract.
-  const routeStops = React.useCallback((): [NavigationStop | null, CuratedNavigationStop[]] => [navigationStopRef.current, curatedStopsRef.current], []);
-  // Preserve the three-argument contract for an ordinary navigation journey.
-  // The fourth argument is used only for a single ad-hoc stop; the fifth is
-  // reserved for a curated route's actual remaining checkpoints. This also
-  // keeps existing routing and fuel-stop behaviour unchanged.
+  const routeStops = React.useCallback((): [NavigationStop | null, NavigationStop[]] => {
+    const [next, ...remaining] = navigationStopsRef.current;
+    return [next ?? null, [...remaining, ...curatedStopsRef.current]];
+  }, []);
+  // Preserve the three-argument request when there are no stops. When
+  // present, the first manual stop is the via and the remaining ordered
+  // stops precede any still-unreached curated checkpoints.
   const getRouteThroughStops = React.useCallback((
     origin: { lat: number; lon: number },
     target: NavigationTarget,
     via: NavigationStop | null,
-    planned: readonly CuratedNavigationStop[],
+    planned: readonly NavigationStop[],
+    avoidance = routeAvoidanceRef.current,
   ): Promise<InAppNavigationRoute> => {
-    if (planned.length) return client.getDrivingRoute(origin, target, routeAvoidanceRef.current, via, planned);
-    if (via) return client.getDrivingRoute(origin, target, routeAvoidanceRef.current, via);
-    return client.getDrivingRoute(origin, target, routeAvoidanceRef.current);
+    if (planned.length) return client.getDrivingRoute(origin, target, avoidance, via, planned);
+    if (via) return client.getDrivingRoute(origin, target, avoidance, via);
+    return client.getDrivingRoute(origin, target, avoidance);
   }, [client]);
   // Where the rider is and how long is left there, from the latest fix, for
   // the faster-route check.
@@ -332,6 +350,7 @@ export function useInAppNavigation(
   const iosRecentreUntil = React.useRef(0);
   const cameraFitGeneration = React.useRef(0);
   const navGpsTracker = React.useRef(new NavigationGpsTracker());
+  const latestIosNavigationFixAt = React.useRef(0);
   const announcedNavigationStep = React.useRef<{ route: InAppNavigationRoute; index: number } | null>(null);
   const navigationPromptProgress = React.useRef<{ route: InAppNavigationRoute; targetIndex: number; stage: number } | null>(null);
   const finalNavigationPrompt = React.useRef<{ route: InAppNavigationRoute; index: number } | null>(null);
@@ -340,14 +359,23 @@ export function useInAppNavigation(
 
   const navigationTopOcclusion = navigationBannerHeight + (Platform.OS === 'ios' ? 0 : insets.top + spacing.sm);
   const fitRoute = React.useCallback((nextRoute: Pick<InAppNavigationRoute, 'coordinates'>, bottomPadding?: number, topPadding?: number) => {
-    if (!mapReady || nextRoute.coordinates.length < 2) return;
+    const map = mapRef.current;
+    if (!mapReady || !map || nextRoute.coordinates.length < 2) return;
     navigationFollowingRef.current = false;
     iosRecentreUntil.current = 0;
     cameraFitGeneration.current += 1;
+    if (navigationCameraFitTimer.current) {
+      clearTimeout(navigationCameraFitTimer.current);
+      navigationCameraFitTimer.current = null;
+    }
     setNavigationFollowing(false);
     navigationCameraHeading.current = null;
     mapHeadingRef.current = 0;
-    mapRef.current?.fitToCoordinates(
+    const ios = Platform.OS === 'ios';
+    // Set orientation first without an animation. A partial camera animation
+    // after fitting inherits the previous zoom and can overwrite route bounds.
+    if (ios) map.setCamera({ heading: 0, pitch: 0 });
+    map.fitToCoordinates(
       nextRoute.coordinates.map((coordinate) => ({ latitude: coordinate.lat, longitude: coordinate.lon })),
       {
         // At least what the banner and trip summary cover, so the route's
@@ -358,11 +386,11 @@ export function useInAppNavigation(
           bottom: bottomPadding ?? Math.max(180, navigationSummaryHeight + 24),
           left: 64,
         },
-        animated: true,
+        animated: !ios || !reduceMotionEnabled,
       }
     );
-    mapRef.current?.animateCamera({ heading: 0, pitch: 0 }, { duration: 250 });
-  }, [mapRef, mapReady, navigationTopOcclusion, navigationSummaryHeight]);
+    if (!ios) map.animateCamera({ heading: 0, pitch: 0 }, { duration: 250 });
+  }, [mapRef, mapReady, navigationTopOcclusion, navigationSummaryHeight, reduceMotionEnabled]);
 
   const focusNavigationCamera = React.useCallback((
     here: { lat: number; lon: number },
@@ -557,6 +585,7 @@ export function useInAppNavigation(
     ++navRouteUpdate.current;
     navRerouting.current = false;
     navGpsTracker.current.reset();
+    latestIosNavigationFixAt.current = 0;
     navigationCameraHeading.current = null;
     iosRecentreUntil.current = 0;
     cameraFitGeneration.current += 1;
@@ -598,14 +627,17 @@ export function useInAppNavigation(
       ++navRouteUpdate.current;
       navRerouting.current = false;
       navigationCameraHeading.current = null;
+      latestIosNavigationFixAt.current = 0;
       setNavigationMuted(!spokenDirectionsRef.current);
       tripRef.current = { trip: startNavigationTrip(Date.now()), label: target.label ?? null };
       setNavigationArrival(null);
     }
-    navigationFollowingRef.current = true;
-    setNavigationFollowing(true);
+    // Replans update guidance, not the rider's decision to browse or view the route.
+    const shouldFollow = !rerouting || Platform.OS !== 'ios' || navigationFollowingRef.current;
+    navigationFollowingRef.current = shouldFollow;
+    setNavigationFollowing(shouldFollow);
     iosRecentreUntil.current = 0;
-    if (chosen.steps[0]) focusNavigationCamera(origin, chosen, 0);
+    if (shouldFollow && chosen.steps[0]) focusNavigationCamera(origin, chosen, 0);
   }, [focusNavigationCamera]);
 
   const requestInAppReroute = React.useCallback(async (
@@ -615,9 +647,11 @@ export function useInAppNavigation(
   ) => {
     const update = beginNavRouteUpdate(true);
     try {
+      const stops = navigationStopsRef.current;
+      const checkpoints = curatedStopsRef.current;
       const [via, pending] = routeStops();
       const nextRoute = await getRouteThroughStops(origin, target, via, pending);
-      if (update === navRouteUpdate.current) applyInAppRoute(nextRoute, origin, target, true);
+      if (update === navRouteUpdate.current && stops === navigationStopsRef.current && checkpoints === curatedStopsRef.current) applyInAppRoute(nextRoute, origin, target, true);
     } catch {
       if (update === navRouteUpdate.current) onFailure();
     } finally {
@@ -637,11 +671,14 @@ export function useInAppNavigation(
       if (checking || navRerouting.current || !progress) return;
       checking = true;
       const update = beginNavRouteUpdate();
+      const stops = navigationStopsRef.current;
+      const checkpoints = curatedStopsRef.current;
       const [via, planned] = routeStops();
       void getRouteThroughStops(progress.here, navigatingTo, via, planned)
         .then((candidate) => {
           const latest = latestRouteProgress.current;
-          if (update !== navRouteUpdate.current || !latest || latest.route !== progress.route) return;
+          if (update !== navRouteUpdate.current || !latest || latest.route !== progress.route
+            || stops !== navigationStopsRef.current || checkpoints !== curatedStopsRef.current) return;
           const saving = fasterRouteSavingSeconds(latest.remainingSeconds, candidate.durationSeconds);
           if (saving <= 0) return;
           const announcement = fasterRouteAnnouncement(saving);
@@ -675,68 +712,101 @@ export function useInAppNavigation(
     return stopsOnTheWay(places, progress?.route === route ? progress.remainingSeconds : route.durationSeconds);
   }, [activeRoute, client, currentLocation]);
 
-  /** Routes through a stop on the way, keeping the destination. */
-  const addNavigationStop = React.useCallback(async (place: { lat: number; lon: number; name: string }): Promise<boolean> => {
-    if (!activeRoute && routePreviewRef.current) {
-      const planning = routePreviewRef.current;
-      const added = await planRoutePreviewRef.current(routeAvoidanceRef.current, planning.style, { lat: place.lat, lon: place.lon, label: place.name });
-      // Only while still choosing: if Ride Safe has started the route
-      // meanwhile, a moving rider gets no alert.
-      if (!added && routePreviewRef.current) Alert.alert('Couldn’t add that stop', 'The route shown is unchanged. Try again.');
-      return added;
-    }
+  // Commit an edit only once the complete replacement route is available.
+  // Keep stop state and the route line in sync when a request fails or goes stale.
+  const editNavigationStops = React.useCallback(async (
+    next: readonly NavigationStop[],
+    message: string,
+    failure: string,
+  ): Promise<boolean> => {
     const progress = latestRouteProgress.current;
-    const here = progress?.here ?? currentLocation;
+    const here = progress?.route === activeRoute ? progress.here : currentLocation;
     const target = navigationDestination;
-    if (!here || !target) return false;
-    const previous = navigationStopRef.current;
-    setNavigationStop({ lat: place.lat, lon: place.lon, label: place.name });
+    if (!activeRoute || !here || !target || stopEditPending.current
+      || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+    stopEditPending.current = true;
+    setEditingRouteStops(true);
+    const previous = navigationStopsRef.current;
+    const checkpoints = curatedStopsRef.current;
     const update = beginNavRouteUpdate(true);
     try {
-      const [via, planned] = routeStops();
-      const route = await getRouteThroughStops(here, target, via, planned);
-      if (update !== navRouteUpdate.current) return false;
-      const added = `Stop added: ${place.name}.`;
-      applyInAppRoute(route, here, target, true, added);
-      if (!navigationMutedRef.current) speakNavigationPrompt(added);
+      const [via, ...ordered] = next;
+      const route = await getRouteThroughStops(here, target, via ?? null, [...ordered, ...checkpoints]);
+      if (update !== navRouteUpdate.current || navigationStopsRef.current !== previous
+        || checkpoints !== curatedStopsRef.current || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+      setNavigationStops(next);
+      applyInAppRoute(route, here, target, true, message);
+      if (!navigationMutedRef.current) speakNavigationPrompt(message);
       return true;
     } catch {
-      if (update !== navRouteUpdate.current) return false;
-      setNavigationStop(previous);
-      setNavigationNotice('Couldn’t add that stop. Try again.');
+      if (update === navRouteUpdate.current && !(Platform.OS === 'ios' && stopEditingLocked.current)) setNavigationNotice(failure);
       return false;
     } finally {
+      stopEditPending.current = false;
+      setEditingRouteStops(false);
       if (update === navRouteUpdate.current) navRerouting.current = false;
     }
-  }, [activeRoute, applyInAppRoute, beginNavRouteUpdate, currentLocation, getRouteThroughStops, navigationDestination, routeStops, setNavigationStop]);
+  }, [activeRoute, applyInAppRoute, beginNavRouteUpdate, currentLocation, getRouteThroughStops, navigationDestination, setNavigationStops]);
 
-  /** Not stopping after all: drop the stop and route straight on, so
-   * reroutes stop steering back to it (PWA: skipNavStop). */
-  const skipNavigationStop = React.useCallback(async (): Promise<boolean> => {
-    const stop = navigationStopRef.current;
-    const progress = latestRouteProgress.current;
-    const here = progress?.here ?? currentLocation;
-    const target = navigationDestination;
-    if (!stop || !here || !target || !activeRoute) return false;
-    setNavigationStop(null);
-    const update = beginNavRouteUpdate(true);
+  const editPreviewStops = React.useCallback(async (
+    next: readonly NavigationStop[],
+    failure: string,
+  ): Promise<boolean> => {
+    const planning = routePreviewRef.current;
+    if (!planning || stopEditPending.current || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+    stopEditPending.current = true;
+    setEditingRouteStops(true);
     try {
-      const [, planned] = routeStops();
-      const route = await getRouteThroughStops(here, target, null, planned);
-      if (update !== navRouteUpdate.current) return false;
-      const skipped = `Skipped ${stop.label}.`;
-      applyInAppRoute(route, here, target, true, skipped);
-      if (!navigationMutedRef.current) speakNavigationPrompt(skipped);
-      return true;
-    } catch {
-      if (update !== navRouteUpdate.current) return false;
-      setNavigationStop(stop);
-      setNavigationNotice('Couldn’t skip that stop. Try again.');
-      return false;
+      const applied = await planRoutePreviewRef.current(routeAvoidanceRef.current, planning.style, next);
+      if (!applied && routePreviewRef.current === planning && !stopEditingLocked.current) {
+        Alert.alert(failure, 'The route shown is unchanged. Try again.');
+      }
+      return applied;
     } finally {
-      if (update === navRouteUpdate.current) navRerouting.current = false;
+      stopEditPending.current = false;
+      setEditingRouteStops(false);
     }
-  }, [activeRoute, applyInAppRoute, beginNavRouteUpdate, currentLocation, getRouteThroughStops, navigationDestination, routeStops, setNavigationStop]);
+  }, []);
+
+  const addNavigationStop = React.useCallback((place: { lat: number; lon: number; name: string }): Promise<boolean> => {
+    const planning = !activeRoute && routePreviewRef.current;
+    const existing = planning ? planning.stops ?? [] : navigationStopsRef.current;
+    const stop = { lat: place.lat, lon: place.lon, label: place.name };
+    if (Platform.OS === 'ios' && (existing.length >= IOS_ROUTE_STOP_LIMIT
+      || existing.some((item) => item.lat === stop.lat && item.lon === stop.lon))) {
+      return Promise.resolve(false);
+    }
+    const next = Platform.OS === 'ios' ? [...existing, stop] : [stop];
+    return planning ? editPreviewStops(next, 'Couldn’t add that stop')
+      : editNavigationStops(next, `Stop added: ${place.name}.`, 'Couldn’t add that stop. Try again.');
+  }, [activeRoute, editNavigationStops, editPreviewStops]);
+
+  const skipNavigationStop = React.useCallback((): Promise<boolean> => {
+    const [stop, ...next] = navigationStopsRef.current;
+    return stop ? editNavigationStops(next, `Skipped ${stop.label}.`, 'Couldn’t skip that stop. Try again.')
+      : Promise.resolve(false);
+  }, [editNavigationStops]);
+
+  const removeRouteStop = React.useCallback((index: number): Promise<boolean> => {
+    const planning = !activeRoute && routePreviewRef.current;
+    const existing = planning ? planning.stops ?? [] : navigationStopsRef.current;
+    const stop = existing[index];
+    if (!stop) return Promise.resolve(false);
+    const next = existing.filter((_, current) => current !== index);
+    return planning ? editPreviewStops(next, 'Couldn’t remove the stop')
+      : editNavigationStops(next, `Removed ${stop.label}.`, 'Couldn’t remove the stop. Try again.');
+  }, [activeRoute, editNavigationStops, editPreviewStops]);
+
+  const moveRouteStop = React.useCallback((index: number, direction: -1 | 1): Promise<boolean> => {
+    const planning = !activeRoute && routePreviewRef.current;
+    const existing = planning ? planning.stops ?? [] : navigationStopsRef.current;
+    const other = index + direction;
+    if (!existing[index] || !existing[other]) return Promise.resolve(false);
+    const next = [...existing];
+    [next[index], next[other]] = [existing[other]!, existing[index]!];
+    return planning ? editPreviewStops(next, 'Couldn’t reorder the stops')
+      : editNavigationStops(next, 'Stops reordered.', 'Couldn’t reorder the stops. Try again.');
+  }, [activeRoute, editNavigationStops, editPreviewStops]);
 
   const fitPreview = React.useCallback((routes: readonly InAppNavigationRoute[]) => {
     fitRoute({ coordinates: routes.flatMap((route) => route.coordinates) }, ROUTE_PREVIEW_SHEET_PADDING, insets.top + ROUTE_PREVIEW_TOP_PADDING);
@@ -809,13 +879,13 @@ export function useInAppNavigation(
   }, []);
 
 
-  /** Asks Google again for the preview's ways there: the riding style
+  /** Replans the preview: the riding style
    * decides motorways (shared routeStyleAvoidsMotorways) and which way is
    * shown first; tolls and ferries come from the rider's settings. */
   const planRoutePreview = React.useCallback(async (
     avoidance: RouteAvoidance,
     style: RouteStyle,
-    stop: NavigationStop | null | undefined = routePreviewRef.current?.stop,
+    stops: readonly NavigationStop[] = routePreviewRef.current?.stops ?? [],
   ): Promise<boolean> => {
     const planning = routePreviewRef.current;
     if (!planning) return false;
@@ -823,13 +893,14 @@ export function useInAppNavigation(
     setNavigationLoading(true);
     try {
       const asked = { ...avoidance, highways: routeStyleAvoidsMotorways(style, avoidance.highways) };
-      // Google offers no other ways for a trip with a stop.
-      const planned = stop
-        ? await client.getDrivingRoute(planning.origin, planning.target, asked, stop)
-        : await client.getDrivingRoute(planning.origin, planning.target, asked);
-      if (request !== routePlanRequest.current || routePreviewRef.current !== planning) return false;
+      const [via, ...ordered] = stops;
+      const planned = await getRouteThroughStops(planning.origin, planning.target, via ?? null, ordered, asked);
+      if (request !== routePlanRequest.current || routePreviewRef.current !== planning
+        || (Platform.OS === 'ios' && stopEditPending.current && stopEditingLocked.current)) return false;
       const routes = [planned, ...(planned.alternatives ?? [])].map(withoutAlternatives);
-      setRoutePreview({ ...planning, style, stop: stop ?? null, routes, choices: routeChoices(routes), index: routeIndexForStyle(routes, style) });
+      const preview = { ...planning, style, stop: via ?? null, stops, routes, choices: routeChoices(routes), index: routeIndexForStyle(routes, style) };
+      routePreviewRef.current = preview;
+      setRoutePreview(preview);
       fitPreview(routes);
       return true;
     } catch {
@@ -837,16 +908,10 @@ export function useInAppNavigation(
     } finally {
       if (request === routePlanRequest.current) setNavigationLoading(false);
     }
-  }, [client, fitPreview]);
+  }, [fitPreview, getRouteThroughStops]);
   planRoutePreviewRef.current = planRoutePreview;
 
-  const removeRoutePreviewStop = React.useCallback(async (): Promise<boolean> => {
-    const planning = routePreviewRef.current;
-    if (!planning?.stop) return false;
-    const removed = await planRoutePreview(routeAvoidanceRef.current, planning.style, null);
-    if (!removed && routePreviewRef.current) Alert.alert('Couldn’t remove the stop', 'The route shown is unchanged. Try again.');
-    return removed;
-  }, [planRoutePreview]);
+  const removeRoutePreviewStop = React.useCallback(() => removeRouteStop(0), [removeRouteStop]);
 
   const replanRoutePreview = React.useCallback(
     (avoidance: RouteAvoidance) => planRoutePreview(avoidance, routePreviewRef.current?.style ?? 'fastest'),
@@ -860,13 +925,13 @@ export function useInAppNavigation(
 
   const startRoutePreview = React.useCallback(() => {
     if (!routePreview) return;
-    const { routes, index, origin, target, stop } = routePreview;
+    const { routes, index, origin, target, stop, stops } = routePreview;
     closeRoutePreview();
     applyInAppRoute(routes[index]!, origin, target, false);
     // Reroutes keep going through the stop until the rider gets there.
-    setNavigationStop(stop);
+    setNavigationStops(stops ?? (stop ? [stop] : []));
     clearPlaceCards();
-  }, [applyInAppRoute, clearPlaceCards, closeRoutePreview, routePreview, setNavigationStop]);
+  }, [applyInAppRoute, clearPlaceCards, closeRoutePreview, routePreview, setNavigationStops]);
 
   /** Start the *complete* curated itinerary, including the start checkpoint,
    * not a route to its first coordinate. No external navigation handoff. */
@@ -929,6 +994,7 @@ export function useInAppNavigation(
       const notice = navigationGpsNotice(navGpsTracker.current.stateAt());
       if (!notice) return;
       navOffRouteSince.current = null;
+      arrivalStoppedSince.current = null;
       setNavigationSpeedMps(null);
       setNavigationNotice(notice);
     }, NAV_GPS_CHECK_INTERVAL_MS);
@@ -947,6 +1013,13 @@ export function useInAppNavigation(
       void releaseNavigationAudioSession().catch(() => {});
     };
   }, [navigationRunning]);
+
+  // Banner measurements can change while a route is active. Use the latest
+  // camera and reroute handlers without tearing down the native location feed.
+  const watchActions = React.useRef({ focusNavigationCamera, requestInAppReroute });
+  React.useLayoutEffect(() => {
+    watchActions.current = { focusNavigationCamera, requestInAppReroute };
+  }, [focusNavigationCamera, requestInAppReroute]);
 
   React.useEffect(() => {
     if (!activeRoute || !navigationDestination || !currentNavigationStep) return;
@@ -968,7 +1041,15 @@ export function useInAppNavigation(
     void watchNavigationLocation(
       (position) => {
         if (cancelled) return;
-        const recovered = navGpsTracker.current.recordFix();
+        const nowMs = Date.now();
+        let fixAt = nowMs;
+        if (Platform.OS === 'ios') {
+          // A batch received after unlock may contain fixes from before GPS was lost.
+          fixAt = Math.min(position.timestamp, nowMs);
+          if (!Number.isFinite(fixAt) || nowMs - fixAt > NAV_GPS_STALE_AFTER_MS || fixAt < latestIosNavigationFixAt.current) return;
+          latestIosNavigationFixAt.current = fixAt;
+        }
+        const recovered = navGpsTracker.current.recordFix(fixAt);
         if (recovered) {
           setNavigationNotice((current) => isNavigationGpsNotice(current) ? null : current);
         }
@@ -988,7 +1069,6 @@ export function useInAppNavigation(
 
         // Snap the fix onto the route and carry it forward by the rider's
         // speed. Off-route checks below keep using the raw fix.
-        const nowMs = Date.now();
         const match = matchFixToPath(puckPath, {
           lat: raw.lat,
           lon: raw.lon,
@@ -997,8 +1077,7 @@ export function useInAppNavigation(
           speedMps: speed,
         }, puckAlongMeters);
         puckAlongMeters = match.distanceAlongMeters;
-        // Drop the ridden part of the line every few metres, as Google and
-        // Apple Maps do.
+        // Trim the ridden part of the line every few metres.
         if (match.snapped && (lineFromMeters === null || Math.abs(match.distanceAlongMeters - lineFromMeters) >= 5)) {
           const ahead = navigationPathAhead(puckPath, match.distanceAlongMeters);
           if (ahead.length >= 2) {
@@ -1036,7 +1115,20 @@ export function useInAppNavigation(
         // Confirm curated checkpoints using the raw GPS fix before checking
         // for arrival. Reaching the destination must not discard a viewpoint
         // that the rider never passed (including after a GPS interruption).
-        const checkpoint = advanceCuratedStops(curatedStopsRef.current, raw, position.coords.accuracy);
+        const added = navigationStopsRef.current;
+        const nextStop = added[0];
+        if (Platform.OS === 'ios' && nextStop) {
+          const accuracy = position.coords.accuracy;
+          if (accuracy != null && Number.isFinite(accuracy) && accuracy >= 0 && accuracy <= NAV_STOP_REACHED_RADIUS_M
+            && metersBetween(raw, nextStop) + accuracy <= NAV_STOP_REACHED_RADIUS_M) {
+            setNavigationStops(added.slice(1));
+            const reached = `You’ve reached ${nextStop.label}.`;
+            setNavigationNotice(reached);
+            if (!navigationMutedRef.current) speakNavigationPrompt(reached);
+          }
+        }
+        const hasAddedStops = Platform.OS === 'ios' && navigationStopsRef.current.length > 0;
+        const checkpoint = advanceCuratedStops(hasAddedStops ? [] : curatedStopsRef.current, raw, position.coords.accuracy);
         if (checkpoint.reached) {
           updateCuratedStops(checkpoint.remaining);
           const reached = `Passed ${checkpoint.reached.label}.`;
@@ -1044,12 +1136,17 @@ export function useInAppNavigation(
           if (!navigationMutedRef.current) speakNavigationPrompt(reached);
         }
 
-        // Arrived: at the end point, or parked close to it (shared
-        // navigationArrival). Curated routes keep their own checkpoint rules.
-        const arrival = stepIndex === activeRoute.steps.length - 1 && curatedStopsRef.current.length === 0
+        // On iOS, immediate arrival needs a raw fix whose uncertainty fits
+        // within the destination radius. The puck is drawn independently.
+        const rawFinishDistance = metersBetween(raw, startingStep.end);
+        const rawFinishAccuracy = position.coords.accuracy;
+        const iosArrivalDistance = rawFinishAccuracy != null && Number.isFinite(rawFinishAccuracy) && rawFinishAccuracy >= 0
+          ? rawFinishDistance + rawFinishAccuracy
+          : Number.POSITIVE_INFINITY;
+        const arrival = stepIndex === activeRoute.steps.length - 1 && curatedStopsRef.current.length === 0 && !hasAddedStops
           ? arrivedAtDestination({
-            distanceMeters: metersBetween(here, startingStep.end),
-            rawDistanceMeters: metersBetween(raw, startingStep.end),
+            distanceMeters: Platform.OS === 'ios' ? iosArrivalDistance : metersBetween(here, startingStep.end),
+            rawDistanceMeters: rawFinishDistance,
             accuracyMeters: position.coords.accuracy,
             speedMps: speed,
             nowMs,
@@ -1063,9 +1160,10 @@ export function useInAppNavigation(
         }
         if (
           stepIndex === activeRoute.steps.length - 1 &&
+          (Platform.OS !== 'ios' || hasAddedStops || curatedStopsRef.current.length > 0) &&
           metersBetween(here, startingStep.end) <= NAV_STEP_ARRIVAL_RADIUS_M
         ) {
-          if (curatedStopsRef.current.length === 0) {
+          if (curatedStopsRef.current.length === 0 && !hasAddedStops) {
             finishInAppNavigation(true);
             return;
           }
@@ -1082,9 +1180,9 @@ export function useInAppNavigation(
             && (previous === null || nowMs - previous >= CURATED_FINISH_REPLAN_COOLDOWN_MS)) {
             curatedFinishReplanAt.current = nowMs;
             navOffRouteSince.current = null;
-            const count = curatedStopsRef.current.length;
+            const count = curatedStopsRef.current.length + (Platform.OS === 'ios' ? navigationStopsRef.current.length : 0);
             setNavigationNotice(`${count} planned ${count === 1 ? 'stop' : 'stops'} remaining. Recalculating…`);
-            void requestInAppReroute(raw, navigationDestination, () => {
+            void watchActions.current.requestInAppReroute(raw, navigationDestination, () => {
               setNavigationNotice('Couldn’t restore the remaining planned stops. Continue with caution.');
             });
           }
@@ -1115,14 +1213,14 @@ export function useInAppNavigation(
             + activeRoute.steps.slice(effectiveIndex + 1).reduce((sum, step) => sum + step.durationSeconds, 0),
         };
         // At the stop: say so, and route straight on from here.
-        const stop = navigationStopRef.current;
-        if (stop && metersBetween(raw, stop) <= NAV_STOP_REACHED_RADIUS_M) {
+        const stop = navigationStopsRef.current[0];
+        if (Platform.OS !== 'ios' && stop && metersBetween(raw, stop) <= NAV_STOP_REACHED_RADIUS_M) {
           setNavigationStop(null);
           const reached = `You’ve reached ${stop.label}.`;
           setNavigationNotice(reached);
           if (!navigationMutedRef.current) speakNavigationPrompt(reached);
         }
-        focusNavigationCamera(
+        watchActions.current.focusNavigationCamera(
           // Apple Maps completes its camera move at its own pace. Follow
           // the current matched position instead of moving a full fix ahead
           // of the independently rendered puck. Keep Android's timed glide.
@@ -1188,7 +1286,7 @@ export function useInAppNavigation(
         navOffRouteSince.current = null;
         setNavigationNotice('Rerouting…');
         if (!navigationMutedRef.current) speakNavigationPrompt('Rerouting.');
-        void requestInAppReroute(raw, navigationDestination, () => {
+        void watchActions.current.requestInAppReroute(raw, navigationDestination, () => {
           setNavigationNotice('Couldn’t reroute. Continue with caution.');
         });
       }
@@ -1221,7 +1319,7 @@ export function useInAppNavigation(
     // so muting or advancing a step doesn't tear down and re-subscribe the
     // GPS watcher.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRoute, currentLocationAccuracyRef, finishInAppNavigation, focusNavigationCamera, navigationDestination, requestInAppReroute, setCurrentLocation, unitSystem, updateCuratedStops]);
+  }, [activeRoute, currentLocationAccuracyRef, finishInAppNavigation, navigationDestination, setCurrentLocation, setNavigationStop, setNavigationStops, unitSystem, updateCuratedStops]);
 
   const dismissNavigationArrival = React.useCallback(() => setNavigationArrival(null), []);
 
@@ -1271,7 +1369,7 @@ export function useInAppNavigation(
     curatedRemainingStops,
     stopFollowingRoute,
     resumeFollowingRoute,
-    routePreview: routePreview ? { target: routePreview.target, style: routePreview.style, routes: routePreview.routes, choices: routePreview.choices, index: routePreview.index, stop: routePreview.stop } : null,
+    routePreview: routePreview ? { target: routePreview.target, style: routePreview.style, routes: routePreview.routes, choices: routePreview.choices, index: routePreview.index, stop: routePreview.stop, stops: routePreview.stops } : null,
     chooseRoutePreview,
     startRoutePreview,
     closeRoutePreview,
@@ -1279,6 +1377,10 @@ export function useInAppNavigation(
     setRoutePreviewStyle,
     removeRoutePreviewStop,
     navigationStop,
+    navigationStops,
+    editingRouteStops,
+    moveRouteStop,
+    removeRouteStop,
     findStopsOnTheWay,
     addNavigationStop,
     skipNavigationStop,

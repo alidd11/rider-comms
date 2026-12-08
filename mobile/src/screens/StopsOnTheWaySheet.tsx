@@ -1,10 +1,11 @@
 import * as React from 'react';
 import { ActivityIndicator, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StopOnTheWay } from '@rider-comms/shared';
 import type { PlaceAlongRoute } from '../api/client';
 import { colors, radii, spacing, type, MIN_TOUCH_TARGET } from '../theme';
+import { styles as placeSearchStyles } from './PlaceSearchBar.styles';
 
 /** What can be searched for along the route (PWA: STOP_KINDS). */
 export const STOP_KINDS = [
@@ -25,12 +26,14 @@ export function StopsOnTheWaySheet({
   onClose,
   findStops,
   findPlaceStops,
+  includedStops = [],
   onChoose,
 }: {
   visible: boolean;
   onClose: () => void;
   findStops: (query: string) => Promise<StopOnTheWay<PlaceAlongRoute>[]>;
   findPlaceStops?: (query: string) => Promise<PlaceAlongRoute[]>;
+  includedStops?: readonly { lat: number; lon: number }[];
   onChoose: (place: PlaceAlongRoute) => void;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
@@ -103,22 +106,27 @@ export function StopsOnTheWaySheet({
         </View>
         {findPlaceStops ? (
           <View style={styles.searchRow}>
-            <TextInput
-              value={queryText}
-              onChangeText={(value) => {
-                setQueryText(value);
-                setCustom(Boolean(value.trim()));
-                setSubmitted('');
-                setStops([]);
-                setStatus('loading');
-              }}
-              onSubmitEditing={submitSearch}
-              placeholder="Address, postcode or place"
-              placeholderTextColor={colors.textMuted}
-              accessibilityLabel="Search for a stop"
-              returnKeyType="search"
-              style={styles.searchInput}
-            />
+            <View style={placeSearchStyles.inputShell}>
+              <Ionicons name="search" size={19} color={colors.textMuted} accessible={false} />
+              <TextInput
+                value={queryText}
+                onChangeText={(value) => {
+                  setQueryText(value);
+                  setCustom(Boolean(value.trim()));
+                  setSubmitted('');
+                  setStops([]);
+                  setStatus('loading');
+                }}
+                onSubmitEditing={submitSearch}
+                placeholder="Address, postcode or place"
+                placeholderTextColor={colors.textMuted}
+                accessibilityLabel="Search for a stop"
+                returnKeyType="search"
+                autoCorrect={false}
+                clearButtonMode="while-editing"
+                style={placeSearchStyles.input}
+              />
+            </View>
             <Pressable onPress={submitSearch} style={styles.close} accessibilityRole="button" disabled={queryText.trim().length < 2} accessibilityState={{ disabled: queryText.trim().length < 2 }}>
               <Text style={styles.closeLabel}>Search</Text>
             </Pressable>
@@ -169,26 +177,29 @@ export function StopsOnTheWaySheet({
           <ScrollView style={styles.results} testID="stops-results" keyboardShouldPersistTaps="handled">
             {stops.map(({ place, text, detourSeconds }) => {
               const detour = detourSeconds === null || !text ? 'Detour estimate unavailable' : text;
+              const included = includedStops.some((stop) => stop.lat === place.lat && stop.lon === place.lon);
               return (
                 <Pressable
                   key={place.id}
                   onPress={() => {
-                    if (picked.current) return;
+                    if (picked.current || included) return;
                     picked.current = true;
                     onChoose(place);
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel={['Add stop', place.name, place.address, detour].filter(Boolean).join(', ')}
+                  disabled={included}
+                  accessibilityState={{ disabled: included }}
+                  accessibilityLabel={[included ? 'Already on route' : 'Add stop', place.name, place.address, detour].filter(Boolean).join(', ')}
                   accessibilityHint="Keeps your destination"
                   style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
                 >
                   <View style={styles.rowText}>
-                    <Text style={styles.rowName} numberOfLines={2}>{place.name}</Text>
-                    {place.address ? <Text style={styles.rowAddress} numberOfLines={2}>{place.address}</Text> : null}
+                    <Text style={custom ? placeSearchStyles.resultName : styles.rowName} numberOfLines={2}>{place.name}</Text>
+                    {place.address ? <Text style={custom ? placeSearchStyles.resultAddress : styles.rowAddress} numberOfLines={2}>{place.address}</Text> : null}
                     <Text style={[styles.rowDetour, detourSeconds === null && styles.rowDetourUnknown]}>{detour}</Text>
                   </View>
                   <View style={styles.add}>
-                    <Text style={styles.addLabel}>Add stop</Text>
+                    <Text style={styles.addLabel}>{included ? 'On route' : 'Add stop'}</Text>
                   </View>
                 </Pressable>
               );
@@ -210,7 +221,6 @@ const styles = StyleSheet.create({
   closeLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '800' },
   title: { ...type.subheading, flex: 1, color: colors.textPrimary, fontSize: 18, fontWeight: '800' },
   searchRow: { flexDirection: 'row', gap: spacing.sm },
-  searchInput: { flex: 1, minWidth: 0, minHeight: MIN_TOUCH_TARGET, paddingHorizontal: spacing.sm, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, ...type.body, color: colors.textPrimary },
   kinds: { flexDirection: 'row', gap: spacing.sm },
   kind: { flex: 1, minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceRaised },
   kindSelected: { backgroundColor: colors.accent, borderColor: colors.accent },

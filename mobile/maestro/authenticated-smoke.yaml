@@ -173,14 +173,24 @@ appId: com.ridercomms.app
           timeout: 15000
       - assertVisible: "Nearby Voice"
       - waitForAnimationToEnd
-      - tapOn:
-          id: ^onboarding-ride-next$
-          retryTapIfNoChange: false
-      - extendedWaitUntil:
-          visible: "Your location"
-          timeout: 15000
-      - assertVisible:
-          id: ^onboarding-continue$
+      # A slow location-page transition can outlast the previous text wait.
+      # Retry the tap only while its old screen is still present.
+      - retry:
+          maxRetries: 2
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: ^onboarding-ride-next$
+                commands:
+                  - tapOn:
+                      id: ^onboarding-ride-next$
+                      retryTapIfNoChange: false
+            - extendedWaitUntil:
+                visible:
+                  id: ^onboarding-continue$
+                timeout: 25000
+      - assertVisible: '^Your location(,.*)?$'
 - retry:
     maxRetries: 4
     commands:

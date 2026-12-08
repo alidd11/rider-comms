@@ -142,8 +142,30 @@ export interface RestoreResult {
   issue?: 'store' | 'account' | 'cancelled';
 }
 
+/** Share a verification already in flight between StoreKit updates and a Restore
+ * tap. Do not cache a result: a later tap must be able to retry a failed request. */
+export function createPurchaseVerifier(store: StoreAdapter, api: BillingApi) {
+  const pending = new Map<string, Promise<VerifyOutcome>>();
+  return (purchase: StorePurchase): Promise<VerifyOutcome> => {
+    const request = verifyRequestFor(purchase);
+    if (!request || !tierForProductId(purchase.productId, purchase.platform)) {
+      return verifyAndFinish(store, api, purchase);
+    }
+    const key = JSON.stringify(request);
+    const existing = pending.get(key);
+    if (existing) return existing;
+    const running = verifyAndFinish(store, api, purchase).finally(() => { pending.delete(key); });
+    pending.set(key, running);
+    return running;
+  };
+}
+
 /** "Restore purchases": re-link every subscription the store account owns. */
-export async function restorePurchases(store: StoreAdapter, api: BillingApi): Promise<RestoreResult> {
+export async function restorePurchases(
+  store: StoreAdapter,
+  api: BillingApi,
+  verify = createPurchaseVerifier(store, api),
+): Promise<RestoreResult> {
   const result: RestoreResult = { status: null, restored: 0, linkedElsewhere: 0, failed: 0 };
   let purchases: StorePurchase[];
   try {
@@ -153,7 +175,7 @@ export async function restorePurchases(store: StoreAdapter, api: BillingApi): Pr
     return { ...result, issue: 'store' };
   }
   for (const purchase of purchases) {
-    const outcome = await verifyAndFinish(store, api, purchase);
+    const outcome = await verify(purchase);
     if (outcome.kind === 'verified') {
       result.restored += 1;
       result.status = outcome.status;

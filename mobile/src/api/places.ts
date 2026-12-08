@@ -18,6 +18,7 @@ export const PLACE_SEARCH_DEBOUNCE_MS = 500;
  * (the web app waits 220ms). */
 export const PLACE_SUGGEST_DEBOUNCE_MS = 250;
 const NEARBY_RADIUS_METERS = 5_000;
+export const IOS_PETROL_SEARCH_RADIUS_METERS = 10_000;
 /** Searches by name reach further: motorcycle parking is sparse. */
 const QUERY_RADIUS_METERS = 15_000;
 
@@ -46,6 +47,7 @@ export function isSearchQueryValid(query: string): boolean {
 
 export interface PlaceCategory {
   includedTypes: readonly string[];
+  radiusMeters?: number;
   /** For kinds Google has no type for (motorcycle parking): search by name. */
   query?: string;
 }
@@ -86,7 +88,7 @@ export async function searchNearbyPlaces(
     near,
   );
   if (result.status !== 'ok') return result;
-  const radius = query ? QUERY_RADIUS_METERS : NEARBY_RADIUS_METERS;
+  const radius = query ? QUERY_RADIUS_METERS : category.radiusMeters ?? NEARBY_RADIUS_METERS;
   return {
     status: 'ok',
     places: result.places

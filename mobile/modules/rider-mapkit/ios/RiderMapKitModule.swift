@@ -11,7 +11,10 @@ public final class RiderMapKitModule: Module {
 
     AsyncFunction("searchRouteProbe") { (query: String, latitude: Double, longitude: Double, radius: Double) async throws -> [String: Any] in
       do {
-        let places = try await Self.search(query, [], latitude, longitude, radius)
+        let categories = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "petrol station"
+          ? [MKPointOfInterestCategory.gasStation.rawValue]
+          : []
+        let places = try await Self.search(query, categories, latitude, longitude, radius)
         return ["status": "ok", "places": places]
       } catch let error as NSError where
         (error.domain == MKErrorDomain && error.code == MKError.Code.serverFailure.rawValue) ||
@@ -100,7 +103,10 @@ public final class RiderMapKitModule: Module {
     }
     do {
       let response = try await search.start()
-      return response.mapItems.prefix(20).compactMap { Self.place($0) }
+      let places = requestedCategories == [.gasStation]
+        ? response.mapItems.filter { $0.pointOfInterestCategory == .gasStation }
+        : response.mapItems
+      return places.prefix(20).compactMap { Self.place($0) }
     } catch let error as NSError where error.domain == MKErrorDomain && error.code == MKError.Code.placemarkNotFound.rawValue {
       return []
     }

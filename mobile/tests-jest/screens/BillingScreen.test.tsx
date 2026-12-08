@@ -223,6 +223,46 @@ describe('BillingScreen', () => {
     expect(mockClient.verifyPurchase).toHaveBeenCalledWith({ platform: 'apple', transactionId: '2000' });
   });
 
+  it('verifies and finishes once when StoreKit also emits the restored transaction', async () => {
+    const owned: StorePurchase = { platform: 'apple', productId: 'premium_monthly', transactionId: '2000', purchaseToken: null, raw: {} };
+    const { store, deliver, fail } = fakeStore({
+      availablePurchases: jest.fn(async () => {
+        deliver(owned);
+        return [owned];
+      }),
+    });
+    const finishCheck: { resolve?: (status: BillingStatus) => void } = {};
+    mockClient.verifyPurchase.mockImplementationOnce(() => new Promise<BillingStatus>((resolve) => { finishCheck.resolve = resolve; }));
+    await renderScreen(store);
+    await screen.findByText('£4.49 / month');
+    await fireEvent.press(screen.getByText('Restore purchases'));
+    expect(mockClient.verifyPurchase).toHaveBeenCalledTimes(1);
+    expect(store.finish).not.toHaveBeenCalled();
+    await act(async () => {
+      fail({ cancelled: false, message: 'A StoreKit event arrived during Restore' });
+    });
+    expect(screen.queryByText('Restore purchases')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => {
+      finishCheck.resolve?.(PREMIUM);
+    });
+    expect(await screen.findByText('Your subscription is restored.')).toBeTruthy();
+    expect(store.finish).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates the plan when StoreKit verifies a purchase while Restore is cancelled', async () => {
+    const owned: StorePurchase = { platform: 'apple', productId: 'premium_monthly', transactionId: '2000', purchaseToken: null, raw: {} };
+    const { store, deliver } = fakeStore({
+      syncForRestore: async () => { deliver(owned); return 'cancelled'; },
+    });
+    await renderScreen(store);
+    await screen.findByText('£4.49 / month');
+    await fireEvent.press(screen.getByText('Restore purchases'));
+    expect(await screen.findByText('Manage subscription')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(mockClient.verifyPurchase).toHaveBeenCalledTimes(1);
+  });
+
   it('sends a paid rider to the store’s subscription settings to cancel or manage', async () => {
     mockClient.getBilling.mockResolvedValue(PREMIUM);
     const { store } = fakeStore();

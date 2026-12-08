@@ -23,9 +23,11 @@ import { NavigationRoadAhead } from '../components/NavigationRoadAhead';
 import { styles } from './MapScreen.styles';
 import { ROUTE_UPDATED_NOTICE } from './useInAppNavigation';
 import { haptics } from '../haptics';
+import { RouteStopList } from './RouteStopList';
+import type { NavigationStop } from './useInAppNavigation';
 
-// The turn banner is the guidance colour day and night, with white type, as
-// in Google Maps (PWA: .nav-banner); night only deepens it.
+// The turn banner uses the guidance colour day and night, with white type;
+// night only deepens it.
 const guidance = StyleSheet.create({
   banner: { backgroundColor: navigationGuidancePanelColors.day, borderColor: 'transparent' },
   bannerNight: { backgroundColor: navigationGuidancePanelColors.night },
@@ -74,6 +76,7 @@ export function NavigationBanner({
   guidanceInstruction,
   roadAlerts,
   notice,
+  queuedHazardNotice,
   onHeight,
 }: {
   top: number;
@@ -87,6 +90,7 @@ export function NavigationBanner({
   guidanceInstruction: string;
   roadAlerts: NavigationRouteHazard[];
   notice: string | null;
+  queuedHazardNotice?: string;
   onHeight: React.Dispatch<React.SetStateAction<number>>;
 }): React.JSX.Element {
   const { night: isNight, palette } = useNavigationPalette();
@@ -163,6 +167,20 @@ export function NavigationBanner({
           <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNotice, isNight && night.secondaryText]}>{notice}</Text>
         </View>
       ) : null}
+      {queuedHazardNotice ? (
+        // The reporting flow already announces transitions to VoiceOver.
+        // Keep this persistent, readable state inside the banner's measured layout.
+        <View
+          testID="navigation-queued-hazard-reports"
+          pointerEvents="none"
+          style={[styles.navigationNoticeRow, styles.navigationNoticeRowInfo, isNight && night.notice, isNight && night.noticeInfo]}
+          accessible
+          accessibilityLabel={queuedHazardNotice}
+        >
+          <Ionicons name="cloud-upload-outline" size={16} color={palette.warning} />
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNotice, isNight && night.secondaryText]}>{queuedHazardNotice}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -221,6 +239,13 @@ export function NavigationTripSummary({
     onShareEta: () => void;
     /** The stop on the way, if any: Add stop becomes Skip it. */
     stopLabel?: string | null;
+    stopEditor?: {
+      stops: readonly NavigationStop[];
+      busy: boolean;
+      canAdd: boolean;
+      onMove: (index: number, direction: -1 | 1) => void;
+      onRemove: (index: number) => void;
+    };
     onSkipStop?: () => void;
   };
 }): React.JSX.Element {
@@ -251,17 +276,17 @@ export function NavigationTripSummary({
       {open && tripDetails ? (
         <View testID="navigation-trip-details" style={styles.navigationTripDetails}>
           <View style={styles.navigationTripActions}>
-            {tripDetails.stopLabel && tripDetails.onSkipStop ? (
+            {!tripDetails.stopEditor && tripDetails.stopLabel && tripDetails.onSkipStop ? (
               <Pressable accessibilityRole="button" accessibilityLabel={`Skip the stop at ${tripDetails.stopLabel}`} onPress={() => { setExpanded(false); haptics.select(); tripDetails.onSkipStop?.(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
                 <Ionicons name="play-skip-forward" size={22} color={palette.textPrimary} />
                 <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Skip stop</Text>
               </Pressable>
-            ) : (
+            ) : !tripDetails.stopEditor || tripDetails.stopEditor.canAdd ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Add stop" onPress={() => { setExpanded(false); tripDetails.onAddStop(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
                 <Ionicons name="add" size={22} color={palette.textPrimary} />
                 <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Add stop</Text>
               </Pressable>
-            )}
+            ) : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Share ETA" onPress={tripDetails.onShareEta} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
               <Ionicons name="share-outline" size={22} color={palette.textPrimary} />
               <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Share ETA</Text>
@@ -271,8 +296,12 @@ export function NavigationTripSummary({
               <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, { color: palette.danger }]}>End</Text>
             </Pressable>
           </View>
-          <Text style={[styles.navigationTripHeading, isNight && night.mutedText]} accessibilityRole="header">Turns</Text>
           <ScrollView style={styles.navigationTripTurns} nestedScrollEnabled>
+            {tripDetails.stopEditor ? (
+              <RouteStopList stops={tripDetails.stopEditor.stops} busy={tripDetails.stopEditor.busy}
+                onMove={tripDetails.stopEditor.onMove} onRemove={tripDetails.stopEditor.onRemove} />
+            ) : null}
+            <Text style={[styles.navigationTripHeading, isNight && night.mutedText]} accessibilityRole="header">Turns</Text>
             {tripDetails.upcomingSteps.map((item, index) => (
               <View key={`${index}-${item.instruction}`} style={[styles.navigationTripTurn, index > 0 && styles.navigationTripTurnDivided]}>
                 <Text style={[styles.navigationTripTurnText, isNight && night.primaryText]}>{item.instruction}</Text>
@@ -369,6 +398,9 @@ export function NavigationControls({
    */
   voice?: { muted: boolean; onToggleMute: () => void; onMore: () => void } | null;
 }): React.JSX.Element {
+  // iOS has a separate, labelled Re-centre action when following is paused.
+  // Keep Overview available in the dock even if the rider has panned away.
+  const showOverview = Platform.OS === 'ios' || following;
   return (
     <View style={[styles.navigationActions, { bottom }]}>
       {canReport && onFindStops && (
@@ -419,24 +451,23 @@ export function NavigationControls({
         <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={24} color={muted ? colors.accentText : colors.textPrimary} />
       </Pressable>
       <Pressable
-        style={({ pressed }) => [styles.navigationActionButton, !following && styles.navigationActionButtonActive, pressed && styles.navigationActionButtonPressed]}
+        style={({ pressed }) => [styles.navigationActionButton, !showOverview && styles.navigationActionButtonActive, pressed && styles.navigationActionButtonPressed]}
         onPress={onOverviewOrFollow}
         accessibilityRole="button"
-        accessibilityLabel={following ? 'Show route overview' : 'Resume navigation follow mode'}
-        accessibilityHint={following ? 'Shows the full route on the map' : 'Keeps the map centred on your ride'}
+        accessibilityLabel={showOverview ? 'Show route overview' : 'Resume navigation follow mode'}
+        accessibilityHint={showOverview ? 'Shows the full route on the map' : 'Keeps the map centred on your ride'}
       >
         <Ionicons
-          name={following ? 'map-outline' : 'navigate'}
+          name={showOverview ? 'map-outline' : 'navigate'}
           size={24}
-          color={following ? colors.textPrimary : colors.accentText}
+          color={showOverview ? colors.textPrimary : colors.accentText}
         />
       </Pressable>
     </View>
   );
 }
 
-/** Google Maps' Re-centre: shown once the rider has moved the map, where the
- * speedometer sits (PWA: #navRecentreBtn). */
+/** Replace the speedometer while the map is not following the rider. */
 export function NavigationRecentreButton({ bottom, onPress }: { bottom: number; onPress: () => void }): React.JSX.Element {
   return (
     <Pressable

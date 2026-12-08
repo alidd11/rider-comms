@@ -11,7 +11,7 @@ import type { BillingPlatform, PaidZoneTier } from '@rider-comms/shared';
  * TLS connection.
  */
 
-export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
+export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
   json(): Promise<unknown>;
@@ -81,8 +81,9 @@ export interface AppleCredentials {
   bundleId: string;
 }
 
-const APPLE_PRODUCTION = 'https://api.storekit.itunes.apple.com';
-const APPLE_SANDBOX = 'https://api.storekit-sandbox.itunes.apple.com';
+const APPLE_PRODUCTION = 'https://api.storekit.apple.com';
+const APPLE_SANDBOX = 'https://api.storekit-sandbox.apple.com';
+const APPLE_REQUEST_TIMEOUT_MS = 8_000;
 // App Store Server API subscription status values.
 const APPLE_STATUS_ACTIVE = 1;
 const APPLE_STATUS_GRACE_PERIOD = 4;
@@ -116,13 +117,40 @@ export class AppleStoreVerifier implements StoreVerifier {
   }
 
   private async statuses(host: string, transactionId: string): Promise<unknown | null> {
-    const response = await this.fetchImpl(`${host}/inApps/v1/subscriptions/${encodeURIComponent(transactionId)}`, {
-      headers: { Authorization: `Bearer ${this.token()}` },
-    });
+    const environment = host === APPLE_SANDBOX ? 'sandbox' : 'production';
+    const signal = AbortSignal.timeout(APPLE_REQUEST_TIMEOUT_MS);
+    const authorization = `Bearer ${this.token()}`;
+    let response: Awaited<ReturnType<FetchLike>>;
+    try {
+      response = await this.fetchImpl(`${host}/inApps/v1/subscriptions/${encodeURIComponent(transactionId)}`, {
+        headers: { Authorization: authorization },
+        signal,
+      });
+    } catch {
+      log('warn', 'apple_subscription_api_unreachable', { environment, timedOut: signal.aborted });
+      throw new StoreVerificationError('store_unavailable', 502);
+    }
     if (response.status === 404) return null;
     if (response.status === 400) throw new StoreVerificationError('invalid_transaction');
-    if (!response.ok) throw new StoreVerificationError('store_unavailable', 502);
-    return response.json();
+    if (!response.ok) {
+      // Record only the upstream status and environment. Never log a URL,
+      // transaction ID, response body, signed payload or Authorization header.
+      log('warn', 'apple_subscription_api_rejected', {
+        environment,
+        upstreamStatus: response.status,
+      });
+      throw new StoreVerificationError('store_unavailable', 502);
+    }
+    try {
+      const body = await response.json();
+      if (!body || typeof body !== 'object' || Array.isArray(body)
+          || typeof (body as { bundleId?: unknown }).bundleId !== 'string'
+          || !Array.isArray((body as { data?: unknown }).data)) throw new Error('unexpected response');
+      return body;
+    } catch {
+      log('warn', 'apple_subscription_api_unreadable', { environment, timedOut: signal.aborted });
+      throw new StoreVerificationError('store_unavailable', 502);
+    }
   }
 
   async verify(transactionId: string): Promise<StoreSubscriptionState> {
@@ -143,23 +171,28 @@ export class AppleStoreVerifier implements StoreVerifier {
     // the latest transaction says which product (tier) is current.
     const candidates: StoreSubscriptionState[] = [];
     for (const group of data as Array<{ lastTransactions?: unknown }>) {
-      if (!Array.isArray(group.lastTransactions)) continue;
+      if (!group || !Array.isArray(group.lastTransactions)) throw new StoreVerificationError('malformed_store_response', 502);
       for (const entry of group.lastTransactions as Array<{ status?: unknown; signedTransactionInfo?: unknown; signedRenewalInfo?: unknown }>) {
-        if (typeof entry.signedTransactionInfo !== 'string') continue;
+        if (!entry || typeof entry.signedTransactionInfo !== 'string') throw new StoreVerificationError('malformed_store_response', 502);
         const transaction = decodeJwsPayload(entry.signedTransactionInfo);
         const renewal = typeof entry.signedRenewalInfo === 'string' ? decodeJwsPayload(entry.signedRenewalInfo) : {};
         const productId = String(transaction.productId ?? '');
         const tier = tierForProductId(productId, 'apple');
         if (!tier || transaction.bundleId !== this.credentials.bundleId) continue;
+        const originalId = String(transaction.originalTransactionId ?? '');
+        const expiration = Number(transaction.expiresDate);
+        if (!/^\d{1,32}$/.test(originalId) || !Number.isSafeInteger(expiration) || expiration <= 0) {
+          throw new StoreVerificationError('malformed_store_response', 502);
+        }
         const graceEnds = Number(renewal.gracePeriodExpiresDate ?? 0);
-        const expiresAt = Math.max(Number(transaction.expiresDate ?? 0), entry.status === APPLE_STATUS_GRACE_PERIOD ? graceEnds : 0);
+        const expiresAt = Math.max(expiration, entry.status === APPLE_STATUS_GRACE_PERIOD ? graceEnds : 0);
         const revoked = transaction.revocationDate !== undefined && transaction.revocationDate !== null;
         const statusActive = entry.status === APPLE_STATUS_ACTIVE || entry.status === APPLE_STATUS_GRACE_PERIOD;
         // The tier follows the product the rider will renew into only once
         // it takes effect; until then the current transaction's product holds.
         candidates.push({
           platform: 'apple',
-          originalId: String(transaction.originalTransactionId ?? ''),
+          originalId,
           productId,
           tier,
           expiresAt,

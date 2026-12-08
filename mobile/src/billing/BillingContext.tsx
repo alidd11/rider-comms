@@ -12,7 +12,7 @@ import {
   purchaseToReplace,
   restoreMessage,
   restorePurchases,
-  verifyAndFinish,
+  createPurchaseVerifier,
   type BillingApi,
   type StoreAdapter,
   type StoreProduct,
@@ -51,6 +51,12 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     getBilling: () => client.getBilling(),
     verifyPurchase: (request) => client.verifyPurchase(request),
   }), [client]);
+  const verify = React.useMemo(() => createPurchaseVerifier(store, api), [store, api]);
+  const currentVerifier = React.useRef<typeof verify | null>(null);
+  React.useLayoutEffect(() => {
+    currentVerifier.current = verify;
+    return () => { currentVerifier.current = null; };
+  }, [verify]);
   const [status, setStatus] = React.useState<BillingStatus | null>(null);
   const [products, setProducts] = React.useState<StoreProduct[]>([]);
   const [connected, setConnected] = React.useState(false);
@@ -72,17 +78,22 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   }, [api]);
 
   const handlePurchase = React.useCallback(async (purchase: StorePurchase) => {
-    const outcome = await verifyAndFinish(store, api, purchase);
+    const startedDuringRestore = restoreInFlight.current;
+    const outcome = await verify(purchase);
+    // Restore owns its spinner and final message, even if StoreKit also emits
+    // a purchase update for the same receipt before Restore has finished.
+    if (currentVerifier.current !== verify) return;
+    if (outcome.kind === 'verified') applyStatus(outcome.status);
+    if (startedDuringRestore || restoreInFlight.current) return;
     setBusy(null);
     if (outcome.kind === 'verified') {
-      applyStatus(outcome.status);
       setMessage(null);
     } else if (outcome.kind === 'linked_elsewhere') {
       setMessage(linkedElsewhereMessage());
     } else if (outcome.kind === 'failed') {
       setMessage(outcome.message);
     }
-  }, [api, applyStatus, store]);
+  }, [applyStatus, verify]);
 
   // The listener stays attached across renders; it always calls the latest handler.
   const handlePurchaseRef = React.useRef(handlePurchase);
@@ -94,6 +105,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     void refresh();
     const removePurchase = store.onPurchase((purchase) => { void handlePurchaseRef.current(purchase); });
     const removeError = store.onError((error) => {
+      if (restoreInFlight.current) return;
       setBusy(null);
       if (!error.cancelled) setMessage('We couldn’t confirm your purchase. If it appears in your store subscriptions, use Restore purchases.');
     });
@@ -168,14 +180,14 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     setMessage(null);
     setBusy('restore');
     try {
-      const result = await restorePurchases(store, api);
+      const result = await restorePurchases(store, api, verify);
       if (result.status) applyStatus(result.status);
       setMessage(restoreMessage(result));
     } finally {
       restoreInFlight.current = false;
       setBusy(null);
     }
-  }, [api, applyStatus, store]);
+  }, [api, applyStatus, store, verify]);
 
   const manage = React.useCallback(async () => {
     const active = status?.subscriptions.find((subscription) => subscription.active);

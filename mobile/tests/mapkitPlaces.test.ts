@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { RiderCommsClient } from '../src/api/client.ts';
 import { appleInstructionManeuver, createMapKitPlaces } from '../src/api/mapkitPlaces.ts';
 import type { MapKitPlaceBridge } from '../src/api/mapkitPlaces.ts';
+import { IOS_PETROL_SEARCH_RADIUS_METERS, searchNearbyPlaces } from '../src/api/places.ts';
 import { navigationOptionsForPlatform, navigationProviderForPlatform } from '../src/navigationPreference.ts';
 
 const a = { lat: 51.5, lon: -0.1 };
@@ -178,4 +180,36 @@ test('iOS does not retry offline or throttled lookups, and preserves genuine emp
   native.searchRouteProbe = async () => ({ status: 'ok', places: [{ ...sample, lat: 55 }] });
   assert.deepEqual(await provider.searchAlongRoute('petrol', longRoute), { places: [] });
   await assert.rejects(createMapKitPlaces(null).searchAlongRoute('petrol', longRoute), /apple_maps_unavailable/);
+});
+
+
+test('iPhone Petrol keeps a wider bounded range, rejects obvious EV-only results and preserves genuine mixed forecourts', async () => {
+  const calls: { categories: string[]; radius: number }[] = [];
+  const petrol = { ...sample, lat: a.lat + .06 };
+  const mixed = { ...sample, name: 'Petrol and EV Charging' };
+  const charger = { ...sample, name: 'Electric Vehicle Charging Point' };
+  const tooFar = { ...sample, name: 'Distant petrol', lat: a.lat + .11 };
+  const provider = createMapKitPlaces({
+    ...fakeNative(),
+    async search(_query, categories, _lat, _lon, radius) {
+      calls.push({ categories, radius });
+      return [charger, petrol, tooFar, mixed];
+    },
+  });
+  const nearby = await searchNearbyPlaces({ includedTypes: ['gas_station'], radiusMeters: IOS_PETROL_SEARCH_RADIUS_METERS }, a, provider);
+  assert.deepEqual(nearby.places.map(({ name }) => name), [mixed.name, petrol.name]);
+  assert.deepEqual(calls.shift(), { categories: ['MKPOICategoryGasStation'], radius: 10_000 });
+
+  const ev = await provider.searchNearbyPlaces(['electric_vehicle_charging_station'], a);
+  assert.ok(ev.places.some(({ name }) => name === charger.name));
+  assert.deepEqual(calls.shift(), { categories: ['MKPOICategoryEVCharger'], radius: 5_000 });
+
+  const routePlaces = await provider.searchAlongRoute('petrol station', [a, b]);
+  assert.deepEqual(routePlaces.places.map(({ name }) => name), [mixed.name]);
+  assert.deepEqual(calls.shift(), { categories: ['MKPOICategoryGasStation'], radius: 4_000 });
+});
+
+test('the iPhone bridge verifies the returned petrol category before applying its result limit', async () => {
+  const bridge = await readFile(new URL('../modules/rider-mapkit/ios/RiderMapKitModule.swift', import.meta.url), 'utf8');
+  assert.match(bridge, /response\.mapItems\.filter \{ \$0\.pointOfInterestCategory == \.gasStation \}[\s\S]*?places\.prefix\(20\)/);
 });
