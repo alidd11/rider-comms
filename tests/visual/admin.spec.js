@@ -533,6 +533,26 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       if (url.pathname === '/admin/social/brand/posts') state.brand.posts.unshift({ id: `brand-${state.brand.posts.length + 1}`, caption: body.caption, asset: body.asset, publishedAt: body.published ? Date.now() : null, revision: 1 });
       return json(200, { ok: true });
     }
+    if (url.pathname === '/admin/approvals' || url.pathname.startsWith('/admin/approvals/')) {
+      if (!ROLE_PERMISSIONS[role].includes('manage_staff')) return json(403, { error: 'permission_required', permission: 'manage_staff' });
+      state.approvals ??= [
+        { id: '11111111-1111-4111-8111-111111111111', kind: 'push_broadcast', payload: {}, summary: 'Push to every rider: “Winter riding”', targetRiderId: null,
+          requestedBy: 'rider_maya', requestNote: 'Seasonal safety', createdAt: Date.now() - 600_000, expiresAt: Date.now() + 80_000_000, status: 'pending', decidedBy: null, decisionNote: null, decidedAt: null },
+        { id: '22222222-2222-4222-8222-222222222222', kind: 'account_delete', payload: {}, summary: 'Delete @rex’s account', targetRiderId: 'rider_rex',
+          requestedBy: ADMIN_ID, requestNote: 'Asked by email', createdAt: Date.now() - 300_000, expiresAt: Date.now() + 80_000_000, status: 'pending', decidedBy: null, decisionNote: null, decidedAt: null },
+        { id: '33333333-3333-4333-8333-333333333333', kind: 'account_delete', payload: {}, summary: 'Delete @old’s account', targetRiderId: 'rider_old',
+          requestedBy: 'rider_maya', requestNote: 'Asked by email', createdAt: Date.now() - 90_000_000, expiresAt: Date.now() - 3_600_000, status: 'rejected', decidedBy: 'rider_admin', decisionNote: 'Identity not confirmed', decidedAt: Date.now() - 80_000_000 },
+      ];
+      if (request.method() === 'GET') return json(200, { items: state.approvals });
+      const [, , , id, step] = url.pathname.split('/');
+      const item = state.approvals.find((candidate) => candidate.id === id);
+      if (!item) return json(404, { error: 'not_found' });
+      state.posts.push({ path: url.pathname, body: request.postDataJSON() });
+      item.status = { approve: 'approved', reject: 'rejected', cancel: 'cancelled' }[step];
+      item.decidedBy = 'rider_admin';
+      item.decisionNote = request.postDataJSON()?.note ?? 'Withdrawn by the requester';
+      return json(200, { approval: item });
+    }
     if (url.pathname === '/admin/safety/report') {
       if (!ROLE_PERMISSIONS[role].includes('view_audit')) return json(403, { error: 'permission_required', permission: 'view_audit' });
       const period = url.searchParams.get('period');
@@ -3113,7 +3133,7 @@ test('notifications: an admin previews, tests, then sends to riders with a note;
   const dialog = page.getByRole('dialog', { name: 'Send to 12 riders?' });
   await expect(dialog).toContainText('15 devices');
   await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Seasonal safety');
-  await dialog.getByRole('button', { name: 'Send now' }).click();
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.locator('.flash')).toHaveText('Sending to 12 riders.');
   expect(state.posts.at(-1)).toEqual({ path: '/admin/broadcasts', body: { title: 'Winter riding', body: 'Roads are icy this week.', route: '#friends', note: 'Seasonal safety' } });
   const sent = page.locator('.broadcast-row');
@@ -4130,4 +4150,39 @@ test('safety report: analysts and partnerships staff don’t see the page', asyn
   await expect(page.locator('.page-title')).not.toHaveText('Safety report');
   await expect(page.locator('#nav [data-view="safety"]')).toBeHidden();
   expect(state.reportPeriods ?? []).toEqual([]);
+});
+
+test('approvals: a second admin approves or refuses a waiting request with a note, and withdraws their own', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  await page.goto('/admin.html#approvals');
+  await expect(page.locator('.page-title')).toHaveText('Approvals');
+  await expect(page.locator('.page-subtitle')).toHaveText('2 waiting for a second admin');
+  const waiting = page.getByRole('list', { name: 'Waiting for approval' });
+  const push = waiting.locator('[data-approval-id="11111111-1111-4111-8111-111111111111"]');
+  await expect(push).toContainText('Push to every rider: “Winter riding”');
+  await expect(push).toContainText('“Seasonal safety”');
+  await push.getByRole('button', { name: 'Approve' }).click();
+  const dialog = page.getByRole('dialog', { name: /^Approve: Push to every rider/ });
+  await expect(dialog).toContainText('It can’t be unsent.');
+  await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Wording checked');
+  await dialog.getByRole('button', { name: 'Approve and send' }).click();
+  await expect.poll(() => state.posts.find((post) => post.path.endsWith('/approve'))?.body).toEqual({ note: 'Wording checked' });
+  // Your own request can only be withdrawn: someone else approves it.
+  const own = page.locator('[data-approval-id="22222222-2222-4222-8222-222222222222"]');
+  await expect(own.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  await own.getByRole('button', { name: 'Withdraw' }).click();
+  await expect.poll(() => state.posts.some((post) => post.path.endsWith('/cancel'))).toBe(true);
+  const history = page.getByRole('list', { name: 'Decided requests' });
+  await expect(history).toContainText('Delete @old’s account');
+  await expect(history.locator('.badge', { hasText: 'Refused' }).first()).toBeVisible();
+  await expect(history).toContainText('“Identity not confirmed”');
+});
+
+test('approvals: only admins see the page', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page, { role: 'moderator' });
+  await page.goto('/admin.html#approvals');
+  await expect(page.locator('.page-title')).not.toHaveText('Approvals');
+  await expect(page.locator('#nav [data-view="approvals"]')).toBeHidden();
 });

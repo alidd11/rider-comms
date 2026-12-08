@@ -68,6 +68,9 @@ describe('trust and safety report', { skip: !hasDatabase && 'DATABASE_URL not se
     await action(ADMIN, null, 'scenic_route_remove');
     await action(ADMIN, null, 'suspend', END + HOUR);
     await getPool().query(
+      `INSERT INTO moderation_actions (id, moderator_id, target_rider_id, report_id, action, note, created_at)
+       VALUES ($1, $2, $2, NULL, 'push_broadcast', '[No second admin available] Seasonal safety', $3)`, [randomUUID(), ADMIN, T + HOUR]);
+    await getPool().query(
       `INSERT INTO company_cases (id, kind, title, description, subject_rider_id, created_by, created_at, updated_at)
        VALUES ($1, 'appeal', 'Suspension appeal', '', $2, $3, $4, $4)`, [APPEAL, RIDER, SUPPORT, T]);
     await getPool().query(
@@ -115,6 +118,8 @@ describe('trust and safety report', { skip: !hasDatabase && 'DATABASE_URL not se
     assert.equal(value(rows, 'Orders to act against illegal content'), NOT_RECORDED);
     assert.equal(value(rows, 'From trusted flaggers'), NOT_RECORDED);
     assert.ok(Number(value(rows, 'People who can make moderation decisions (now)')) >= 1);
+    // A push that needed a second admin but ran alone is counted, so it's visible later.
+    assert.equal(value(rows, 'Deletions and pushes to everyone without a second admin'), 1);
   });
 
   it('reports an empty period as zeros and not-recorded timings', async () => {
