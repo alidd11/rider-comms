@@ -641,6 +641,9 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 /* Tables: sentence-case header on a tint, generous rows, figures right. */
 .table-card { overflow: hidden; }
 .table-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+.table-scroll.fade-end { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+.table-scroll.fade-start { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+.table-scroll.fade-start.fade-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
 .table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .table th {
   height: 40px; padding: 0 16px; text-align: left; white-space: nowrap;
@@ -655,6 +658,9 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 .table .actions-col { width: 1%; white-space: nowrap; text-align: right; }
 .table .actions-col .row-actions { justify-content: flex-end; flex-wrap: nowrap; }
 .matrix th.center, .matrix td.center { text-align: center; }
+/* The permission name stays in view while the role columns scroll on a phone. */
+.pin-first th:first-child, .pin-first td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: inset -1px 0 0 var(--border); }
+.pin-first th:first-child { background: var(--surface-2); }
 .check { color: var(--muted-fg); }
 .check.yes { color: var(--success); font-weight: 700; }
 .route { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--fg-2); white-space: nowrap; }
