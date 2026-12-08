@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { SYSTEM_ACTOR } from './moderationStore.ts';
+import { SOLO_ADMIN_FLAG } from './approvalsStore.ts';
 
 /**
  * The trust and safety report for a period, laid out like the EU Digital
@@ -69,7 +70,7 @@ export async function safetyReport(pool: Pool, start: number, end: number): Prom
   // Every report, about a rider or a Social post, is kept in safety_reports
   // (a Social post report carries source_post_id). That's the lasting record:
   // a post's own report rows go when the post is removed or restored.
-  const [notices, decided, actions, socialRemovedFromNotice, appealsOpened, appealsClosed, team] = await Promise.all([
+  const [notices, decided, actions, socialRemovedFromNotice, appealsOpened, appealsClosed, team, solo] = await Promise.all([
     pool.query<{ reason: string; social: boolean; count: string }>(
       `SELECT reason, source_post_id IS NOT NULL AS social, count(*) AS count
          FROM safety_reports WHERE created_at >= $1 AND created_at < $2
@@ -121,6 +122,12 @@ export async function safetyReport(pool: Pool, start: number, end: number): Prom
       `SELECT count(*) AS count FROM (
          SELECT id FROM users WHERE is_admin
          UNION SELECT rider_id FROM staff_roles WHERE role = 'moderator') AS team`,
+    ),
+    // Actions that needed a second admin but ran alone because there was none.
+    pool.query<{ count: string }>(
+      `SELECT count(*) AS count FROM moderation_actions
+        WHERE action IN ('account_delete', 'push_broadcast') AND created_at >= $1 AND created_at < $2 AND starts_with(note, $3)`,
+      [start, end, SOLO_ADMIN_FLAG],
     ),
   ]);
 
@@ -192,6 +199,7 @@ export async function safetyReport(pool: Pool, start: number, end: number): Prom
   add(SECTION.orders, 'Orders to provide information', '', NOT_RECORDED);
 
   add(SECTION.team, 'People who can make moderation decisions (now)', '', count(team.rows[0]?.count));
+  add(SECTION.team, 'Deletions and pushes to everyone without a second admin', '', count(solo.rows[0]?.count));
   return rows;
 }
 

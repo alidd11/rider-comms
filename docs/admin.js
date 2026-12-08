@@ -15,9 +15,9 @@
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const FORM_VIEWS = new Set(['notifications', 'announcements', 'switches', 'settings', 'social-brand']);
-  const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'safety', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
-  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', safety: 'Safety report', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
-  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', safety: 'view_audit', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
+  const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'safety', 'approvals', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
+  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', safety: 'Safety report', approvals: 'Approvals', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
+  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', safety: 'view_audit', approvals: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
   /** Ready-made reasons staff can start a note from; they can edit before saving. */
   const NOTE_TEMPLATES = {
     dismiss: ['Checked the conversation: no rule broken.', 'Duplicate of an earlier report.', 'Not enough to act on; watching the account.'],
@@ -953,6 +953,7 @@
     cases: 'Internal work cases: incidents, privacy requests, appeals and customer support. You see the workstreams your role covers.',
     partners: 'Seller and advertiser applications. Check each against the checklist and record the decision with a note.',
     safety: 'What riders reported, what staff decided and how quickly, laid out like the EU Digital Services Act transparency template with its codes. Counts only. “Not recorded” means the Staff Hub doesn’t track that yet.',
+    approvals: 'Deleting a rider’s account and sending a push to every rider need a second admin. Requests wait here for a day. When there’s no other admin, the action goes ahead and the audit log says so.',
     staff: 'Who can use the Staff Hub and what each role can do. Only admins add, change or remove staff.',
     system: 'Live health of the service and the outside services it uses, app crash reports, and how long each kind of data is kept.',
   };
@@ -2680,10 +2681,13 @@
     const send = async (extra) => {
       testButton.disabled = sendButton.disabled = true;
       try {
-        await api('POST', '/admin/broadcasts', { ...message(), ...extra });
+        const result = await api('POST', '/admin/broadcasts', { ...message(), ...extra });
         if (!extra.test) Object.assign(broadcastDraft, { title: '', body: '', route: '#map' });
         await render();
-        flash(extra.test ? 'Test sent to your devices.' : `Sending to ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'}.`);
+        // With another admin on the team, a send to everyone waits for them.
+        flash(extra.test ? 'Test sent to your devices.'
+          : result.approval ? 'Sent to another admin to approve. It goes out once they do.'
+          : `Sending to ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'}.`);
       } catch (failure) {
         error.textContent = failure instanceof ApiError && failure.code === 'broadcast_cooldown'
           ? 'A notification went to everyone in the last 10 minutes. Wait a few minutes before sending another.'
@@ -2698,8 +2702,8 @@
       if (!valid()) return;
       const choice = await actionDialog({
         title: `Send to ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'}?`,
-        description: `“${message().title}” goes to ${formatNumber(devices)} ${devices === 1 ? 'device' : 'devices'} now. Riders who turned off Rider Comms updates, and suspended riders, won’t get it. It can’t be unsent.`,
-        confirmLabel: 'Send now',
+        description: `“${message().title}” goes to ${formatNumber(devices)} ${devices === 1 ? 'device' : 'devices'} now. Riders who turned off Rider Comms updates, and suspended riders, won’t get it. If there’s another admin, they approve it first. It can’t be unsent.`,
+        confirmLabel: 'Send',
         templates: ['Service update for all riders.', 'Safety notice.'],
       });
       if (choice) void send({ note: choice.note });
@@ -3344,7 +3348,7 @@
     deleteAccount?.addEventListener('click', async () => {
       const choice = await actionDialog({
         title: `Delete ${name}’s account?`,
-        description: 'Only at the rider’s own verified request, when they can’t delete it in Settings. Everything is deleted straight away and can’t be undone. Reports and staff decisions about them are kept for 2 years.',
+        description: 'Only at the rider’s own verified request, when they can’t delete it in Settings. If there’s another admin, they approve it first. Then everything is deleted and can’t be undone. Reports and staff decisions about them are kept for 2 years.',
         confirmLabel: 'Delete account', danger: true,
         fields: [{ name: 'confirm', label: `Type ${rider.username} to confirm`, maxlength: 40 }],
       });
@@ -3352,9 +3356,14 @@
       if (choice.fields.confirm !== rider.username) { flash('Not deleted: the username didn’t match.', 'danger'); return; }
       deleteAccount.disabled = true;
       try {
-        await api('POST', `/admin/riders/${encodeURIComponent(rider.riderId)}/delete`, { note: choice.note, confirmUsername: choice.fields.confirm });
-        location.hash = '#riders';
-        flash(`${name}’s account was deleted.`);
+        const result = await api('POST', `/admin/riders/${encodeURIComponent(rider.riderId)}/delete`, { note: choice.note, confirmUsername: choice.fields.confirm });
+        if (result.approval) {
+          deleteAccount.disabled = false;
+          flash(`Sent to another admin to approve. ${name}’s account is deleted once they do.`);
+        } else {
+          location.hash = '#riders';
+          flash(`${name}’s account was deleted.`);
+        }
       } catch (error) {
         deleteAccount.disabled = false;
         flash(actionErrorMessage(error), 'danger');
@@ -4220,6 +4229,94 @@
     );
   }
 
+  // ----------------------------------------------------------- Approvals
+  const APPROVAL_STATUS = {
+    pending: ['Waiting', 'warning'], approved: ['Approved', 'success'], rejected: ['Refused', 'danger'],
+    cancelled: ['Withdrawn', null], failed: ['Approved, not carried out', 'danger'], expired: ['Lapsed', null],
+  };
+  async function renderApprovals(generation) {
+    const { items } = await api('GET', '/admin/approvals');
+    await loadNames(items.flatMap((item) => [item.requestedBy, item.decidedBy]));
+    if (!isCurrentRender(generation)) return;
+    const waiting = items.filter((item) => item.status === 'pending');
+    const decided = items.filter((item) => item.status !== 'pending');
+    const decide = async (item, step, button) => {
+      const approve = step === 'approve';
+      const choice = await actionDialog({
+        title: approve ? `Approve: ${item.summary}?` : `Refuse: ${item.summary}?`,
+        description: approve
+          ? `${riderLabel(item.requestedBy).name} asked: “${item.requestNote}”. Approving carries it out now, in their name, with your note. ${item.kind === 'account_delete' ? 'The account can’t be restored.' : 'It can’t be unsent.'}`
+          : 'Nothing happens, and the request closes with your note.',
+        confirmLabel: approve ? (item.kind === 'account_delete' ? 'Approve and delete' : 'Approve and send') : 'Refuse',
+        danger: approve,
+      });
+      if (!choice) return;
+      button.disabled = true;
+      try {
+        await api('POST', `/admin/approvals/${encodeURIComponent(item.id)}/${step}`, { note: choice.note });
+        flash(approve ? 'Approved and carried out.' : 'Refused. Nothing was changed.');
+        void render();
+      } catch (error) {
+        button.disabled = false;
+        flash(actionErrorMessage(error), 'danger');
+        void render();
+      }
+    };
+    const withdraw = async (item, button) => {
+      button.disabled = true;
+      try {
+        await api('POST', `/admin/approvals/${encodeURIComponent(item.id)}/cancel`, {});
+        flash('Request withdrawn.');
+        void render();
+      } catch (error) {
+        button.disabled = false;
+        flash(actionErrorMessage(error), 'danger');
+      }
+    };
+    const row = (item) => {
+      const asker = riderLabel(item.requestedBy);
+      const [statusLabel, tone] = APPROVAL_STATUS[item.status] ?? [item.status, null];
+      const actions = [];
+      if (item.status === 'pending') {
+        if (item.requestedBy === session.riderId) {
+          const button = el('button', { type: 'button', class: 'button', text: 'Withdraw' });
+          button.addEventListener('click', () => void withdraw(item, button));
+          actions.push(el('span', { class: 'approval-own', text: 'Waiting for another admin' }), button);
+        } else {
+          const refuse = el('button', { type: 'button', class: 'button', text: 'Refuse' });
+          const approve = el('button', { type: 'button', class: 'button button-primary', text: 'Approve' });
+          refuse.addEventListener('click', () => void decide(item, 'reject', refuse));
+          approve.addEventListener('click', () => void decide(item, 'approve', approve));
+          actions.push(refuse, approve);
+        }
+      }
+      return el('li', { class: 'list-row approval-row', dataset: { approvalId: item.id, status: item.status } }, [
+        el('div', { class: 'approval-main' }, [
+          el('div', { class: 'approval-title' }, [el('strong', { text: item.summary }), badge(statusLabel, tone)]),
+          el('p', { class: 'approval-note' }, [`${asker.name}: “${item.requestNote}”`]),
+          el('p', { class: 'approval-meta' }, [
+            'Asked ', timeEl(item.createdAt),
+            item.status === 'pending' ? ' · lapses ' : null,
+            item.status === 'pending' ? el('time', { datetime: new Date(item.expiresAt).toISOString(), title: formatDateTime(item.expiresAt), text: formatDateTime(item.expiresAt) }) : null,
+            item.decidedBy && item.status !== 'cancelled' ? ` · ${riderLabel(item.decidedBy).name}: “${item.decisionNote}”` : null,
+          ]),
+        ]),
+        actions.length ? el('div', { class: 'actions approval-actions' }, actions) : null,
+      ]);
+    };
+    pageEl.replaceChildren(
+      pageHeader('Approvals', waiting.length ? `${waiting.length} waiting for a second admin` : 'Nothing waiting'),
+      el('h2', { class: 'section-title', text: 'Waiting' }),
+      waiting.length
+        ? el('div', { class: 'card' }, [el('ul', { class: 'list', 'aria-label': 'Waiting for approval' }, waiting.map(row))])
+        : el('div', { class: 'card' }, [emptyState('approved', 'Nothing waiting', 'Requests to delete an account or push to every rider appear here for another admin to approve.')]),
+      el('h2', { class: 'section-title', text: 'Last 30 days' }),
+      decided.length
+        ? el('div', { class: 'card' }, [el('ul', { class: 'list', 'aria-label': 'Decided requests' }, decided.map(row))])
+        : el('div', { class: 'card' }, [emptyState('inbox', 'No decisions yet', 'Approved, refused, withdrawn and lapsed requests from the last 30 days appear here.')]),
+    );
+  }
+
   // ------------------------------------------------------- Safety report
   // Reporting periods: the DSA's half-years (this one and the three before),
   // then the last twelve months.
@@ -5016,6 +5113,8 @@
         await renderDecisionReview(generation);
       } else if (view === 'safety') {
         await renderSafetyReport(generation);
+      } else if (view === 'approvals') {
+        await renderApprovals(generation);
       } else if (view === 'revenue') {
         await renderRevenue(generation);
       } else if (view === 'staff') {

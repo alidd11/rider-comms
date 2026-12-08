@@ -35,6 +35,67 @@ import { handleBrandAdminRoutes } from './socialBrand.ts';
 import { parseOperationsWindow, socialSafetyActivityReport } from '../operationsReports.ts';
 import { CLIENT_ERROR_WINDOWS, clientErrorStore, parseClientErrorWindow } from '../clientErrorStore.ts';
 import type { RouteContext } from './context.ts';
+import { approvalsStore, SOLO_ADMIN_FLAG } from '../approvalsStore.ts';
+import type { Approval } from '../approvalsStore.ts';
+
+type BroadcastRequest = Exclude<ReturnType<typeof parseBroadcast>, { error: string }>;
+type ActionResult = { ok: true; status: number; body: Record<string, unknown> } | { ok: false; status: number; error: string; extra?: Record<string, unknown> };
+
+/** Deletes a rider's account and logs it, re-checking the rider at the moment it runs. */
+async function carryOutDeletion(ctx: RouteContext, staffId: string, riderId: string, note: string): Promise<ActionResult> {
+  const rider = await ctx.adminStatsStore.riderSummary(riderId);
+  if (!rider) return { ok: false, status: 404, error: 'not_found' };
+  if (riderId === staffId || rider.staffRole) return { ok: false, status: 409, error: 'is_staff' };
+  const memberships = await voiceMembershipsOf(ctx, riderId);
+  await ctx.accountDeletionStore.deleteRider(riderId,
+    (client) => ctx.moderationStore.recordAccountDeletion(client as PoolClient, staffId, riderId, note).then(() => undefined));
+  await ejectFromVoice(ctx, riderId, memberships);
+  ctx.authStore.forgetRider(riderId);
+  return { ok: true, status: 200, body: { ok: true } };
+}
+
+/** Pushes a notification to every rider and logs it, honouring the cooldown at the moment it runs. */
+async function carryOutBroadcast(ctx: RouteContext, staffId: string, input: BroadcastRequest, note: string): Promise<ActionResult> {
+  const last = await broadcastStore.lastFullSendAt();
+  if (last !== null && Date.now() - last < BROADCAST_COOLDOWN_MS) {
+    return { ok: false, status: 429, error: 'broadcast_cooldown', extra: { retryAfterMs: BROADCAST_COOLDOWN_MS - (Date.now() - last) } };
+  }
+  const broadcaster = ctx.pushNotifier.broadcast;
+  if (!broadcaster) return { ok: false, status: 503, error: 'push_unavailable' };
+  const record = await broadcastStore.start(input, staffId, note, false);
+  await ctx.moderationStore.recordPushBroadcast(staffId, note);
+  // Sending can take a while for many devices; the page polls the list.
+  void broadcaster.call(ctx.pushNotifier, { ...input, tag: 'broadcast:' + record.id }, undefined)
+    .then((result) => broadcastStore.finish(record.id, result), () => broadcastStore.finish(record.id, null));
+  return { ok: true, status: 202, body: { broadcast: record } };
+}
+
+const APPROVAL_PERMISSION: Record<Approval['kind'], StaffPermission> = { account_delete: 'manage_staff', push_broadcast: 'send_notifications' };
+
+/**
+ * An action that needs a second admin: queued for approval when another
+ * admin could approve it, otherwise run now and flagged in the audit log.
+ */
+async function needsSecondAdmin(ctx: RouteContext, request: { kind: Approval['kind']; payload: Record<string, unknown>; summary: string;
+  targetRiderId?: string; note: string }, runNow: (note: string) => Promise<ActionResult>): Promise<unknown> {
+  const { res, actorId } = ctx;
+  if (await approvalsStore.otherAdminExists(actorId)) {
+    const queued = await approvalsStore.request({ ...request, requestedBy: actorId });
+    if (!queued.ok) return sendJson(res, 409, { error: queued.error });
+    return sendJson(res, 202, { approval: queued.approval });
+  }
+  const result = await runNow(`${SOLO_ADMIN_FLAG} ${request.note}`);
+  return result.ok ? sendJson(res, result.status, { ...result.body, secondAdmin: false })
+    : sendJson(res, result.status, { error: result.error, ...result.extra });
+}
+
+/** Runs an approved request as the admin who asked, naming who approved it in the log. */
+async function carryOutApproval(ctx: RouteContext, approval: Approval, deciderId: string, decisionNote: string): Promise<ActionResult> {
+  const note = `${approval.requestNote} · Approved by ${deciderId}: ${decisionNote}`.slice(0, MAX_MODERATION_NOTE_LENGTH);
+  if (approval.kind === 'account_delete') return carryOutDeletion(ctx, approval.requestedBy, String(approval.payload.riderId), note);
+  return carryOutBroadcast(ctx, approval.requestedBy, approval.payload.input as BroadcastRequest, note);
+}
+
 
 /** Staff dashboard. The caller's role is re-read from Postgres on every request. */
 export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
@@ -190,6 +251,38 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     return sendJson(res, 201, { announcement: await announcementStore.publish(input, actorId, note) });
   }
 
+  // Requests waiting for a second admin, and the record of past decisions.
+  if (s[1] === 'approvals') {
+    if (lacks('manage_staff')) return refuse('manage_staff');
+    if (req.method === 'GET' && s.length === 2) return sendJson(res, 200, { items: await approvalsStore.list() });
+    if (req.method !== 'POST' || s.length !== 4 || !['approve', 'reject', 'cancel'].includes(s[3])) return sendJson(res, 404, { error: 'not_found' });
+    const id = decodeURIComponent(s[2]);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return sendJson(res, 404, { error: 'not_found' });
+    if (s[3] === 'cancel') {
+      const cancelled = await approvalsStore.cancel(id, actorId);
+      return cancelled.ok ? sendJson(res, 200, { approval: cancelled.approval }) : sendJson(res, cancelled.error === 'not_found' ? 404 : 409, { error: cancelled.error });
+    }
+    const body = await readJsonBody(req);
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (!note || note.length > MAX_MODERATION_NOTE_LENGTH) {
+      return sendJson(res, 400, { error: `a note of 1-${MAX_MODERATION_NOTE_LENGTH} characters is required` });
+    }
+    if (await refuseWithoutRecentReauth(ctx)) return;
+    if (s[3] === 'approve') {
+      const pending = (await approvalsStore.list()).find((item) => item.id === id);
+      if (pending && lacks(APPROVAL_PERMISSION[pending.kind])) return refuse(APPROVAL_PERMISSION[pending.kind]);
+    }
+    const decided = await approvalsStore.decide(id, actorId, s[3] === 'approve' ? 'approved' : 'rejected', note);
+    if (!decided.ok) return sendJson(res, decided.error === 'not_found' ? 404 : 409, { error: decided.error });
+    if (s[3] === 'reject') return sendJson(res, 200, { approval: decided.approval });
+    const result = await carryOutApproval(ctx, decided.approval, actorId, note);
+    if (!result.ok) {
+      await approvalsStore.markFailed(id, result.error);
+      return sendJson(res, result.status, { error: result.error, ...result.extra });
+    }
+    return sendJson(res, 200, { approval: decided.approval, result: result.body });
+  }
+
   // Push notifications to riders (admins only). A test goes to the sender's
   // own devices; a send to everyone needs a note, a recent password check and
   // waits out a cooldown, and is recorded in the audit log.
@@ -208,19 +301,16 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     if (!test && (!note || note.length > MAX_MODERATION_NOTE_LENGTH)) {
       return sendJson(res, 400, { error: `a note of 1-${MAX_MODERATION_NOTE_LENGTH} characters is required` });
     }
-    if (!test && (await refuseWithoutRecentReauth(ctx))) return;
     if (!test) {
-      const last = await broadcastStore.lastFullSendAt();
-      if (last !== null && Date.now() - last < BROADCAST_COOLDOWN_MS) {
-        return sendJson(res, 429, { error: 'broadcast_cooldown', retryAfterMs: BROADCAST_COOLDOWN_MS - (Date.now() - last) });
-      }
+      if (await refuseWithoutRecentReauth(ctx)) return;
+      // Reaching every rider needs a second admin's approval.
+      return needsSecondAdmin(ctx, { kind: 'push_broadcast', payload: { input }, summary: `Push to every rider: “${input.title}”`, note },
+        (logged) => carryOutBroadcast(ctx, actorId, input, logged));
     }
     const broadcaster = ctx.pushNotifier.broadcast;
     if (!broadcaster) return sendJson(res, 503, { error: 'push_unavailable' });
-    const record = await broadcastStore.start(input, actorId, test ? 'Test send' : note, test);
-    if (!test) await moderationStore.recordPushBroadcast(actorId, note);
-    // Sending can take a while for many devices; the page polls the list.
-    void broadcaster.call(ctx.pushNotifier, { ...input, tag: 'broadcast:' + record.id }, test ? actorId : undefined)
+    const record = await broadcastStore.start(input, actorId, 'Test send', true);
+    void broadcaster.call(ctx.pushNotifier, { ...input, tag: 'broadcast:' + record.id }, actorId)
       .then((result) => broadcastStore.finish(record.id, result), () => broadcastStore.finish(record.id, null));
     return sendJson(res, 202, { broadcast: record });
   }
@@ -458,12 +548,10 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     if (!rider) return sendJson(res, 404, { error: 'not_found' });
     if (body.confirmUsername !== rider.username) return sendJson(res, 400, { error: 'confirm_username' });
     if (riderId === actorId || rider.staffRole) return sendJson(res, 409, { error: 'is_staff' });
-    const memberships = await voiceMembershipsOf(ctx, riderId);
-    await ctx.accountDeletionStore.deleteRider(riderId,
-      (client) => moderationStore.recordAccountDeletion(client as PoolClient, actorId, riderId, note).then(() => undefined));
-    await ejectFromVoice(ctx, riderId, memberships);
-    authStore.forgetRider(riderId);
-    return sendJson(res, 200, { ok: true });
+    // Deletion can't be undone, so a second admin approves it.
+    return needsSecondAdmin(ctx, { kind: 'account_delete', payload: { riderId, username: rider.username },
+      summary: `Delete @${rider.username}’s account`, targetRiderId: riderId, note },
+    (logged) => carryOutDeletion(ctx, actorId, riderId, logged));
   }
   // The staff-written records about a rider, for review before a formal export.
   if (req.method === 'GET' && s[1] === 'riders' && s[2] && s[3] === 'export-review' && s.length === 4) {

@@ -104,7 +104,8 @@ describe('staff push notifications', { skip: !hasDatabase && 'DATABASE_URL not s
     const list = await (await authenticatedFetch(ctx, ADMIN, '/admin/broadcasts')).json() as { items: { test: boolean; status: string; riders: number; delivered: number }[] };
     assert.deepEqual(list.items.map((item) => [item.test, item.status, item.riders, item.delivered]), [[false, 'sent', 3, 3], [true, 'sent', 1, 1]]);
     const audit = await getPool().query("SELECT note FROM moderation_actions WHERE action = 'push_broadcast' AND moderator_id = $1", [ADMIN]);
-    assert.deepEqual(audit.rows.map((row) => row.note), ['Seasonal safety']);
+    // The only admin sends straight away; the log says no second admin approved it.
+    assert.deepEqual(audit.rows.map((row) => row.note), ['[No second admin available] Seasonal safety']);
 
     // A second send to everyone waits out the cooldown; tests don't.
     const again = await postJson(ctx, ADMIN, '/admin/broadcasts', { ...message, note: 'Again' });

@@ -227,7 +227,8 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     assert.equal((await getPool().query('SELECT 1 FROM users WHERE id = $1', [RIDER])).rowCount, 0);
     assert.equal((await getPool().query('SELECT 1 FROM rider_staff_notes WHERE rider_id = $1', [RIDER])).rowCount, 0);
     const { rows } = await getPool().query("SELECT moderator_id, note FROM moderation_actions WHERE target_rider_id = $1 AND action = 'account_delete'", [RIDER]);
-    assert.deepEqual(rows, [{ moderator_id: ADMIN, note: 'Suspended rider asked by email to be deleted' }]);
+    // With no other admin to approve it, the deletion runs at once and says so.
+    assert.deepEqual(rows, [{ moderator_id: ADMIN, note: '[No second admin available] Suspended rider asked by email to be deleted' }]);
     assert.equal(await exportRiderData(RIDER), null);
   });
 });
