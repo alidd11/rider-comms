@@ -3899,3 +3899,19 @@ test('list footnotes count what is shown in plain words', async ({ page }) => {
   await page.goto('/admin.html#cases');
   await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 7 days. Most recently updated first.');
 });
+
+test('figure pages load into a placeholder of their own shape', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#riders');
+  await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+  const hold = await holdApiResponse(page, (url) => url.pathname === '/admin/revenue', 503, { error: 'unavailable' });
+  await page.goto('/admin.html#revenue');
+  await hold.received;
+  await expect(page.locator('.page-title')).toHaveText('Revenue');
+  await expect(page.locator('.kpis .kpi .skeleton.sk-value')).toHaveCount(4);
+  await expect(page.locator('.skeleton.sk-chart')).toHaveCount(2);
+  await expect(page.locator('.list-row .skeleton.avatar')).toHaveCount(0);
+  hold.release();
+  await expect(page.locator('.skeleton')).toHaveCount(0);
+});
