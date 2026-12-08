@@ -47,6 +47,7 @@ import type { NavigationTarget } from '../navigationLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
 import { useDarkOutside } from './useDarkOutside';
+import { useMapStatusBar } from './useMapStatusBar';
 import { MapHeaderWarning, MAP_HEADER_BUTTON_SIZE } from './MapHeaderWarning';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { navigationProviderLabel } from '../navigationPreference';
@@ -329,6 +330,14 @@ export function MapScreen(): React.JSX.Element {
     setSelectedHazardId,
     routeAvoidance,
     spokenDirections,
+  );
+
+  // Keep the map full bleed; adjust only the system icons for the night map.
+  // Active turn-by-turn guidance controls its own status-bar contrast.
+  useMapStatusBar(
+    mapReady && (segment === 'public' || lockedForSafety) && !(activeRoute && currentNavigationStep),
+    mapIsDark,
+    colorScheme === 'light',
   );
 
   const hasStopRoute = Boolean(activeRoute || routePreview);
@@ -1023,10 +1032,6 @@ export function MapScreen(): React.JSX.Element {
               />
             ))}
           </MapView>
-          {Platform.OS === 'ios' && !currentNavigationStep && insets.top > 0 ? (
-            <View testID="map-status-bar-surface" pointerEvents="none" accessible={false}
-              style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: colors.background }} />
-          ) : null}
         </View>
       ) : (
         <View style={styles.hostFill}>
