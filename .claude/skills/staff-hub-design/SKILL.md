@@ -45,7 +45,10 @@ column and figure. Pages use the full width; form pages (`FORM_VIEWS`) cap at
 | Status, priority, role | `badge(text, tone)` / `statusBadge(state, label)` | Always the dotted pill. See "Status tones". |
 | Category or kind | `badge(text, null, true)` | Plain pill, no dot: a category isn't a status. |
 | Change vs previous period | `deltaBadge(current, previous, { lowerIsBetter })` | |
-| Switch between views of a list | `segmented(options, value, onChange, label)` | Two to five options. More than five: a `select`. |
+| Filters above a list | `filterBar(items, { label, count })` | One per list, in this order: view tabs, a search box, captioned dropdowns, then the count of what's shown. See "Filters". |
+| Switch between views of a list | `segmented(options, value, onChange, label)` | Two to five options. More than five: `filterSelect`. |
+| Search a list | `searchBox({ label, placeholder, value, onSubmit, button })` | Always has its own button ("Search", or "Filter" when it narrows a list by ID). |
+| Filter a list by a value | `filterSelect(caption, options, value, onChange, ariaLabel)` | Captioned inside the box like the Period picker. |
 | Reporting period | `reportingWindow()` (via `pageHeader`) | Only on reporting pages; operational queues show live work. |
 | Overflow actions | `dropdownMenu({ label, ariaLabel, iconOnly, items })` | Rarely used or risky actions go here, not in the row. |
 | Tables | `sortableTable(columns, rows, renderRow, opts)` inside `.table-scroll` | Wide tables fade the hidden edge on phones; pin the first column with `pin-first` when rows are named by it. |
@@ -75,6 +78,14 @@ One meaning per colour, everywhere:
 
 Colour is never the only signal: the pill always has words, and the dot
 marks it as a status. Categories (case kind, store, plan) use the plain pill.
+
+## Filters
+
+Every list filters through one `filterBar`, so staff find the controls in
+the same place on every page. It wraps on narrow screens; on a phone the
+search box and each dropdown take the full width so values aren't cut off.
+Put the period picker in the page header (it's part of `pageHeader`), not in
+the bar. Exports sit in the header actions.
 
 ## Writes
 
@@ -118,6 +129,13 @@ Before building, name which roles use the page and what each needs to do
 there, then check the page with each role's permissions (tests mock roles
 through `mockModerationApi(page, { role })`). A role that can't use a page
 sees "Your role doesn't include this page", not an error.
+
+## Density
+
+Staff can turn on "Compact rows" from the account menu (wide screens only;
+phones keep 44px touch targets). It sets `data-density="compact"` on
+`<html>`. A new list or table that should tighten adds its row rule to the
+Density block at the end of `admin.css`; never shrink text for density.
 
 ## Phones
 

@@ -2247,11 +2247,12 @@ test.describe('staff dashboard', () => {
     );
     await page.goto('/admin.html#audit');
     await expect(page.locator('.list-row')).toHaveCount(2);
-    await page.getByRole('button', { name: 'Accounts' }).click();
-    await expect(page.getByRole('button', { name: 'Accounts' })).toBeFocused();
+    // Six groups of actions: a captioned dropdown in the filter bar.
+    await page.getByRole('combobox', { name: 'Filter the audit log' }).selectOption('accounts');
+    await expect(page.getByRole('combobox', { name: 'Filter the audit log' })).toBeFocused();
     await expect(page.locator('.list-row')).toHaveCount(1);
     await expect(page.locator('.list-row .person-name')).toHaveText('Verified email: Maya');
-    await page.getByRole('button', { name: 'All actions' }).click();
+    await page.getByRole('combobox', { name: 'Filter the audit log' }).selectOption('all');
     await page.getByLabel('Show actions for one rider').fill('rider_badactor');
     await page.getByRole('button', { name: 'Filter' }).click();
     await expect(page.getByRole('searchbox', { name: 'Show actions for one rider' })).toBeFocused();
@@ -2846,7 +2847,7 @@ test('date controls appear only where reporting changes, not on operational queu
   await page.goto('/admin.html#cases');
   const range = page.getByRole('combobox', { name: 'Reporting period' });
   await expect(range).toHaveValue('7');
-  await expect(page.locator('.reporting-range-caption')).toHaveText('Period');
+  await expect(page.locator('.page-header .reporting-range-caption')).toHaveText('Period');
   await range.selectOption('30');
   await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 30 days. Most recently updated first.');
   await expect(page.locator('.case-item')).toHaveCount(4);
@@ -3306,17 +3307,20 @@ test('map content: moderators reword a scenic route with a note', async ({ page 
   await expect(rows.first()).toContainText('Peak District curves.');
 });
 
-test('partners: the two filters share the row evenly, and take the full width on a phone', async ({ page }) => {
+test('partners: the filters sit in the shared filter bar, on one row on wide screens and full width on a phone', async ({ page }) => {
   await signIn(page);
   await mockModerationApi(page);
   await page.goto('/admin.html#partners');
-  const status = page.getByRole('combobox', { name: 'Status' });
-  const type = page.getByRole('combobox', { name: 'Type' });
+  const bar = page.getByRole('group', { name: 'Filter applications' });
+  await expect(bar).toHaveClass(/\bfilter-bar\b/);
+  const [status, type] = [bar.locator('.filter-field').nth(0), bar.locator('.filter-field').nth(1)];
   await expect(type).toBeVisible();
   const [a, b] = [await status.boundingBox(), await type.boundingBox()];
-  expect(Math.abs(a.width - b.width)).toBeLessThan(2);
-  if ((page.viewportSize()?.width ?? 0) <= 600) expect(b.x).toBeCloseTo(a.x, 0);
-  else expect(b.y).toBeCloseTo(a.y, 0);
+  if ((page.viewportSize()?.width ?? 0) <= 620) {
+    // Stacked at full width, so long values like "Sellers and advertisers" aren't cut off.
+    expect(b.x).toBeCloseTo(a.x, 0);
+    expect(Math.abs(a.width - b.width)).toBeLessThan(2);
+  } else expect(b.y).toBeCloseTo(a.y, 0);
 });
 
 test.describe('staff workspace tools', () => {
@@ -4049,4 +4053,37 @@ test('design standard: every page says what it is for behind the same ⓘ, and s
   await expect(page.locator('.case-chip')).toHaveCount(0);
   // An urgent case carries the danger status pill; its kind would be a plain label.
   await expect(page.locator('.case-item .badge[data-tone="danger"]', { hasText: 'Urgent' })).toBeVisible();
+});
+
+test('design standard: every list filters through one filter bar, with search boxes that have their own button', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  for (const hash of ['riders', 'audit', 'content', 'cases', 'partners', 'inbox', 'moderation']) {
+    await page.goto(`/admin.html#${hash}`);
+    await expect(page.locator('#page .filter-bar'), hash).toHaveCount(1);
+    for (const form of await page.locator('#page .filter-bar form[role="search"]').all()) {
+      await expect(form.locator('button[type="submit"]')).toBeVisible();
+    }
+  }
+  await page.goto('/admin.html#content');
+  await page.getByRole('group', { name: 'Content type' }).getByRole('button', { name: 'Scenic routes' }).click();
+  await expect(page.locator('.filter-bar form[role="search"] button[type="submit"]')).toHaveText('Search');
+});
+
+test('compact rows: staff can tighten tables and lists from the account menu, and it is remembered', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#riders');
+  const row = page.locator('.only-desktop tbody tr').first();
+  const comfortable = (await row.boundingBox()).height;
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  const toggle = page.getByRole('button', { name: 'Compact rows' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+  expect((await row.boundingBox()).height).toBeLessThan(comfortable);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
 });
