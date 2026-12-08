@@ -29,6 +29,8 @@ export const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border, ...elevation.raised,
   },
   input: { flex: 1, ...type.body, color: colors.textPrimary, paddingVertical: 0 },
+  categoryInput: { flex: 1, minHeight: 44, justifyContent: 'center' },
+  categoryInputText: { ...type.body, color: colors.textPrimary },
   // The strip takes only its chips' height: without flexGrow 0 a horizontal
   // ScrollView fills the spare column height and stretches every chip into
   // a tall oval (Android, and taller than intended on iOS).

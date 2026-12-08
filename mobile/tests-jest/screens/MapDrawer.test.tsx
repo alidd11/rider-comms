@@ -129,7 +129,8 @@ it('Petrol opens search on nearby petrol stations', async () => {
   await fireEvent.press(screen.getByLabelText('Petrol stations nearby'));
   // The search's Nearby heading, as well as the Petrol shortcut's own line.
   expect(screen.getAllByText('Nearby')).toHaveLength(2);
-  expect(screen.getByDisplayValue('Petrol')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Type a place or address' }).props.accessibilityValue).toEqual({ text: 'Petrol' });
+  expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
 });
 
 it('opens to recent places, and a chosen place closes it again', async () => {

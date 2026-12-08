@@ -77,6 +77,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [activeCategory, setActiveCategory] = React.useState<string | null>(null);
+  const [focusTypedSearch, setFocusTypedSearch] = React.useState(false);
   const searchInputRef = React.useRef<TextInputInstance>(null);
   const [saveAs, setSaveAs] = React.useState<SavedPlaceSlot | null>(null);
   const [savedCurrent, setSavedCurrent] = React.useState<PlaceResult | null>(null);
@@ -215,6 +216,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
       setSavedCurrent(options?.saveAs ? options.current ?? null : null);
       if (options?.category) {
         if (appleSearch) Keyboard.dismiss();
+        setFocusTypedSearch(false);
         if (activeCategory !== options.category) invalidateSearch();
         setActiveCategory(options.category);
         setQuery(options.category);
@@ -271,6 +273,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     setSavedCurrent(null);
     setQuery('');
     setActiveCategory(null);
+    setFocusTypedSearch(false);
     setResults([]);
     setSuggestions([]);
     setPickingId(null);
@@ -282,6 +285,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   function chooseCategory(category: (typeof CATEGORIES)[number]): void {
     invalidateSearch();
+    setFocusTypedSearch(false);
     if (activeCategory === category.label) {
       setActiveCategory(null);
       setQuery('');
@@ -385,19 +389,38 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             </Pressable>
             <View style={styles.inputShell}>
               <Ionicons name="search" size={19} color={colors.textMuted} />
-              <TextInput
-                ref={searchInputRef}
-                style={styles.input}
-                accessibilityLabel={saveAs ? `Search for your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
-                value={query}
-                onChangeText={updateQuery}
-                placeholder={saveAs ? `Your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
-                placeholderTextColor={colors.textMuted}
-                autoFocus={!appleSearch}
-                returnKeyType="search"
-                autoCorrect={false}
-                clearButtonMode="while-editing"
-              />
+              {appleSearch && activeCategory ? (
+                // The iOS presentation can focus an editable view even when
+                // autoFocus is false. Keep nearby browse non-editable until
+                // the rider explicitly chooses to type a destination.
+                <Pressable
+                  testID="nearby-edit-search"
+                  accessibilityRole="button"
+                  accessibilityLabel="Type a place or address"
+                  accessibilityValue={{ text: activeCategory }}
+                  style={({ pressed }) => [styles.categoryInput, pressed && styles.pressed]}
+                  onPress={() => {
+                    setFocusTypedSearch(true);
+                    updateQuery('');
+                  }}
+                >
+                  <Text style={styles.categoryInputText}>{activeCategory}</Text>
+                </Pressable>
+              ) : (
+                <TextInput
+                  ref={searchInputRef}
+                  style={styles.input}
+                  accessibilityLabel={saveAs ? `Search for your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
+                  value={query}
+                  onChangeText={updateQuery}
+                  placeholder={saveAs ? `Your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
+                  placeholderTextColor={colors.textMuted}
+                  autoFocus={!appleSearch || focusTypedSearch}
+                  returnKeyType="search"
+                  autoCorrect={false}
+                  clearButtonMode="while-editing"
+                />
+              )}
               {loading ? <ActivityIndicator size="small" color={colors.accent} /> : null}
               {Platform.OS !== 'ios' && query ? (
                 <Pressable accessibilityRole="button" onPress={() => updateQuery('')} hitSlop={8} accessibilityLabel="Clear search">
@@ -451,6 +474,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                   style={({ pressed }) => [styles.category, active && styles.categoryActive, pressed && styles.pressed]}
                   onPress={() => chooseCategory(category)}
                   accessibilityRole="button"
+                  accessibilityLabel={category.label}
                   accessibilityState={{ selected: active }}
                 >
                   <MaterialCommunityIcons name={category.icon} size={17} color={active ? colors.accentText : PLACE_BADGES[category.badge].color} />

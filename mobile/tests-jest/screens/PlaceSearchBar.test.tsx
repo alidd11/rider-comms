@@ -264,11 +264,30 @@ test('the Petrol shortcut opens directly to nearby search without focusing the k
     await fireEvent(screen.getByTestId('place-search-modal'), 'show');
     expect(dismiss).toHaveBeenCalledTimes(1);
     expect(focus).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Search for a place').props.autoFocus).toBe(false);
+    expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Type a place or address' })).toBeTruthy();
   } finally {
     dismiss.mockRestore();
     focus.mockRestore();
   }
+});
+
+test('iOS nearby search switches to explicit keyboard entry without needing location', async () => {
+  mockClient.suggestPlaces.mockResolvedValue({ suggestions: [] });
+  const props = await renderSearchBar({ near: null });
+  await openSearch();
+  await fireEvent.press(screen.getByText('Petrol'));
+  expect(screen.getByText('Location needed')).toBeTruthy();
+  expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Type a place or address' }));
+  const input = screen.getByPlaceholderText('Search for a place');
+  expect(input.props.value).toBe('');
+  expect(input.props.autoFocus).toBe(true);
+  expect(screen.queryByText('Location needed')).toBeNull();
+  await typeQuery('Bath railway station');
+  expect(mockClient.suggestPlaces).toHaveBeenCalledWith('Bath railway station', null, expect.any(String));
+  expect(props.onRequestLocation).toHaveBeenCalledTimes(1);
 });
 
 test('iOS typed search does not request native autofocus before the sheet opens', async () => {
@@ -336,7 +355,7 @@ test('tapping the active category again clears it', async () => {
   await act(async () => { jest.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS); });
   expect(await screen.findByText('Fuel Co')).toBeTruthy();
   // The chip, not the search field now showing the same word.
-  await fireEvent.press(screen.getAllByText('Repair')[0]!);
+  await fireEvent.press(screen.getByRole('button', { name: 'Repair' }));
   expect(screen.queryByText('Fuel Co')).toBeNull();
 });
 

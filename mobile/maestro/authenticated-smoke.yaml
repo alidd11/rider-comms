@@ -231,6 +231,13 @@ appId: com.ridercomms.app
       - extendedWaitUntil:
           visible: "Back to map"
           timeout: 8000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible:
+          id: nearby-edit-search
+      - assertNotVisible: "Search for a place"
 - waitForAnimationToEnd
 - takeScreenshot: authenticated-petrol
 # Every tap below that leaves a screen is retried until the next screen
