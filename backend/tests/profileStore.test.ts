@@ -1,6 +1,6 @@
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProfileStore } from '../src/profileStore.ts';
+import { HANDLE_CHANGE_COOLDOWN_MS, ProfileStore } from '../src/profileStore.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
 
 const hasDatabase = Boolean(process.env.DATABASE_URL);
@@ -162,6 +162,36 @@ describe('ProfileStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipping
     await store.update('rider-1', { handle: '@riderone' });
     const result = await store.update('rider-1', { handle: '@riderone', displayName: 'Same Handle' });
     assert.equal(result.ok, true);
+  });
+
+  it('starts a 30-day cooldown only on an accepted public handle change', async () => {
+    const store = new ProfileStore();
+    assert.equal((await store.getOrCreate('rider-1')).handleChangeAvailableAt, undefined);
+    const first = await store.update('rider-1', { handle: '@new_rider' });
+    assert(first.ok);
+    const eligible = first.profile.handleChangeAvailableAt;
+    assert.equal(eligible, first.profile.updatedAt + HANDLE_CHANGE_COOLDOWN_MS);
+    assert.deepEqual(await store.update('rider-1', { handle: '@another', displayName: 'Not saved' }),
+      { ok: false, error: 'handle_change_cooldown', handleChangeAvailableAt: eligible });
+    const kept = await store.update('rider-1', { handle: '@new_rider', displayName: 'New display name' });
+    assert(kept.ok);
+    assert.equal(kept.profile.handleChangeAvailableAt, eligible);
+    assert.equal(kept.profile.displayName, 'New display name');
+    await getPool().query('UPDATE rider_profiles SET handle_changed_at = $2 WHERE rider_id = $1', ['rider-1', Date.now() - HANDLE_CHANGE_COOLDOWN_MS - 1000]);
+    const later = await store.update('rider-1', { handle: '@another' });
+    assert(later.ok);
+    assert.equal(later.profile.handle, '@another');
+  });
+
+  it('serializes two simultaneous changes to prevent skipping the cooldown', async () => {
+    const store = new ProfileStore();
+    const [left, right] = await Promise.all([
+      store.update('rider-1', { handle: '@parallel_one' }), store.update('rider-1', { handle: '@parallel_two' }),
+    ]);
+    assert.equal(Number(left.ok) + Number(right.ok), 1);
+    const rejected = left.ok ? right : left;
+    assert(!rejected.ok);
+    assert.equal(rejected.error, 'handle_change_cooldown');
   });
 
   it('finds a riderId by handle, case-insensitively, or undefined for no match', async () => {
