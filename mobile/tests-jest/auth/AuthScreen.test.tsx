@@ -208,12 +208,14 @@ test('creates an account, seeds the profile name and asks the rider to verify th
   expect(mockClientImpl.signUp).not.toHaveBeenCalled();
 
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'new@example.com');
-  await fireEvent.changeText(screen.getByLabelText('Password'), 'a'.repeat(14));
-  await press('Create account');
-  expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 15 and 128 characters.');
-  expect(mockClientImpl.signUp).not.toHaveBeenCalled();
+  for (const invalidPassword of ['abc123!', 'abcdefgh']) {
+    await fireEvent.changeText(screen.getByLabelText('Password'), invalidPassword);
+    await press('Create account');
+    expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 8 and 128 characters, including at least one special character (for example, ! or #).');
+    expect(mockClientImpl.signUp).not.toHaveBeenCalled();
+  }
 
-  await fireEvent.changeText(screen.getByLabelText('Password'), 'correct-horse-1');
+  await fireEvent.changeText(screen.getByLabelText('Password'), '1234567!');
   await press('Create account');
   expect(screen.getByRole('alert')).toHaveTextContent('Confirm you’re 16 or older and agree to the Terms of Service and Community Guidelines to create an account.');
   expect(mockClientImpl.signUp).not.toHaveBeenCalled();
@@ -221,7 +223,7 @@ test('creates an account, seeds the profile name and asks the rider to verify th
   await fireEvent.press(screen.getByLabelText('I’m 16 or older and agree to the Terms of Service and Community Guidelines'));
   await press('Create account');
 
-  expect(mockClientImpl.signUp).toHaveBeenCalledWith('new_rider', 'new@example.com', 'correct-horse-1');
+  expect(mockClientImpl.signUp).toHaveBeenCalledWith('new_rider', 'new@example.com', '1234567!');
   expect(mockClientImpl.updateProfile).toHaveBeenCalledWith('rider_new', { displayName: 'new_rider', handle: '@new_rider' });
   await screen.findByText('Signed in content');
   expect(Alert.alert).toHaveBeenCalledWith('Account created', expect.stringContaining('Open the verification link'));
@@ -270,13 +272,15 @@ test('recovers a password: request a code, then reset and return to login', asyn
   expect(mockClientImpl.resetPassword).not.toHaveBeenCalled();
 
   await fireEvent.changeText(screen.getByLabelText('Password reset code'), '  code-123  ');
-  await fireEvent.changeText(screen.getByLabelText('New password'), 'b'.repeat(14));
+  for (const invalidPassword of ['abc123!', 'abcdefgh']) {
+    await fireEvent.changeText(screen.getByLabelText('New password'), invalidPassword);
+    await press('Reset password');
+    expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 8 and 128 characters, including at least one special character (for example, ! or #).');
+    expect(mockClientImpl.resetPassword).not.toHaveBeenCalled();
+  }
+  await fireEvent.changeText(screen.getByLabelText('New password'), 'reset23!');
   await press('Reset password');
-  expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 15 and 128 characters.');
-  expect(mockClientImpl.resetPassword).not.toHaveBeenCalled();
-  await fireEvent.changeText(screen.getByLabelText('New password'), 'new-password-12');
-  await press('Reset password');
-  expect(mockClientImpl.resetPassword).toHaveBeenCalledWith('code-123', 'new-password-12');
+  expect(mockClientImpl.resetPassword).toHaveBeenCalledWith('code-123', 'reset23!');
   expect(await screen.findByText('Password updated. Sign in again on each device.')).toBeTruthy();
   expect(screen.getByText('Sign in')).toBeTruthy();
 });
