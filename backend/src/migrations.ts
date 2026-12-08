@@ -1703,4 +1703,10 @@ export const MIGRATIONS: Migration[] = [
         ON staff_approvals (target_rider_id) WHERE status = 'pending' AND kind = 'account_delete';
     `,
   },
+  {
+    name: '0094_profile_handle_cooldown',
+    sql: `
+      ALTER TABLE rider_profiles ADD COLUMN IF NOT EXISTS handle_changed_at BIGINT;
+    `,
+  },
 ];
