@@ -1440,10 +1440,10 @@ test.describe('staff dashboard', () => {
     });
     await page.goto('/admin.html#cases');
     await expect(page.locator('.case-item')).toHaveCount(2);
-    await expect(page.locator('.case-page-note')).toContainText('2 of 2 loaded cases');
+    await expect(page.locator('.case-page-note')).toContainText('All 2 cases shown');
     await page.getByRole('button', { name: 'Load older cases' }).click();
     await expect(page.locator('.case-item')).toHaveCount(4);
-    await expect(page.locator('.case-page-note')).toContainText('4 of 4 loaded cases');
+    await expect(page.locator('.case-page-note')).toContainText('All 4 cases shown');
   });
 
   test('support sees support cases only, while analysts cannot open the case desk', async ({ page }) => {
@@ -1882,6 +1882,9 @@ test.describe('staff dashboard', () => {
     await expect(active.locator('.chart-total')).toHaveText('257');
     await expect(active.locator('.card-description')).toHaveText('Riders active, daily average over the last 7 days');
     await expect(active.locator('.chart-untracked')).toHaveCount(1);
+    // The shaded stretch is explained in the legend; charts tracked throughout don't show the key.
+    await expect(active.locator('.legend-key.untracked')).toHaveText('Not tracked yet');
+    await expect(signups.locator('.legend-key.untracked')).toHaveCount(0);
 
     await signups.locator('svg.chart-svg').scrollIntoViewIfNeeded();
     const svgBox = await signups.locator('svg.chart-svg').boundingBox();
@@ -2845,14 +2848,14 @@ test('date controls appear only where reporting changes, not on operational queu
   await expect(range).toHaveValue('7');
   await expect(page.locator('.reporting-range-caption')).toHaveText('Period');
   await range.selectOption('30');
-  await expect(page.getByText(/loaded cases updated in the last 30 days/)).toBeVisible();
+  await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 30 days. Most recently updated first.');
   await expect(page.locator('.case-item')).toHaveCount(4);
   for (const name of ['Action inbox', 'Riders', 'Moderation', 'Overview']) {
     await openSection(page, name);
     await expect(page.getByRole('combobox', { name: 'Reporting period' })).toHaveCount(0);
   }
   await openSection(page, 'Riders');
-  await expect(page.getByText(/loaded rider accounts joined in the last 7 days/)).toBeVisible();
+  await expect(page.locator('.period-context')).toHaveText('None of the 2 riders shown joined in the last 7 days.');
   await openSection(page, 'Audit log');
   await expect(page.getByRole('combobox', { name: 'Reporting period' })).toHaveValue('30');
   // The sample's limit is explained behind the info button.
@@ -3913,4 +3916,99 @@ test('the action inbox and Overview use the same priority order as the report qu
   await expect(rows.nth(2)).toContainText('Rider Social');
   await page.goto('/admin.html#overview');
   await expect(page.locator('.decision-panel .inbox-item').first()).toContainText('Sexual content');
+});
+
+test('form pages keep a readable width on a wide screen; tables still use the full width', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#settings');
+  await expect(page.locator('.page-title')).toHaveText('App settings');
+  const page$ = page.locator('#page');
+  await expect(page$).toHaveClass(/\bpage-form\b/);
+  const title = await page.locator('.page-title').boundingBox();
+  const formCard = await page.locator('#page > *').last().boundingBox();
+  expect(formCard.width).toBeLessThanOrEqual(1040);
+  // Left-aligned with the heading rather than centred in the space.
+  expect(Math.abs(formCard.x - title.x)).toBeLessThanOrEqual(24);
+  await page.goto('/admin.html#riders');
+  await expect(page.locator('.page-title')).toHaveText('Riders');
+  await expect(page$).not.toHaveClass(/\bpage-form\b/);
+  const table = await page.locator('.only-desktop').first().boundingBox();
+  expect(table.width).toBeGreaterThan(1200);
+});
+
+test('a wide table on a phone fades the edge that has more columns beyond it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#revenue');
+  const box = page.locator('.table-scroll').filter({ has: page.locator('.revenue-plans') });
+  await expect(box).toHaveClass(/\bfade-end\b/);
+  await expect(box).not.toHaveClass(/\bfade-start\b/);
+  await box.evaluate((el) => { el.scrollLeft = 80; });
+  await expect(box).toHaveClass(/\bfade-start\b.*\bfade-end\b|\bfade-end\b.*\bfade-start\b/);
+  await box.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await expect(box).toHaveClass(/\bfade-start\b/);
+  await expect(box).not.toHaveClass(/\bfade-end\b/);
+  // On a wide screen the same table fits, so nothing is faded.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(box).not.toHaveClass(/\bfade-(start|end)\b/);
+});
+
+test('the role permissions table keeps each permission name in view while its roles scroll on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#staff');
+  await page.getByText('Role permissions').click();
+  const box = page.getByRole('region', { name: 'Permissions by role' });
+  await expect(box).toHaveClass(/\bfade-end\b/);
+  const firstCell = box.locator('tbody tr').first().locator('td').first();
+  const before = await firstCell.boundingBox();
+  await box.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await expect(box).not.toHaveClass(/\bfade-end\b/);
+  // The pinned column doesn't fade on the left either.
+  await expect(box).not.toHaveClass(/\bfade-start\b/);
+  const after = await firstCell.boundingBox();
+  expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(1);
+});
+
+test('system: outside services show when they last answered as a live relative time, with the full time on hover', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#system');
+  const places = page.locator('.status-row').filter({ hasText: 'Google place search' });
+  await expect(places.locator('.status-desc')).toHaveText('Search and stops on the way. Last refused Just now: 403 · PERMISSION_DENIED');
+  const routes = page.locator('.status-row').filter({ hasText: 'Google routes' });
+  await expect(routes.locator('.status-desc')).toHaveText('Turn-by-turn routes and traffic. Last answered Just now.');
+  // The hover title is a date and minutes, not a raw timestamp with seconds.
+  const title = await routes.locator('time').getAttribute('title');
+  expect(title).toMatch(/\d{4}/);
+  expect(title).not.toMatch(/\d:\d\d:\d\d/);
+});
+
+test('list footnotes count what is shown in plain words', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#inbox');
+  await expect(page.locator('.inbox-limit-note')).toHaveText('1 of the 2 items shown arrived in the last 7 days. Older open work stays listed until it is handled. Sorted by response target: overdue and most serious first.');
+  await page.goto('/admin.html#cases');
+  await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 7 days. Most recently updated first.');
+});
+
+test('figure pages load into a placeholder of their own shape', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#riders');
+  await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+  const hold = await holdApiResponse(page, (url) => url.pathname === '/admin/revenue', 503, { error: 'unavailable' });
+  await page.goto('/admin.html#revenue');
+  await hold.received;
+  await expect(page.locator('.page-title')).toHaveText('Revenue');
+  await expect(page.locator('.kpis .kpi .skeleton.sk-value')).toHaveCount(4);
+  await expect(page.locator('.skeleton.sk-chart')).toHaveCount(2);
+  await expect(page.locator('.list-row .skeleton.avatar')).toHaveCount(0);
+  hold.release();
+  await expect(page.locator('.skeleton')).toHaveCount(0);
 });

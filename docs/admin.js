@@ -14,6 +14,7 @@
   const PERIOD_KEY = 'rider-comms-admin-period';
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  const FORM_VIEWS = new Set(['notifications', 'announcements', 'switches', 'settings', 'social-brand']);
   const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
   const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
   const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
@@ -508,10 +509,24 @@
     if (days < 30) return `${days}d ago`;
     return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
+  // "3 of the 12 riders shown joined in the last 7 days." in plain words;
+  // nothing at all for an empty list.
+  function shownShare(count, total, [one, many], verb) {
+    if (!total) return '';
+    if (count === 0) return total === 1 ? `No ${many} shown ${verb}.` : `None of the ${total} ${many} shown ${verb}.`;
+    if (total === 1) return `The ${one} shown ${verb}.`;
+    if (count === total) return `All ${total} ${many} shown ${verb}.`;
+    return `${count} of the ${total} ${many} shown ${verb}.`;
+  }
+  // One way to write a full date and time everywhere, in the staff member's
+  // own locale and without seconds.
+  function formatDateTime(ms) {
+    return new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  }
   function timeEl(ms, fallback = '—') {
     const text = formatRelative(ms);
     if (!text) return document.createTextNode(fallback);
-    return el('time', { datetime: new Date(ms).toISOString(), title: new Date(ms).toLocaleString(), text, dataset: { relative: String(ms) } });
+    return el('time', { datetime: new Date(ms).toISOString(), title: formatDateTime(ms), text, dataset: { relative: String(ms) } });
   }
   // "5m ago" stays true while a page is left open: relative times refresh
   // every 30 seconds while the tab is visible.
@@ -701,6 +716,8 @@
       el('span', { class: 'legend-key', text: 'This period' }),
       previousTotal !== null ? el('span', { class: 'legend-key compare', text: 'Previous period' }) : null,
       el('span', { class: 'legend-key partial', text: 'Today (so far)' }),
+      // The shaded stretch at the start is days before this measure was collected.
+      tracked && values[0] === null ? el('span', { class: 'legend-key untracked', text: 'Not tracked yet' }) : null,
       toggle,
     ]));
     tableWrap.append(el('table', { class: 'table' }, [
@@ -966,13 +983,23 @@
     return el('div', { class: 'empty' }, [icon(iconName), el('p', { class: 'empty-title', text: title }), text ? el('p', { class: 'empty-text', text }) : null]);
   }
 
-  function skeletonOverview() {
+  // Figure pages load into a placeholder of their own shape, so the page
+  // doesn't jump from a list outline to tiles and charts.
+  const FIGURE_SKELETONS = {
+    insights: { kpis: 8, charts: 'Trends' },
+    revenue: { kpis: 4, charts: 'Trend' },
+    overview: { kpis: 4, charts: null },
+  };
+  function skeletonOverview(view = 'insights') {
+    const shape = FIGURE_SKELETONS[view];
     const kpi = () => el('div', { class: 'card kpi' }, [el('div', { class: 'skeleton sk-label' }), el('div', { class: 'skeleton sk-value' }), el('div', { class: 'skeleton sk-foot' })]);
     return [
-      pageHeader('Insights', null),
-      el('div', { class: 'kpis' }, Array.from({ length: 8 }, kpi)),
-      el('h2', { class: 'section-title', text: 'Trends' }),
-      el('div', { class: 'charts' }, Array.from({ length: 2 }, () => el('div', { class: 'card' }, [el('div', { class: 'skeleton sk-chart' })]))),
+      pageHeader(VIEW_TITLES[view], null),
+      el('div', { class: 'kpis' }, Array.from({ length: shape.kpis }, kpi)),
+      ...(shape.charts ? [
+        el('h2', { class: 'section-title', text: shape.charts }),
+        el('div', { class: 'charts' }, Array.from({ length: 2 }, () => el('div', { class: 'card' }, [el('div', { class: 'skeleton sk-chart' })]))),
+      ] : skeletonList()),
     ];
   }
 
@@ -1661,7 +1688,7 @@
       form,
       ...[].concat(content),
       ...(loadMore ? [el('div', { class: 'load-more-row' }, [loadMore])] : []),
-      el('p', { class: 'period-context workspace-notes', text: `${recentlyJoined} of ${riders.length} loaded rider accounts joined in the last 7 days.` }),
+      riders.length ? el('p', { class: 'period-context workspace-notes', text: shownShare(recentlyJoined, riders.length, ['rider', 'riders'], 'joined in the last 7 days') }) : null,
     );
   }
 
@@ -2193,11 +2220,13 @@
           : 'No open reports or reported Social posts were returned for this source. Refresh to check again.')]);
 
     const recentItems = validItems.filter((item) => inReportingWindow(item.eventAt, 7)).length;
-    const sampleText = `${recentItems} of ${validItems.length} returned items arrived in the last 7 days. All open work remains visible regardless of age.`;
+    const sampleText = validItems.length
+      ? `${shownShare(recentItems, validItems.length, ['item', 'items'], 'arrived in the last 7 days')} Older open work stays listed until it is handled.`
+      : '';
     const note = response.mayHaveMore
       ? el('p', { class: 'inbox-limit-note', role: 'status',
-        text: sampleText + ' This is a bounded sample of up to 50 items; additional work may be waiting in Moderation.' })
-      : el('p', { class: 'inbox-limit-note',
+        text: `${sampleText} This shows the first 50 items; there may be more waiting in Moderation.`.trim() })
+      : el('p', { class: 'inbox-limit-note', hidden: !validItems.length,
         text: sampleText + ' Sorted by response target: overdue and most serious first.' });
 
     pageEl.replaceChildren(
@@ -2701,10 +2730,10 @@
       error.textContent = !title.value.trim() ? 'Add a title.' : !body.value.trim() ? 'Add a message.'
         : Number.isNaN(startsAt) ? 'Choose a valid start time.' : endsAt <= Date.now() ? 'That would already be over. Choose a later start.' : '';
       if (error.textContent) return;
-      const when = start.value && startsAt > Date.now() ? `from ${new Date(startsAt).toLocaleString()}` : 'now';
+      const when = start.value && startsAt > Date.now() ? `from ${formatDateTime(startsAt)}` : 'now';
       const choice = await actionDialog({
         title: 'Publish this announcement?',
-        description: `“${title.value.trim()}” shows to every rider ${when} until ${new Date(endsAt).toLocaleString()}. You can end it early.`,
+        description: `“${title.value.trim()}” shows to every rider ${when} until ${formatDateTime(endsAt)}. You can end it early.`,
         confirmLabel: 'Publish',
         templates: ['Service update for all riders.', 'Safety notice.', 'Planned maintenance.'],
       });
@@ -2759,7 +2788,7 @@
         }
       });
       const [label, kind] = STATE_BADGES[state];
-      const span = `${new Date(item.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} – ${new Date(item.endedAt ?? item.endsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+      const span = `${formatDateTime(item.startsAt)} – ${formatDateTime(item.endedAt ?? item.endsAt)}`;
       return el('li', { class: 'list-row broadcast-row announcement-row', dataset: { announcementId: item.id, state } }, [
         el('div', { class: 'broadcast-copy' }, [
           el('span', { class: 'switch-title' }, [el('strong', { text: item.title }), badge(label, kind), item.tone === 'warning' ? badge('Warning', 'warning') : null]),
@@ -3564,7 +3593,7 @@
           el('span', { text: 'Updated ' }),
           timeEl(item.updatedAt),
           item.dueAt ? el('span', { class: 'case-follow-up-target', text:
-            'Internal follow-up ' + new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }) : null,
+            'Internal follow-up ' + formatDateTime(item.dueAt) }) : null,
         ]),
       ]),
       el('div', { class: 'case-item-badges' }, [
@@ -3707,7 +3736,8 @@
     const note = el('p', { class: 'case-page-note' });
     const updatePageNote = () => {
       const recentCases = loadedCases.filter((item) => inReportingWindow(item.updatedAt)).length;
-      note.textContent = `${recentCases} of ${loadedCases.length} loaded cases updated in the last ${period} days · most recently updated first`;
+      note.hidden = !loadedCases.length;
+      note.textContent = `${shownShare(recentCases, loadedCases.length, ['case', 'cases'], `${recentCases === 1 && loadedCases.length === 1 ? 'was' : 'were'} updated in the last ${period} days`)} Most recently updated first.`;
     };
     updatePageNote();
     const more = el('button', { type: 'button', class: 'button', text: 'Load older cases' });
@@ -3853,7 +3883,7 @@
       addNote,
       el('details', { class: 'case-follow-up workspace-disclosure' }, [
         el('summary', { text: item.dueAt
-          ? 'Internal follow-up · ' + new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+          ? 'Internal follow-up · ' + formatDateTime(item.dueAt)
           : 'Internal follow-up · not set' }),
         el('p', { class: 'case-help', text:
           'Optional internal work target only. Not a legal deadline, promised response SLA or automated escalation. An update requires the note above.' }),
@@ -3889,7 +3919,7 @@
       el('span', { text: 'Version ' + item.version }),
       item.dueAt ? el('span', { class: overdueInternalFollowUp(item) ? 'case-detail-overdue-target' : '',
         text: (overdueInternalFollowUp(item) ? 'Internal target overdue · ' : 'Internal target · ') +
-          new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }) : null,
+          formatDateTime(item.dueAt) }) : null,
     ]);
     const trail = el('ol', { class: 'case-timeline', 'aria-label': 'Case activity history' },
       events.map((event) => el('li', { class: 'case-event' }, [
@@ -4312,7 +4342,7 @@
     return el('section', { class: 'card table-card' }, [
       el('div', { class: 'card-header' }, [el('div', {}, [el('h2', { class: 'card-title', text: 'What each role can do' }), el('p', { class: 'card-description', text: 'Least privilege: give people the smallest role that covers their work.' })])]),
       el('ul', { class: 'role-list' }, ROLE_SUMMARIES.map(([role, text]) => el('li', {}, [roleBadge(role), el('span', { text })]))),
-      el('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Permissions by role' }, [el('table', { class: 'table matrix' }, [
+      el('div', { class: 'table-scroll pin-first', tabindex: '0', role: 'region', 'aria-label': 'Permissions by role' }, [el('table', { class: 'table matrix' }, [
         el('thead', {}, [el('tr', {}, [el('th', { text: 'Permission' }), ...roles.map((role) => el('th', { class: 'center', text: ROLE_LABELS[role] }))])]),
         el('tbody', {}, PERMISSION_LABELS.map(([permission, label]) => el('tr', {}, [
           el('td', { text: label }),
@@ -4422,9 +4452,10 @@
     const emailState = !email.configured ? 'down' : restricted ? 'warn' : 'ok';
     const emailLabel = !email.configured ? 'Not set up' : restricted ? 'Restricted' : 'Working';
     const emailDesc = !email.configured ? 'Set RESEND_API_KEY and RESEND_FROM_EMAIL on the backend'
-      : restricted ? `Resend refused: ${email.lastRefusal.replace(/^[a-z_]+: /, '')}` : email.lastSentAt ? `Last sent ${new Date(email.lastSentAt).toLocaleString()}` : 'Verification and reset emails';
+      : restricted ? `Resend refused: ${email.lastRefusal.replace(/^[a-z_]+: /, '')}` : email.lastSentAt ? ['Last sent ', timeEl(email.lastSentAt)] : 'Verification and reset emails';
+    // A description is text, or text with live relative times in it.
     const setting = (name, state, label, description) => el('li', { class: 'status-row' }, [
-      el('div', {}, [el('div', { class: 'status-name', text: name }), el('div', { class: 'status-desc', text: description })]),
+      el('div', {}, [el('div', { class: 'status-name', text: name }), el('div', { class: 'status-desc' }, description)]),
       el('span', { class: 'status-value' }, [statusBadge(state, label)]),
     ]);
     return [
@@ -4447,8 +4478,8 @@
   function providerRow(setting, name, purpose, status) {
     if (!status || (status.lastOkAt === null && status.lastErrorAt === null)) return setting(name, 'warn', 'Not used yet', `${purpose}. Not called since the server started.`);
     const failing = status.lastErrorAt !== null && (status.lastOkAt === null || status.lastErrorAt > status.lastOkAt);
-    if (failing) return setting(name, 'down', 'Refusing', `${purpose}. Last refused ${new Date(status.lastErrorAt).toLocaleString()}: ${status.lastError}`);
-    return setting(name, 'ok', 'Working', `${purpose}. Last answered ${new Date(status.lastOkAt).toLocaleString()}.`);
+    if (failing) return setting(name, 'down', 'Refusing', [`${purpose}. Last refused `, timeEl(status.lastErrorAt), `: ${status.lastError}`]);
+    return setting(name, 'ok', 'Working', [`${purpose}. Last answered `, timeEl(status.lastOkAt), '.']);
   }
   function contentCheckSummary(counts) {
     if (!counts) return 'Google SafeSearch checks every photo and Reel';
@@ -4765,6 +4796,8 @@
       else button.removeAttribute('aria-current');
     }
     updateSections();
+    // Settings-style pages are forms: they keep a readable width on wide screens.
+    pageEl.classList.toggle('page-form', FORM_VIEWS.has(view));
     setPageTitle(`${VIEW_TITLES[view]} · Rider Comms Operations Hub`);
     document.getElementById('brandSection').textContent = VIEW_TITLES[parentView(view)];
     document.getElementById('workspaceCurrentSection').textContent = VIEW_TITLES[parentView(view)];
@@ -4773,7 +4806,7 @@
     const refreshing = key === displayedKey ||
       (view === 'inbox' && displayedKey?.startsWith('["inbox",'));
     if (!refreshing) {
-      if (view === 'insights') pageEl.replaceChildren(...skeletonOverview());
+      if (FIGURE_SKELETONS[view]) pageEl.replaceChildren(...skeletonOverview(view));
       else pageEl.replaceChildren(pageHeader(VIEW_TITLES[view], null), ...skeletonList());
     }
     setBusy(true);
@@ -5261,12 +5294,36 @@
   });
 
   refreshMobile.addEventListener('click', () => void confirmLeaveDraft().then((go) => { if (go) void render(); }));
+
+  // Wide tables scroll sideways on small screens. Fade whichever edge has more
+  // columns beyond it, so staff can tell there is more to see.
+  function updateScrollFade(box) {
+    const max = box.scrollWidth - box.clientWidth;
+    box.classList.toggle('fade-end', max > 1 && box.scrollLeft < max - 1);
+    // A pinned first column stays in place, so only the far edge fades.
+    box.classList.toggle('fade-start', max > 1 && box.scrollLeft > 1 && !box.classList.contains('pin-first'));
+  }
+  let fadeFrame = 0;
+  function updateScrollFades() {
+    cancelAnimationFrame(fadeFrame);
+    fadeFrame = requestAnimationFrame(() => {
+      for (const box of pageEl.querySelectorAll('.table-scroll')) updateScrollFade(box);
+    });
+  }
+  new MutationObserver(updateScrollFades).observe(pageEl, { childList: true, subtree: true });
+  pageEl.addEventListener('scroll', (event) => {
+    if (event.target instanceof Element && event.target.classList.contains('table-scroll')) updateScrollFade(event.target);
+  }, true);
+  // Closed <details> report sections don't lay out their tables until opened.
+  pageEl.addEventListener('toggle', updateScrollFades, true);
+
   let resizeTimer;
   window.addEventListener('resize', () => {
     if (innerWidth >= 900 && appEl.classList.contains('menu-open')) setMenu(false);
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.();
+      updateScrollFades();
     }, 150);
   });
 

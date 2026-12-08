@@ -379,6 +379,8 @@ kbd { font: inherit; font-size: 11px; line-height: 18px; min-width: 20px; paddin
 /* ------------------------------------------------------------ Page frame */
 
 .page { max-width: var(--content-width); margin: 0 auto; padding: 28px 24px 64px; }
+/* Form pages stay at a readable width, left-aligned with the heading. */
+.page.page-form > * { max-width: 1040px; }
 @media (max-width: 899px) { .page { padding: 20px 16px calc(48px + env(safe-area-inset-bottom)); } }
 .page-header {
   display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px;
@@ -639,6 +641,9 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 /* Tables: sentence-case header on a tint, generous rows, figures right. */
 .table-card { overflow: hidden; }
 .table-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+.table-scroll.fade-end { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+.table-scroll.fade-start { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+.table-scroll.fade-start.fade-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
 .table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .table th {
   height: 40px; padding: 0 16px; text-align: left; white-space: nowrap;
@@ -653,6 +658,9 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 .table .actions-col { width: 1%; white-space: nowrap; text-align: right; }
 .table .actions-col .row-actions { justify-content: flex-end; flex-wrap: nowrap; }
 .matrix th.center, .matrix td.center { text-align: center; }
+/* The permission name stays in view while the role columns scroll on a phone. */
+.pin-first th:first-child, .pin-first td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: inset -1px 0 0 var(--border); }
+.pin-first th:first-child { background: var(--surface-2); }
 .check { color: var(--muted-fg); }
 .check.yes { color: var(--success); font-weight: 700; }
 .route { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--fg-2); white-space: nowrap; }
@@ -809,6 +817,7 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 .legend-key::before { content: ""; width: 14px; height: 0; border-top: 2px solid var(--chart-1); }
 .legend-key.compare::before { border-top: 2px dashed var(--chart-compare); }
 .legend-key.partial::before { border-top: 2px dashed var(--chart-1); }
+.legend-key.untracked::before { height: 10px; border: 0; border-radius: 2px; background: var(--surface-3); }
 .chart-table-toggle { margin-left: auto; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 @media (max-width: 899px) {
   .chart-body { padding: 8px 10px 12px; }
