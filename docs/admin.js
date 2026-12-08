@@ -463,6 +463,7 @@
     signOut: ['M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3', 'M10.5 11 13.5 8l-3-3', 'M13.5 8H6.5'],
     device: ['M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z', 'M7 12.5h2'],
     keyboard: ['M2 4.5h12v7H2z', 'M4.5 7h.01M7 7h.01M9 7h.01M11.5 7h.01', 'M5 9.5h6'],
+    rows: ['M2.5 4h11', 'M2.5 8h11', 'M2.5 12h11'],
     bell: ['M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z', 'M6.5 14a1.6 1.6 0 0 0 3 0'],
     download: ['M8 2.5v8', 'M4.5 7 8 10.5 11.5 7', 'M2.5 13.5h11'],
     more: ['M3 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M7 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
@@ -996,6 +997,37 @@
       group.append(button);
     }
     return el('div', { class: 'scroll-row' }, [group]);
+  }
+
+  // ------------------------------------------------------------ Filters
+  // Every list filters the same way: one bar holding, in this order, view
+  // tabs (segmented), a search box with its own button, and compact
+  // dropdowns captioned inside the box like the Period picker. A count of
+  // what's shown sits at the far end.
+  function filterSelect(caption, options, value, onChange, ariaLabel = caption) {
+    const select = el('select', { class: 'reporting-range-select filter-select', 'aria-label': ariaLabel },
+      options.map(([optionValue, text]) => el('option', { value: optionValue, text })));
+    select.value = value;
+    select.addEventListener('change', () => onChange(select.value));
+    return el('label', { class: 'reporting-range filter-field' }, [el('span', { class: 'reporting-range-caption', text: caption }), select]);
+  }
+  function searchBox({ label, placeholder, value = '', onSubmit, button = 'Search', maxlength = 100 }) {
+    const input = el('input', { class: 'input', type: 'search', placeholder, 'aria-label': label, maxlength,
+      autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' });
+    input.value = value;
+    const form = el('form', { class: 'search-form', role: 'search' }, [
+      el('div', { class: 'search' }, [icon('search'), input]),
+      el('button', { type: 'submit', class: 'button', text: button }),
+    ]);
+    form.addEventListener('submit', (event) => { event.preventDefault(); onSubmit(input.value.trim()); });
+    form.input = input;
+    return form;
+  }
+  function filterBar(items, { label = null, count = null, className = '', countClass = '' } = {}) {
+    return el('div', { class: `toolbar filter-bar ${className}`.trim(), role: label ? 'group' : null, 'aria-label': label }, [
+      ...items,
+      count === null ? null : el('span', { class: `filter-count ${countClass}`.trim(), role: 'status', text: count }),
+    ]);
   }
 
   function emptyState(iconName, title, text) {
@@ -1652,23 +1684,17 @@
   });
 
   function renderRiders(riders, nextOffset = null) {
-    const form = el('form', { class: 'toolbar', role: 'search' });
-    const input = el('input', { class: 'input', type: 'search', name: 'q', placeholder: 'Search name, username, email or ID…', 'aria-label': 'Search riders', maxlength: 100, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', });
-    input.value = riderQuery;
-    const filterSelect = el('select', { class: 'input select', 'aria-label': 'Show riders' },
-      Object.entries(RIDER_FILTER_LABELS).map(([value, label]) => el('option', { value, text: label })));
-    filterSelect.value = riderFilter;
-    filterSelect.addEventListener('change', () => {
-      riderFilter = filterSelect.value;
-      riderQuery = input.value.trim();
-      renderAndFocus('select[aria-label="Show riders"]');
-    });
-    form.append(el('div', { class: 'search' }, [icon('search'), input]), filterSelect, el('button', { type: 'submit', class: 'button', text: 'Search' }));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      riderQuery = input.value.trim();
-      renderAndFocus('input[aria-label="Search riders"]');
-    });
+    const search = searchBox({ label: 'Search riders', placeholder: 'Name, username, email or ID…', value: riderQuery,
+      onSubmit: (text) => { riderQuery = text; renderAndFocus('input[aria-label="Search riders"]'); } });
+    search.input.name = 'q';
+    const form = filterBar([
+      search,
+      filterSelect('Show', Object.entries(RIDER_FILTER_LABELS), riderFilter, (next) => {
+        riderFilter = next;
+        riderQuery = search.input.value.trim();
+        renderAndFocus('select[aria-label="Show riders"]');
+      }, 'Show riders'),
+    ]);
 
     const displayName = (rider) => rider.displayName || rider.username;
     const content = riders.length === 0
@@ -2280,12 +2306,8 @@
 
     pageEl.replaceChildren(
       pageHeader('Action inbox', null),
-      tabs,
-      el('div', { class: 'inbox-triage-toolbar' }, [
-        ownershipTabs,
-        el('span', { class: 'inbox-sample-count', role: 'status',
-          text: `Showing ${visibleItems.length} of ${validItems.length} returned items` }),
-      ]),
+      filterBar([tabs, ownershipTabs].filter(Boolean), { className: 'inbox-triage-toolbar', countClass: 'inbox-sample-count',
+        count: `Showing ${visibleItems.length} of ${validItems.length} returned items` }),
       content,
       note,
     );
@@ -2325,7 +2347,7 @@
             'It may have been removed or changed since your inbox snapshot. No resolution is assumed.'),
           back,
         ]);
-        pageEl.replaceChildren(header, tabs, unavailable);
+        pageEl.replaceChildren(header, filterBar([tabs]), unavailable);
         return;
       }
       if (!isCurrentRender(generation)) return;
@@ -2386,7 +2408,7 @@
         ]) : el('p', { class: 'case-help', text:
           'Historical Social reporting could not be loaded. You can still review hidden content.' }),
       ]);
-      pageEl.replaceChildren(header, tabs, summary, el('div', { class: 'reports' }, posts.length
+      pageEl.replaceChildren(header, filterBar([tabs]), summary, el('div', { class: 'reports' }, posts.length
         ? posts.map(socialPostCard)
         : [el('div', { class: 'card' }, [emptyState('inbox', 'No hidden posts', 'Posts reported by three riders are hidden here until you restore or remove them.')])]));
       return;
@@ -2410,7 +2432,7 @@
     // overdue) first, so a fresh sexual-content report beats old spam.
     if (moderationView === 'open') reports.sort((a, b) => dueAt(a) - dueAt(b) || a.createdAt - b.createdAt);
     const cards = reports.map(reportCard);
-    pageEl.replaceChildren(header, tabs, ...(moderationView === 'open' && reports.length > 1 ? [bulkReportBar(cards)] : []), el('div', { class: 'reports' }, reports.length
+    pageEl.replaceChildren(header, filterBar([tabs]), ...(moderationView === 'open' && reports.length > 1 ? [bulkReportBar(cards)] : []), el('div', { class: 'reports' }, reports.length
       ? cards
       : [el('div', { class: 'card' }, [emptyState('inbox', moderationView === 'open' ? 'No open reports' : 'Nothing here yet', moderationView === 'open' ? 'You’re all caught up.' : null)])]));
   }
@@ -2496,17 +2518,14 @@
       contentKind = next;
       renderAndFocus('[aria-label="Content type"] [aria-pressed="true"]');
     }, 'Content type');
-    const toolbar = el('div', { class: 'toolbar content-toolbar' }, [tabs]);
+    const toolbar = filterBar([tabs]);
     if (contentKind === 'hazards') {
       const expired = el('input', { type: 'checkbox', checked: contentIncludeExpired });
       expired.addEventListener('change', () => { contentIncludeExpired = expired.checked; void render(); });
       toolbar.append(el('label', { class: 'inline-check' }, [expired, el('span', { text: 'Include expired' })]));
     } else {
-      const form = el('form', { class: 'search content-search', role: 'search' });
-      const input = el('input', { class: 'input', type: 'search', placeholder: 'Search route names…', 'aria-label': 'Search scenic routes', maxlength: 100, value: contentQuery, autocomplete: 'off' });
-      form.append(icon('search'), input);
-      form.addEventListener('submit', (event) => { event.preventDefault(); contentQuery = input.value.trim(); renderAndFocus('input[aria-label="Search scenic routes"]'); });
-      toolbar.append(form);
+      toolbar.append(searchBox({ label: 'Search scenic routes', placeholder: 'Route name…', value: contentQuery,
+        onSubmit: (text) => { contentQuery = text; renderAndFocus('input[aria-label="Search scenic routes"]'); } }));
     }
     const mapLink = (lat, lon) => el('a', { class: 'content-map-link', href: `https://www.google.com/maps?q=${lat.toFixed(5)},${lon.toFixed(5)}`, target: '_blank', rel: 'noopener noreferrer', text: `${lat.toFixed(4)}, ${lon.toFixed(4)}` });
     const removeButton = (item) => {
@@ -3727,24 +3746,15 @@
     if (!isCurrentRender(generation)) return;
     const create = el('button', { type: 'button', class: 'button button-primary', text: 'New case' });
     create.addEventListener('click', () => openNewCaseDialog(available));
-    const caseFilter = (label, options, selected, onChange) => {
-      const select = el('select', { class: 'input case-filter-select', 'aria-label': label },
-        options.map(([value, text]) => el('option', { value, text })));
-      select.value = selected;
-      select.addEventListener('change', () => onChange(select.value));
-      return el('label', { class: 'case-filter-field' }, [
-        el('span', { class: 'case-filter-caption', text: label }),
-        select,
-      ]);
-    };
-    const filters = el('div', { class: 'case-filter-toolbar', role: 'group', 'aria-label': 'Filter cases' }, [
+    const caseFilter = (label, options, selected, onChange) => filterSelect(label, options, selected, onChange);
+    const filters = filterBar([
       caseFilter('Workstream', [['all', 'All permitted'], ...available.map((kind) => [kind, CASE_KIND_LABELS[kind]])],
         caseKind, (next) => { caseKind = next; renderAndFocus('select[aria-label="Workstream"]'); }),
       caseFilter('Status', [['all', 'All statuses'], ...CASE_STATUSES.map((status) => [status, CASE_STATUS_LABELS[status]])],
         caseStatus, (next) => { caseStatus = next; renderAndFocus('select[aria-label="Status"]'); }),
       caseFilter('Ownership', [['all', 'All owners'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned']],
         caseOwner, (next) => { caseOwner = next; renderAndFocus('select[aria-label="Ownership"]'); }),
-    ]);
+    ], { label: 'Filter cases' });
     const metric = (label, value, description) => el('div', { class: 'case-workload-metric' }, [
       el('div', { class: 'case-workload-label', text: label }),
       el('div', { class: 'case-workload-value', text: formatNumber(value) }),
@@ -4056,13 +4066,7 @@
     ]);
     if (!isCurrentRender(generation)) return;
     const formLink = el('a', { class: 'button', href: '../partners/', target: '_blank', rel: 'noopener', text: 'Open application form' });
-    const filter = (label, options, selected, onChange) => {
-      const select = el('select', { class: 'input case-filter-select', 'aria-label': label },
-        options.map(([value, text]) => el('option', { value, text })));
-      select.value = selected;
-      select.addEventListener('change', () => { onChange(select.value); void render(); });
-      return el('label', { class: 'case-filter-field' }, [el('span', { class: 'case-filter-caption', text: label }), select]);
-    };
+    const filter = (label, options, selected, onChange) => filterSelect(label, options, selected, (next) => { onChange(next); void render(); });
     const tile = (label, value, description) => el('div', { class: 'case-workload-metric' }, [
       el('div', { class: 'case-workload-label', text: label }),
       el('div', { class: 'case-workload-value', text: formatNumber(value) }),
@@ -4080,10 +4084,10 @@
         tile('Approved sellers', summary.approvedSellers),
         tile('Approved advertisers', summary.approvedAdvertisers),
       ]),
-      el('div', { class: 'case-filter-toolbar', role: 'group', 'aria-label': 'Filter applications' }, [
+      filterBar([
         filter('Status', [['open', 'Needs a decision'], ['all', 'All'], ...Object.entries(PARTNER_STATUS_LABELS)], partnerStatus, (v) => { partnerStatus = v; }),
         filter('Type', [['all', 'Sellers and advertisers'], ['seller', 'Sellers'], ['advertiser', 'Advertisers']], partnerKind, (v) => { partnerKind = v; }),
-      ]),
+      ], { label: 'Filter applications' }),
       items.length
         ? el('ul', { class: 'case-list', 'aria-label': 'Partner applications' }, items.map(partnerRecord))
         : el('div', { class: 'card' }, [emptyState('inbox', 'No applications here', partnerStatus === 'open'
@@ -4222,30 +4226,25 @@
     const groupActions = group[2] ? actions.filter((action) => group[2].includes(action.action)) : actions;
     const shown = groupActions.filter((action) => inReportingWindow(action.createdAt));
 
-    const filters = segmented(ACTION_GROUPS.map(([id, label]) => [id, label]), auditGroup, (next) => {
-      auditGroup = next;
-      renderAndFocus('[aria-label="Filter the audit log"] [aria-pressed="true"]');
-    }, 'Filter the audit log');
-    const form = el('form', { class: 'toolbar', role: 'search' });
-    const input = el('input', { class: 'input', type: 'search', placeholder: 'rider_ab12cd34…', 'aria-label': 'Show actions for one rider', maxlength: 100, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', });
-    input.value = auditRider;
-    form.append(el('div', { class: 'search' }, [icon('search'), input]), el('button', { type: 'submit', class: 'button', text: 'Filter' }));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      auditRider = input.value.trim();
-      renderAndFocus('input[aria-label="Show actions for one rider"]');
-    });
+    // Six groups: a dropdown, not tabs (the standard keeps tabs to five).
+    const filters = filterBar([
+      filterSelect('Actions', ACTION_GROUPS.map(([id, label]) => [id, label]), auditGroup, (next) => {
+        auditGroup = next;
+        renderAndFocus('select[aria-label="Filter the audit log"]');
+      }, 'Filter the audit log'),
+      searchBox({ label: 'Show actions for one rider', placeholder: 'Rider ID, e.g. rider_ab12cd34…', value: auditRider, button: 'Filter',
+        onSubmit: (text) => { auditRider = text; renderAndFocus('input[aria-label="Show actions for one rider"]'); } }),
+    ]);
     const exportButton = el('button', { type: 'button', class: 'button', dataset: { action: 'export' }, disabled: shown.length === 0 }, [icon('download'), el('span', { text: 'Export CSV' })]);
     exportButton.addEventListener('click', () => downloadAuditCsv(shown));
 
     const subtitle = `${shown.length} ${shown.length === 1 ? 'decision' : 'decisions'} in the last ${period} days${auditRider ? ` for ${auditRider}` : ''}`;
     pageEl.replaceChildren(
       pageHeader('Audit log', subtitle, [exportButton], 'Shows matching decisions from the latest 200 returned, not the full history. The CSV contains what is shown.'),
-      el('div', { class: 'audit-filters' }, [filters]),
-      form,
+      filters,
       el('div', { class: 'card reports' }, shown.length
         ? [el('ul', { class: 'list' }, shown.map(actionCard))]
-        : [emptyState('inbox', 'Nothing recorded', auditRider || group[2] ? 'No decisions match these filters and period in the loaded sample.' : 'No matching decisions were returned in this period and bounded sample.')]),
+        : [emptyState('inbox', 'Nothing recorded', auditRider || group[2] ? 'No staff actions match these filters in this period. Try All actions or clear the rider ID.' : 'No staff actions were recorded in this period.')]),
     );
   }
 
@@ -5712,6 +5711,21 @@
   const securityButton = el('button', { type: 'button', class: 'staff-footer-icon-action',
     'aria-label': 'Account security', title: 'Account security' }, [icon('lock'), actionLabel('Account security')]);
   securityButton.addEventListener('click', () => { setAccountMenu(false); void openSecurityDialog(); });
+  // Compact rows: tighter tables and lists for people who scan long queues.
+  // A per-browser preference, like the reporting period.
+  const DENSITY_KEY = 'rider-comms-staff-density';
+  const readDensity = () => { try { return localStorage.getItem(DENSITY_KEY) === 'compact'; } catch { return false; } };
+  const applyDensity = (compact) => { document.documentElement.dataset.density = compact ? 'compact' : 'comfortable'; };
+  applyDensity(readDensity());
+  const densityButton = el('button', { type: 'button', class: 'staff-footer-icon-action account-density',
+    'aria-label': 'Compact rows', 'aria-pressed': String(readDensity()), title: 'Compact rows' }, [icon('rows'), actionLabel('Compact rows')]);
+  densityButton.addEventListener('click', () => {
+    const compact = densityButton.getAttribute('aria-pressed') !== 'true';
+    densityButton.setAttribute('aria-pressed', String(compact));
+    applyDensity(compact);
+    try { localStorage.setItem(DENSITY_KEY, compact ? 'compact' : 'comfortable'); } catch { /* Per-browser preference only. */ }
+    for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.();
+  });
   const shortcutsButton = el('button', { type: 'button', class: 'staff-footer-icon-action account-shortcuts',
     'aria-label': 'Keyboard shortcuts', title: 'Keyboard shortcuts' }, [icon('keyboard'), actionLabel('Keyboard shortcuts')]);
   shortcutsButton.addEventListener('click', () => { setAccountMenu(false); openShortcuts(); });
@@ -5755,7 +5769,7 @@
         el('span', { class: 'staff-footer-meta' }, [footerRole]),
       ]),
     ]),
-    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, shortcutsButton, signOutButton]),
+    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, densityButton, shortcutsButton, signOutButton]),
     ]),
   );
   signOutButton.addEventListener('click', async () => {
