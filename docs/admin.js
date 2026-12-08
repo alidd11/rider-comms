@@ -509,10 +509,15 @@
     if (days < 30) return `${days}d ago`;
     return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
+  // One way to write a full date and time everywhere, in the staff member's
+  // own locale and without seconds.
+  function formatDateTime(ms) {
+    return new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  }
   function timeEl(ms, fallback = '—') {
     const text = formatRelative(ms);
     if (!text) return document.createTextNode(fallback);
-    return el('time', { datetime: new Date(ms).toISOString(), title: new Date(ms).toLocaleString(), text, dataset: { relative: String(ms) } });
+    return el('time', { datetime: new Date(ms).toISOString(), title: formatDateTime(ms), text, dataset: { relative: String(ms) } });
   }
   // "5m ago" stays true while a page is left open: relative times refresh
   // every 30 seconds while the tab is visible.
@@ -2718,10 +2723,10 @@
       error.textContent = !title.value.trim() ? 'Add a title.' : !body.value.trim() ? 'Add a message.'
         : Number.isNaN(startsAt) ? 'Choose a valid start time.' : endsAt <= Date.now() ? 'That would already be over. Choose a later start.' : '';
       if (error.textContent) return;
-      const when = start.value && startsAt > Date.now() ? `from ${new Date(startsAt).toLocaleString()}` : 'now';
+      const when = start.value && startsAt > Date.now() ? `from ${formatDateTime(startsAt)}` : 'now';
       const choice = await actionDialog({
         title: 'Publish this announcement?',
-        description: `“${title.value.trim()}” shows to every rider ${when} until ${new Date(endsAt).toLocaleString()}. You can end it early.`,
+        description: `“${title.value.trim()}” shows to every rider ${when} until ${formatDateTime(endsAt)}. You can end it early.`,
         confirmLabel: 'Publish',
         templates: ['Service update for all riders.', 'Safety notice.', 'Planned maintenance.'],
       });
@@ -2776,7 +2781,7 @@
         }
       });
       const [label, kind] = STATE_BADGES[state];
-      const span = `${new Date(item.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} – ${new Date(item.endedAt ?? item.endsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+      const span = `${formatDateTime(item.startsAt)} – ${formatDateTime(item.endedAt ?? item.endsAt)}`;
       return el('li', { class: 'list-row broadcast-row announcement-row', dataset: { announcementId: item.id, state } }, [
         el('div', { class: 'broadcast-copy' }, [
           el('span', { class: 'switch-title' }, [el('strong', { text: item.title }), badge(label, kind), item.tone === 'warning' ? badge('Warning', 'warning') : null]),
@@ -3437,7 +3442,7 @@
           el('span', { text: 'Updated ' }),
           timeEl(item.updatedAt),
           item.dueAt ? el('span', { class: 'case-follow-up-target', text:
-            'Internal follow-up ' + new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }) : null,
+            'Internal follow-up ' + formatDateTime(item.dueAt) }) : null,
         ]),
       ]),
       el('div', { class: 'case-item-badges' }, [
@@ -3726,7 +3731,7 @@
       addNote,
       el('details', { class: 'case-follow-up workspace-disclosure' }, [
         el('summary', { text: item.dueAt
-          ? 'Internal follow-up · ' + new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+          ? 'Internal follow-up · ' + formatDateTime(item.dueAt)
           : 'Internal follow-up · not set' }),
         el('p', { class: 'case-help', text:
           'Optional internal work target only. Not a legal deadline, promised response SLA or automated escalation. An update requires the note above.' }),
@@ -3762,7 +3767,7 @@
       el('span', { text: 'Version ' + item.version }),
       item.dueAt ? el('span', { class: overdueInternalFollowUp(item) ? 'case-detail-overdue-target' : '',
         text: (overdueInternalFollowUp(item) ? 'Internal target overdue · ' : 'Internal target · ') +
-          new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }) : null,
+          formatDateTime(item.dueAt) }) : null,
     ]);
     const trail = el('ol', { class: 'case-timeline', 'aria-label': 'Case activity history' },
       events.map((event) => el('li', { class: 'case-event' }, [
@@ -4295,9 +4300,10 @@
     const emailState = !email.configured ? 'down' : restricted ? 'warn' : 'ok';
     const emailLabel = !email.configured ? 'Not set up' : restricted ? 'Restricted' : 'Working';
     const emailDesc = !email.configured ? 'Set RESEND_API_KEY and RESEND_FROM_EMAIL on the backend'
-      : restricted ? `Resend refused: ${email.lastRefusal.replace(/^[a-z_]+: /, '')}` : email.lastSentAt ? `Last sent ${new Date(email.lastSentAt).toLocaleString()}` : 'Verification and reset emails';
+      : restricted ? `Resend refused: ${email.lastRefusal.replace(/^[a-z_]+: /, '')}` : email.lastSentAt ? ['Last sent ', timeEl(email.lastSentAt)] : 'Verification and reset emails';
+    // A description is text, or text with live relative times in it.
     const setting = (name, state, label, description) => el('li', { class: 'status-row' }, [
-      el('div', {}, [el('div', { class: 'status-name', text: name }), el('div', { class: 'status-desc', text: description })]),
+      el('div', {}, [el('div', { class: 'status-name', text: name }), el('div', { class: 'status-desc' }, description)]),
       el('span', { class: 'status-value' }, [statusBadge(state, label)]),
     ]);
     return [
@@ -4320,8 +4326,8 @@
   function providerRow(setting, name, purpose, status) {
     if (!status || (status.lastOkAt === null && status.lastErrorAt === null)) return setting(name, 'warn', 'Not used yet', `${purpose}. Not called since the server started.`);
     const failing = status.lastErrorAt !== null && (status.lastOkAt === null || status.lastErrorAt > status.lastOkAt);
-    if (failing) return setting(name, 'down', 'Refusing', `${purpose}. Last refused ${new Date(status.lastErrorAt).toLocaleString()}: ${status.lastError}`);
-    return setting(name, 'ok', 'Working', `${purpose}. Last answered ${new Date(status.lastOkAt).toLocaleString()}.`);
+    if (failing) return setting(name, 'down', 'Refusing', [`${purpose}. Last refused `, timeEl(status.lastErrorAt), `: ${status.lastError}`]);
+    return setting(name, 'ok', 'Working', [`${purpose}. Last answered `, timeEl(status.lastOkAt), '.']);
   }
   function contentCheckSummary(counts) {
     if (!counts) return 'Google SafeSearch checks every photo and Reel';

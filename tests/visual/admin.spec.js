@@ -3876,3 +3876,17 @@ test('the role permissions table keeps each permission name in view while its ro
   const after = await firstCell.boundingBox();
   expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(1);
 });
+
+test('system: outside services show when they last answered as a live relative time, with the full time on hover', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#system');
+  const places = page.locator('.status-row').filter({ hasText: 'Google place search' });
+  await expect(places.locator('.status-desc')).toHaveText('Search and stops on the way. Last refused Just now: 403 · PERMISSION_DENIED');
+  const routes = page.locator('.status-row').filter({ hasText: 'Google routes' });
+  await expect(routes.locator('.status-desc')).toHaveText('Turn-by-turn routes and traffic. Last answered Just now.');
+  // The hover title is a date and minutes, not a raw timestamp with seconds.
+  const title = await routes.locator('time').getAttribute('title');
+  expect(title).toMatch(/\d{4}/);
+  expect(title).not.toMatch(/\d:\d\d:\d\d/);
+});
