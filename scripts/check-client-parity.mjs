@@ -201,9 +201,9 @@ if (!nativeTollExemptionSource.includes('export const TOLLS_EXEMPTIONS_RELEASED 
     || !nativeSettingsSource.includes("if (page === 'tollsExemptions' && !TOLLS_EXEMPTIONS_RELEASED)")) {
   throw new Error('Tolls & exemptions must remain gated while existing toll avoidance is available');
 }
-// About is the last section of Help & Support on both clients.
-if (!pwaMapSource.includes("['Legal', 'legalLinks'], ['About', 'aboutCard']") || !nativeSettingsSource.includes('<AboutPage title="About" />')) {
-  throw new Error('About must close Help & Support on both clients');
+// App Information is the last section of Help & Support on both clients.
+if (!pwaMapSource.includes("['Legal', 'legalLinks'], ['App Information', 'aboutCard']") || !nativeSettingsSource.includes('<AboutPage title="App Information" />')) {
+  throw new Error('App Information must close Help & Support on both clients');
 }
 // Help & Support shows one version: the one in mobile/app.json.
 const nativeAppVersion = JSON.parse(await readFile(new URL('../mobile/app.json', import.meta.url), 'utf8')).expo.version;
@@ -554,7 +554,7 @@ if (
   !/NavigationRoadAhead/.test(nativeMapSource)
   || !/navigationRoadAlerts/.test(nativeMapSource)
   || !/navigationHazardsAhead\(/.test(nativeMapSource)
-  || !/const topOcclusion = insets\.top \+ spacing\.sm \+ navigationBannerHeight/.test(nativeMapSource)
+  || !/const navigationTopOcclusion = navigationBannerHeight \+ \(Platform\.OS === 'ios' \? 0 : insets\.top \+ spacing\.sm\)/.test(nativeMapSource)
   || !/visibleMapHazards/.test(nativeMapSource)
 ) {
   throw new Error('Native navigation must surface route-ahead hazards below the measured guidance header');

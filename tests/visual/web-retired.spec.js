@@ -74,14 +74,19 @@ test('a password reset link sets a new password on its own screen', async ({ pag
   expect(page.url()).not.toContain('tok-reset-789');
   const password = page.locator('#entryResetPassword');
   // Too short: the browser's own validation stops it before any request.
-  await password.fill('short');
+  await password.fill('Short!');
   await page.locator('#entryResetSubmit').click();
   expect(await password.evaluate((input) => input.validity.valid)).toBe(false);
   expect(bodies).toEqual([]);
-  await password.fill('a-new-long-password');
+  await expect(page.locator('#entryResetRequirements')).toContainText('at least one special character');
+  await password.fill('noSpecial');
+  await page.locator('#entryResetSubmit').click();
+  await expect(page.locator('#entryResetMessage')).toContainText('at least one special character');
+  expect(bodies).toEqual([]);
+  await password.fill('abcd123!');
   await page.locator('#entryResetSubmit').click();
   await expect(page.locator('#entryResetMessage')).toHaveText('Password updated. Open the Rider Comms app and sign in.');
-  expect(bodies).toEqual([{ token: 'tok-reset-789', password: 'a-new-long-password' }]);
+  expect(bodies).toEqual([{ token: 'tok-reset-789', password: 'abcd123!' }]);
   await expect(page.locator('#entryResetForm')).toBeHidden();
 });
 

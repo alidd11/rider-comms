@@ -404,3 +404,19 @@ test('slow GPS polling does not overlap subsequent refresh ticks', async () => {
   await act(async () => { resolveFix(FIX); });
   expect(props.client.updatePresence).toHaveBeenCalledTimes(2);
 });
+
+
+test('if the rider starts moving during the account check, no microphone or location prompt can follow', async () => {
+  let finish!: (value: { riderId: string; username: string; emailVerified: boolean }) => void;
+  const getMe = jest.fn(() => new Promise<{ riderId: string; username: string; emailVerified: boolean }>((resolve) => { finish = resolve; }));
+  const { result, props, rerender } = await renderPresence({ client: { getMe } });
+  (preflightVoiceMicrophone as jest.Mock).mockClear();
+  let joining!: Promise<void>;
+  await act(async () => { joining = result.current.handleNearbyToggle(); });
+  await rerender({ ...props, lockedForSafety: true });
+  await act(async () => { finish({ riderId: 'me', username: 'me', emailVerified: true }); await joining; });
+  expect(preflightVoiceMicrophone).not.toHaveBeenCalled();
+  expect(props.requestCurrentLocation).not.toHaveBeenCalled();
+  expect(result.current.publicLive).toBe(false);
+  expect(result.current.nearbyJoinStatus).toBeNull();
+});

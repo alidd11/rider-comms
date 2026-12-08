@@ -45,3 +45,27 @@ export function parseRecentPlaces(raw: string | null): PlaceResult[] {
 export function addRecentPlace(current: PlaceResult[], place: PlaceResult): PlaceResult[] {
   return [place, ...current.filter((item) => item.id !== place.id)].slice(0, RECENT_PLACES_MAX);
 }
+
+export function recentSearchQueriesStorageKey(riderId: string): string {
+  return `@rider-comms/search-queries/${riderId}`;
+}
+
+/** Only store user-authored search text, never place data returned by the map. */
+export function parseRecentSearchQueries(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const items: unknown = JSON.parse(raw);
+    if (!Array.isArray(items)) return [];
+    return items.reduceRight<string[]>((current, query: unknown) =>
+      typeof query === 'string' ? addRecentSearchQuery(current, query) : current, []);
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentSearchQuery(current: readonly string[], query: string): string[] {
+  const trimmed = query.trim();
+  if (trimmed.length < 2 || trimmed.length > 200) return [...current];
+  const key = trimmed.toLowerCase().replace(/\s+/g, ' ');
+  return [trimmed, ...current.filter((item) => item.toLowerCase().replace(/\s+/g, ' ') !== key)].slice(0, RECENT_PLACES_MAX);
+}

@@ -88,7 +88,9 @@ const ROUTE_UPDATED_NOTICE_MS = 4000;
 /** The puck and camera glide to where the rider will be when the next fix
  * is due (fixes arrive about once a second), so motion never stops. */
 export const NAV_PUCK_GLIDE_MS = 1000;
-const IOS_RECENTRE_SETTLE_MS = 700;
+const IOS_RECENTRE_CHECK_MS = 700;
+const IOS_RECENTRE_MAX_MS = 2200;
+const IOS_RECENTRE_POLL_MS = 250;
 
 /** Where to draw the navigation puck: now, and at the end of its glide. */
 export interface NavigationPuckPlacement {
@@ -162,7 +164,7 @@ export interface InAppNavigation {
   dismissNavigationArrival: () => void;
   /** Plans the way there. Parked, it opens the route preview (the ways
    * there, then Start); with `preview: false` it starts on the fastest. */
-  startInAppNavigation: (target: NavigationTarget, options?: { preview?: boolean }) => Promise<void>;
+  startInAppNavigation: (target: NavigationTarget, options?: { preview?: boolean; origin?: { lat: number; lon: number } | null }) => Promise<void>;
   /** The ways there before Start, as in Google Maps and Waze. */
   routePreview: RoutePreview | null;
   chooseRoutePreview: (index: number) => void;
@@ -232,6 +234,8 @@ export function useInAppNavigation(
   routeAvoidanceRef.current = routeAvoidance;
   const [activeRoute, setActiveRoute] = React.useState<InAppNavigationRoute | null>(null);
   const [routePreview, setRoutePreview] = React.useState<(RoutePreview & { origin: { lat: number; lon: number }; stop: NavigationStop | null }) | null>(null);
+  const routePlanRequest = React.useRef(0);
+  React.useEffect(() => () => { routePlanRequest.current += 1; }, []);
   const routePreviewRef = React.useRef(routePreview);
   routePreviewRef.current = routePreview;
   // Set once planRoutePreview exists (below), for adding a stop before Start.
@@ -334,6 +338,7 @@ export function useInAppNavigation(
 
   const currentNavigationStep = activeRoute?.steps[navigationStepIndex] ?? null;
 
+  const navigationTopOcclusion = navigationBannerHeight + (Platform.OS === 'ios' ? 0 : insets.top + spacing.sm);
   const fitRoute = React.useCallback((nextRoute: Pick<InAppNavigationRoute, 'coordinates'>, bottomPadding?: number, topPadding?: number) => {
     if (!mapReady || nextRoute.coordinates.length < 2) return;
     navigationFollowingRef.current = false;
@@ -348,7 +353,7 @@ export function useInAppNavigation(
         // At least what the banner and trip summary cover, so the route's
         // ends aren't drawn underneath them.
         edgePadding: {
-          top: topPadding ?? Math.max(170, insets.top + spacing.sm + navigationBannerHeight + 24),
+          top: topPadding ?? Math.max(170, navigationTopOcclusion + 24),
           right: 64,
           bottom: bottomPadding ?? Math.max(180, navigationSummaryHeight + 24),
           left: 64,
@@ -357,7 +362,7 @@ export function useInAppNavigation(
       }
     );
     mapRef.current?.animateCamera({ heading: 0, pitch: 0 }, { duration: 250 });
-  }, [insets.top, mapRef, mapReady, navigationBannerHeight, navigationSummaryHeight, spacing.sm]);
+  }, [mapRef, mapReady, navigationTopOcclusion, navigationSummaryHeight]);
 
   const focusNavigationCamera = React.useCallback((
     here: { lat: number; lon: number },
@@ -420,7 +425,7 @@ export function useInAppNavigation(
     // centred left-to-right and lands in the clear band between the banner
     // and the trip summary. The control dock sits at the right edge, clear
     // of a centred rider, so only the summary bounds the bottom.
-    const topOcclusion = insets.top + spacing.sm + navigationBannerHeight;
+    const topOcclusion = navigationTopOcclusion;
     const aheadMeters = navigationCameraCorrection.current * navigationCentreAheadMeters({
       viewportHeight,
       topOcclusion,
@@ -446,8 +451,8 @@ export function useInAppNavigation(
     // While moving, glide with the puck to its next predicted position.
     const gliding = glideMs > 0 && movingSpeed !== null && movingSpeed > 1.5;
     const transitionDuration = gliding ? glideMs : movingSpeed !== null && movingSpeed <= 1.5 ? 650 : 500;
-    const settleDuration = recentre ? IOS_RECENTRE_SETTLE_MS : transitionDuration;
-    if (recentre) iosRecentreUntil.current = reduceMotionEnabled ? 0 : now + settleDuration;
+    const settleDuration = recentre ? IOS_RECENTRE_CHECK_MS : transitionDuration;
+    if (recentre) iosRecentreUntil.current = reduceMotionEnabled ? 0 : now + IOS_RECENTRE_MAX_MS;
     const generation = ++cameraFitGeneration.current;
     mapHeadingRef.current = heading;
     if (reduceMotionEnabled) {
@@ -458,9 +463,9 @@ export function useInAppNavigation(
     // Once the camera settles, check where the map really drew the rider
     // and nudge the learned correction towards the target.
     if (navigationCameraFitTimer.current) clearTimeout(navigationCameraFitTimer.current);
-    navigationCameraFitTimer.current = setTimeout(() => {
+    const measureAnchor = () => {
       navigationCameraFitTimer.current = null;
-      if (!navigationFollowingRef.current) return;
+      if (generation !== cameraFitGeneration.current || !navigationFollowingRef.current) return;
       const pointForCoordinate = mapRef.current?.pointForCoordinate;
       if (typeof pointForCoordinate !== 'function') return;
       void pointForCoordinate.call(mapRef.current, { latitude: here.lat, longitude: here.lon }).then((point) => {
@@ -473,8 +478,39 @@ export function useInAppNavigation(
           pitch: profile.pitch,
         });
       }).catch(() => {});
-    }, (reduceMotionEnabled ? 0 : settleDuration) + 80);
-  }, [insets.top, mapRef, mapReady, navigationBannerHeight, navigationSummaryHeight, reduceMotionEnabled, spacing.sm, viewportHeight]);
+    };
+
+    // The iOS map suppresses region events during animateCamera. Read the
+    // actual camera instead; a large reframe often outlasts the JS duration.
+    const checkRecentre = () => {
+      if (generation !== cameraFitGeneration.current || !navigationFollowingRef.current) return;
+      const remaining = iosRecentreUntil.current - Date.now();
+      if (remaining <= 0) { measureAnchor(); return; }
+      navigationCameraFitTimer.current = setTimeout(checkRecentre, Math.min(remaining, IOS_RECENTRE_POLL_MS));
+      const map = mapRef.current;
+      if (typeof map?.getCamera !== 'function') return;
+      void map.getCamera().then((actual) => {
+        if (generation !== cameraFitGeneration.current || !navigationFollowingRef.current || !actual?.center || !iosRecentreUntil.current || Date.now() >= iosRecentreUntil.current) return;
+        const distance = metersBetween({ lat: centre.lat, lon: centre.lng }, { lat: actual.center.latitude, lon: actual.center.longitude });
+        const expectedAltitude = camera.altitude;
+        const headingDelta = Math.abs(((actual.heading - camera.heading + 540) % 360) - 180);
+        if (!Number.isFinite(distance)
+          || distance > 16
+          || !Number.isFinite(actual.altitude)
+          || Math.abs(actual.altitude! - expectedAltitude) > Math.max(12, expectedAltitude * 0.06)
+          || !Number.isFinite(headingDelta) || headingDelta > 5
+          || !Number.isFinite(actual.pitch) || Math.abs(actual.pitch - camera.pitch) > 5) return;
+        if (navigationCameraFitTimer.current) clearTimeout(navigationCameraFitTimer.current);
+        iosRecentreUntil.current = 0;
+        measureAnchor();
+      }).catch(() => {});
+    };
+
+    navigationCameraFitTimer.current = setTimeout(
+      recentre && !reduceMotionEnabled ? checkRecentre : measureAnchor,
+      (reduceMotionEnabled ? 0 : settleDuration) + 80,
+    );
+  }, [mapRef, mapReady, navigationTopOcclusion, navigationSummaryHeight, reduceMotionEnabled, viewportHeight]);
 
   React.useEffect(() => {
     navigationFollowingRef.current = navigationFollowing;
@@ -712,14 +748,19 @@ export function useInAppNavigation(
     setSelectedHazardId(null);
   }, [setNavigationTarget, setSelectedHazardId, setSelectedPlace]);
 
-  const startInAppNavigation = React.useCallback(async (target: NavigationTarget, { preview = true }: { preview?: boolean } = {}): Promise<void> => {
-    const fix = currentLocation ?? await requestCurrentLocation(true);
-    if (!fix) return;
-    const origin = { lat: fix.lat, lon: fix.lon };
+  const startInAppNavigation = React.useCallback(async (
+    target: NavigationTarget,
+    { preview = true, origin: freshOrigin }: { preview?: boolean; origin?: { lat: number; lon: number } | null } = {},
+  ): Promise<void> => {
+    const request = ++routePlanRequest.current;
     setNavigationLoading(true);
     setNavigationNotice(null);
     try {
+      const fix = freshOrigin ?? currentLocation ?? await requestCurrentLocation(true);
+      if (!fix || request !== routePlanRequest.current) return;
+      const origin = { lat: fix.lat, lon: fix.lon };
       const planned = await getRouteThroughStops(origin, target, null, []);
+      if (request !== routePlanRequest.current) return;
       updateCuratedStops([]);
       setNavigationStop(null);
       const routes = [planned, ...(planned.alternatives ?? [])].map(withoutAlternatives);
@@ -734,6 +775,7 @@ export function useInAppNavigation(
         clearPlaceCards();
       }
     } catch (routeError) {
+      if (request !== routePlanRequest.current) return;
       const routeErrorCode = routeError instanceof ApiError
         && typeof routeError.body === 'object'
         && routeError.body
@@ -751,7 +793,7 @@ export function useInAppNavigation(
         ? 'Apple Maps routing doesn’t support avoiding ferries. Your preference is unchanged. If a ferry is acceptable, turn off Avoid ferries in Settings → Map & navigation and try again.'
         : message);
     } finally {
-      setNavigationLoading(false);
+      if (request === routePlanRequest.current) setNavigationLoading(false);
     }
   }, [applyInAppRoute, clearPlaceCards, currentLocation, fitPreview, getRouteThroughStops, requestCurrentLocation, setNavigationStop, updateCuratedStops]);
 
@@ -759,7 +801,12 @@ export function useInAppNavigation(
     setRoutePreview((current) => current && current.routes[index] ? { ...current, index } : current);
   }, []);
 
-  const closeRoutePreview = React.useCallback(() => setRoutePreview(null), []);
+  const closeRoutePreview = React.useCallback(() => {
+    routePlanRequest.current += 1;
+    routePreviewRef.current = null;
+    setRoutePreview(null);
+    setNavigationLoading(false);
+  }, []);
 
 
   /** Asks Google again for the preview's ways there: the riding style
@@ -772,6 +819,7 @@ export function useInAppNavigation(
   ): Promise<boolean> => {
     const planning = routePreviewRef.current;
     if (!planning) return false;
+    const request = ++routePlanRequest.current;
     setNavigationLoading(true);
     try {
       const asked = { ...avoidance, highways: routeStyleAvoidsMotorways(style, avoidance.highways) };
@@ -779,7 +827,7 @@ export function useInAppNavigation(
       const planned = stop
         ? await client.getDrivingRoute(planning.origin, planning.target, asked, stop)
         : await client.getDrivingRoute(planning.origin, planning.target, asked);
-      if (routePreviewRef.current !== planning) return false;
+      if (request !== routePlanRequest.current || routePreviewRef.current !== planning) return false;
       const routes = [planned, ...(planned.alternatives ?? [])].map(withoutAlternatives);
       setRoutePreview({ ...planning, style, stop: stop ?? null, routes, choices: routeChoices(routes), index: routeIndexForStyle(routes, style) });
       fitPreview(routes);
@@ -787,7 +835,7 @@ export function useInAppNavigation(
     } catch {
       return false;
     } finally {
-      setNavigationLoading(false);
+      if (request === routePlanRequest.current) setNavigationLoading(false);
     }
   }, [client, fitPreview]);
   planRoutePreviewRef.current = planRoutePreview;
@@ -813,12 +861,12 @@ export function useInAppNavigation(
   const startRoutePreview = React.useCallback(() => {
     if (!routePreview) return;
     const { routes, index, origin, target, stop } = routePreview;
-    setRoutePreview(null);
+    closeRoutePreview();
     applyInAppRoute(routes[index]!, origin, target, false);
     // Reroutes keep going through the stop until the rider gets there.
     setNavigationStop(stop);
     clearPlaceCards();
-  }, [applyInAppRoute, clearPlaceCards, routePreview, setNavigationStop]);
+  }, [applyInAppRoute, clearPlaceCards, closeRoutePreview, routePreview, setNavigationStop]);
 
   /** Start the *complete* curated itinerary, including the start checkpoint,
    * not a route to its first coordinate. No external navigation handoff. */

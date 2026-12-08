@@ -97,8 +97,8 @@ describe('Settings mockup contract', () => {
       assert.ok(settingsSource.includes(`page === '${key}'`), `Missing Settings page: ${key}`);
       assert.ok(settingsSource.includes(`openPage('${key}')`), `Settings root doesn’t open page: ${key}`);
     }
-    // About closes Help & Support rather than taking a row on the root.
-    assert.ok(settingsSource.includes('<AboutPage title="About" />'), 'Help & Support must end with About');
+    // App Information closes Help & Support rather than taking a row on the root.
+    assert.ok(settingsSource.includes('<AboutPage title="App Information" />'), 'Help & Support must end with App Information');
     for (const key of ['navigationApp', 'blockedRiders', 'email', 'devices']) {
       assert.ok(settingsSource.includes(`page === '${key}'`), `Missing Settings page: ${key}`);
       assert.ok(settingsSource.includes(`navigation.push('SettingsPage', { page: '${key}' })`), `No row opens page: ${key}`);
@@ -141,7 +141,7 @@ describe('Settings mockup contract', () => {
 
   it('matches backend and PWA profile field limits', () => {
     assert.match(settingsSource, /value=\{nameDraft\}[\s\S]*?maxLength=\{50\}/);
-    assert.match(settingsSource, /value=\{handleDraft\}[\s\S]*?maxLength=\{25\}/);
+    assert.match(settingsSource, /editable=\{!handleLocked\}[^\n]+value=\{handleLocked \? handle : handleDraft\}[^\n]+maxLength=\{25\}/);
   });
 
   it('only shows Instagram and TikTok controls for already-linked profiles', () => {

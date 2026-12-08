@@ -94,7 +94,7 @@
     email_taken: 'That email is already registered.',
     invalid_username: 'Use 3–20 letters, numbers, or underscores.',
     invalid_email: 'Enter a valid email address.',
-    weak_password: 'Use a password between 15 and 128 characters.',
+    weak_password: 'Use a password between 8 and 128 characters, including at least one special character (for example, ! or #).',
     invalid_credentials: 'The username or password is incorrect.',
     account_suspended: 'This account has been suspended for breaking the community rules. Contact support if you think this is a mistake.',
     invalid_token: 'That reset code is invalid or has already been used.',
@@ -215,7 +215,7 @@
 
   // Match shared/src/accountPassword.ts: check new passwords only; preserve old sign-ins.
   function isNewPasswordAllowed(password) {
-    return password.length <= 128 && [...password].length >= 15;
+    return password.length <= 128 && [...password].length >= 8 && /[\p{P}\p{S}]/u.test(password);
   }
 
   async function doSignup(username, email, password) {

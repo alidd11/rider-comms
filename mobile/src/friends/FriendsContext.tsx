@@ -282,59 +282,35 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
     [client, refreshNetwork],
   );
 
-  // accept/decline/cancel deliberately do not re-throw, unlike sendRequest
-  // and remove below: their callers already optimistically remove the list
-  // item and only need to reset a local "resolving" flag in `finally`, so a
-  // failure is surfaced through the shared `error` banner instead of a
-  // per-call catch. sendRequest and remove back a form/confirmation flow
-  // that needs to know success vs failure to decide what the UI does next
-  // (keep the typed input vs clear it, keep the sheet open vs close it), so
-  // those re-throw for the caller to handle.
-  const accept = React.useCallback(
-    async (requestId: string) => {
-      setIncomingRequests((current) => current.filter((request) => request.id !== requestId));
-      try {
+  // Keep the row in view while its action is pending. Do not refresh over
+  // a failure: the rider should still see the request and be able to retry.
+  const resolvingRequests = React.useRef(new Set<string>());
+  const resolveRequest = React.useCallback(async (requestId: string, action: 'accept' | 'decline' | 'cancel') => {
+    if (resolvingRequests.current.has(requestId)) return;
+    resolvingRequests.current.add(requestId);
+    try {
+      if (action === 'accept') {
         const { friend } = await client.acceptFriendRequest(requestId);
         setFriends((current) => (current.some((item) => item.riderId === friend.riderId) ? current : [...current, friend]));
-        setError(null);
-      } catch (err) {
-        setError(messageFor(err, 'Couldn’t accept that request.'));
-      } finally {
-        void refreshNetwork();
-      }
-    },
-    [client, refreshNetwork],
-  );
-
-  const decline = React.useCallback(
-    async (requestId: string) => {
-      setIncomingRequests((current) => current.filter((request) => request.id !== requestId));
-      try {
+      } else if (action === 'decline') {
         await client.declineFriendRequest(requestId);
-        setError(null);
-      } catch (err) {
-        setError(messageFor(err, 'Couldn’t decline that request.'));
-      } finally {
-        void refreshNetwork();
-      }
-    },
-    [client, refreshNetwork],
-  );
-
-  const cancel = React.useCallback(
-    async (requestId: string) => {
-      setOutgoingRequests((current) => current.filter((request) => request.id !== requestId));
-      try {
+      } else {
         await client.cancelFriendRequest(requestId);
-        setError(null);
-      } catch (err) {
-        setError(messageFor(err, 'Couldn’t cancel that request.'));
-      } finally {
-        void refreshNetwork();
       }
-    },
-    [client, refreshNetwork],
-  );
+      const setRequests = action === 'cancel' ? setOutgoingRequests : setIncomingRequests;
+      setRequests((current) => current.filter((request) => request.id !== requestId));
+      setError(null);
+      void refreshNetwork();
+    } catch (err) {
+      setError(messageFor(err, `Couldn’t ${action} that request.`));
+    } finally {
+      resolvingRequests.current.delete(requestId);
+    }
+  }, [client, refreshNetwork]);
+
+  const accept = React.useCallback((requestId: string) => resolveRequest(requestId, 'accept'), [resolveRequest]);
+  const decline = React.useCallback((requestId: string) => resolveRequest(requestId, 'decline'), [resolveRequest]);
+  const cancel = React.useCallback((requestId: string) => resolveRequest(requestId, 'cancel'), [resolveRequest]);
 
   const remove = React.useCallback(
     async (friendId: string) => {

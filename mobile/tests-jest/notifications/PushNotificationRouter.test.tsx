@@ -68,6 +68,10 @@ test('a tapped message opens that chat; a friend request opens Friends', async (
   await act(async () => { onTap?.(tapResponse('#map')); });
   expect(navigation.navigate).toHaveBeenLastCalledWith('Tabs', { screen: 'Map' });
 
+  // Staff can explicitly target Settings, not just Map and Friends.
+  await act(async () => { onTap?.(tapResponse('#settings')); });
+  expect(navigation.navigate).toHaveBeenLastCalledWith('Settings');
+
   // A chat with someone no longer a friend falls back to Friends.
   await act(async () => { onTap?.(tapResponse('#chat:gone')); });
   expect(navigation.navigate).toHaveBeenLastCalledWith('Tabs', { screen: 'Friends' });

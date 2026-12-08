@@ -20,14 +20,18 @@ import type { RideHistoryEntry } from '@rider-comms/shared';
 type Props = NativeStackScreenProps<RootStackParamList, 'Menu'>;
 
 /** Totals over the rides kept on this device (PWA: renderMenuRideStats). */
-export function menuRideStats(history: readonly RideHistoryEntry[], unit: 'mi' | 'km'): { rides: string; time: string; distance: string; distanceLabel: string } {
+export function menuRideStats(history: readonly RideHistoryEntry[], unit: 'mi' | 'km'): { rides: string; time: string; distance: string; distanceLabel: string; countLabel: string } {
   const minutes = Math.round(history.reduce((sum, entry) => sum + entry.durationMs, 0) / 60_000);
-  const metres = history.reduce((sum, entry) => sum + (entry.distanceMeters ?? 0), 0);
+  const measured = history.filter(entry => entry.distanceMeters !== null);
+  const metres = measured.reduce((sum, entry) => sum + (entry.distanceMeters ?? 0), 0);
+  const distance = metres / (unit === 'km' ? 1000 : 1609.344);
   return {
     rides: String(history.length),
     time: minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`,
-    distance: (metres / (unit === 'km' ? 1000 : 1609.344)).toFixed(metres > 0 ? 1 : 0),
-    distanceLabel: unit === 'km' ? 'Kilometres' : 'Miles',
+    countLabel: history.length === 1 ? 'Ride' : 'Rides',
+    distance: measured.length === 0 ? 'Not recorded'
+      : distance === 0 ? `0 ${unit}` : distance < 0.1 ? `<0.1 ${unit}` : `${distance.toFixed(1)} ${unit}`,
+    distanceLabel: measured.length > 0 && measured.length < history.length ? 'Recorded distance' : 'Distance',
   };
 }
 
@@ -87,6 +91,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const { riderId, client } = useAuth();
   const history = useRideHistory(riderId);
   const stats = menuRideStats(history, unitSystem);
+  const historyNow = Date.now();
   const { activeRide } = useRide();
   const { incomingRequests, unreadMessageCount } = useFriends();
   const friendsCount = incomingRequests.length + unreadMessageCount;
@@ -153,18 +158,25 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
               <Text style={styles.statsEmptyText} testID="menu-ride-stats-empty">No recent rides yet.</Text>
             ) : (
               <>
-                <Text style={styles.pastRide}>{rideHistoryLine(history[0]!, unitSystem, Date.now())}</Text>
                 <View style={[styles.stats, stackMenuContent && styles.statsStack]} accessibilityLabel="Recent ride totals on this device" testID="menu-ride-stats">
-                  {[[stats.rides, 'Rides'], [stats.time, 'Ride time'], [stats.distance, stats.distanceLabel]].map(([value, label], index) => (
-                    <View key={label} style={[styles.stat, stackMenuContent && styles.statStack, index > 0 && (stackMenuContent ? styles.statRowDivider : styles.statDivider)]} accessible accessibilityLabel={`${label}: ${value}`}>
-                      <Text style={styles.statValue} numberOfLines={stackMenuContent ? undefined : 1} adjustsFontSizeToFit={!stackMenuContent}>{value}</Text>
-                      <Text style={styles.statLabel} numberOfLines={stackMenuContent ? undefined : 1}>{label}</Text>
+                  {[[stats.rides, stats.countLabel], [stats.time, 'Ride time'], [stats.distance, stats.distanceLabel]].map(([value, label]) => (
+                    <View key={label} style={[styles.stat, stackMenuContent && styles.statStack]} accessible accessibilityLabel={`${label}: ${value}`}>
+                      <Text style={styles.statValue}>{value}</Text>
+                      <Text style={styles.statLabel}>{label}</Text>
                     </View>
                   ))}
                 </View>
-                {history.slice(1).map((ride) => (
-                  <Text key={ride.endedAt} style={styles.pastRide}>{rideHistoryLine(ride, unitSystem, Date.now())}</Text>
-                ))}
+                {history.map((ride, index) => {
+                  const [day, ...details] = rideHistoryLine(ride, unitSystem, historyNow).split(' · ');
+                  if (ride.distanceMeters === null) details.push('Distance not recorded');
+                  else if (ride.distanceMeters === 0) details.push(`0 ${unitSystem}`);
+                  return (
+                    <View key={`${ride.endedAt}-${index}`} style={styles.pastRide}>
+                      <Text style={styles.rideDate}>{index === 0 ? `Latest ride · ${day}` : day}</Text>
+                      <Text style={styles.rideDetails}>{details.join(' · ')}</Text>
+                    </View>
+                  );
+                })}
               </>
             )}
           </View>
@@ -205,18 +217,18 @@ const styles = StyleSheet.create({
   profile: { marginTop: spacing.sm },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 12, paddingHorizontal: 12, paddingVertical: spacing.xs },
   history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },
-  pastRide: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 19, paddingVertical: spacing.xs },
+  pastRide: { gap: 3, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  rideDate: { ...type.subheading, color: colors.textPrimary, fontSize: 14, lineHeight: 19 },
+  rideDetails: { ...type.caption, color: colors.textSecondary, fontSize: 13, lineHeight: 18 },
   profileCopy: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 3 },
   sectionTitle: { ...type.caption, color: colors.textSecondary, fontSize: 13, fontWeight: '700' },
-  stats: { flexDirection: 'row', minHeight: 60, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  stat: { flex: 1, minWidth: 0, justifyContent: 'center', paddingVertical: 9, paddingHorizontal: 10 },
+  stats: { flexDirection: 'row', gap: 6, paddingVertical: spacing.sm },
+  stat: { flex: 1, minWidth: 0, gap: 2, paddingHorizontal: spacing.xs, paddingVertical: 4 },
   statsStack: { flexDirection: 'column' },
   statStack: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
-  statRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  statDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
   statsEmptyText: { ...type.caption, fontWeight: '500', lineHeight: 18 },
-  statValue: { ...type.heading, color: colors.textPrimary, fontSize: 22, lineHeight: 26, fontWeight: '800' },
-  statLabel: { ...type.caption, color: colors.textSecondary, marginTop: 4, fontSize: 12 },
+  statValue: { ...type.subheading, color: colors.textPrimary, fontSize: 15, lineHeight: 20, fontWeight: '700' },
+  statLabel: { ...type.caption, color: colors.textSecondary, fontSize: 12 },
   navigationSections: { gap: 16, marginTop: 16 },
   groupTitle: { ...type.subheading, color: colors.textSecondary, fontSize: 14, lineHeight: 20, marginBottom: 6, marginHorizontal: 3 },
   row: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 7 },

@@ -26,7 +26,7 @@ import { distanceBetweenMeters, formatPlaceDistance, isSearchQueryValid, newPlac
 import type { PlaceResult, PlaceSearchFailure, PlaceSuggestion } from '../api/places';
 import { nearbySearchCacheKey, PlacesCache, wrapPlacesSearchWithCache } from '../api/placesCache';
 import { useAuth } from '../auth/AuthContext';
-import { addRecentPlace, parseRecentPlaces, recentPlacesStorageKey } from '../search/recentPlaces';
+import { addRecentPlace, addRecentSearchQuery, parseRecentPlaces, parseRecentSearchQueries, recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../search/recentPlaces';
 import { normalizeSavedPostcode, SAVED_PLACE_LABELS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
 import { useSettings } from '../settings/SettingsContext';
@@ -86,8 +86,10 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const sessionRef = React.useRef<string | null>(null);
   // Bumped when search closes, so a lookup still in flight then is ignored.
   const pickRef = React.useRef(0);
+  const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
   const [loading, setLoading] = React.useState(false);
+  const [mapPreviewOpen, setMapPreviewOpen] = React.useState(false);
   const [searchError, setSearchError] = React.useState<PlaceSearchFailure | null>(null);
   const [retryToken, setRetryToken] = React.useState(0);
   const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -107,6 +109,27 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
       });
     return () => { cancelled = true; };
   }, [riderId]);
+
+  React.useEffect(() => {
+    if (!appleSearch) return;
+    let current = true;
+    setRecentQueries([]);
+    AsyncStorage.getItem(recentSearchQueriesStorageKey(riderId))
+      .then((raw) => { if (current) setRecentQueries(parseRecentSearchQueries(raw)); })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [appleSearch, riderId]);
+
+  async function rememberQuery(value: string): Promise<void> {
+    const next = addRecentSearchQuery(recentQueries, value);
+    setRecentQueries(next);
+    await AsyncStorage.setItem(recentSearchQueriesStorageKey(riderId), JSON.stringify(next)).catch(() => {});
+  }
+
+  async function clearRecentQueries(): Promise<void> {
+    setRecentQueries([]);
+    await AsyncStorage.removeItem(recentSearchQueriesStorageKey(riderId)).catch(() => {});
+  }
 
   async function rememberPlace(place: PlaceResult): Promise<void> {
     const next = addRecentPlace(recentPlaces, place);
@@ -140,6 +163,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     }
     setSearchError(null);
     setLoading(true);
+    setResults([]);
+    setSuggestions([]);
     const category = CATEGORIES.find((item) => item.label === activeCategory);
     debounceRef.current = setTimeout(() => {
       if (category && near) {
@@ -179,6 +204,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     setResults([]);
     setSuggestions([]);
     setSearchError(null);
+    setMapPreviewOpen(false);
   }, []);
 
   React.useImperativeHandle(ref, () => ({
@@ -230,12 +256,14 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     onSelect(place);
     // Do not persist automatic history of Apple-supplied results.
     if (!place.id.startsWith('apple:')) void rememberPlace(place);
+    else if (!saveAs && !activeCategory && isSearchQueryValid(query)) void rememberQuery(query);
     close();
   }
 
   function close(): void {
     requestRef.current += 1;
     setOpen(false);
+    setMapPreviewOpen(false);
     setSaveAs(null);
     setSavedCurrent(null);
     setQuery('');
@@ -285,6 +313,36 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     if ((!open || voiceConnected) && voiceListening) toggleVoice();
     if (!open) setVoiceProblem(null);
   }, [open, toggleVoice, voiceConnected, voiceListening]);
+
+  const visibleResults = loading || searchError ? [] : activeCategory ? results : suggestions;
+  const canShowResultsMap = appleSearch && !saveAs && visibleResults.some((item) => isPlaceResult(item) || Boolean(item.mapCoordinate));
+  const withDistance = (place: PlaceResult) => near ? { ...place, distanceMeters: distanceBetweenMeters(near, place) } : place;
+  const recentPlacesHeader = (
+    <View style={styles.resultsHeader}>
+      <Text accessibilityRole="header" style={styles.resultsTitle}>Recent places</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Clear recent places" hitSlop={8}
+        onPress={() => void clearRecentPlaces()}>
+        <Text style={styles.clearRecent}>Clear</Text>
+      </Pressable>
+    </View>
+  );
+  const recentPlaceRow = (item: PlaceResult) => (
+    <Pressable key={item.id} accessibilityRole="button"
+      style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
+      onPress={() => choose(item)}
+      accessibilityLabel={`Recent place: ${item.name}, ${item.address}${near ? `, ${formatPlaceDistance(item.distanceMeters, unitSystem)} away` : ''}`}
+    >
+      <PlaceBadge kind="recent" />
+      <View style={styles.resultInfo}>
+        <Text style={styles.resultName} numberOfLines={2}>{item.name}</Text>
+        {item.address ? <Text style={styles.resultAddress} numberOfLines={2}>{item.address}</Text> : null}
+      </View>
+      <View style={styles.resultTrailing}>
+        {near ? <Text style={styles.resultDistance}>{formatPlaceDistance(item.distanceMeters, unitSystem)}</Text> : null}
+        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+      </View>
+    </Pressable>
+  );
 
   return (
     <>
@@ -387,47 +445,42 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             })}
           </ScrollView>
 
-          {!query && recentPlaces.length > 0 ? (
+          {!query && !saveAs && appleSearch && recentQueries.length > 0 ? (
             <FlatList
-              data={recentPlaces.map((place) => near
-                ? { ...place, distanceMeters: distanceBetweenMeters(near, place) }
-                : place)}
-              keyExtractor={(item) => `recent-${item.id}`}
+              data={recentQueries}
+              keyExtractor={(item) => item}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
               ListHeaderComponent={
                 <View style={styles.resultsHeader}>
-                  <View>
-                    <Text style={styles.resultsEyebrow}>History</Text>
-                    <Text style={styles.resultsTitle}>Recent places</Text>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear recent places"
-                    accessibilityHint="Removes saved recent places from this device"
-                    hitSlop={8}
-                    onPress={() => void clearRecentPlaces()}
-                  >
+                  <Text accessibilityRole="header" style={styles.resultsTitle}>Recent searches</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches" hitSlop={8}
+                    onPress={() => void clearRecentQueries()}>
                     <Text style={styles.clearRecent}>Clear</Text>
                   </Pressable>
                 </View>
               }
+              ListFooterComponent={recentPlaces.length > 0 ? (
+                <View>{recentPlacesHeader}{recentPlaces.map((place) => recentPlaceRow(withDistance(place)))}</View>
+              ) : undefined}
               renderItem={({ item }) => (
-                <Pressable accessibilityRole="button"
+                <Pressable accessibilityRole="button" accessibilityLabel={`Search again: ${item}`}
                   style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
-                  onPress={() => choose(item)}
-                  accessibilityLabel={`Recent place: ${item.name}, ${item.address}${near ? `, ${formatPlaceDistance(item.distanceMeters, unitSystem)} away` : ''}`}
-                >
+                  onPress={() => updateQuery(item)}>
                   <PlaceBadge kind="recent" />
-                  <View style={styles.resultInfo}>
-                    <Text style={styles.resultName} numberOfLines={1}>{item.name}</Text>
-                    {item.address ? <Text style={styles.resultAddress} numberOfLines={1}>{item.address}</Text> : null}
-                  </View>
-                  <View style={styles.resultTrailing}>
-                    {near ? <Text style={styles.resultDistance}>{formatPlaceDistance(item.distanceMeters, unitSystem)}</Text> : null}
-                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-                  </View>
+                  <View style={styles.resultInfo}><Text style={styles.resultName} numberOfLines={2}>{item}</Text></View>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
                 </Pressable>
               )}
+            />
+          ) : !query && recentPlaces.length > 0 ? (
+            <FlatList
+              data={recentPlaces.map(withDistance)}
+              keyExtractor={(item) => `recent-${item.id}`}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.resultsContent}
+              ListHeaderComponent={recentPlacesHeader}
+              renderItem={({ item }) => recentPlaceRow(item)}
             />
           ) : locationRequired ? (
             <SearchState
@@ -445,26 +498,32 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             )
           ) : (
             <FlatList<PlaceResult | PlaceSuggestion>
-              data={activeCategory ? results : suggestions}
+              data={visibleResults}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
               ListHeaderComponent={
                 <>
-                  {Platform.OS === 'ios' ?
-                    <ApplePlaceResultsMap places={activeCategory ? results : suggestions} /> : null}
                   <View style={styles.resultsHeader}>
-                    <View>
+                    <View style={styles.resultInfo}>
                       <Text style={styles.resultsEyebrow}>{activeCategory ? 'Nearby' : 'Search results'}</Text>
                       <Text style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
                     </View>
-                    {!loading && activeCategory && results.length ? <Text style={styles.resultsCount}>{results.length} closest</Text> : null}
+                    <View>
+                      {visibleResults.length ? <Text style={styles.resultsCount}>{visibleResults.length} {visibleResults.length === 1 ? 'match' : 'matches'}</Text> : null}
+                      {canShowResultsMap ? (
+                        <Pressable accessibilityRole="button" accessibilityState={{ expanded: mapPreviewOpen }} onPress={() => setMapPreviewOpen((value) => !value)}>
+                          <Text style={styles.clearRecent}>{mapPreviewOpen ? 'Hide map' : 'Show map'}</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
+                  {canShowResultsMap && mapPreviewOpen ? <ApplePlaceResultsMap places={visibleResults} /> : null}
                 </>
               }
               ListEmptyComponent={
                 loading ? (
-                  <SearchState compact icon="search-outline" title="Searching…" copy="Looking for nearby places." />
+                  <SearchState compact icon="search-outline" title="Searching…" copy={activeCategory ? "Looking for nearby places." : "Looking for places and addresses."} />
                 ) : searchError ? (
                   <SearchState
                     compact
@@ -475,8 +534,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                     onAction={() => setRetryToken((current) => current + 1)}
                   />
                 ) : !loading && isSearchQueryValid(query) ? (
-                  <SearchState compact icon="search-outline" title="No matching places" copy="Check the spelling or try a broader place name." />
-                ) : undefined
+                  <SearchState compact icon="search-outline" title="No matching places" copy="Check the spelling, or try a nearby street or postcode." />
+                ) : <SearchState compact icon="search-outline" title="Keep typing" copy="Enter at least two characters to search." />
               }
               renderItem={({ item }) => {
                 const picking = pickingId === item.id;
@@ -491,8 +550,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                   >
                     <PlaceBadge kind="pin" />
                     <View style={styles.resultInfo}>
-                      <Text style={styles.resultName} numberOfLines={1}>{item.name}</Text>
-                      {item.address ? <Text style={styles.resultAddress} numberOfLines={1}>{item.address}</Text> : null}
+                      <Text style={styles.resultName} numberOfLines={2}>{item.name}</Text>
+                      {item.address ? <Text style={styles.resultAddress} numberOfLines={2}>{item.address}</Text> : null}
                     </View>
                     <View style={styles.resultTrailing}>
                       {picking ? <ActivityIndicator size="small" color={colors.accent} /> : distance !== undefined ? (

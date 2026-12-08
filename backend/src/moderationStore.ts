@@ -20,7 +20,7 @@ export const REPORT_STATUSES = ['open', 'dismissed', 'actioned'] as const;
 export type ReportStatus = (typeof REPORT_STATUSES)[number];
 export const REPORT_RESOLUTIONS = ['dismiss', 'suspend'] as const;
 export type ReportResolution = (typeof REPORT_RESOLUTIONS)[number];
-export type ModerationActionType = ReportResolution | 'unsuspend' | 'verify_email' | 'social_post_restore' | 'social_post_remove' | 'staff_grant' | 'staff_revoke' | 'data_export' | 'sign_out_everywhere' | 'password_reset_sent' | 'staff_mfa_reset' | 'push_broadcast' | 'hazard_remove' | 'scenic_route_remove' | 'app_switch_on' | 'app_switch_off' | 'announcement_publish' | 'announcement_end' | 'scenic_route_edit' | 'hazard_expire' | 'app_setting_change' | 'social_brand_change';
+export type ModerationActionType = ReportResolution | 'unsuspend' | 'verify_email' | 'social_post_restore' | 'social_post_remove' | 'staff_grant' | 'staff_revoke' | 'data_export' | 'sign_out_everywhere' | 'password_reset_sent' | 'staff_mfa_reset' | 'push_broadcast' | 'hazard_remove' | 'scenic_route_remove' | 'app_switch_on' | 'app_switch_off' | 'announcement_publish' | 'announcement_end' | 'scenic_route_edit' | 'hazard_expire' | 'app_setting_change' | 'social_brand_change' | 'account_delete';
 export const MAX_MODERATION_NOTE_LENGTH = 1000;
 
 export interface QueuedSafetyReport extends SafetyReport {
@@ -851,9 +851,20 @@ export class ModerationStore {
   }
 
   /** Records that staff exported a rider's data, and why. */
-  async recordDataExport(riderId: string, staffId: string, note: string, now = Date.now()): Promise<ModerationAction> {
+  /** Logs an admin deleting a rider's account, on the deletion's own transaction. */
+  async recordAccountDeletion(client: PoolClient, staffId: string, riderId: string, note: string, now = Date.now()): Promise<ModerationAction> {
+    return this.recordAction(client, staffId, riderId, null, 'account_delete', note, now);
+  }
+
+  /** Logs a staff data export; `alongside` writes related rows in the same transaction. */
+  async recordDataExport(riderId: string, staffId: string, note: string, now = Date.now(),
+    alongside?: (client: PoolClient, actionId: string) => Promise<void>): Promise<ModerationAction> {
     await ensureMigrated();
-    return withTransaction((client) => this.recordAction(client, staffId, riderId, null, 'data_export', note, now));
+    return withTransaction(async (client) => {
+      const action = await this.recordAction(client, staffId, riderId, null, 'data_export', note, now);
+      await alongside?.(client, action.id);
+      return action;
+    });
   }
 
   /** The moderation audit log, newest first, optionally for one rider. */

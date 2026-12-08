@@ -141,13 +141,15 @@ test('the rows go where they say, with Live and new counts', async () => {
 
 test('the ride stats total the rides kept on this device', () => {
   const { menuRideStats } = jest.requireActual('../../src/screens/MenuScreen') as typeof import('../../src/screens/MenuScreen');
-  expect(menuRideStats([], 'mi')).toEqual({ rides: '0', time: '0m', distance: '0', distanceLabel: 'Miles' });
+  expect(menuRideStats([], 'mi')).toEqual({ rides: '0', countLabel: 'Rides', time: '0m', distance: 'Not recorded', distanceLabel: 'Distance' });
   const history = [
     { endedAt: 2, durationMs: 5_400_000, riders: 3, distanceMeters: 86_000 },
     { endedAt: 1, durationMs: 900_000, riders: 1, distanceMeters: null },
   ];
-  expect(menuRideStats(history, 'km')).toEqual({ rides: '2', time: '1h 45m', distance: '86.0', distanceLabel: 'Kilometres' });
-  expect(menuRideStats(history.slice(1), 'mi').time).toBe('15m');
+  expect(menuRideStats(history, 'km')).toEqual({ rides: '2', countLabel: 'Rides', time: '1h 45m', distance: '86.0 km', distanceLabel: 'Recorded distance' });
+  expect(menuRideStats(history.slice(1), 'mi')).toMatchObject({ countLabel: 'Ride', time: '15m', distance: 'Not recorded' });
+  expect(menuRideStats([{ ...history[1]!, distanceMeters: 0 }], 'mi').distance).toBe('0 mi');
+  expect(menuRideStats([{ ...history[1]!, distanceMeters: 5 }], 'mi').distance).toBe('<0.1 mi');
 });
 
 test('the menu puts recent rides in the profile card above all navigation', async () => {
@@ -186,10 +188,12 @@ test('totals the rides kept on this device once there are some', async () => {
     { endedAt: Date.now() - 86_400_000, durationMs: 900_000, riders: 2, distanceMeters: null },
   ]));
   await renderMenu();
-  expect(screen.getByText(/^Today ·/)).toBeTruthy();
+  expect(screen.getByText('Latest ride · Today')).toBeTruthy();
   expect(screen.getByTestId('menu-ride-stats')).toBeTruthy();
   expect(screen.getByLabelText('Rides: 2')).toBeTruthy();
-  expect(screen.getByText(/^Yesterday ·/)).toBeTruthy();
+  expect(screen.getByText('Yesterday')).toBeTruthy();
+  expect(screen.getByText(/Distance not recorded$/)).toBeTruthy();
+  expect(screen.getByLabelText('Recorded distance: 50.0 mi')).toBeTruthy();
   expect(screen.queryByText('Saved on this device')).toBeNull();
   expect(screen.queryByLabelText(/^(Show|Hide) recent rides$/)).toBeNull();
   await AsyncStorage.clear();
@@ -221,7 +225,7 @@ test('stacks visible ride totals at accessibility text sizes instead of shrinkin
     ]));
     await renderMenu();
     expect(StyleSheet.flatten(screen.getByTestId('menu-ride-stats').props.style).flexDirection).toBe('column');
-    expect(screen.getByText('7h 0m').props.adjustsFontSizeToFit).toBe(false);
+    expect(screen.getByText('7h 0m').props.adjustsFontSizeToFit).toBeFalsy();
     expect(screen.getByText('Ride time').props.numberOfLines).toBeUndefined();
   } finally {
     size.mockRestore();

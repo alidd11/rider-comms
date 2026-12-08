@@ -562,6 +562,15 @@ export const styles = StyleSheet.create({
   },
   destinationSecondaryTitle: { ...type.button, color: colors.textPrimary },
   destinationActionError: { ...type.caption, color: colors.danger, marginTop: spacing.xs, textAlign: 'center' },
+  navigationNearbySwitch: {
+    position: 'absolute', left: spacing.md, zIndex: 14, minHeight: MIN_TOUCH_TARGET,
+    flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
+    paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radii.lg,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surfaceRaised,
+    ...elevation.raised,
+  },
+  navigationNearbyLabel: { ...type.caption, fontWeight: '800' },
+  navigationNearbyStatus: { ...type.caption, fontSize: 11 },
   navigationActions: {
     position: 'absolute',
     right: spacing.md,
@@ -613,6 +622,7 @@ export const styles = StyleSheet.create({
     borderColor: colors.border,
     ...elevation.raised,
   },
+  navigationBannerFused: { top: 0, left: 0, right: 0, borderWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
   navigationBannerMain: {
     minHeight: 116,
     flexDirection: 'row',
@@ -621,14 +631,17 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
+  navigationBannerMainCompact: { minHeight: 0, paddingHorizontal: 18, paddingBottom: spacing.sm, gap: spacing.sm },
   navigationManeuver: {
     width: 70,
     height: 78,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  navigationManeuverCompact: { width: 54, height: 56 },
   navigationBannerCopy: { flex: 1, minWidth: 0 },
   navigationDistance: { color: colors.accentInk, fontSize: 39, lineHeight: 42, fontWeight: '800', letterSpacing: -0.9 },
+  navigationDistanceCompact: { fontSize: 34, lineHeight: 38 },
   navigationInstruction: { ...type.body, color: colors.textPrimary, marginTop: 1, fontSize: 18, lineHeight: 21, fontWeight: '800' },
   // The road the turn leads onto: the banner's second-largest line.
   navigationRoad: { fontSize: 24, lineHeight: 28, letterSpacing: -0.3 },
@@ -643,6 +656,7 @@ export const styles = StyleSheet.create({
     borderTopColor: colors.border,
     backgroundColor: colors.background,
   },
+  navigationNextPreviewCompact: { minHeight: 40, paddingHorizontal: 18, paddingVertical: spacing.xs },
   navigationNextGlyph: {
     width: 32,
     height: 32,

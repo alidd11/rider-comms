@@ -165,20 +165,24 @@ export function usePresence(
       setShareLocation(false);
       return;
     }
+    const canJoin = () => mounted.current && !eligibility.current.activeRide && !eligibility.current.lockedForSafety;
     toggleInFlight.current = true;
     setNearbyJoinStatus('Checking your account…');
     try {
-      if (lockedForSafety) {
+      if (eligibility.current.lockedForSafety) {
         Alert.alert('Nearby Voice unavailable while moving', 'Stop safely before joining Nearby Voice. You can always leave or mute an active voice session while riding.');
         return;
       }
+      if (!canJoin()) return;
       try {
         const identity = await client.getMe();
+        if (!canJoin()) return;
         if (!identity.emailVerified) {
           Alert.alert('Verify your email', 'Verify your Rider Comms email before joining Nearby Voice.');
           return;
         }
       } catch {
+        if (!canJoin()) return;
         Alert.alert('Nearby Voice unavailable', 'Couldn’t check your account. Check your connection and try again.');
         return;
       }
@@ -186,13 +190,13 @@ export function usePresence(
         setNearbyJoinStatus('Checking microphone…');
         await preflightVoiceMicrophone();
       } catch (microphoneError) {
+        if (!canJoin()) return;
         Alert.alert('Microphone unavailable', microphoneErrorMessage(microphoneError));
         return;
       }
 
       let enabledSharing = false;
       let attemptedPresence = false;
-      const canJoin = () => mounted.current && !eligibility.current.activeRide && !eligibility.current.lockedForSafety;
       try {
         if (!canJoin()) return;
         setNearbyJoinStatus('Getting your location…');
@@ -242,7 +246,7 @@ export function usePresence(
       toggleInFlight.current = false;
       if (mounted.current) setNearbyJoinStatus(null);
     }
-  }, [client, enqueuePresence, lockedForSafety, publicLive, requestCurrentLocation, riderId, setError, setShareLocation, shareLocation]);
+  }, [client, enqueuePresence, publicLive, requestCurrentLocation, riderId, setError, setShareLocation, shareLocation]);
 
   return { publicLive, ridersInZone, nearbyJoinStatus, nearbyResumeVersion, handleNearbyToggle };
 }

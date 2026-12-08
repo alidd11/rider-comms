@@ -4,7 +4,7 @@ import { fireEvent, render } from '@testing-library/react-native';
 import { NavigationRoadAhead } from '../../src/components/NavigationRoadAhead';
 import { NavigationNightContext } from '../../src/navigationTone';
 import { darkColors, lightColors } from '../../src/theme';
-import { NavigationBanner, NavigationControls, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
+import { NavigationBanner, NavigationControls, NavigationNearbySwitch, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
 const ROUTE_UPDATED_NOTICE = 'Route updated.';
 
@@ -13,11 +13,12 @@ const step = (instruction: string, maneuver?: string) => ({
 }) as never;
 const alert = { hazard: { id: 'a', type: 'camera', lat: 0, lon: 0 }, distanceAheadMeters: 965 } as never;
 
-function screen(night: boolean, notice: string | null) {
+function screen(night: boolean, notice: string | null, topSafeInset?: number) {
   return (
     <NavigationNightContext.Provider value={night}>
       <NavigationBanner
-        top={0}
+        top={65}
+        topSafeInset={topSafeInset}
         upcomingStep={step('Turn right onto Camden Rd', 'turn-right')}
         followingStep={step('Turn left onto Caledonian Rd', 'turn-left')}
         distanceToStepEnd={965}
@@ -168,4 +169,48 @@ test('the trip card opens while parked with the turns left, Add stop, Share ETA 
   await fireEvent.press(view.getByLabelText('Skip the stop at Shell'));
   expect(onSkipStop).toHaveBeenCalledTimes(1);
   expect(view.queryByTestId('navigation-trip-details')).toBeNull();
+});
+
+
+test('solid guidance reaches the screen edge while instructions stay below the status area', async () => {
+  const view = await render(screen(false, null, 59));
+  expect(StyleSheet.flatten(view.getByTestId('navigation-banner').props.style)).toMatchObject({
+    top: 0, left: 0, right: 0, backgroundColor: lightColors.guidance,
+  });
+  expect(StyleSheet.flatten(view.getByTestId('navigation-banner-main').props.style).paddingTop).toBeGreaterThan(59);
+  expect(view.getByText('Then')).toBeTruthy();
+  await view.rerender(screen(true, null, 20));
+  expect(background(view.getByTestId('navigation-banner'))).toBe(darkColors.guidance);
+  await view.rerender(screen(false, null));
+  expect(StyleSheet.flatten(view.getByTestId('navigation-banner').props.style).top).toBe(65);
+});
+
+
+test('Nearby can join parked, shows pending state, and can leave while moving independently of mute', async () => {
+  const onToggle = jest.fn();
+  const widget = (live: boolean, canJoin: boolean, pending: string | null = null) => (
+    <NavigationNearbySwitch bottom={120} live={live} canJoin={canJoin} pending={pending} onToggle={onToggle} />
+  );
+  const view = await render(widget(false, false));
+  const control = () => view.getByRole('switch', { name: 'Nearby Voice' });
+  expect(view.getByText('Park to join')).toBeTruthy();
+  await fireEvent.press(control());
+  expect(onToggle).not.toHaveBeenCalled();
+
+  await view.rerender(widget(false, true));
+  expect(control().props.accessibilityState.checked).toBe(false);
+  await fireEvent.press(control());
+  expect(onToggle).toHaveBeenCalledTimes(1);
+
+  await view.rerender(widget(false, true, 'Getting your location…'));
+  expect(control().props.accessibilityState.busy).toBe(true);
+  expect(control().props.accessibilityValue.text).toBe('Getting your location…');
+  await fireEvent.press(control());
+  expect(onToggle).toHaveBeenCalledTimes(1);
+
+  await view.rerender(widget(true, false));
+  expect(control().props.accessibilityState.checked).toBe(true);
+  expect(view.getByText('On')).toBeTruthy();
+  await fireEvent.press(control());
+  expect(onToggle).toHaveBeenCalledTimes(2);
 });

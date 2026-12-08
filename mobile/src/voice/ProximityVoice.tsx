@@ -81,6 +81,7 @@ export function ProximityVoice({
   peerIds = [],
   presenceResumeVersion = 0,
   showHeaderDetails,
+  renderHeaderIssue,
   summary,
 }: {
   enabled: boolean;
@@ -89,6 +90,8 @@ export function ProximityVoice({
   presenceResumeVersion?: number;
   /** Only when the map also shows the rider avatar. */
   showHeaderDetails: boolean;
+  /** On the iPhone browse map, the shared header owns the warning slot. */
+  renderHeaderIssue?: (issue: { message: string; partial: boolean; onRetry: () => void }) => React.ReactNode;
   /** Optional passive nearby count and privacy explanation, shown inside the riders sheet. */
   summary?: React.ReactNode;
 }): React.JSX.Element | null {
@@ -472,6 +475,7 @@ export function ProximityVoice({
       </Text>
     </Pressable>
   ) : null;
+  const useSharedIssue = headerDetailsAvailable && Boolean(renderHeaderIssue) && statusHasIssue;
   const speakerStatus = speakingSummary ? (
     <View
       accessible
@@ -499,19 +503,20 @@ export function ProximityVoice({
           <NearbyRidersIcon size={21} color={statusHasIssue ? colors.danger : localSpeaking || speakingSummary ? colors.success : colors.textPrimary} />
         </Pressable>
       ) : null}
+      {useSharedIssue ? renderHeaderIssue?.({ message: statusText, partial: partialConnectionIssue, onRetry: handleVoiceControlPress }) : null}
       <View
         pointerEvents="box-none"
         style={[styles.host, { top: insets.top + 72 }]}
         accessibilityLiveRegion="polite"
       >
-        {statusHasIssue || !showHeaderDetails ? voiceStatus : null}
+        {!useSharedIssue && (statusHasIssue || !showHeaderDetails) ? voiceStatus : null}
         {!showHeaderDetails ? speakerStatus : null}
       </View>
       <VoicePeopleSheet
         visible={peopleOpen && headerDetailsAvailable}
         onClose={() => setPeopleOpen(false)}
         nearbySummary={summary}
-        voiceStatus={statusHasIssue ? null : voiceStatus}
+        voiceStatus={statusHasIssue && !useSharedIssue ? null : voiceStatus}
         speakerStatus={speakerStatus}
         client={client}
         peers={recentPeers}

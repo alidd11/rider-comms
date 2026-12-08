@@ -4,7 +4,7 @@ import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { PlaceResult } from '../../src/api/places';
-import { recentPlacesStorageKey } from '../../src/search/recentPlaces';
+import { recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../../src/search/recentPlaces';
 import { savedPlacesStorageKey } from '../../src/search/savedPlaces';
 import { resolveSavedApplePlace } from '../../src/api/nativeMapKitPlaces';
 import { MapDrawer } from '../../src/screens/MapDrawer';
@@ -306,4 +306,15 @@ it('never starts an older shortcut route after a second tap supersedes it', asyn
   } finally {
     resolve.mockReset();
   }
+});
+
+
+it('reopens typed iPhone recents from the map drawer instead of routing to stored coordinates', async () => {
+  await AsyncStorage.setItem(recentSearchQueriesStorageKey('rider-1'), JSON.stringify(['N8 8AA']));
+  const onSelectPlace = jest.fn();
+  await render(<Harness onSelectPlace={onSelectPlace} />);
+  await fireEvent.press(screen.getByLabelText('Show recent places'));
+  await fireEvent.press(await screen.findByLabelText('Search again: N8 8AA'));
+  expect(screen.getByDisplayValue('N8 8AA')).toBeTruthy();
+  expect(onSelectPlace).not.toHaveBeenCalled();
 });

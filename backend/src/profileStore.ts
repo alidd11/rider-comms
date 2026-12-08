@@ -5,6 +5,8 @@ import type { ProfileUpdate, RiderProfile, UnitSystem, ZoneTier } from '@rider-c
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { appendSocialEventForRiders } from './socialEventStore.ts';
 
+export const HANDLE_CHANGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+
 const UNIT_SYSTEMS: UnitSystem[] = ['mi', 'km'];
 const SOCIAL_VISIBILITIES = ['public', 'friends', 'private'];
 const AVATAR_IDS = [
@@ -18,7 +20,7 @@ const AVATAR_ID_SET = new Set<string>(AVATAR_IDS);
 
 export type ProfileUpdateResult =
   | { ok: true; profile: RiderProfile }
-  | { ok: false; error: string };
+  | { ok: false; error: string; handleChangeAvailableAt?: number };
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
@@ -94,6 +96,7 @@ interface RiderProfileRow {
   rider_id: string;
   display_name: string;
   handle: string;
+  handle_changed_at?: string | number | null;
   avatar_id: string;
   zone_tier: string;
   zone_tier_expires_at?: string | number | null;
@@ -137,6 +140,7 @@ function rowToProfile(row: RiderProfileRow): RiderProfile {
     tiktokUsername: row.tiktok_username,
     tiktokVisibility: row.tiktok_visibility as RiderProfile['tiktokVisibility'],
     bio: row.bio ?? '',
+    ...(row.handle_changed_at == null ? {} : { handleChangeAvailableAt: Number(row.handle_changed_at) + HANDLE_CHANGE_COOLDOWN_MS }),
     updatedAt: Number(row.updated_at),
   };
 }
@@ -170,17 +174,18 @@ export class ProfileStore {
     };
   }
 
-  private async upsert(profile: RiderProfile, database: ProfileQueryClient = getPool()): Promise<void> {
+  private async upsert(profile: RiderProfile, database: ProfileQueryClient = getPool(), insertOnly = false): Promise<void> {
     await database.query(
       `INSERT INTO rider_profiles (
          rider_id, display_name, handle, avatar_id, zone_tier, unit_system,
          notify_nearby, notify_invites, notify_chat, share_location,
-         instagram_username, instagram_visibility, tiktok_username, tiktok_visibility, updated_at, bio, notify_updates
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+         instagram_username, instagram_visibility, tiktok_username, tiktok_visibility, updated_at, bio, notify_updates, handle_changed_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
        -- zone_tier is written only by BillingStore, from verified purchases.
-       ON CONFLICT (rider_id) DO UPDATE SET
+       ON CONFLICT (rider_id) ${insertOnly ? 'DO NOTHING' : `DO UPDATE SET
          display_name = EXCLUDED.display_name,
          handle = EXCLUDED.handle,
+         handle_changed_at = EXCLUDED.handle_changed_at,
          avatar_id = EXCLUDED.avatar_id,
          unit_system = EXCLUDED.unit_system,
          notify_nearby = EXCLUDED.notify_nearby,
@@ -193,7 +198,7 @@ export class ProfileStore {
          tiktok_username = EXCLUDED.tiktok_username,
          tiktok_visibility = EXCLUDED.tiktok_visibility,
          bio = EXCLUDED.bio,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at`}`,
       [
         profile.riderId,
         profile.displayName,
@@ -212,6 +217,7 @@ export class ProfileStore {
         profile.updatedAt,
         profile.bio,
         profile.notifyUpdates,
+        profile.handleChangeAvailableAt === undefined ? null : profile.handleChangeAvailableAt - HANDLE_CHANGE_COOLDOWN_MS,
       ]
     );
   }
@@ -220,8 +226,9 @@ export class ProfileStore {
     const { rows } = await database.query<RiderProfileRow>('SELECT * FROM rider_profiles WHERE rider_id = $1', [riderId]);
     if (rows[0]) return rowToProfile(rows[0]);
     const profile = this.makeDefault(riderId);
-    await this.upsert(profile, database);
-    return profile;
+    await this.upsert(profile, database, true);
+    const stored = await database.query<RiderProfileRow>('SELECT * FROM rider_profiles WHERE rider_id = $1', [riderId]);
+    return rowToProfile(stored.rows[0]!);
   }
 
   async getOrCreate(riderId: string): Promise<RiderProfile> {
@@ -242,11 +249,18 @@ export class ProfileStore {
       // transaction-scoped rider lock also covers the first-write/no-row case.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [riderId]);
       const current = await this.getOrCreateWithDatabase(riderId, client);
+      const now = Date.now();
+      const handleChanged = typeof update.handle === 'string' && update.handle !== current.handle;
+      const availableAt = current.handleChangeAvailableAt;
+      if (handleChanged && availableAt !== undefined && availableAt > now) {
+        return { ok: false, error: 'handle_change_cooldown', handleChangeAvailableAt: availableAt };
+      }
       const next: RiderProfile = {
         ...current,
         ...(update as ProfileUpdate),
         riderId,
-        updatedAt: Date.now(),
+        updatedAt: now,
+        ...(handleChanged ? { handleChangeAvailableAt: now + HANDLE_CHANGE_COOLDOWN_MS } : {}),
       };
       const changedFields = Object.keys(update).filter((key) => {
         const field = key as keyof ProfileUpdate;

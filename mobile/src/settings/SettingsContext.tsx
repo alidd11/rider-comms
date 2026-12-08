@@ -84,7 +84,30 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
   const pendingSaves = React.useRef(0);
   const stateRef = React.useRef<ProfileState>(DEFAULTS);
   React.useEffect(() => { stateRef.current = state; }, [state]);
-  React.useEffect(() => { const key = cacheKey(riderId); let cancelled = false; setLoaded(false); void AsyncStorage.removeItem(LEGACY_CACHE_KEY); AsyncStorage.getItem(key).then((raw) => { if (!cancelled) { setState({ ...DEFAULTS, ...validCached(raw) }); setLoaded(true); } }).catch(() => setLoaded(true)); client.getProfile(riderId).then((profile) => { if (!cancelled) { const { riderId: _id, updatedAt: _at, ...value } = profile; setState(value); void AsyncStorage.setItem(key, JSON.stringify(value)); setLoaded(true); } }).catch(() => {}); return () => { cancelled = true; }; }, [client, riderId]);
+  React.useEffect(() => {
+    const key = cacheKey(riderId);
+    let cancelled = false;
+    let serverLoaded = false;
+    setLoaded(false);
+    void AsyncStorage.removeItem(LEGACY_CACHE_KEY);
+    AsyncStorage.getItem(key).then((raw) => {
+      if (cancelled || serverLoaded) return;
+      const value = { ...DEFAULTS, ...validCached(raw) };
+      stateRef.current = value;
+      setState(value);
+      setLoaded(true);
+    }).catch(() => { if (!cancelled && !serverLoaded) setLoaded(true); });
+    client.getProfile(riderId).then((profile) => {
+      if (cancelled) return;
+      serverLoaded = true;
+      const { riderId: _id, updatedAt: _at, ...value } = profile;
+      stateRef.current = value;
+      setState(value);
+      void AsyncStorage.setItem(key, JSON.stringify(value));
+      setLoaded(true);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [client, riderId]);
   React.useEffect(() => {
     let cancelled = false;
     setNavigationProviderState(navigationProviderForPlatform(null, Platform.OS));
@@ -171,13 +194,27 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     setSaving(true);
     saveQueue.current = saveQueue.current
       .then(async () => {
-        await client.updateProfile(riderId, { [key]: value } as ProfileUpdate);
+        const saved = await client.updateProfile(riderId, { [key]: value } as ProfileUpdate);
+        if (key === 'handle' && typeof saved?.handleChangeAvailableAt === 'number') {
+          const handleChangeAvailableAt = saved.handleChangeAvailableAt;
+          setState((current) => {
+            const next = { ...current, handleChangeAvailableAt };
+            stateRef.current = next;
+            void AsyncStorage.setItem(cacheKey(riderId), JSON.stringify(next));
+            return next;
+          });
+        }
       })
       .catch((error: unknown) => {
         const code = error instanceof ApiError && typeof error.body === 'object' && error.body && 'error' in (error.body as Record<string, unknown>)
           ? String((error.body as Record<string, unknown>).error)
           : '';
-        setProfileError(code === 'handle_taken'
+        const cooldownUntil = error instanceof ApiError && error.body && typeof error.body === 'object'
+          && 'handleChangeAvailableAt' in error.body && typeof error.body.handleChangeAvailableAt === 'number'
+          ? error.body.handleChangeAvailableAt : undefined;
+        setProfileError(code === 'handle_change_cooldown'
+          ? 'Your rider handle can only change once every 30 days.'
+          : code === 'handle_taken'
           ? 'That handle is already in use. Choose another one.'
           : code.startsWith('handle ')
             ? 'Use a handle that starts with @ and contains only letters, numbers, or underscores.'
@@ -186,7 +223,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
           // Only roll this field back when the rider has not typed a newer
           // value while the failed request was queued.
           if (current[key] !== value) return current;
-          const reverted = { ...current, [key]: previousValue };
+          const reverted = { ...current, [key]: previousValue, ...(code === 'handle_change_cooldown' && cooldownUntil ? { handleChangeAvailableAt: cooldownUntil } : {}) };
           stateRef.current = reverted;
           void AsyncStorage.setItem(cacheKey(riderId), JSON.stringify(reverted));
           return reverted;
@@ -240,8 +277,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     void AsyncStorage.setItem(riderVehicleStorageKey(riderId), next);
   }, [riderId]);
   const resetAll = React.useCallback(() => {
-    stateRef.current = DEFAULTS;
-    setState(DEFAULTS);
+    const { handle: _defaultHandle, zoneTier: _defaultTier, handleChangeAvailableAt: _defaultCooldown, ...resettable } = DEFAULTS;
+    const previous = stateRef.current;
+    const reset = { ...resettable, handle: previous.handle, zoneTier: previous.zoneTier, handleChangeAvailableAt: previous.handleChangeAvailableAt };
+    stateRef.current = reset;
+    setState(reset);
     setNavigationProviderState(navigationProviderForPlatform(null, Platform.OS));
     setRouteAvoidanceState(DEFAULT_ROUTE_AVOIDANCE);
     tollExemptionsStorage.current.invalidate();
@@ -258,7 +298,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     void AsyncStorage.removeItem(routeAvoidanceStorageKey(riderId));
     tollExemptionsStorage.current.enqueue(() => AsyncStorage.removeItem(tollExemptionsStorageKey(riderId)));
     void AsyncStorage.removeItem(rideSafeStorageKey(riderId));
-    void client.updateProfile(riderId, DEFAULTS).catch(() => setProfileError('Couldn’t reset your settings. Check your connection and try again.'));
+    void client.updateProfile(riderId, resettable).catch(() => setProfileError('Couldn’t reset your settings. Check your connection and try again.'));
   }, [client, riderId]);
   const clearProfileError = React.useCallback(() => setProfileError(null), []);
   const value = React.useMemo(() => ({ ...state, ...setters, navigationProvider, setNavigationProvider, routeAvoidance, setRouteAvoidance, tollExemptions, tollExemptionsLoaded, setTollExemptions, rideSafeEnabled, rideSafeLoaded, setRideSafeEnabled, spokenDirections, setSpokenDirections, riderVehicle, setRiderVehicle, loaded, saving, profileError, clearProfileError, resetAll, refreshProfile }), [state, setters, navigationProvider, setNavigationProvider, routeAvoidance, setRouteAvoidance, tollExemptions, tollExemptionsLoaded, setTollExemptions, rideSafeEnabled, rideSafeLoaded, setRideSafeEnabled, spokenDirections, setSpokenDirections, riderVehicle, setRiderVehicle, loaded, saving, profileError, clearProfileError, resetAll, refreshProfile]);

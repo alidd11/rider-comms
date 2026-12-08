@@ -29,13 +29,14 @@ function PrimaryButton({ label, onPress, testID }: { label: string; onPress: () 
 
 function ValuePropStep({ onNext }: { onNext: () => void }): React.JSX.Element {
   const insets = useSafeAreaInsets();
-  return (
-    <View style={[styles.step, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.lg }]}>
+  const verticalInsets = { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.lg };
+  const content = (
+    <>
       <View style={styles.iconBadge}>
         <MaterialCommunityIcons name="motorbike" size={40} color={colors.accent} />
       </View>
       <View style={styles.copyBlock}>
-        <Text style={styles.title}>Rider Comms</Text>
+        <Text style={styles.title} accessibilityRole="header">Rider Comms</Text>
         <Text style={styles.body}>
           {Platform.OS === 'ios'
             ? 'Find your way, ride with your group and stay in touch. A short walkthrough shows you where to start.'
@@ -43,8 +44,13 @@ function ValuePropStep({ onNext }: { onNext: () => void }): React.JSX.Element {
         </Text>
       </View>
       <PrimaryButton label="Get started" testID="onboarding-get-started" onPress={onNext} />
-    </View>
+    </>
   );
+  return Platform.OS === 'ios' ? (
+    <ScrollView contentContainerStyle={[styles.step, styles.tourScroll, verticalInsets]} alwaysBounceVertical={false}>
+      {content}
+    </ScrollView>
+  ) : <View style={[styles.step, verticalInsets]}>{content}</View>;
 }
 
 const IPHONE_TOUR = [

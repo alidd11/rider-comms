@@ -7,7 +7,7 @@ import { ApiError } from '../../src/api/client';
 import type { PlaceSuggestionSummary, PlaceSummary } from '../../src/api/client';
 import { PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS } from '../../src/api/places';
 import type { PlaceResult } from '../../src/api/places';
-import { recentPlacesStorageKey } from '../../src/search/recentPlaces';
+import { recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../../src/search/recentPlaces';
 import { PlaceSearchBar } from '../../src/screens/PlaceSearchBar';
 import type { PlaceSearchHandle } from '../../src/screens/PlaceSearchBar';
 
@@ -398,6 +398,16 @@ test('does not store the raw Apple search result in Recents after choosing it', 
   await fireEvent.press(await screen.findByLabelText('Temporary Apple place, Temporary Apple place address'));
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: result.id }));
   expect(await AsyncStorage.getItem(recentPlacesStorageKey(RIDER_ID))).toBeNull();
+  expect(JSON.parse((await AsyncStorage.getItem(recentSearchQueriesStorageKey(RIDER_ID)))!)).toEqual(['temporary apple place']);
+  await openSearch();
+  await fireEvent.press(screen.getByLabelText('Search again: temporary apple place'));
+  await act(async () => { jest.advanceTimersByTime(PLACE_SUGGEST_DEBOUNCE_MS); });
+  expect(mockClient.suggestPlaces).toHaveBeenCalledTimes(2);
+  await fireEvent.press(screen.getByLabelText('Back to map'));
+  await openSearch();
+  await fireEvent.press(screen.getByLabelText('Clear recent searches'));
+  expect(screen.queryByLabelText('Search again: temporary apple place')).toBeNull();
+  expect(await AsyncStorage.getItem(recentSearchQueriesStorageKey(RIDER_ID))).toBeNull();
 });
 
 test('editing the query while place details load cannot select the old destination', async () => {
@@ -422,4 +432,34 @@ test('editing the query while place details load cannot select the old destinati
   await fireEvent.press(await screen.findByLabelText('New Destination, New Destination address'));
   expect(props.onSelect).toHaveBeenCalledTimes(1);
   expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }));
+});
+
+test('shows named search results as a list, with a map only on request', async () => {
+  mockClient.suggestPlaces.mockResolvedValue({
+    suggestions: [{ ...suggestion('apple:lane', 'Long Lane'), mapCoordinate: { lat: 51.51, lon: -0.16 } }],
+  });
+  await renderSearchBar();
+  await openSearch();
+  await typeQuery('long lane');
+  expect(await screen.findByLabelText('Long Lane, Long Lane address')).toBeTruthy();
+  expect(screen.getByText('1 match')).toBeTruthy();
+  const button = screen.getByRole('button', { name: 'Show map' });
+  await fireEvent.press(button);
+  expect(screen.getByRole('button', { name: 'Hide map' }).props.accessibilityState).toMatchObject({ expanded: true });
+  await fireEvent.press(screen.getByRole('button', { name: 'Hide map' }));
+  expect(screen.getByRole('button', { name: 'Show map' }).props.accessibilityState).toMatchObject({ expanded: false });
+});
+
+test('keeps previous recent places visible alongside the new search history', async () => {
+  await AsyncStorage.setItem(recentSearchQueriesStorageKey(RIDER_ID), JSON.stringify(['London cafe']));
+  await AsyncStorage.setItem(recentPlacesStorageKey(RIDER_ID), JSON.stringify([
+    { ...place('legacy', 'Old rendezvous'), distanceMeters: 0 },
+  ]));
+  await renderSearchBar();
+  await openSearch();
+  expect(await screen.findByLabelText('Search again: London cafe')).toBeTruthy();
+  expect(await screen.findByText('Old rendezvous')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Clear recent searches'));
+  expect(screen.queryByLabelText('Search again: London cafe')).toBeNull();
+  expect(await screen.findByText('Old rendezvous')).toBeTruthy();
 });

@@ -60,6 +60,7 @@ export interface RetentionSweepCounts {
   pushSubscriptions: number;
   safetyReports: number;
   moderationActions: number;
+  supportCases: number;
 }
 
 export interface RetentionSweepStatus {
@@ -132,6 +133,11 @@ export class RetentionStore {
         'DELETE FROM moderation_actions WHERE created_at < $1',
         [now - MODERATION_RECORD_RETENTION_MS],
       );
+      // Closed support cases (and their history, by foreign key) after 2 years.
+      const supportCases = await client.query(
+        "DELETE FROM company_cases WHERE status IN ('resolved', 'closed') AND updated_at < $1",
+        [now - MODERATION_RECORD_RETENTION_MS],
+      );
       const counts: RetentionSweepCounts = {
         presence: presence.rowCount ?? 0,
         movementAnchors: movementAnchors.rowCount ?? 0,
@@ -147,6 +153,7 @@ export class RetentionStore {
         pushSubscriptions: pushSubscriptions.rowCount ?? 0,
         safetyReports: safetyReports.rowCount ?? 0,
         moderationActions: moderationActions.rowCount ?? 0,
+        supportCases: supportCases.rowCount ?? 0,
       };
       // Recorded in the same transaction, so a recorded success always
       // means these deletes committed.

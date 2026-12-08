@@ -295,9 +295,10 @@ test('sendRequest with no answer from the server points to the connection, never
   })).rejects.toThrow('Couldn’t send that friend request. Check your connection and try again.');
 });
 
-test('accept optimistically removes the request and settles on the new friend once the server confirms it', async () => {
+test('accept keeps the request visible until confirmation and ignores duplicate actions', async () => {
   const { getSocialEvents } = deferredSocialEvents();
   const request = friendRequest('r1', 'friend-1', ME);
+  let confirm!: (value: { friend: FriendSummary }) => void;
   const client = baseClient({
     getSocialEvents,
     getFriendRequests: jest.fn()
@@ -306,27 +307,29 @@ test('accept optimistically removes the request and settles on the new friend on
     getFriends: jest.fn()
       .mockImplementationOnce(async () => ({ friends: [], nextCursor: null }))
       .mockImplementation(async () => ({ friends: [friend('friend-1')], nextCursor: null })),
-    acceptFriendRequest: jest.fn(async () => ({ friend: friend('friend-1') })),
+    acceptFriendRequest: jest.fn(() => new Promise((yes) => { confirm = yes; })),
   });
   const { result } = await renderFriends(client);
   await waitFor(() => expect(result.current.incomingRequests).toHaveLength(1));
 
+  let pending!: Promise<void>;
   await act(async () => {
+    pending = result.current.accept('r1');
     await result.current.accept('r1');
   });
+  expect(client.acceptFriendRequest).toHaveBeenCalledTimes(1);
+  expect(result.current.incomingRequests).toEqual([request]);
+  await act(async () => { confirm({ friend: friend('friend-1') }); await pending; });
 
   await waitFor(() => expect(result.current.friends).toEqual([friend('friend-1')]));
   expect(result.current.incomingRequests).toEqual([]);
 });
 
-test('accept sets the error banner on failure, and the authoritative refresh restores the still-pending request', async () => {
+test('accept sets the error banner on failure and leaves the request pending', async () => {
   const { getSocialEvents } = deferredSocialEvents();
   const request = friendRequest('r1', 'friend-1', ME);
   const client = baseClient({
     getSocialEvents,
-    // The request was never actually accepted server-side, so a realistic
-    // getFriendRequests() keeps returning it -- the optimistic local removal
-    // is expected to be self-healed back by that authoritative refresh.
     getFriendRequests: jest.fn(async () => ({ incoming: [request], outgoing: [], profiles: {}, nextCursor: null })),
     acceptFriendRequest: jest.fn(async () => { throw new ApiError(500, { error: 'server_error' }); }),
   });
@@ -427,7 +430,7 @@ test('drains every page of a multi-page event batch before refreshing', async ()
   expect(getSocialEvents).toHaveBeenCalledWith({ after: 'c2', waitMs: 0, limit: 100 });
 });
 
-test('decline and cancel drop the request optimistically and report failures', async () => {
+test('decline and cancel report the server outcome', async () => {
   const { getSocialEvents } = deferredSocialEvents();
   const incoming = friendRequest('in1', 'friend-1', ME);
   const outgoing = friendRequest('out1', ME, 'friend-2');

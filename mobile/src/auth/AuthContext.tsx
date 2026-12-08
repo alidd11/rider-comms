@@ -19,7 +19,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE, NEW_ACCOUNT_PASSWORD_MIN_LENGTH } from '@rider-comms/shared';
+import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE } from '@rider-comms/shared';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
@@ -474,7 +474,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 </View>
               ) : (
                 <>
-                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. Password: at least {NEW_ACCOUNT_PASSWORD_MIN_LENGTH} characters.</Text>
+                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. {NEW_ACCOUNT_PASSWORD_MESSAGE}</Text>
                   <View style={styles.termsRow}>
                     <Pressable
                       accessibilityRole="checkbox"

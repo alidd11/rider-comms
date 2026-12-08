@@ -2,6 +2,7 @@ import { providerHealthSnapshot } from '../providerHealth.ts';
 import { buildActionInbox, INBOX_FILTERS, INBOX_SAMPLE_SIZE, MAX_INBOX_PAGE_SIZE } from '../actionInbox.ts';
 import type { InboxFilter } from '../actionInbox.ts';
 import { exportRiderData } from '../accountExport.ts';
+import { accessReviewItems, applyAccessDecisions, parseAccessDecisions, recordAccessDecisions } from '../accessRequest.ts';
 import { MAX_RIDER_OFFSET, MAX_RIDER_SEARCH_RESULTS, RIDER_FILTERS } from '../adminStatsStore.ts';
 import type { RiderFilter } from '../adminStatsStore.ts';
 import { getPool } from '../db.ts';
@@ -10,7 +11,8 @@ import { MAX_MODERATION_NOTE_LENGTH } from '../moderationStore.ts';
 import { bearerToken, consumeRateLimit, rateLimitSubject, readJsonBody, sendJson } from '../serverHttp.ts';
 import { GRANTABLE_STAFF_ROLES, isGrantableStaffRole, permissionsFor, roleCan } from '../staffRoles.ts';
 import type { StaffPermission } from '../staffRoles.ts';
-import { NOT_HANDLED, refuseWithoutRecentReauth, refuseWithoutStaffCode } from './context.ts';
+import { ejectFromVoice, NOT_HANDLED, refuseWithoutRecentReauth, refuseWithoutStaffCode, voiceMembershipsOf } from './context.ts';
+import type { PoolClient } from 'pg';
 import { RETENTION_GRACE_MS, RETENTION_SWEEP_LATE_MS, retentionReport } from '../retentionPolicy.ts';
 import { RetentionStore } from '../retentionStore.ts';
 import { MAX_RIDER_NOTE_LENGTH, riderNotes } from '../riderNotes.ts';
@@ -357,7 +359,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     });
   }
   // Internal notes: support and moderators leave context for whoever helps
-  // this rider next. Append-only; never shown to the rider.
+  // this rider next. Append-only; released only in a formal access request.
   if (req.method === 'POST' && s[1] === 'riders' && s[2] && s[3] === 'notes' && s.length === 4) {
     if (lacks('account_help') && lacks('moderate')) return refuse('account_help');
     const body = await readJsonBody(req);
@@ -418,11 +420,47 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     if (!note || note.length > MAX_MODERATION_NOTE_LENGTH) {
       return sendJson(res, 400, { error: `a note of 1-${MAX_MODERATION_NOTE_LENGTH} characters is required` });
     }
+    const parsed = parseAccessDecisions(body.decisions);
+    if ('error' in parsed) return sendJson(res, 400, { error: parsed.error });
     const riderId = decodeURIComponent(s[2]);
     const data = await exportRiderData(riderId);
     if (!data) return sendJson(res, 404, { error: 'not_found' });
-    await moderationStore.recordDataExport(riderId, actorId, note);
-    return sendJson(res, 200, data);
+    // Staff-written records go out with their wording, as reviewed.
+    const applied = applyAccessDecisions(await accessReviewItems(riderId), parsed.decisions);
+    if ('error' in applied) return sendJson(res, 409, { error: applied.error });
+    await moderationStore.recordDataExport(riderId, actorId, note, Date.now(),
+      (client, actionId) => recordAccessDecisions(client, actionId, applied.recorded));
+    return sendJson(res, 200, { ...data, formalAccessRequest: { answeredAt: Date.now(), ...applied.section } });
+  }
+  // Right to erasure for a rider who can't delete their own account (for
+  // example while suspended). The same deletion as Settings, recorded in the
+  // audit log on the same transaction. Staff accounts lose their role first.
+  if (req.method === 'POST' && s[1] === 'riders' && s[2] && s[3] === 'delete' && s.length === 4) {
+    if (lacks('manage_staff')) return refuse('manage_staff');
+    if (await refuseWithoutRecentReauth(ctx)) return;
+    const body = await readJsonBody(req);
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (!note || note.length > MAX_MODERATION_NOTE_LENGTH) {
+      return sendJson(res, 400, { error: `a note of 1-${MAX_MODERATION_NOTE_LENGTH} characters is required` });
+    }
+    const riderId = decodeURIComponent(s[2]);
+    const rider = await adminStatsStore.riderSummary(riderId);
+    if (!rider) return sendJson(res, 404, { error: 'not_found' });
+    if (body.confirmUsername !== rider.username) return sendJson(res, 400, { error: 'confirm_username' });
+    if (riderId === actorId || rider.staffRole) return sendJson(res, 409, { error: 'is_staff' });
+    const memberships = await voiceMembershipsOf(ctx, riderId);
+    await ctx.accountDeletionStore.deleteRider(riderId,
+      (client) => moderationStore.recordAccountDeletion(client as PoolClient, actorId, riderId, note).then(() => undefined));
+    await ejectFromVoice(ctx, riderId, memberships);
+    authStore.forgetRider(riderId);
+    return sendJson(res, 200, { ok: true });
+  }
+  // The staff-written records about a rider, for review before a formal export.
+  if (req.method === 'GET' && s[1] === 'riders' && s[2] && s[3] === 'export-review' && s.length === 4) {
+    if (lacks('manage_staff')) return refuse('manage_staff');
+    const riderId = decodeURIComponent(s[2]);
+    if (!(await adminStatsStore.riderSummary(riderId))) return sendJson(res, 404, { error: 'not_found' });
+    return sendJson(res, 200, { items: await accessReviewItems(riderId) });
   }
   if (s[1] === 'staff') {
     if (lacks('manage_staff')) return refuse('manage_staff');

@@ -22,8 +22,9 @@ test('About shows the real version and copies the details support needs', async 
   expect(screen.getByText('Copied')).toBeTruthy();
 });
 
-test('says so when the details cannot be copied', async () => {
-  setString.mockRejectedValue(new Error('no clipboard'));
+test.each(['rejected', 'unavailable'])('says so when the clipboard is %s', async (mode) => {
+  if (mode === 'rejected') setString.mockRejectedValue(new Error('no clipboard'));
+  else setString.mockResolvedValue(false);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   await render(<AboutPage />);
   await act(async () => { fireEvent.press(screen.getByTestId('copy-app-details')); });

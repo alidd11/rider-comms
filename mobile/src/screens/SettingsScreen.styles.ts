@@ -103,6 +103,7 @@ export const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
   },
+  avatarPickerClose: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET },
   avatarFamilyTabs: {
     flexDirection: 'row',
     gap: 6,
@@ -115,7 +116,8 @@ export const styles = StyleSheet.create({
   },
   avatarFamilyTab: {
     flex: 1,
-    minHeight: 38,
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: 4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -126,10 +128,12 @@ export const styles = StyleSheet.create({
   avatarFamilyTabText: { ...type.caption, color: colors.textSecondary, fontWeight: '700', fontSize: 12 },
   avatarFamilyTabTextActive: { color: colors.accentText },
   avatarPickerScroll: { maxHeight: 330 },
-  avatarGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.md, paddingBottom: spacing.xs },
+  avatarGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', rowGap: spacing.sm, paddingBottom: spacing.xs },
   avatarGridItem: {
-    width: '23%',
-    minHeight: 86,
+    width: '32%',
+    marginRight: '1%',
+    minHeight: 96,
+    paddingHorizontal: 5,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
@@ -139,11 +143,12 @@ export const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
+  avatarGridItemWide: { width: '48%', marginRight: '2%' },
   avatarGridItemSelected: {
     borderColor: colors.accent,
     backgroundColor: colors.surfaceRaised,
   },
-  avatarGridLabel: { ...type.caption, color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
+  avatarGridLabel: { ...type.caption, color: colors.textPrimary, fontSize: 13, fontWeight: '700', textAlign: 'center' },
   avatarCheck: { position: 'absolute', right: 3, top: 3 },
   modalDone: {
     minHeight: MIN_TOUCH_TARGET,

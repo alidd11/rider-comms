@@ -283,7 +283,7 @@ test('PWA Settings is a real settings list matching the native app', async ({ pa
   await expect(page.locator('[data-settings-open="rideSafe"] .settings-row-value')).toHaveText('On');
   await expect(page.locator('[data-settings-open="vehicle"] .settings-row-value')).toHaveText('Motorcycle');
   await expect(page.locator('[data-settings-open="plan"] .settings-row-value')).toHaveText('Free');
-  // The version lives on the About page, not under the list.
+  // The version lives on the App Information section, not under the list.
   await expect(page.locator('#settingsList')).not.toContainText('Version');
   // The whole list fits a phone screen without scrolling: an installed app
   // on an iPhone SE (375 x 667) and on a 6.1-inch iPhone (393 x 852).
@@ -373,9 +373,9 @@ test('PWA Settings is a real settings list matching the native app', async ({ pa
   await expect(page.locator('#sheetBody .settings-row-label')).toHaveText(['Email', 'Signed-in devices', 'Sign out', 'Reset settings', 'Download my data', 'Delete account']);
   await page.locator('#closeSheetAll').click();
 
-  // About is the last section of Help & Support.
+  // App Information is the last section of Help & Support.
   await page.locator('#settingsList [data-settings-open="help"]').click();
-  await expect(page.locator('#sheetBody .settings-page-heading').last()).toHaveText('About');
+  await expect(page.locator('#sheetBody .settings-page-heading').last()).toHaveText('App Information');
   await expect(page.locator('#sheetBody')).toContainText('Version 1.0.0 · Web');
   await page.screenshot({ path: testInfo.outputPath('settings-approved-mockup-parity.png'), fullPage: true });
   await assertNoViewportOverflow(page);
@@ -865,6 +865,10 @@ test('PWA terms prompt scrolls on short landscape screens', async ({ page }) => 
 });
 
 test('PWA menu links to Rider Social only for riders the server lets in', async ({ page, context }) => {
+  // Test the popup target without making its availability depend on the
+  // external preview or letting a fixture leave the test browser.
+  await context.route('https://social-web-preview-preview.up.railway.app/', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<title>Social preview fixture</title>' }));
   let allowed = false;
   await mockAuthenticatedApi(page, 'stationary', async ({ url }) => {
     if (url.pathname !== '/social/bootstrap') return null;

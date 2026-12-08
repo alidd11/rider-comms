@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, TextInput, ScrollView, Modal, Alert, ActivityIndicator, Linking, Platform } from 'react-native';
+import { View, Text, Pressable, TextInput, ScrollView, Modal, Alert, ActivityIndicator, Linking, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -122,6 +122,8 @@ function AvatarPickerModal({
   onClose: () => void;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  const useTwoAvatarColumns = width < 360 || fontScale > 1.25;
   const [family, setFamily] = React.useState<AvatarFamily>(() => getAvatarFamily(currentId));
 
   React.useEffect(() => {
@@ -138,9 +140,9 @@ function AvatarPickerModal({
           <View style={styles.modalHeader}>
             <View style={styles.modalHeaderCopy}>
               <Text style={styles.modalTitle}>Choose an avatar</Text>
-              <Text style={styles.modalSubtitle}>Choose how you appear in Rider Comms and on authorised live ride maps.</Text>
+              <Text style={styles.modalSubtitle}>Choose how you appear in the app and on shared ride maps.</Text>
             </View>
-            <Pressable style={({ pressed }) => [styles.modalClose, pressed && pressedFeedback]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close avatar picker">
+            <Pressable style={({ pressed }) => [styles.modalClose, styles.avatarPickerClose, pressed && pressedFeedback]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close avatar picker">
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </Pressable>
           </View>
@@ -170,7 +172,7 @@ function AvatarPickerModal({
           <ScrollView
             style={styles.avatarPickerScroll}
             contentContainerStyle={styles.avatarGrid}
-            showsVerticalScrollIndicator={false}
+            persistentScrollbar
           >
             {visiblePresets.map((preset) => {
               const selected = preset.id === currentId;
@@ -180,14 +182,14 @@ function AvatarPickerModal({
                   accessibilityRole="radio"
                   accessibilityState={{ selected }}
                   accessibilityLabel={preset.label + ' avatar'}
-                  style={[styles.avatarGridItem, selected && styles.avatarGridItemSelected]}
+                  style={[styles.avatarGridItem, useTwoAvatarColumns && styles.avatarGridItemWide, selected && styles.avatarGridItemSelected]}
                   onPress={() => {
                     onSelect(preset.id);
                     onClose();
                   }}
                 >
-                  <RiderAvatar avatarId={preset.id} size={58} selected={selected} />
-                  <Text numberOfLines={1} style={styles.avatarGridLabel}>{preset.label}</Text>
+                  <RiderAvatar avatarId={preset.id} size={58} />
+                  <Text style={styles.avatarGridLabel}>{preset.label}</Text>
                   {selected && (
                     <View style={styles.avatarCheck}>
                       <Ionicons name="checkmark-circle" size={20} color={colors.accent} />
@@ -731,12 +733,13 @@ function EditProfilePage(): React.JSX.Element {
     avatarId, setAvatarId, displayName, setDisplayName, handle, setHandle,
     instagramUsername, setInstagramUsername, instagramVisibility, setInstagramVisibility,
     tiktokUsername, setTiktokUsername, tiktokVisibility, setTiktokVisibility,
-    bio, setBio, saving, profileError,
+    bio, setBio, saving, profileError, handleChangeAvailableAt,
   } = useSettings();
   const navigation = useNavigation();
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [nameDraft, setNameDraft] = React.useState(displayName);
   const [handleDraft, setHandleDraft] = React.useState(handle);
+  const handleLocked = typeof handleChangeAvailableAt === 'number' && handleChangeAvailableAt > Date.now();
   const [bioDraft, setBioDraft] = React.useState(bio);
   const [instagramDraft, setInstagramDraft] = React.useState<string | null>(null);
   const [tiktokDraft, setTiktokDraft] = React.useState<string | null>(null);
@@ -760,7 +763,7 @@ function EditProfilePage(): React.JSX.Element {
   function save() {
     const name = nameDraft.trim();
     const rawHandle = handleDraft.trim();
-    const nextHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
+    const nextHandle = handleLocked ? handle : rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
     const instagram = instagramUsername && instagramDraft !== null ? normalizeSocialUsername(instagramDraft) : null;
     const tiktok = tiktokUsername && tiktokDraft !== null ? normalizeSocialUsername(tiktokDraft) : null;
     setInstagramError(instagram?.error ?? null);
@@ -769,7 +772,7 @@ function EditProfilePage(): React.JSX.Element {
       setProfileDraftError('Add a display name.');
       return;
     }
-    if (!/^@[a-z0-9_]{3,24}$/i.test(nextHandle)) {
+    if (nextHandle !== handle && !/^@[a-z0-9_]{3,24}$/i.test(nextHandle)) {
       setProfileDraftError('Use 3–24 letters, numbers or underscores for your handle.');
       return;
     }
@@ -810,7 +813,10 @@ function EditProfilePage(): React.JSX.Element {
         <Text style={styles.fieldLabel}>Display name</Text>
         <TextInput accessibilityLabel="Rider name" style={styles.sheetInput} value={nameDraft} onChangeText={(value) => { setNameDraft(value); setProfileDraftError(null); }} maxLength={50} returnKeyType="done" placeholder="Rider name" placeholderTextColor={colors.textMuted} />
         <Text style={styles.fieldLabel}>Rider handle</Text>
-        <TextInput accessibilityLabel="Rider handle" style={styles.sheetInput} value={handleDraft} onChangeText={(value) => { setHandleDraft(value); setProfileDraftError(null); }} maxLength={25} autoCapitalize="none" autoCorrect={false} returnKeyType="done" placeholder="@handle" placeholderTextColor={colors.textMuted} />
+        <TextInput accessibilityLabel="Rider handle" accessibilityState={{ disabled: handleLocked }} editable={!handleLocked} style={styles.sheetInput} value={handleLocked ? handle : handleDraft} onChangeText={(value) => { setHandleDraft(value); setProfileDraftError(null); }} maxLength={25} autoCapitalize="none" autoCorrect={false} returnKeyType="done" placeholder="@handle" placeholderTextColor={colors.textMuted} />
+        <Text style={styles.fieldHint}>{handleLocked
+          ? `You can change this again on ${new Date(handleChangeAvailableAt!).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.`
+          : 'Your public @handle can change once every 30 days.'}</Text>
         <Text style={styles.fieldLabel}>Bio</Text>
         <TextInput accessibilityLabel="Bio" style={[styles.sheetInput, styles.bioInput]} value={bioDraft} onChangeText={setBioDraft} maxLength={MAX_PROFILE_BIO_LENGTH} multiline textAlignVertical="top" placeholder="What do you ride?" placeholderTextColor={colors.textMuted} />
         <Text style={styles.fieldHint}>Shown on your Rider Comms profile.</Text>
@@ -1055,7 +1061,7 @@ function HelpPage(): React.JSX.Element {
         <SettingsRow icon="document-text-outline" title="Terms of Service" onPress={() => open(LEGAL_LINKS.terms)} />
         <SettingsRow icon="people-outline" title="Community Guidelines" last onPress={() => open(LEGAL_LINKS.guidelines)} />
       </SettingsSection>
-      <AboutPage title="About" />
+      <AboutPage title="App Information" />
     </>
   );
 }

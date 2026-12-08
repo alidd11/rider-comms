@@ -980,7 +980,25 @@ test('iOS recentre holds one animation while GPS and the rider marker continue u
   await sendFix(51.5005, -0.1, 1.3);
   expect(map.animateCamera).toHaveBeenCalledTimes(1);
   expect(result.current.navigationPuck?.now.lat).not.toBe(previousPuck?.now.lat);
-  await act(async () => { jest.advanceTimersByTime(701); });
+  await act(async () => { jest.advanceTimersByTime(1300); });
+  await sendFix(51.50055, -0.1, 1.3);
+  expect(map.animateCamera).toHaveBeenCalledTimes(1);
+  await act(async () => { jest.advanceTimersByTime(901); });
+  await sendFix(51.5006, -0.1, 1.3);
+  expect(map.animateCamera).toHaveBeenCalledTimes(2);
+});
+
+test('iOS recentre can resume before the fallback once it reads the settled camera', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await startNavigation();
+  const map = props.mapRef.current! as ReturnType<typeof fakeMap> & { getCamera?: jest.Mock };
+  map.getCamera = jest.fn(async () => map.animateCamera.mock.lastCall?.[0]);
+  map.animateCamera.mockClear();
+  await act(async () => {
+    result.current.focusNavigationCamera(ROUTE.coordinates[0]!, ROUTE, 0, null, null, 0, 'recentre');
+  });
+  await act(async () => { jest.advanceTimersByTime(800); });
+  expect(map.getCamera).toHaveBeenCalledTimes(1);
   await sendFix(51.5006, -0.1, 1.3);
   expect(map.animateCamera).toHaveBeenCalledTimes(2);
 });
@@ -1007,6 +1025,7 @@ test('leaves the camera alone until the map is ready', async () => {
 });
 
 test('fitRoute frames the whole route and pauses following', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
   const { result, props } = await renderNavigation();
   const map = props.mapRef.current!;
 
@@ -1019,6 +1038,7 @@ test('fitRoute frames the whole route and pauses following', async () => {
   );
   expect(map.animateCamera).toHaveBeenCalledWith({ heading: 0, pitch: 0 }, { duration: 250 });
   expect(result.current.navigationFollowing).toBe(false);
+  platform.restore();
 });
 
 test('fitRoute ignores degenerate routes', async () => {
@@ -1309,5 +1329,40 @@ test('a failed complete scenic-route request leaves navigation stopped', async (
   );
   expect(result.current.activeRoute).toBeNull();
   expect(result.current.curatedRemainingStops).toEqual([]);
+  expect(result.current.navigationLoading).toBe(false);
+});
+
+test('dismissed directions cannot reopen a preview or show a late error', async () => {
+  let finish!: (route: InAppNavigationRoute) => void;
+  const { result, props } = await renderNavigation();
+  props.client.getDrivingRoute.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  let planning!: Promise<void>;
+  await act(async () => { planning = result.current.startInAppNavigation(DESTINATION); });
+  expect(result.current.navigationLoading).toBe(true);
+  await act(async () => { result.current.closeRoutePreview(); });
+  await act(async () => { finish(ROUTE); await planning; });
+  expect(result.current.routePreview).toBeNull();
+  expect(result.current.navigationLoading).toBe(false);
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+test('a newer destination wins even if old directions complete first', async () => {
+  let finishOld!: (route: InAppNavigationRoute) => void;
+  let finishNew!: (route: InAppNavigationRoute) => void;
+  const { result, props } = await renderNavigation();
+  props.client.getDrivingRoute
+    .mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { finishNew = resolve; }));
+  const next = { lat: 51.6, lon: -0.2, label: 'Another place' };
+  const origin = { lat: 51.55, lon: -0.12 };
+  let first!: Promise<void>, second!: Promise<void>;
+  await act(async () => { first = result.current.startInAppNavigation(DESTINATION); });
+  await act(async () => { second = result.current.startInAppNavigation(next, { origin }); });
+  expect(props.client.getDrivingRoute.mock.calls[1]?.slice(0, 2)).toEqual([origin, next]);
+  await act(async () => { finishOld(ROUTE); await first; });
+  expect(result.current.routePreview).toBeNull();
+  expect(result.current.navigationLoading).toBe(true);
+  await act(async () => { finishNew(ROUTE); await second; });
+  expect(result.current.routePreview?.target).toEqual(next);
   expect(result.current.navigationLoading).toBe(false);
 });

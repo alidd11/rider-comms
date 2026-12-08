@@ -82,6 +82,7 @@ export function SmoothSelfMarker({
   displayName,
   shareRideLocation,
   status,
+  approximate = false,
   scale = 1,
 }: {
   location: { lat: number; lon: number };
@@ -89,9 +90,17 @@ export function SmoothSelfMarker({
   displayName: string;
   shareRideLocation: boolean;
   status: RiderAvatarStatus;
+  approximate?: boolean;
   scale?: number;
 }): React.JSX.Element {
   const directCoordinate = Platform.OS === 'ios';
+  const [redrawing, setRedrawing] = React.useState(directCoordinate);
+  React.useEffect(() => {
+    if (!directCoordinate) return;
+    setRedrawing(true);
+    const timer = setTimeout(() => setRedrawing(false), 250);
+    return () => clearTimeout(timer);
+  }, [approximate, avatarId, directCoordinate, scale, status]);
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
   const hasMounted = React.useRef(false);
   const [initialCoordinate] = React.useState(() => ({ latitude: location.lat, longitude: location.lon }));
@@ -113,11 +122,18 @@ export function SmoothSelfMarker({
       ref={markerRef}
       coordinate={directCoordinate ? { latitude: location.lat, longitude: location.lon } : initialCoordinate}
       title={displayName || 'Your location'}
-      description={shareRideLocation ? 'Your live group-ride location' : 'Your location'}
-      anchor={{ x: 0.5, y: 1 }}
-      tracksViewChanges={false}
+      description={approximate ? 'Your approximate location' : shareRideLocation ? 'Your live group-ride location' : 'Your location'}
+      anchor={{ x: 0.5, y: directCoordinate ? 0.5 : 1 }}
+      tracksViewChanges={redrawing}
     >
-      <RiderAvatar avatarId={avatarId} size={Math.round(44 * scale)} mapMarker selected status={status} />
+      {directCoordinate ? (
+        <View style={[
+          styles.browsePuck,
+          { width: Math.round(45 * scale), height: Math.round(45 * scale), opacity: approximate ? 0.78 : 1 },
+        ]}>
+          <RiderAvatar avatarId={avatarId} size={Math.round(34 * scale)} selected status={status} />
+        </View>
+      ) : <RiderAvatar avatarId={avatarId} size={Math.round(44 * scale)} mapMarker selected status={status} />}
     </Marker>
   );
 }
@@ -154,7 +170,10 @@ export function NavigationPuckMarker({
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
   const [initialCoordinate] = React.useState(() => ({ latitude: now.lat, longitude: now.lon }));
   const isAppleMap = Platform.OS === 'ios';
-  const [glideFrame, setGlideFrame] = React.useState<{ sample: typeof now; latitude: number; longitude: number } | null>(null);
+  const { lat: fromLat, lon: fromLon } = now;
+  const { lat: toLat, lon: toLon } = target;
+  const sample = `${fromLat}/${fromLon}/${toLat}/${toLon}/${glideMs}`;
+  const [glideFrame, setGlideFrame] = React.useState<{ sample: string; latitude: number; longitude: number } | null>(null);
   // Markers are drawn once as a bitmap; redraw briefly when the cone turns
   // or the map settles at a different scale.
   const [redrawing, setRedrawing] = React.useState(true);
@@ -173,26 +192,26 @@ export function NavigationPuckMarker({
   }, [glideMs, isAppleMap, target.lat, target.lon]);
 
   React.useEffect(() => {
-    if (!isAppleMap || reduceMotion || glideMs <= 0 || (now.lat === target.lat && now.lon === target.lon)) return;
+    if (!isAppleMap || reduceMotion || glideMs <= 0 || (fromLat === toLat && fromLon === toLon)) return;
     // The iOS native marker animation refuses additional commands until its
     // current animation finishes. Use a bounded coordinate glide that always
     // gives the newest matched fix priority, without redrawing the avatar.
     const start = performance.now();
-    const deltaLongitude = ((target.lon - now.lon + 540) % 360) - 180;
+    const deltaLongitude = ((toLon - fromLon + 540) % 360) - 180;
     const timer = setInterval(() => {
       const progress = Math.min(1, Math.max(0, (performance.now() - start) / glideMs));
       setGlideFrame({
-        sample: now,
-        latitude: now.lat + (target.lat - now.lat) * progress,
-        longitude: ((now.lon + deltaLongitude * progress + 540) % 360) - 180,
+        sample,
+        latitude: fromLat + (toLat - fromLat) * progress,
+        longitude: ((fromLon + deltaLongitude * progress + 540) % 360) - 180,
       });
       if (progress === 1) clearInterval(timer);
     }, 50);
     return () => clearInterval(timer);
-  }, [glideMs, isAppleMap, now, reduceMotion, target]);
+  }, [fromLat, fromLon, glideMs, isAppleMap, reduceMotion, sample, toLat, toLon]);
 
   const coordinate = isAppleMap
-    ? (!reduceMotion && glideFrame?.sample === now
+    ? (!reduceMotion && glideFrame?.sample === sample
       ? { latitude: glideFrame.latitude, longitude: glideFrame.longitude }
       : { latitude: now.lat, longitude: now.lon })
     : initialCoordinate;
@@ -300,6 +319,7 @@ export function riderMapLabel(displayName: string): string {
 }
 
 const styles = StyleSheet.create({
+  browsePuck: { alignItems: 'center', justifyContent: 'center', borderRadius: 999, borderWidth: 1.5, borderColor: 'rgba(96,210,235,0.75)', backgroundColor: 'rgba(31,107,126,0.28)' },
   navigationPuck: {
     alignItems: 'center',
     justifyContent: 'center',

@@ -85,6 +85,9 @@ test('iOS immediately retargets the puck on a new fix without a queued native gl
   expect(coordinate()).toEqual({ latitude: HERE.lat, longitude: HERE.lon });
   await act(async () => { jest.advanceTimersByTime(500); });
   expect(coordinate().latitude).toBeCloseTo(51.5001, 6);
+  await view.rerender(draw({ ...HERE }, { ...AHEAD }));
+  await act(async () => { jest.advanceTimersByTime(250); });
+  expect(coordinate().latitude).toBeCloseTo(51.50015, 7);
   await view.rerender(draw(next, later));
   expect(coordinate()).toEqual({ latitude: next.lat, longitude: next.lon });
   await act(async () => { jest.advanceTimersByTime(1000); });

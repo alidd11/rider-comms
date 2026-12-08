@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AccessibilityInfo, Alert, Animated, Easing, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, Easing, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LayoutChangeEvent, StyleProp, ViewStyle } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,7 +8,7 @@ import * as Haptics from 'expo-haptics';
 import { resolveSavedApplePlace } from '../api/nativeMapKitPlaces';
 import type { PlaceResult } from '../api/places';
 import { useAuth } from '../auth/AuthContext';
-import { parseRecentPlaces, recentPlacesStorageKey } from '../search/recentPlaces';
+import { parseRecentPlaces, parseRecentSearchQueries, recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../search/recentPlaces';
 import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
@@ -58,6 +58,7 @@ export function MapDrawer({
 }: MapDrawerProps): React.JSX.Element {
   const { riderId } = useAuth();
   const { unitSystem } = useSettings();
+  const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
   const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
   const searchRef = React.useRef<PlaceSearchHandle>(null);
@@ -116,7 +117,8 @@ export function MapDrawer({
   const [peekHeight, setPeekHeight] = React.useState(0);
   const maxOpenHeight = Math.max(MIN_OPEN_HEIGHT, Math.round(windowHeight - insets.top - OPEN_TOP_CLEARANCE - peekHeight));
   const [emptyContentHeight, setEmptyContentHeight] = React.useState(INITIAL_EMPTY_CONTENT_HEIGHT);
-  const openHeight = recentPlaces.length > 0
+  const hasRecents = recentPlaces.length > 0 || recentQueries.length > 0;
+  const openHeight = hasRecents
     ? maxOpenHeight
     : Math.min(maxOpenHeight, emptyContentHeight + spacing.md);
   const openHeightRef = React.useRef(openHeight);
@@ -159,6 +161,13 @@ export function MapDrawer({
   React.useEffect(() => {
     if (!riderId) return;
     let cancelled = false;
+    setRecentQueries([]);
+    setRecentPlaces([]);
+    if (Platform.OS === 'ios') {
+      AsyncStorage.getItem(recentSearchQueriesStorageKey(riderId))
+        .then((raw) => { if (!cancelled) setRecentQueries(parseRecentSearchQueries(raw)); })
+        .catch(() => {});
+    }
     AsyncStorage.getItem(recentPlacesStorageKey(riderId))
       .then((raw) => { if (!cancelled) setRecentPlaces(parseRecentPlaces(raw)); })
       .catch(() => { if (!cancelled) setRecentPlaces([]); });
@@ -282,7 +291,7 @@ export function MapDrawer({
         pointerEvents={open ? 'auto' : 'none'}
       >
         <View style={[styles.recent, { height: openHeight + bottomPad }]} testID="map-drawer-recent">
-          {recentPlaces.length === 0 ? (
+          {!hasRecents ? (
             <View style={styles.empty} testID="map-drawer-empty" onLayout={({ nativeEvent: { layout } }) => {
               if (layout.height > 0) setEmptyContentHeight(Math.ceil(layout.height));
             }}>
@@ -292,6 +301,20 @@ export function MapDrawer({
           ) : (
             <ScrollView style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
               <Text style={styles.recentTitle} accessibilityRole="header">Recent</Text>
+              {recentQueries.map((query) => (
+                <Pressable
+                  key={query}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Search again: ${query}`}
+                  onPress={() => { onOpenChange(false); searchRef.current?.open({ initialQuery: query }); }}
+                  style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
+                >
+                  <PlaceBadge kind="recent" />
+                  <View style={styles.recentCopy}>
+                    <Text numberOfLines={2} style={styles.recentName}>{query}</Text>
+                  </View>
+                </Pressable>
+              ))}
               {recentPlaces.map((place) => (
                 <Pressable
                   key={place.id}

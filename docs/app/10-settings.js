@@ -26,7 +26,7 @@
     blockedRiders: { title: 'Blocked riders', sections: [['', 'blocked']], back: 'privacy' },
     email: { title: 'Email', sections: [['', 'emailStatus']], back: 'account' },
     devices: { title: 'Signed-in devices', sections: [['', 'sessions']], back: 'account' },
-    help: { title: 'Help & Support', sections: [['', 'helpContact'], ['Common questions', 'faq'], ['Riding safely', 'safetyGuidance'], ['Legal', 'legalLinks'], ['About', 'aboutCard']] },
+    help: { title: 'Help & Support', sections: [['', 'helpContact'], ['Common questions', 'faq'], ['Riding safely', 'safetyGuidance'], ['Legal', 'legalLinks'], ['App Information', 'aboutCard']] },
   };
   const SETTINGS_PAGE_FOR_SECTION = {
     profile: 'editProfile', profileView: 'myProfile', plans: 'plan',

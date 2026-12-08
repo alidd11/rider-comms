@@ -46,11 +46,7 @@ async function renderSettings(client: Partial<RiderCommsClient>) {
   });
 }
 
-// The provider's cache-read and server-fetch effects race each other, and
-// the AsyncStorage jest mock consistently resolves after a plain async
-// client mock in this environment -- whichever resolves last wins. Seeding
-// the cache with the same values the server mock returns makes the test
-// deterministic regardless of which side of the race actually wins.
+// Tests can seed an offline profile without changing the remote fixture.
 async function seedCache(profile: Partial<RiderProfile>): Promise<void> {
   const { riderId: _id, updatedAt: _at, ...value } = fakeProfile(profile);
   await AsyncStorage.setItem(`@rider-comms/settings/profile/${RIDER_ID}`, JSON.stringify(value));
@@ -180,7 +176,7 @@ test('doesn’t roll back a field the rider has since changed again', async () =
 test('resetAll clears local state and the server profile', async () => {
   await seedCache({ displayName: 'Custom Name' });
   const client = {
-    getProfile: jest.fn(async () => fakeProfile({ displayName: 'Custom Name' })),
+    getProfile: jest.fn(async () => fakeProfile({ displayName: 'Custom Name', handle: '@my_handle', zoneTier: 'premium', handleChangeAvailableAt: 100 })),
     updateProfile: jest.fn(async () => fakeProfile()),
   };
   const { result } = await renderSettings(client);
@@ -191,7 +187,12 @@ test('resetAll clears local state and the server profile', async () => {
   });
 
   expect(result.current.displayName).toBe('Rider');
+  expect(result.current.handle).toBe('@my_handle');
+  expect(result.current.zoneTier).toBe('premium');
+  expect(result.current.handleChangeAvailableAt).toBe(100);
   await waitFor(() => expect(client.updateProfile).toHaveBeenCalled());
+  expect(client.updateProfile).not.toHaveBeenCalledWith(RIDER_ID, expect.objectContaining({ handle: expect.anything() }));
+  expect(client.updateProfile).not.toHaveBeenCalledWith(RIDER_ID, expect.objectContaining({ zoneTier: expect.anything() }));
   expect(await AsyncStorage.getItem(`@rider-comms/settings/profile/${RIDER_ID}`)).toBeNull();
 });
 
@@ -411,4 +412,18 @@ test('keeps device navigation preferences local and syncs account notification c
   await waitFor(() => expect(client.updateProfile).toHaveBeenCalledWith(RIDER_ID, { notifyChat: true }));
   await act(() => result.current.setNotifyUpdates(true));
   await waitFor(() => expect(client.updateProfile).toHaveBeenCalledWith(RIDER_ID, { notifyUpdates: true }));
+});
+
+
+test('a handle change saves cooldown on acknowledgement without overwriting other profile fields', async () => {
+  const until = Date.now() + 60_000;
+  const client = {
+    getProfile: jest.fn(async () => fakeProfile({ handle: '@first', displayName: 'Keep this' })),
+    updateProfile: jest.fn(async () => fakeProfile({ handle: '@second', handleChangeAvailableAt: until })),
+  };
+  const { result } = await renderSettings(client);
+  await waitFor(() => expect(result.current.handle).toBe('@first'));
+  await act(async () => { result.current.setHandle('@second'); });
+  await waitFor(() => expect(result.current.handleChangeAvailableAt).toBe(until));
+  expect(result.current.displayName).toBe('Keep this');
 });

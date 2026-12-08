@@ -98,6 +98,7 @@ async function openMenuIfPhone(page) {
 /** Minimal in-memory moderation backend. */
 async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false } = {}) {
   const state = {
+    accessItems: [],
     brand: { bio: 'Rides, routes and rider safety from the Rider Comms team.', revision: 1, posts: [] },
     recordMonths: [],
     reviews: [],
@@ -512,6 +513,7 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
         canAddNote: can('account_help') || can('moderate'),
       });
     }
+    if (/^\/admin\/riders\/[^/]+\/export-review$/.test(url.pathname)) return json(200, { items: state.accessItems });
     const riderNote = url.pathname.match(/^\/admin\/riders\/(rider_[a-z0-9]+)\/notes$/);
     if (riderNote && request.method() === 'POST') {
       const body = request.postDataJSON();
@@ -725,6 +727,12 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
         dismissed.push(reportId);
       }
       return json(200, { dismissed, skipped });
+    }
+    const deleteMatch = url.pathname.match(/^\/admin\/riders\/([^/]+)\/delete$/);
+    if (deleteMatch) {
+      state.posts.push({ path: url.pathname, body: request.postDataJSON() });
+      state.riders = state.riders.filter((rider) => rider.riderId !== decodeURIComponent(deleteMatch[1]));
+      return json(200, { ok: true });
     }
     const exportMatch = url.pathname.match(/^\/admin\/riders\/([^/]+)\/export$/);
     if (exportMatch) {
@@ -1432,10 +1440,10 @@ test.describe('staff dashboard', () => {
     });
     await page.goto('/admin.html#cases');
     await expect(page.locator('.case-item')).toHaveCount(2);
-    await expect(page.locator('.case-page-note')).toContainText('2 of 2 loaded cases');
+    await expect(page.locator('.case-page-note')).toContainText('All 2 cases shown');
     await page.getByRole('button', { name: 'Load older cases' }).click();
     await expect(page.locator('.case-item')).toHaveCount(4);
-    await expect(page.locator('.case-page-note')).toContainText('4 of 4 loaded cases');
+    await expect(page.locator('.case-page-note')).toContainText('All 4 cases shown');
   });
 
   test('support sees support cases only, while analysts cannot open the case desk', async ({ page }) => {
@@ -1874,6 +1882,9 @@ test.describe('staff dashboard', () => {
     await expect(active.locator('.chart-total')).toHaveText('257');
     await expect(active.locator('.card-description')).toHaveText('Riders active, daily average over the last 7 days');
     await expect(active.locator('.chart-untracked')).toHaveCount(1);
+    // The shaded stretch is explained in the legend; charts tracked throughout don't show the key.
+    await expect(active.locator('.legend-key.untracked')).toHaveText('Not tracked yet');
+    await expect(signups.locator('.legend-key.untracked')).toHaveCount(0);
 
     await signups.locator('svg.chart-svg').scrollIntoViewIfNeeded();
     const svgBox = await signups.locator('svg.chart-svg').boundingBox();
@@ -2358,20 +2369,109 @@ test.describe('staff dashboard', () => {
     expect(state.posts).toEqual([{ path: '/moderation/reports/report-1/resolve', body: { resolution: 'dismiss', note: 'Checked the chat history.' } }]);
   });
 
-  test('admins export a rider\'s data with a reason', async ({ page }) => {
+  test('admins answer a data access request with a reason when staff wrote nothing', async ({ page }) => {
     await signIn(page);
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#riders');
     const maya = page.locator('[data-rider-id="rider_maya"]:visible');
     await maya.getByRole('button', { name: 'Actions for maya' }).click();
     await maya.getByRole('button', { name: "Export maya's data" }).click();
-    const dialog = page.getByRole('dialog', { name: /Export maya’s account data/ });
+    const dialog = page.getByRole('dialog', { name: 'Answer maya’s data access request' });
+    await expect(dialog).toContainText('nothing to review');
     await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Access request, ticket 42');
     const download = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Export', exact: true }).click();
     const file = await download;
     expect(file.suggestedFilename()).toMatch(/^rider-comms-data-rider_maya-\d{4}-\d{2}-\d{2}\.json$/);
-    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/export', body: { note: 'Access request, ticket 42' } });
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/export', body: { note: 'Access request, ticket 42', decisions: [] } });
+  });
+
+  test('a data access request reviews each staff record, and removals need an exemption', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    state.accessItems = [
+      { kind: 'report', id: 'r1', createdAt: Date.UTC(2026, 10, 2), label: 'harassment', text: 'Sam from the Tuesday ride says he followed her home', needsDecision: true },
+      { kind: 'staff_note', id: 'n1', createdAt: Date.UTC(2026, 10, 3), label: 'Staff note', text: 'Police asked us to keep the account open', needsDecision: false },
+      { kind: 'staff_action', id: 'a1', createdAt: Date.UTC(2026, 10, 4), label: 'suspend', text: 'Repeated harassment', needsDecision: false },
+    ];
+    await page.goto('/admin.html#rider/rider_maya');
+    await page.locator('.rider-actions').getByRole('button', { name: 'More actions' }).click();
+    await page.locator('.rider-actions').getByRole('button', { name: 'Export data' }).click();
+    const dialog = page.getByRole('dialog', { name: /data access request/ });
+    await expect(dialog.locator('.access-item')).toHaveCount(3);
+    await expect(dialog.locator('.access-item').first()).toContainText('Report about them · Harassment');
+    await expect(dialog.locator('.access-item').nth(2)).toContainText('Suspended rider');
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Request by email, ID checked');
+    const exportButton = dialog.getByRole('button', { name: 'Export', exact: true });
+    // The reporter's words can't go out unseen.
+    await exportButton.click();
+    await expect(dialog.locator('.error-text')).toHaveText('Choose a decision for each record marked Check.');
+    await dialog.getByLabel('Decision for Report about them 1').selectOption('edit');
+    await exportButton.click();
+    await expect(dialog.locator('.error-text')).toHaveText('Choose the exemption that allows the removal.');
+    await dialog.getByLabel('Exemption for Report about them 1').selectOption('third_party');
+    await exportButton.click();
+    await expect(dialog.locator('.error-text')).toHaveText('Nothing was removed. Choose Include in full, or remove the words.');
+    await dialog.getByLabel('Text to release for Report about them 1').fill('[removed] says he followed her home');
+    await dialog.getByLabel('Decision for Staff note 2').selectOption('withhold');
+    await expect(dialog.getByLabel('Text to release for Staff note 2')).toBeHidden();
+    await dialog.getByLabel('Exemption for Staff note 2').selectOption('crime_prevention');
+    const download = page.waitForEvent('download');
+    await exportButton.click();
+    await download;
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/export', body: { note: 'Request by email, ID checked', decisions: [
+      { kind: 'report', id: 'r1', decision: 'edit', text: '[removed] says he followed her home', exemption: 'third_party' },
+      { kind: 'staff_note', id: 'n1', decision: 'withhold', exemption: 'crime_prevention' },
+      { kind: 'staff_action', id: 'a1', decision: 'include' },
+    ] } });
+    await expect(page.locator('.flash, .toast').first()).toContainText('Send it to the rider securely');
+  });
+
+  test('an admin deletes a rider\'s account at their request, typing the username to confirm', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#rider/rider_maya');
+    const actions = page.locator('.rider-actions');
+    await actions.getByRole('button', { name: 'More actions' }).click();
+    await actions.getByRole('button', { name: 'Delete account' }).click();
+    const dialog = page.getByRole('dialog', { name: /Delete .* account\?/ });
+    await dialog.getByRole('textbox', { name: 'Type maya to confirm' }).fill('mya');
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Suspended; asked by email to be deleted');
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(page.getByText('Not deleted: the username didn’t match.')).toBeVisible();
+    expect(state.posts.some((post) => post.path.endsWith('/delete'))).toBe(false);
+
+    await actions.getByRole('button', { name: 'More actions' }).click();
+    await actions.getByRole('button', { name: 'Delete account' }).click();
+    await dialog.getByRole('textbox', { name: 'Type maya to confirm' }).fill('maya');
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Suspended; asked by email to be deleted');
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(page).toHaveURL(/#riders$/);
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/delete', body: { note: 'Suspended; asked by email to be deleted', confirmUsername: 'maya' } });
+    await expect(page.locator('[data-rider-id="rider_maya"]')).toHaveCount(0);
+  });
+
+  test('staff accounts and other roles have no Delete account action', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'moderator' });
+    await page.goto('/admin.html#rider/rider_rex');
+    await expect(page.locator('.rider-actions').getByRole('button', { name: 'Suspend' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete account', includeHidden: true })).toHaveCount(0);
+  });
+
+  test('a data access request stops when the records changed during the review', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.route('**/admin/riders/rider_maya/export', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'review_incomplete' }) }));
+    await page.goto('/admin.html#rider/rider_maya');
+    await page.locator('.rider-actions').getByRole('button', { name: 'More actions' }).click();
+    await page.locator('.rider-actions').getByRole('button', { name: 'Export data' }).click();
+    const dialog = page.getByRole('dialog', { name: /data access request/ });
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Request by email');
+    await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(page.getByText('Records about this rider changed while you were reviewing. Nothing was exported; start again.')).toBeVisible();
+    await page.locator('.rider-actions').getByRole('button', { name: 'More actions' }).click();
+    await expect(page.locator('.rider-actions').getByRole('button', { name: 'Export data' })).toBeEnabled();
   });
 
   test('a rider\'s page gathers their record, and a moderator suspends from it for a set time', async ({ page }) => {
@@ -2748,14 +2848,14 @@ test('date controls appear only where reporting changes, not on operational queu
   await expect(range).toHaveValue('7');
   await expect(page.locator('.reporting-range-caption')).toHaveText('Period');
   await range.selectOption('30');
-  await expect(page.getByText(/loaded cases updated in the last 30 days/)).toBeVisible();
+  await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 30 days. Most recently updated first.');
   await expect(page.locator('.case-item')).toHaveCount(4);
   for (const name of ['Action inbox', 'Riders', 'Moderation', 'Overview']) {
     await openSection(page, name);
     await expect(page.getByRole('combobox', { name: 'Reporting period' })).toHaveCount(0);
   }
   await openSection(page, 'Riders');
-  await expect(page.getByText(/loaded rider accounts joined in the last 7 days/)).toBeVisible();
+  await expect(page.locator('.period-context')).toHaveText('None of the 2 riders shown joined in the last 7 days.');
   await openSection(page, 'Audit log');
   await expect(page.getByRole('combobox', { name: 'Reporting period' })).toHaveValue('30');
   // The sample's limit is explained behind the info button.
@@ -2992,7 +3092,7 @@ test('notifications: an admin previews, tests, then sends to riders with a note;
   await expect(preview).toContainText('Winter riding');
   await expect(preview).toContainText('Roads are icy this week.');
   await page.getByRole('button', { name: 'Send test to my devices' }).click();
-  await expect(page.locator('.flash')).toHaveText('Test sent to your devices.');
+  await expect(page.locator('.flash')).toHaveText('Test queued. Check Send history for the result.');
   expect(state.posts.at(-1)).toEqual({ path: '/admin/broadcasts', body: { title: 'Winter riding', body: 'Roads are icy this week.', route: '#friends', test: true } });
   // The test send keeps the draft.
   await expect(page.getByLabel('Title')).toHaveValue('Winter riding');
@@ -3005,7 +3105,7 @@ test('notifications: an admin previews, tests, then sends to riders with a note;
   expect(state.posts.at(-1)).toEqual({ path: '/admin/broadcasts', body: { title: 'Winter riding', body: 'Roads are icy this week.', route: '#friends', note: 'Seasonal safety' } });
   const sent = page.locator('.broadcast-row');
   await expect(sent).toHaveCount(2);
-  await expect(sent.first()).toContainText('14 of 15 devices');
+  await expect(sent.first()).toContainText('Push service accepted 14 of 15 devices');
   await expect(sent.nth(1)).toContainText('Test');
 });
 
@@ -3816,4 +3916,99 @@ test('the action inbox and Overview use the same priority order as the report qu
   await expect(rows.nth(2)).toContainText('Rider Social');
   await page.goto('/admin.html#overview');
   await expect(page.locator('.decision-panel .inbox-item').first()).toContainText('Sexual content');
+});
+
+test('form pages keep a readable width on a wide screen; tables still use the full width', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#settings');
+  await expect(page.locator('.page-title')).toHaveText('App settings');
+  const page$ = page.locator('#page');
+  await expect(page$).toHaveClass(/\bpage-form\b/);
+  const title = await page.locator('.page-title').boundingBox();
+  const formCard = await page.locator('#page > *').last().boundingBox();
+  expect(formCard.width).toBeLessThanOrEqual(1040);
+  // Left-aligned with the heading rather than centred in the space.
+  expect(Math.abs(formCard.x - title.x)).toBeLessThanOrEqual(24);
+  await page.goto('/admin.html#riders');
+  await expect(page.locator('.page-title')).toHaveText('Riders');
+  await expect(page$).not.toHaveClass(/\bpage-form\b/);
+  const table = await page.locator('.only-desktop').first().boundingBox();
+  expect(table.width).toBeGreaterThan(1200);
+});
+
+test('a wide table on a phone fades the edge that has more columns beyond it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#revenue');
+  const box = page.locator('.table-scroll').filter({ has: page.locator('.revenue-plans') });
+  await expect(box).toHaveClass(/\bfade-end\b/);
+  await expect(box).not.toHaveClass(/\bfade-start\b/);
+  await box.evaluate((el) => { el.scrollLeft = 80; });
+  await expect(box).toHaveClass(/\bfade-start\b.*\bfade-end\b|\bfade-end\b.*\bfade-start\b/);
+  await box.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await expect(box).toHaveClass(/\bfade-start\b/);
+  await expect(box).not.toHaveClass(/\bfade-end\b/);
+  // On a wide screen the same table fits, so nothing is faded.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(box).not.toHaveClass(/\bfade-(start|end)\b/);
+});
+
+test('the role permissions table keeps each permission name in view while its roles scroll on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#staff');
+  await page.getByText('Role permissions').click();
+  const box = page.getByRole('region', { name: 'Permissions by role' });
+  await expect(box).toHaveClass(/\bfade-end\b/);
+  const firstCell = box.locator('tbody tr').first().locator('td').first();
+  const before = await firstCell.boundingBox();
+  await box.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await expect(box).not.toHaveClass(/\bfade-end\b/);
+  // The pinned column doesn't fade on the left either.
+  await expect(box).not.toHaveClass(/\bfade-start\b/);
+  const after = await firstCell.boundingBox();
+  expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(1);
+});
+
+test('system: outside services show when they last answered as a live relative time, with the full time on hover', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#system');
+  const places = page.locator('.status-row').filter({ hasText: 'Google place search' });
+  await expect(places.locator('.status-desc')).toHaveText('Search and stops on the way. Last refused Just now: 403 · PERMISSION_DENIED');
+  const routes = page.locator('.status-row').filter({ hasText: 'Google routes' });
+  await expect(routes.locator('.status-desc')).toHaveText('Turn-by-turn routes and traffic. Last answered Just now.');
+  // The hover title is a date and minutes, not a raw timestamp with seconds.
+  const title = await routes.locator('time').getAttribute('title');
+  expect(title).toMatch(/\d{4}/);
+  expect(title).not.toMatch(/\d:\d\d:\d\d/);
+});
+
+test('list footnotes count what is shown in plain words', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#inbox');
+  await expect(page.locator('.inbox-limit-note')).toHaveText('1 of the 2 items shown arrived in the last 7 days. Older open work stays listed until it is handled. Sorted by response target: overdue and most serious first.');
+  await page.goto('/admin.html#cases');
+  await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 7 days. Most recently updated first.');
+});
+
+test('figure pages load into a placeholder of their own shape', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#riders');
+  await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+  const hold = await holdApiResponse(page, (url) => url.pathname === '/admin/revenue', 503, { error: 'unavailable' });
+  await page.goto('/admin.html#revenue');
+  await hold.received;
+  await expect(page.locator('.page-title')).toHaveText('Revenue');
+  await expect(page.locator('.kpis .kpi .skeleton.sk-value')).toHaveCount(4);
+  await expect(page.locator('.skeleton.sk-chart')).toHaveCount(2);
+  await expect(page.locator('.list-row .skeleton.avatar')).toHaveCount(0);
+  hold.release();
+  await expect(page.locator('.skeleton')).toHaveCount(0);
 });

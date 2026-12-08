@@ -96,6 +96,8 @@ export function PushNotificationRouter({ navigationRef }: {
       pending = undefined;
       if (friend) {
         navigationRef.navigate('FriendChat', { riderId: friend.riderId, displayName: friend.displayName, avatarId: friend.avatarId });
+      } else if (route.screen === 'settings') {
+        navigationRef.navigate('Settings');
       } else {
         navigationRef.navigate('Tabs', { screen: route.screen === 'map' ? 'Map' : 'Friends' });
       }

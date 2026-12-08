@@ -2,7 +2,7 @@
 // #navSummary and the navigation control dock). MapScreen owns the state;
 // these only draw it.
 import * as React from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { InAppNavigationRoute } from '../api/directions';
 import type { NavigationRouteHazard } from '../navigationRoadEvents';
@@ -14,8 +14,9 @@ import {
   navigationSpeedUnit,
 } from '../navigationGuidance';
 import type { UnitSystem } from '../settings/SettingsContext';
-import { colors, darkColors, lightColors, pressedFeedback } from '../theme';
-import { GLANCE_TEXT_MAX_SCALE, useNavigationPalette } from '../navigationTone';
+import { colors, darkColors, lightColors, pressedFeedback, spacing } from '../theme';
+import { GLANCE_TEXT_MAX_SCALE, navigationGuidancePanelColors, useNavigationPalette } from '../navigationTone';
+import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { NavigationManeuverGlyph } from '../components/NavigationManeuverGlyph';
 import { hasStructuredNavigationManeuver } from '../navigationLiveActivity';
 import { NavigationRoadAhead } from '../components/NavigationRoadAhead';
@@ -26,11 +27,11 @@ import { haptics } from '../haptics';
 // The turn banner is the guidance colour day and night, with white type, as
 // in Google Maps (PWA: .nav-banner); night only deepens it.
 const guidance = StyleSheet.create({
-  banner: { backgroundColor: lightColors.guidance, borderColor: 'transparent' },
-  bannerNight: { backgroundColor: darkColors.guidance },
+  banner: { backgroundColor: navigationGuidancePanelColors.day, borderColor: 'transparent' },
+  bannerNight: { backgroundColor: navigationGuidancePanelColors.night },
   strip: { backgroundColor: lightColors.guidanceStrip, borderTopColor: 'transparent' },
   stripNight: { backgroundColor: darkColors.guidanceStrip },
-  text: { color: '#FFFFFF' },
+  text: { color: navigationGuidancePanelColors.text },
   softText: { color: 'rgba(255,255,255,0.82)' },
 });
 
@@ -63,6 +64,7 @@ function measured(onHeight: React.Dispatch<React.SetStateAction<number>>) {
 
 export function NavigationBanner({
   top,
+  topSafeInset,
   upcomingStep,
   followingStep,
   distanceToStepEnd,
@@ -75,6 +77,7 @@ export function NavigationBanner({
   onHeight,
 }: {
   top: number;
+  topSafeInset?: number;
   upcomingStep: Step | null;
   followingStep: Step | null;
   distanceToStepEnd: number;
@@ -87,6 +90,7 @@ export function NavigationBanner({
   onHeight: React.Dispatch<React.SetStateAction<number>>;
 }): React.JSX.Element {
   const { night: isNight, palette } = useNavigationPalette();
+  const fullWidth = topSafeInset !== undefined;
   // Apple route steps may contain only the provider's instruction. A road
   // name paired with a guessed arrow can tell a rider to turn the wrong way.
   const upcomingTextOnly = Platform.OS === 'ios' && upcomingStep !== null
@@ -94,20 +98,20 @@ export function NavigationBanner({
   const followingTextOnly = Platform.OS === 'ios' && followingStep !== null
     && !hasStructuredNavigationManeuver(followingStep.maneuver);
   return (
-    <View testID="navigation-banner" style={[styles.navigationBanner, guidance.banner, isNight && guidance.bannerNight, { top }]} onLayout={measured(onHeight)}>
-      <View style={styles.navigationBannerMain}>
+    <View testID="navigation-banner" style={[styles.navigationBanner, guidance.banner, isNight && guidance.bannerNight, { top }, fullWidth && styles.navigationBannerFused]} onLayout={measured(onHeight)}>
+      <View testID="navigation-banner-main" style={[styles.navigationBannerMain, fullWidth && styles.navigationBannerMainCompact, fullWidth && { paddingTop: topSafeInset + spacing.xs }]}>
         {upcomingTextOnly ? null : (
-          <View style={styles.navigationManeuver} testID="navigation-current-maneuver">
+          <View style={[styles.navigationManeuver, fullWidth && styles.navigationManeuverCompact]} testID="navigation-current-maneuver">
             <NavigationManeuverGlyph
               maneuver={upcomingStep?.maneuver ?? 'arrive'}
-              size={66}
+              size={fullWidth ? 52 : 66}
               color="#FFFFFF"
               secondaryColor="rgba(255,255,255,0.55)"
             />
           </View>
         )}
         <View style={styles.navigationBannerCopy}>
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationDistance, guidance.text]}>{formatNavigationDistance(distanceToStepEnd, unitSystem)}</Text>
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationDistance, fullWidth && styles.navigationDistanceCompact, guidance.text]}>{formatNavigationDistance(distanceToStepEnd, unitSystem)}</Text>
           {/* As in Google and Apple Maps: the distance, then the road the
               turn leads onto in large type (the arrow shows the turn).
               Without a named road, the action and full instruction show. */}
@@ -127,12 +131,12 @@ export function NavigationBanner({
         </View>
       </View>
       {followingStep ? (
-        <View style={[styles.navigationNextPreview, guidance.strip, isNight && guidance.stripNight]}>
+        <View style={[styles.navigationNextPreview, fullWidth && styles.navigationNextPreviewCompact, guidance.strip, isNight && guidance.stripNight]}>
           {followingTextOnly ? null : (
             <View style={styles.navigationNextGlyph} testID="navigation-following-maneuver">
               <NavigationManeuverGlyph
                 maneuver={followingStep.maneuver}
-                size={30}
+                size={fullWidth ? 24 : 30}
                 color="#FFFFFF"
                 secondaryColor="rgba(255,255,255,0.55)"
               />
@@ -306,6 +310,38 @@ export function NavigationTripSummary({
 }
 
 /** Report, mute and overview/follow, to the right above the trip summary. */
+/** An explicit public-session switch, separate from the microphone control. */
+export function NavigationNearbySwitch({ bottom, live, canJoin, pending, onToggle }: {
+  bottom: number;
+  live: boolean;
+  canJoin: boolean;
+  pending: string | null;
+  onToggle: () => void;
+}): React.JSX.Element {
+  const disabled = Boolean(pending) || (!live && !canJoin);
+  const foreground = live ? colors.accentText : colors.textPrimary;
+  const status = pending ? 'Joining…' : live ? 'On' : canJoin ? 'Off' : 'Park to join';
+  return (
+    <Pressable
+      testID="navigation-nearby-switch"
+      style={({ pressed }) => [styles.navigationNearbySwitch, { bottom }, live && styles.navigationActionButtonActive, pressed && styles.navigationActionButtonPressed]}
+      accessibilityRole="switch"
+      accessibilityLabel="Nearby Voice"
+      accessibilityState={{ checked: live, disabled, busy: Boolean(pending) }}
+      accessibilityHint={live ? 'Leaves Nearby Voice and stops sharing your nearby presence without ending directions' : 'Shares your nearby presence and joins when parked'}
+      accessibilityValue={{ text: pending ?? status }}
+      disabled={disabled}
+      onPress={onToggle}
+    >
+      {pending ? <ActivityIndicator size="small" color={foreground} /> : <NearbyRidersIcon size={20} color={foreground} />}
+      <View>
+        <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNearbyLabel, { color: foreground }]}>Nearby</Text>
+        <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNearbyStatus, { color: foreground }]}>{status}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
 export function NavigationControls({
   bottom,
   canReport,

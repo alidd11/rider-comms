@@ -38,19 +38,21 @@ type ScreenHeaderActionProps = {
   label: string;
   closeLabel: string;
   icon: React.ComponentProps<typeof Ionicons>['name'];
+  showLabel?: boolean;
 };
 
 /** A tool toggle is not a primary button, even while its panel is open. */
-export function ScreenHeaderAction({ open, onPress, label, closeLabel, icon }: ScreenHeaderActionProps) {
+export function ScreenHeaderAction({ open, onPress, label, closeLabel, icon, showLabel = false }: ScreenHeaderActionProps) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={open ? closeLabel : label}
       accessibilityState={{ expanded: open }}
       onPress={onPress}
-      style={({ pressed }) => [styles.toolButton, open && styles.toolButtonOpen, pressed && pressedFeedback]}
+      style={({ pressed }) => [styles.toolButton, showLabel && !open && styles.labelledToolButton, open && styles.toolButtonOpen, pressed && pressedFeedback]}
     >
-      <Ionicons name={open ? 'close' : icon} size={21} color={colors.textPrimary} />
+      <Ionicons name={open ? 'close' : icon} size={showLabel && !open ? 17 : 21} color={colors.textPrimary} />
+      {showLabel && !open ? <Text style={styles.toolLabel}>{label}</Text> : null}
     </Pressable>
   );
 }
@@ -61,6 +63,8 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent',
     alignItems: 'center', justifyContent: 'center',
   },
+  labelledToolButton: { width: undefined, height: undefined, minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', paddingHorizontal: spacing.sm, gap: 5, backgroundColor: colors.surfaceRaised, borderColor: colors.border },
+  toolLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '700', flexShrink: 1 },
   toolButtonOpen: { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
   header: {
     flexDirection: 'row',

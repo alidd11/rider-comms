@@ -90,3 +90,41 @@ test('retries the selected category from the error panel without closing it', as
   expect(await view.findByRole('button', { name: /Add stop, BP/ })).toBeTruthy();
   expect(view.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
+
+test('searches an exact place separately from categories and never invents a detour', async () => {
+  const findStops = jest.fn(async () => []);
+  const findPlaceStops = jest.fn(async () => [bp]);
+  const onChoose = jest.fn();
+  const view = await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <StopsOnTheWaySheet visible onClose={jest.fn()} findStops={findStops} onChoose={onChoose} findPlaceStops={findPlaceStops} />
+    </SafeAreaProvider>,
+  );
+  await fireEvent.changeText(view.getByLabelText('Search for a stop'), 'GU1 4UT');
+  expect(findPlaceStops).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
+  expect(findPlaceStops).toHaveBeenCalledWith('GU1 4UT');
+  expect(findStops).toHaveBeenCalledTimes(1);
+  const add = await view.findByRole('button', { name: 'Add stop, BP, Detour estimate unavailable' });
+  await fireEvent.press(add);
+  await fireEvent.press(add);
+  expect(onChoose).toHaveBeenCalledTimes(1);
+  expect(onChoose).toHaveBeenCalledWith(bp);
+});
+
+test('ignores a late typed search response after switching to a category', async () => {
+  let finish: (places: (typeof shell)[]) => void = () => {};
+  const findPlaceStops = jest.fn(() => new Promise<(typeof shell)[]>((resolve) => { finish = resolve; }));
+  const findStops = jest.fn(async () => []);
+  const view = await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <StopsOnTheWaySheet visible onClose={jest.fn()} findStops={findStops} onChoose={jest.fn()} findPlaceStops={findPlaceStops} />
+    </SafeAreaProvider>,
+  );
+  await fireEvent.changeText(view.getByLabelText('Search for a stop'), 'Shell');
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
+  await fireEvent.press(view.getByRole('radio', { name: 'Cafés' }));
+  await act(async () => { finish([shell]); });
+  expect(view.queryByText('Shell')).toBeNull();
+  expect(await view.findByText('No cafés found along the rest of the route.')).toBeTruthy();
+});
