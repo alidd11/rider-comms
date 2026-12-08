@@ -411,38 +411,31 @@ appId: com.ridercomms.app
           visible:
             id: close-menu
           timeout: 10000
-# Open the plan only if not already there. On retries the transition may
-# already have completed, so check the screen ID, not changing paywall copy.
+# Discover the row in the menu before any tap. On a retry never scroll the
+# plan screen itself: a dropped tap and a slow transition are separate cases.
+- scrollUntilVisible:
+    element:
+      id: menu-your-plan
+    direction: DOWN
 - retry:
-    maxRetries: 3
+    maxRetries: 1
     commands:
+      - waitForAnimationToEnd
       - runFlow:
           when:
+            visible:
+              id: menu-your-plan
             notVisible:
               id: billing-screen-title
           commands:
-            - runFlow:
-                when:
-                  visible:
-                    id: open-menu
-                commands:
-                  - tapOn:
-                      id: open-menu
-            - extendedWaitUntil:
-                visible:
-                  id: close-menu
-                timeout: 8000
-            - waitForAnimationToEnd
-            - scrollUntilVisible:
-                element:
-                  id: menu-your-plan
-                direction: DOWN
             - tapOn:
                 id: menu-your-plan
       - extendedWaitUntil:
           visible:
             id: billing-screen-title
-          timeout: 10000
+          timeout: 15000
+- assertNotVisible:
+    id: menu-your-plan
 - takeScreenshot: authenticated-billing
 # A real process restart must restore the default Remember me session.
 # Do not clear app state or repeat sign-in for this check.

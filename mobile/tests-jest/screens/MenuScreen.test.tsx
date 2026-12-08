@@ -209,6 +209,7 @@ test('scroll stays off when the menu fits but enables when content needs it', as
   await fireEvent(content, 'layout', { nativeEvent: { layout: { width: 320, height: 480 } } });
   await fireEvent(content, 'contentSizeChange', 320, 640);
   expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(true);
+  expect(screen.getByTestId('menu-content').props.canCancelContentTouches).toBe(true);
   expect(screen.getByTestId('menu-content').props.showsVerticalScrollIndicator).toBe(true);
   await fireEvent(content, 'contentSizeChange', 320, 450);
   expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(false);
@@ -238,6 +239,8 @@ test('Your plan navigates on the first tap even while another menu request is pe
   const nav = await renderMenu();
   const entry = screen.getByTestId('menu-your-plan');
   expect(entry.props.pointerEvents).toBe('box-only');
+  expect(screen.getByTestId('menu-content').props.keyboardShouldPersistTaps).toBe('handled');
+  expect(screen.getByTestId('menu-content').props.canCancelContentTouches).toBe(false);
   await fireEvent.press(entry);
   expect(nav.navigate).toHaveBeenCalledTimes(1);
   expect(nav.navigate).toHaveBeenCalledWith('Billing');

@@ -132,6 +132,10 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
         onLayout={(event) => setMenuHeight(event.nativeEvent.layout.height)}
         onContentSizeChange={(_width, height) => setMenuContentHeight(height)}
         scrollEnabled={menuNeedsScroll}
+        // A fitted menu is an action list, not a scroll gesture surface.
+        // Keep its tap when a prior screen left a keyboard responder active.
+        keyboardShouldPersistTaps="handled"
+        canCancelContentTouches={menuNeedsScroll}
         bounces={menuNeedsScroll}
         showsVerticalScrollIndicator={menuNeedsScroll}
         testID="menu-content"
