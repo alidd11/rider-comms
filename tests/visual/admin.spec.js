@@ -98,6 +98,7 @@ async function openMenuIfPhone(page) {
 /** Minimal in-memory moderation backend. */
 async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false } = {}) {
   const state = {
+    accessItems: [],
     brand: { bio: 'Rides, routes and rider safety from the Rider Comms team.', revision: 1, posts: [] },
     recordMonths: [],
     reviews: [],
@@ -512,6 +513,7 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
         canAddNote: can('account_help') || can('moderate'),
       });
     }
+    if (/^\/admin\/riders\/[^/]+\/export-review$/.test(url.pathname)) return json(200, { items: state.accessItems });
     const riderNote = url.pathname.match(/^\/admin\/riders\/(rider_[a-z0-9]+)\/notes$/);
     if (riderNote && request.method() === 'POST') {
       const body = request.postDataJSON();
@@ -725,6 +727,12 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
         dismissed.push(reportId);
       }
       return json(200, { dismissed, skipped });
+    }
+    const deleteMatch = url.pathname.match(/^\/admin\/riders\/([^/]+)\/delete$/);
+    if (deleteMatch) {
+      state.posts.push({ path: url.pathname, body: request.postDataJSON() });
+      state.riders = state.riders.filter((rider) => rider.riderId !== decodeURIComponent(deleteMatch[1]));
+      return json(200, { ok: true });
     }
     const exportMatch = url.pathname.match(/^\/admin\/riders\/([^/]+)\/export$/);
     if (exportMatch) {
@@ -2361,20 +2369,109 @@ test.describe('staff dashboard', () => {
     expect(state.posts).toEqual([{ path: '/moderation/reports/report-1/resolve', body: { resolution: 'dismiss', note: 'Checked the chat history.' } }]);
   });
 
-  test('admins export a rider\'s data with a reason', async ({ page }) => {
+  test('admins answer a data access request with a reason when staff wrote nothing', async ({ page }) => {
     await signIn(page);
     const state = await mockModerationApi(page);
     await page.goto('/admin.html#riders');
     const maya = page.locator('[data-rider-id="rider_maya"]:visible');
     await maya.getByRole('button', { name: 'Actions for maya' }).click();
     await maya.getByRole('button', { name: "Export maya's data" }).click();
-    const dialog = page.getByRole('dialog', { name: /Export maya’s account data/ });
+    const dialog = page.getByRole('dialog', { name: 'Answer maya’s data access request' });
+    await expect(dialog).toContainText('nothing to review');
     await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Access request, ticket 42');
     const download = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Export', exact: true }).click();
     const file = await download;
     expect(file.suggestedFilename()).toMatch(/^rider-comms-data-rider_maya-\d{4}-\d{2}-\d{2}\.json$/);
-    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/export', body: { note: 'Access request, ticket 42' } });
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/export', body: { note: 'Access request, ticket 42', decisions: [] } });
+  });
+
+  test('a data access request reviews each staff record, and removals need an exemption', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    state.accessItems = [
+      { kind: 'report', id: 'r1', createdAt: Date.UTC(2026, 10, 2), label: 'harassment', text: 'Sam from the Tuesday ride says he followed her home', needsDecision: true },
+      { kind: 'staff_note', id: 'n1', createdAt: Date.UTC(2026, 10, 3), label: 'Staff note', text: 'Police asked us to keep the account open', needsDecision: false },
+      { kind: 'staff_action', id: 'a1', createdAt: Date.UTC(2026, 10, 4), label: 'suspend', text: 'Repeated harassment', needsDecision: false },
+    ];
+    await page.goto('/admin.html#rider/rider_maya');
+    await page.locator('.rider-actions').getByRole('button', { name: 'More actions' }).click();
+    await page.locator('.rider-actions').getByRole('button', { name: 'Export data' }).click();
+    const dialog = page.getByRole('dialog', { name: /data access request/ });
+    await expect(dialog.locator('.access-item')).toHaveCount(3);
+    await expect(dialog.locator('.access-item').first()).toContainText('Report about them · Harassment');
+    await expect(dialog.locator('.access-item').nth(2)).toContainText('Suspended rider');
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Request by email, ID checked');
+    const exportButton = dialog.getByRole('button', { name: 'Export', exact: true });
+    // The reporter's words can't go out unseen.
+    await exportButton.click();
+    await expect(dialog.locator('.error-text')).toHaveText('Choose a decision for each record marked Check.');
+    await dialog.getByLabel('Decision for Report about them 1').selectOption('edit');
+    await exportButton.click();
+    await expect(dialog.locator('.error-text')).toHaveText('Choose the exemption that allows the removal.');
+    await dialog.getByLabel('Exemption for Report about them 1').selectOption('third_party');
+    await exportButton.click();
+    await expect(dialog.locator('.error-text')).toHaveText('Nothing was removed. Choose Include in full, or remove the words.');
+    await dialog.getByLabel('Text to release for Report about them 1').fill('[removed] says he followed her home');
+    await dialog.getByLabel('Decision for Staff note 2').selectOption('withhold');
+    await expect(dialog.getByLabel('Text to release for Staff note 2')).toBeHidden();
+    await dialog.getByLabel('Exemption for Staff note 2').selectOption('crime_prevention');
+    const download = page.waitForEvent('download');
+    await exportButton.click();
+    await download;
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/export', body: { note: 'Request by email, ID checked', decisions: [
+      { kind: 'report', id: 'r1', decision: 'edit', text: '[removed] says he followed her home', exemption: 'third_party' },
+      { kind: 'staff_note', id: 'n1', decision: 'withhold', exemption: 'crime_prevention' },
+      { kind: 'staff_action', id: 'a1', decision: 'include' },
+    ] } });
+    await expect(page.locator('.flash, .toast').first()).toContainText('Send it to the rider securely');
+  });
+
+  test('an admin deletes a rider\'s account at their request, typing the username to confirm', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#rider/rider_maya');
+    const actions = page.locator('.rider-actions');
+    await actions.getByRole('button', { name: 'More actions' }).click();
+    await actions.getByRole('button', { name: 'Delete account' }).click();
+    const dialog = page.getByRole('dialog', { name: /Delete .* account\?/ });
+    await dialog.getByRole('textbox', { name: 'Type maya to confirm' }).fill('mya');
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Suspended; asked by email to be deleted');
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(page.getByText('Not deleted: the username didn’t match.')).toBeVisible();
+    expect(state.posts.some((post) => post.path.endsWith('/delete'))).toBe(false);
+
+    await actions.getByRole('button', { name: 'More actions' }).click();
+    await actions.getByRole('button', { name: 'Delete account' }).click();
+    await dialog.getByRole('textbox', { name: 'Type maya to confirm' }).fill('maya');
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Suspended; asked by email to be deleted');
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(page).toHaveURL(/#riders$/);
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/delete', body: { note: 'Suspended; asked by email to be deleted', confirmUsername: 'maya' } });
+    await expect(page.locator('[data-rider-id="rider_maya"]')).toHaveCount(0);
+  });
+
+  test('staff accounts and other roles have no Delete account action', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page, { role: 'moderator' });
+    await page.goto('/admin.html#rider/rider_rex');
+    await expect(page.locator('.rider-actions').getByRole('button', { name: 'Suspend' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete account', includeHidden: true })).toHaveCount(0);
+  });
+
+  test('a data access request stops when the records changed during the review', async ({ page }) => {
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.route('**/admin/riders/rider_maya/export', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'review_incomplete' }) }));
+    await page.goto('/admin.html#rider/rider_maya');
+    await page.locator('.rider-actions').getByRole('button', { name: 'More actions' }).click();
+    await page.locator('.rider-actions').getByRole('button', { name: 'Export data' }).click();
+    const dialog = page.getByRole('dialog', { name: /data access request/ });
+    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Request by email');
+    await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(page.getByText('Records about this rider changed while you were reviewing. Nothing was exported; start again.')).toBeVisible();
+    await page.locator('.rider-actions').getByRole('button', { name: 'More actions' }).click();
+    await expect(page.locator('.rider-actions').getByRole('button', { name: 'Export data' })).toBeEnabled();
   });
 
   test('a rider\'s page gathers their record, and a moderator suspends from it for a set time', async ({ page }) => {

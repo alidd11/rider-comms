@@ -115,8 +115,14 @@ Summary of our retention schedule:
   are kept until you delete your account.
 - **Notes our support and safety team keep about your account** (for example,
   what you asked us and what we did) are written and read only by staff, and
-  are kept until you delete your account. A copy of your data lists when each
-  note was written.
+  are kept until you delete your account. The copy of your data you download
+  in the app lists when each note was written. If you ask us for your data
+  (a data access request), we'll also send what staff wrote, without staff
+  names, except where the law lets us hold part of it back, for example to
+  protect someone else or to prevent crime.
+- **Support cases** (for example a help request, an appeal or a data
+  request) are kept while open, then for 2 years after they're closed, even
+  if you delete your account, so we can show how we handled them.
 - **Safety reports and moderation decisions** are kept while a report is
   open, then for 2 years after it's closed. They're kept for those 2 years
   even if either rider deletes their account, so we can deal with repeated
