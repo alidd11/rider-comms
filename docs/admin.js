@@ -4185,7 +4185,7 @@
     return el('section', { class: 'card table-card' }, [
       el('div', { class: 'card-header' }, [el('div', {}, [el('h2', { class: 'card-title', text: 'What each role can do' }), el('p', { class: 'card-description', text: 'Least privilege: give people the smallest role that covers their work.' })])]),
       el('ul', { class: 'role-list' }, ROLE_SUMMARIES.map(([role, text]) => el('li', {}, [roleBadge(role), el('span', { text })]))),
-      el('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Permissions by role' }, [el('table', { class: 'table matrix' }, [
+      el('div', { class: 'table-scroll pin-first', tabindex: '0', role: 'region', 'aria-label': 'Permissions by role' }, [el('table', { class: 'table matrix' }, [
         el('thead', {}, [el('tr', {}, [el('th', { text: 'Permission' }), ...roles.map((role) => el('th', { class: 'center', text: ROLE_LABELS[role] }))])]),
         el('tbody', {}, PERMISSION_LABELS.map(([permission, label]) => el('tr', {}, [
           el('td', { text: label }),
@@ -5136,12 +5136,36 @@
   });
 
   refreshMobile.addEventListener('click', () => void confirmLeaveDraft().then((go) => { if (go) void render(); }));
+
+  // Wide tables scroll sideways on small screens. Fade whichever edge has more
+  // columns beyond it, so staff can tell there is more to see.
+  function updateScrollFade(box) {
+    const max = box.scrollWidth - box.clientWidth;
+    box.classList.toggle('fade-end', max > 1 && box.scrollLeft < max - 1);
+    // A pinned first column stays in place, so only the far edge fades.
+    box.classList.toggle('fade-start', max > 1 && box.scrollLeft > 1 && !box.classList.contains('pin-first'));
+  }
+  let fadeFrame = 0;
+  function updateScrollFades() {
+    cancelAnimationFrame(fadeFrame);
+    fadeFrame = requestAnimationFrame(() => {
+      for (const box of pageEl.querySelectorAll('.table-scroll')) updateScrollFade(box);
+    });
+  }
+  new MutationObserver(updateScrollFades).observe(pageEl, { childList: true, subtree: true });
+  pageEl.addEventListener('scroll', (event) => {
+    if (event.target instanceof Element && event.target.classList.contains('table-scroll')) updateScrollFade(event.target);
+  }, true);
+  // Closed <details> report sections don't lay out their tables until opened.
+  pageEl.addEventListener('toggle', updateScrollFades, true);
+
   let resizeTimer;
   window.addEventListener('resize', () => {
     if (innerWidth >= 900 && appEl.classList.contains('menu-open')) setMenu(false);
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.();
+      updateScrollFades();
     }, 150);
   });
 

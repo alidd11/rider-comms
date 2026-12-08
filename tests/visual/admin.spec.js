@@ -3840,3 +3840,39 @@ test('form pages keep a readable width on a wide screen; tables still use the fu
   const table = await page.locator('.only-desktop').first().boundingBox();
   expect(table.width).toBeGreaterThan(1200);
 });
+
+test('a wide table on a phone fades the edge that has more columns beyond it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#revenue');
+  const box = page.locator('.table-scroll').filter({ has: page.locator('.revenue-plans') });
+  await expect(box).toHaveClass(/\bfade-end\b/);
+  await expect(box).not.toHaveClass(/\bfade-start\b/);
+  await box.evaluate((el) => { el.scrollLeft = 80; });
+  await expect(box).toHaveClass(/\bfade-start\b.*\bfade-end\b|\bfade-end\b.*\bfade-start\b/);
+  await box.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await expect(box).toHaveClass(/\bfade-start\b/);
+  await expect(box).not.toHaveClass(/\bfade-end\b/);
+  // On a wide screen the same table fits, so nothing is faded.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(box).not.toHaveClass(/\bfade-(start|end)\b/);
+});
+
+test('the role permissions table keeps each permission name in view while its roles scroll on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#staff');
+  await page.getByText('Role permissions').click();
+  const box = page.getByRole('region', { name: 'Permissions by role' });
+  await expect(box).toHaveClass(/\bfade-end\b/);
+  const firstCell = box.locator('tbody tr').first().locator('td').first();
+  const before = await firstCell.boundingBox();
+  await box.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await expect(box).not.toHaveClass(/\bfade-end\b/);
+  // The pinned column doesn't fade on the left either.
+  await expect(box).not.toHaveClass(/\bfade-start\b/);
+  const after = await firstCell.boundingBox();
+  expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(1);
+});
