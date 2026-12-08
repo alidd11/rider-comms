@@ -983,13 +983,23 @@
     return el('div', { class: 'empty' }, [icon(iconName), el('p', { class: 'empty-title', text: title }), text ? el('p', { class: 'empty-text', text }) : null]);
   }
 
-  function skeletonOverview() {
+  // Figure pages load into a placeholder of their own shape, so the page
+  // doesn't jump from a list outline to tiles and charts.
+  const FIGURE_SKELETONS = {
+    insights: { kpis: 8, charts: 'Trends' },
+    revenue: { kpis: 4, charts: 'Trend' },
+    overview: { kpis: 4, charts: null },
+  };
+  function skeletonOverview(view = 'insights') {
+    const shape = FIGURE_SKELETONS[view];
     const kpi = () => el('div', { class: 'card kpi' }, [el('div', { class: 'skeleton sk-label' }), el('div', { class: 'skeleton sk-value' }), el('div', { class: 'skeleton sk-foot' })]);
     return [
-      pageHeader('Insights', null),
-      el('div', { class: 'kpis' }, Array.from({ length: 8 }, kpi)),
-      el('h2', { class: 'section-title', text: 'Trends' }),
-      el('div', { class: 'charts' }, Array.from({ length: 2 }, () => el('div', { class: 'card' }, [el('div', { class: 'skeleton sk-chart' })]))),
+      pageHeader(VIEW_TITLES[view], null),
+      el('div', { class: 'kpis' }, Array.from({ length: shape.kpis }, kpi)),
+      ...(shape.charts ? [
+        el('h2', { class: 'section-title', text: shape.charts }),
+        el('div', { class: 'charts' }, Array.from({ length: 2 }, () => el('div', { class: 'card' }, [el('div', { class: 'skeleton sk-chart' })]))),
+      ] : skeletonList()),
     ];
   }
 
@@ -4666,7 +4676,7 @@
     const refreshing = key === displayedKey ||
       (view === 'inbox' && displayedKey?.startsWith('["inbox",'));
     if (!refreshing) {
-      if (view === 'insights') pageEl.replaceChildren(...skeletonOverview());
+      if (FIGURE_SKELETONS[view]) pageEl.replaceChildren(...skeletonOverview(view));
       else pageEl.replaceChildren(pageHeader(VIEW_TITLES[view], null), ...skeletonList());
     }
     setBusy(true);
