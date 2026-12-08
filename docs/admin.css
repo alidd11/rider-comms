@@ -1058,9 +1058,6 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 .inbox-intro { display: grid; gap: 4px; margin-bottom: 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-2); font-size: 13px; }
 .inbox-intro strong { font-size: 14px; color: var(--fg); }
 .inbox-intro span { color: var(--fg-2); }
-.inbox-intro:where(details) { display: block; margin-bottom: 12px; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 12.5px; }
-.inbox-intro:where(details) > summary { display: list-item; cursor: pointer; color: var(--muted-fg); }
-.inbox-intro:where(details) > span { display: block; max-width: 65ch; padding: 8px 0 0; }
 .inbox-triage-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin: 0 0 12px; }
 .inbox-triage-toolbar .scroll-row { flex: 0 1 auto; }
 .inbox-sample-count { margin-left: auto; font-size: 12.5px; color: var(--muted-fg); font-variant-numeric: tabular-nums; }
@@ -1186,13 +1183,6 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 .case-item-metadata { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; margin-top: 4px; font-size: 12.5px; color: var(--muted-fg); }
 .case-item-metadata > * + *::before { content: "·"; margin: 0 7px; color: var(--border-strong); }
 .case-item-badges { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 45%; }
-.case-chip {
-  display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid transparent; border-radius: var(--radius-badge);
-  background: var(--surface-3); color: var(--fg-2); font-size: 12px; font-weight: 550; line-height: 18px; white-space: nowrap;
-}
-.case-chip[data-tone="success"] { color: var(--success); background: var(--success-soft); }
-.case-chip[data-tone="warning"] { color: var(--warning); background: var(--warning-soft); }
-.case-chip[data-tone="danger"] { color: var(--danger); background: var(--danger-soft); }
 .case-empty { padding: 32px; }
 .case-help { margin: 8px 0 18px; font-size: 12.5px; line-height: 18px; color: var(--muted-fg); }
 .case-workspace > .button { min-height: 40px; }
@@ -1204,7 +1194,7 @@ textarea.input { height: auto; min-height: 96px; padding: 10px 12px; line-height
 
 /* Case detail: the brief and history on the left, one control panel right. */
 .case-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -12px 0 24px; font-size: 12.5px; color: var(--muted-fg); }
-.case-detail-meta > span:not(.case-chip) + span:not(.case-chip)::before { content: "·"; margin-right: 8px; color: var(--border-strong); }
+.case-detail-meta > span:not(.badge) + span:not(.badge)::before { content: "·"; margin-right: 8px; color: var(--border-strong); }
 .case-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .case-detail-primary { display: grid; gap: 16px; min-width: 0; }
 .case-description-card, .case-history, .case-controls { min-width: 0; padding: 20px; }
@@ -1687,3 +1677,14 @@ th.num .sort-button { flex-direction: row-reverse; }
   .page .report.review-card .actions .button { flex: none; width: 100%; min-height: 44px; justify-content: center; }
 }
 .brand-form .input { padding-left: 12px; }
+
+/* ------------------------------------------------------------- Fields */
+/* One labelled field everywhere: name (and a "Required" marker), a hint
+   that stays visible while typing, then the control. */
+.field { display: grid; gap: 6px; min-width: 0; }
+.field-name { font-size: 12.5px; font-weight: 500; color: var(--fg-2); }
+.field-required { font-size: 12px; color: var(--muted-fg); }
+.field-hint { margin: -2px 0 0; font-size: 12.5px; line-height: 18px; color: var(--muted-fg); }
+.field > .input, .field > .note, .field > .select { width: 100%; max-width: none; }
+.staff-form-fields { align-items: end; }
+.audit-note .field-label-row { justify-content: flex-start; align-items: baseline; }

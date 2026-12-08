@@ -934,7 +934,26 @@
     return wrap;
   }
 
+  // What each page is for, behind the ⓘ beside its title. Pages that pass
+  // their own text (it depends on what's shown) override this.
+  const PAGE_ABOUT = {
+    overview: 'Your starting point: what needs a decision now, the work queues your role covers and this week’s headline figures.',
+    company: 'Each part of the company and where its staff work happens. Open an area to go straight to its queue.',
+    inbox: 'Everything waiting for a decision in one list: rider reports and reported Social posts, most urgent first. Open an item to claim it, review the evidence and record a decision in Moderation.',
+    riders: 'Find any rider by name, username, email or ID. Open a rider for their account, history and staff notes. Exports leave email addresses out.',
+    moderation: 'Review reported riders and Social posts and decide what happens. Every decision is recorded in the audit log with your note.',
+    notifications: 'Send a push notification to every rider who has them turned on. Preview it and test it on your own device first. Every send is recorded with a note.',
+    announcements: 'A banner on the rider map for a set time. It never shows while a rider is moving, and riders can close it.',
+    settings: 'App-wide settings: how long hazard reports stay on the map, the oldest phone app version allowed and the store links. Every change is recorded with a note.',
+    switches: 'Pause a feature for every rider at once, for example during an incident. Every change is recorded with a note and shown here.',
+    cases: 'Internal work cases: incidents, privacy requests, appeals and customer support. You see the workstreams your role covers.',
+    partners: 'Seller and advertiser applications. Check each against the checklist and record the decision with a note.',
+    staff: 'Who can use the Staff Hub and what each role can do. Only admins add, change or remove staff.',
+    system: 'Live health of the service and the outside services it uses, app crash reports, and how long each kind of data is kept.',
+  };
+
   function pageHeader(title, subtitle, actions = [], info = null) {
+    info ??= title === VIEW_TITLES[view] ? PAGE_ABOUT[view] ?? null : null;
     const refresh = el('button', { type: 'button', class: 'button desktop-refresh', dataset: { refresh: '' }, text: 'Refresh' });
     refresh.addEventListener('click', () => void confirmLeaveDraft().then((go) => { if (go) void render(); }));
     // The shell already identifies the Operations Hub and current section.
@@ -981,6 +1000,33 @@
 
   function emptyState(iconName, title, text) {
     return el('div', { class: 'empty' }, [icon(iconName), el('p', { class: 'empty-title', text: title }), text ? el('p', { class: 'empty-text', text }) : null]);
+  }
+
+  /**
+   * The note every staff change is recorded with, the same on every page: a
+   * visible label, a "Required" marker and a hint that stays visible while
+   * typing (a placeholder would vanish). `context` names the item for screen
+   * readers when several notes share a page; the hint is read as the field's
+   * description. Returns the field to place and the input to read.
+   */
+  let auditNoteCount = 0;
+  function auditNote({ label = 'Note for the audit log', hint = null, context = null, required = true,
+    requiredText = 'Required', multiline = true, rows = 3, maxlength = MAX_NOTE_LENGTH, className = 'note', id = null } = {}) {
+    const inputId = id || `audit-note-${++auditNoteCount}`;
+    const hintId = `${inputId}-hint`;
+    const input = el(multiline ? 'textarea' : 'input', {
+      class: className, id: inputId, maxlength, rows: multiline ? rows : null, autocomplete: 'off',
+      'aria-describedby': hint ? hintId : null, required: required || null,
+    });
+    const field = el('div', { class: 'field audit-note' }, [
+      el('div', { class: 'field-label-row' }, [
+        el('label', { class: 'field-name', for: inputId }, [label, context ? el('span', { class: 'visually-hidden', text: ` (${context})` }) : null]),
+        requiredText ? el('span', { class: 'field-required', 'aria-hidden': 'true', text: requiredText }) : null,
+      ]),
+      hint ? el('p', { class: 'field-hint', id: hintId, text: hint }) : null,
+      input,
+    ]);
+    return { field, input };
   }
 
   // Figure pages load into a placeholder of their own shape, so the page
@@ -1383,8 +1429,9 @@
     ];
     const reviewCard = (item) => {
       const card = el('article', { class: 'card report review-card', dataset: { actionId: item.actionId } }, decisionSummary(item));
-      const note = el('textarea', { class: 'note', maxlength: 1000, 'aria-label': `Review note for decision ${item.actionId}`,
-        placeholder: 'Why (required if you disagree)' });
+      const { field: noteField, input: note } = auditNote({ label: 'Your review note', context: `decision ${item.actionId}`,
+        required: false, requiredText: 'Required if you disagree', maxlength: 1000,
+        hint: 'If you disagree, say what should have happened, so the person who decided can learn from it.' });
       const agree = el('button', { type: 'button', class: 'button', text: 'Agree' });
       const disagree = el('button', { type: 'button', class: 'button button-danger', text: 'Disagree' });
       const error = el('p', { class: 'error-text', role: 'alert' });
@@ -1402,7 +1449,7 @@
       };
       agree.addEventListener('click', () => void send('agree'));
       disagree.addEventListener('click', () => void send('disagree'));
-      card.append(note, el('div', { class: 'actions' }, [error, agree, disagree]));
+      card.append(noteField, el('div', { class: 'actions' }, [error, agree, disagree]));
       return card;
     };
     pageEl.replaceChildren(
@@ -1606,7 +1653,7 @@
 
   function renderRiders(riders, nextOffset = null) {
     const form = el('form', { class: 'toolbar', role: 'search' });
-    const input = el('input', { class: 'input', type: 'search', name: 'q', placeholder: 'Search name, username, email or ID', 'aria-label': 'Search riders', maxlength: 100, autocomplete: 'off' });
+    const input = el('input', { class: 'input', type: 'search', name: 'q', placeholder: 'Search name, username, email or ID…', 'aria-label': 'Search riders', maxlength: 100, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', });
     input.value = riderQuery;
     const filterSelect = el('select', { class: 'input select', 'aria-label': 'Show riders' },
       Object.entries(RIDER_FILTER_LABELS).map(([value, label]) => el('option', { value, text: label })));
@@ -1911,7 +1958,8 @@
     const ownershipItems = [];
     let actionsRow = null;
     if (report.status === 'open' || report.reportedRiderSuspended) {
-      const note = el('textarea', { class: 'note', maxlength: MAX_NOTE_LENGTH, 'aria-label': `Note for report ${report.id}`, placeholder: 'Note for the audit log (required)' });
+      const { field: noteField, input: note } = auditNote({ context: `report ${report.id}`,
+        hint: 'Why you made this decision. Keep to facts: the rider can ask for a copy.' });
       const actions = el('div', { class: 'actions' });
       actionsRow = actions;
       if (report.status === 'open') {
@@ -2026,7 +2074,7 @@
         actions.append(unsuspend);
         wireAction(card, unsuspend, note, (text) => api('POST', `/moderation/riders/${encodeURIComponent(report.reportedRiderId)}/unsuspend`, { note: text }));
       }
-      card.append(note, actions);
+      card.append(noteField, actions);
     }
 
     // History belongs to a specific report, not the bounded queue sample.
@@ -2116,12 +2164,13 @@
       media,
       el('p', { class: post.caption ? 'report-details' : 'report-details empty', text: post.caption || 'No caption.' }),
     ]);
-    const note = el('textarea', { class: 'note', maxlength: MAX_NOTE_LENGTH, 'aria-label': `Note for post ${post.id}`, placeholder: 'Note for the audit log (required)' });
+    const { field: noteField, input: note } = auditNote({ context: `post ${post.id}`,
+      hint: 'Why you made this decision. Keep to facts: the rider can ask for a copy.' });
     const restore = el('button', { type: 'button', class: 'button', dataset: { action: 'restore' }, text: 'Restore post' });
     const remove = el('button', { type: 'button', class: 'button button-danger', dataset: { action: 'remove' }, text: 'Remove post' });
     wireAction(card, restore, note, (text) => api('POST', `/moderation/social-posts/${encodeURIComponent(post.id)}/restore`, { note: text }));
     wireAction(card, remove, note, (text) => api('POST', `/moderation/social-posts/${encodeURIComponent(post.id)}/remove`, { note: text }));
-    card.append(note, el('div', { class: 'actions' }, [restore, remove]), el('p', { class: 'error-text', role: 'alert' }));
+    card.append(noteField, el('div', { class: 'actions' }, [restore, remove]), el('p', { class: 'error-text', role: 'alert' }));
     return card;
   }
 
@@ -2232,10 +2281,6 @@
     pageEl.replaceChildren(
       pageHeader('Action inbox', null),
       tabs,
-      el('details', { class: 'inbox-intro' }, [
-        el('summary', { text: 'How this queue works' }),
-        el('span', { text: 'Review and assign work in Moderation. This inbox shows summary details only. Open an item to claim it, review evidence and record an audited decision.' }),
-      ]),
       el('div', { class: 'inbox-triage-toolbar' }, [
         ownershipTabs,
         el('span', { class: 'inbox-sample-count', role: 'status',
@@ -2458,7 +2503,7 @@
       toolbar.append(el('label', { class: 'inline-check' }, [expired, el('span', { text: 'Include expired' })]));
     } else {
       const form = el('form', { class: 'search content-search', role: 'search' });
-      const input = el('input', { class: 'input', type: 'search', placeholder: 'Search route names', 'aria-label': 'Search scenic routes', maxlength: 100, value: contentQuery });
+      const input = el('input', { class: 'input', type: 'search', placeholder: 'Search route names…', 'aria-label': 'Search scenic routes', maxlength: 100, value: contentQuery, autocomplete: 'off' });
       form.append(icon('search'), input);
       form.addEventListener('submit', (event) => { event.preventDefault(); contentQuery = input.value.trim(); renderAndFocus('input[aria-label="Search scenic routes"]'); });
       toolbar.append(form);
@@ -2985,7 +3030,7 @@
    */
   function actionDialog({ title, description, confirmLabel, danger = false, templates = [], withLength = false, fields = [] }) {
     return new Promise((resolve) => {
-      const note = el('textarea', { class: 'note', id: 'actionNote', maxlength: MAX_NOTE_LENGTH, 'aria-label': 'Reason for the audit log', placeholder: 'Reason for the audit log (required)' });
+      const { field: noteField, input: note } = auditNote({ id: 'actionNote', hint: 'Why you’re making this change.' });
       // Extra text fields the change itself needs (an edit), each required.
       const inputs = fields.map((field) => {
         const input = el(field.multiline ? 'textarea' : 'input', {
@@ -3009,7 +3054,7 @@
         length ? el('label', { class: 'field-label' }, ['How long', length]) : null,
         ...inputs.map(({ field, input }) => el('label', { class: 'field-label' }, [field.label, input])),
         chips,
-        note,
+        noteField,
         error,
         el('div', { class: 'actions' }, [cancel, confirm]),
       ]);
@@ -3101,7 +3146,7 @@
         ]);
         return { item, box, decision, exemption, edited };
       });
-      const note = el('textarea', { class: 'note', maxlength: MAX_NOTE_LENGTH, 'aria-label': 'Reason for the audit log', placeholder: 'The request: who asked, when and how you checked their identity (required)' });
+      const { field: noteField, input: note } = auditNote({ hint: 'The request: who asked, when, and how you checked their identity.' });
       const error = el('p', { class: 'error-text', role: 'alert' });
       const confirm = el('button', { type: 'submit', class: 'button button-primary', text: 'Export' });
       const cancel = el('button', { type: 'button', class: 'button', text: 'Cancel' });
@@ -3112,7 +3157,7 @@
           ? el('p', { class: 'card-description', text: `The copy includes the wording of ${items.length === 1 ? 'the record' : `all ${items.length} records`} staff wrote about them. Staff names are left out. Remove words or withhold a record only when an exemption covers it, and choose which; the rider is told about removals, except those made to prevent crime.` })
           : el('p', { class: 'card-description', text: 'Staff haven’t written any records about this rider, so there is nothing to review.' }),
         items.length ? el('div', { class: 'access-items' }, rows.map((row) => row.box)) : null,
-        note,
+        noteField,
         error,
         el('div', { class: 'actions' }, [cancel, confirm]),
       ]);
@@ -3186,8 +3231,9 @@
     const empty = emptyState('inbox', 'No notes yet', 'Notes are for staff, but the rider can ask for a copy. Write only what you’d be happy for them to read.');
     const body = [notes.length ? list : empty];
     if (canAdd) {
-      const input = el('textarea', { class: 'input note-input', rows: 3, maxlength: 2000, 'aria-label': 'New internal note',
-        placeholder: 'Context for whoever helps this rider next. The rider can ask for a copy, so stick to facts.' });
+      const { field: inputField, input } = auditNote({ label: 'New internal note', requiredText: null, required: false,
+        className: 'input note-input', maxlength: 2000,
+        hint: 'Context for whoever helps this rider next. Keep to facts: the rider can ask for a copy.' });
       const add = el('button', { type: 'button', class: 'button button-primary', text: 'Add note' });
       const error = el('p', { class: 'error-text', role: 'alert' });
       add.addEventListener('click', async () => {
@@ -3205,7 +3251,7 @@
           error.textContent = actionErrorMessage(failure);
         } finally { add.disabled = false; }
       });
-      body.unshift(el('div', { class: 'note-compose' }, [input, el('div', { class: 'note-compose-actions' }, [error, add])]));
+      body.unshift(el('div', { class: 'note-compose' }, [inputField, el('div', { class: 'note-compose-actions' }, [error, add])]));
     }
     return [
       el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-internal-notes', tabindex: '-1', text: 'Internal notes' }),
@@ -3562,9 +3608,16 @@
     return [];
   }
 
+  // Cases and partner applications use the Hub's one pill: statuses and
+  // priorities are dotted status badges, a kind is a plain category label.
   function caseBadge(value, labels, tone) {
-    return el('span', { class: 'case-chip', dataset: { tone: tone ?? 'neutral' }, text: labels[value] || value });
+    return badge(labels[value] || value, tone && tone !== 'neutral' ? tone : null);
   }
+  function categoryBadge(value, labels) {
+    return badge(labels[value] || value, null, true);
+  }
+  const caseStatusTone = (status) => (status === 'closed' || status === 'resolved' ? 'success' : status === 'waiting' ? 'warning' : null);
+  const casePriorityTone = (priority) => (priority === 'urgent' ? 'danger' : priority === 'high' ? 'warning' : null);
 
   // Internal follow-up dates are staff targets, never legal deadlines or
   // customer reply SLAs. Only unresolved cases can be overdue.
@@ -3579,10 +3632,8 @@
     const title = el('a', {
       class: 'case-item-title', href: '#case/' + item.id, text: item.title,
     });
-    const statusTone = item.status === 'closed' || item.status === 'resolved' ? 'success'
-      : item.status === 'waiting' ? 'warning' : 'neutral';
-    const priorityTone = item.priority === 'urgent' ? 'danger'
-      : item.priority === 'high' ? 'warning' : 'neutral';
+    const statusTone = caseStatusTone(item.status);
+    const priorityTone = casePriorityTone(item.priority);
     return el('li', { class: 'case-item', dataset: { caseId: item.id, followUp: overdue ? 'overdue' : 'normal' } }, [
       el('div', { class: 'case-item-main' }, [
         el('div', { class: 'case-item-label', text: CASE_KIND_LABELS[item.kind] || item.kind }),
@@ -3617,7 +3668,7 @@
     const description = el('textarea', { class: 'input case-description', 'aria-label': 'Internal description',
       maxlength: 2000, rows: 4, placeholder: 'Context for other authorised staff. Do not paste passwords or private ride locations.' });
     const subject = el('input', { type: 'text', class: 'input', 'aria-label': 'Related rider ID',
-      maxlength: 90, placeholder: 'Optional: rider_…' });
+      maxlength: 90, placeholder: 'Optional: rider_…', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' });
     const priority = el('select', { class: 'input', 'aria-label': 'Case priority' },
       CASE_PRIORITIES.map((value) => el('option', { value, text: CASE_PRIORITY_LABELS[value] })));
     priority.value = 'normal';
@@ -3800,8 +3851,8 @@
     if (!isCurrentRender(generation)) return;
     const nameOf = (riderId) => riderLabel(riderId).name;
     const back = crumbs('Case desk', '#cases', item.title, 'case-back');
-    const note = el('textarea', { class: 'input case-description', rows: 4, maxlength: 2000,
-      'aria-label': 'Case update reason', placeholder: 'A concise internal note is required for every update.' });
+    const { field: noteField, input: note } = auditNote({ className: 'input case-description', rows: 4, maxlength: 2000,
+      hint: 'Every update to this case is recorded with a short internal note.' });
     const message = el('p', { class: 'error-text', role: 'alert' });
     const status = el('select', { class: 'input', 'aria-label': 'Case status' },
       CASE_STATUSES.map((v) => el('option', { value: v, text: CASE_STATUS_LABELS[v] })));
@@ -3879,7 +3930,7 @@
         el('label', { class: 'case-field' }, [el('span', { text: 'Priority' }), priority, updatePriority]),
       ]),
       el('div', { class: 'case-owner-action' }, [assign]),
-      el('label', { class: 'case-field' }, [el('span', { text: 'Update note' }), note]),
+      noteField,
       addNote,
       el('details', { class: 'case-follow-up workspace-disclosure' }, [
         el('summary', { text: item.dueAt
@@ -3902,7 +3953,7 @@
           ...members.map((member) => el('option', { value: member.riderId,
             text: `${member.displayName || member.handle || member.riderId} · ${ROLE_LABELS[member.role] ?? member.role}` })),
         ])
-        : el('input', { class: 'input', 'aria-label': 'Assign to staff rider ID', maxlength: 90, placeholder: 'rider_…' });
+        : el('input', { class: 'input', 'aria-label': 'Assign to staff rider ID', maxlength: 90, placeholder: 'rider_…', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' });
       const transfer = el('button', { type: 'button', class: 'button', text: 'Assign', disabled: Boolean(staffList) });
       if (staffList) assignee.addEventListener('change', () => { transfer.disabled = !assignee.value; });
       actionButtons.push(transfer);
@@ -3912,9 +3963,9 @@
       ]));
     }
     const meta = el('div', { class: 'case-detail-meta' }, [
-      caseBadge(item.kind, CASE_KIND_LABELS),
-      caseBadge(item.status, CASE_STATUS_LABELS),
-      caseBadge(item.priority, CASE_PRIORITY_LABELS),
+      categoryBadge(item.kind, CASE_KIND_LABELS),
+      caseBadge(item.status, CASE_STATUS_LABELS, caseStatusTone(item.status)),
+      caseBadge(item.priority, CASE_PRIORITY_LABELS, casePriorityTone(item.priority)),
       el('span', { text: item.assignedTo ? 'Assigned to ' + nameOf(item.assignedTo) : 'Unassigned' }),
       el('span', { text: 'Version ' + item.version }),
       item.dueAt ? el('span', { class: overdueInternalFollowUp(item) ? 'case-detail-overdue-target' : '',
@@ -4059,8 +4110,8 @@
     const finished = item.status === 'approved' || item.status === 'rejected';
     const isMine = item.assignedTo === session.riderId;
     const canAct = me?.role === 'admin' || item.assignedTo === null || isMine;
-    const note = el('textarea', { class: 'input case-description', rows: 3, maxlength: 2000,
-      'aria-label': 'Decision note', placeholder: 'A note is required for every change, including checklist ticks.' });
+    const { field: noteField, input: note } = auditNote({ className: 'input case-description', maxlength: 2000,
+      hint: 'Every change is recorded with a note, including checklist ticks.' });
     const message = el('p', { class: 'error-text', role: 'alert' });
     const buttons = [];
     const commit = async (path, data, done) => {
@@ -4126,7 +4177,7 @@
       crumbs('Partners', '#partners', item.businessName, 'case-back'),
       pageHeader(item.businessName, `${PARTNER_KIND_LABELS[item.kind]} application · ${item.reference}`),
       el('div', { class: 'case-detail-meta' }, [
-        caseBadge(item.kind, PARTNER_KIND_LABELS),
+        categoryBadge(item.kind, PARTNER_KIND_LABELS),
         caseBadge(item.status, PARTNER_STATUS_LABELS, PARTNER_STATUS_TONES[item.status]),
         el('span', { text: item.assignedTo ? 'Owner: ' + item.assignedTo : 'Unassigned' }),
         el('span', { text: 'Submitted ' }), timeEl(item.createdAt),
@@ -4149,7 +4200,7 @@
         ]),
         el('section', { class: 'card case-controls', 'aria-label': 'Review' }, [
           el('h2', { class: 'card-title', text: 'Review' }),
-          el('label', { class: 'case-field' }, [el('span', { text: 'Note' }), note]),
+          noteField,
           el('h3', { class: 'partner-subhead', text: 'Verification checklist' }),
           checklist,
           finished ? el('p', { class: 'case-help', text: item.status === 'approved' ? 'Approved. This decision is final.' : 'Rejected. The review can be reopened.' }) : null,
@@ -4176,7 +4227,7 @@
       renderAndFocus('[aria-label="Filter the audit log"] [aria-pressed="true"]');
     }, 'Filter the audit log');
     const form = el('form', { class: 'toolbar', role: 'search' });
-    const input = el('input', { class: 'input', type: 'search', placeholder: 'Rider ID, e.g. rider_ab12cd34', 'aria-label': 'Show actions for one rider', maxlength: 100, autocomplete: 'off' });
+    const input = el('input', { class: 'input', type: 'search', placeholder: 'rider_ab12cd34…', 'aria-label': 'Show actions for one rider', maxlength: 100, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', });
     input.value = auditRider;
     form.append(el('div', { class: 'search' }, [icon('search'), input]), el('button', { type: 'submit', class: 'button', text: 'Filter' }));
     form.addEventListener('submit', (event) => {
@@ -4222,14 +4273,20 @@
   }
 
   function addStaffForm() {
-    const rider = el('input', { class: 'input', name: 'rider', placeholder: 'Handle or rider ID', 'aria-label': 'Handle or rider ID', maxlength: 100, autocomplete: 'off', required: true });
-    const role = roleSelect('moderator', 'Role');
-    const note = el('input', { class: 'input', name: 'note', placeholder: 'Reason (goes in the audit log)', 'aria-label': 'Reason for the audit log', maxlength: MAX_NOTE_LENGTH, autocomplete: 'off', required: true });
+    const rider = el('input', { class: 'input', id: 'staffAddRider', name: 'rider', placeholder: '@maya_moto or rider_ab12cd34…', maxlength: 100, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', required: true });
+    const role = roleSelect('moderator', null);
+    role.id = 'staffAddRole';
+    const { field: noteField, input: note } = auditNote({ multiline: false, className: 'input', hint: 'Why this person needs access.' });
+    note.name = 'note';
     const submit = el('button', { type: 'submit', class: 'button button-primary', text: 'Add to staff' });
     const error = el('p', { class: 'error-text', role: 'alert' });
     const form = el('form', { class: 'card staff-form', id: 'addStaffForm', novalidate: true }, [
       el('div', { class: 'card-header' }, [el('div', {}, [el('h2', { class: 'card-title', text: 'Add a staff member' }), el('p', { class: 'card-description', text: 'They see the pages their role allows the next time they open this dashboard.' })])]),
-      el('div', { class: 'staff-form-fields' }, [rider, role, note, submit]),
+      el('div', { class: 'staff-form-fields' }, [
+        el('div', { class: 'field' }, [el('label', { class: 'field-name', for: 'staffAddRider', text: 'Handle or rider ID' }), rider]),
+        el('div', { class: 'field' }, [el('label', { class: 'field-name', for: 'staffAddRole', text: 'Role' }), role]),
+        noteField, submit,
+      ]),
       error,
     ]);
     form.addEventListener('submit', async (event) => {
@@ -4700,7 +4757,7 @@
     const data = await api('GET', '/admin/social/brand');
     if (!isCurrentRender(generation)) return;
     const assets = [['', 'Text only'], ['brand-coast', 'Coastal motorcycle'], ['brand-cars', 'City sports car'], ['brand-cycle', 'Cycling sunrise'], ['brand-gear', 'Motorcycle helmet']];
-    const makeNote = () => el('input', { class: 'input', placeholder: 'Reason for change', 'aria-label': 'Reason for change', required: true, maxlength: MAX_NOTE_LENGTH });
+    const makeNote = () => auditNote({ multiline: false, className: 'input', hint: 'Why you’re changing the official page.' });
     function editor({ title, text, max, path, revision, post, create = false }) {
       const field = el('textarea', { class: 'input', rows: 4, maxlength: max, required: true, 'aria-label': post ? 'Post caption' : 'Official page bio' });
       field.value = text;
@@ -4710,12 +4767,12 @@
         el('option', { value: 'draft', text: 'Draft / unpublished' }), el('option', { value: 'published', text: 'Published' }),
       ]);
       state.value = post?.publishedAt ? 'published' : 'draft';
-      const note = makeNote();
+      const { field: noteField, input: note } = makeNote();
       const result = el('p', { class: 'error-text', role: 'status' });
       const submit = el('button', { type: 'submit', class: 'button button-primary', text: create ? 'Create post' : 'Save changes' });
       const form = el('form', { class: 'card brand-form' }, [
         el('h2', { class: 'card-title', text: title }),
-        field, post ? el('div', { class: 'brand-form-row' }, [asset, state]) : null, note,
+        field, post ? el('div', { class: 'brand-form-row' }, [asset, state]) : null, noteField,
         el('div', { class: 'brand-form-actions' }, [result, submit]),
       ]);
       form.addEventListener('submit', async (event) => {
@@ -5524,7 +5581,7 @@
     document.querySelector('.workspace-toolbar').hidden = true;
     footerEl.replaceChildren();
     const username = el('input', { class: 'input staff-login-field', type: 'text', name: 'username',
-      autocomplete: 'username', maxlength: 100, required: true, 'aria-label': 'Rider Comms username',
+      autocomplete: 'username', maxlength: 100, required: true, 'aria-label': 'Rider Comms username', spellcheck: 'false', autocapitalize: 'off',
       placeholder: 'Your Rider Comms username' });
     const password = el('input', { class: 'input staff-login-field', type: 'password',
       name: 'password', autocomplete: 'current-password', required: true,
