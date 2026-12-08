@@ -19,6 +19,7 @@ import { MAX_RIDER_NOTE_LENGTH, riderNotes } from '../riderNotes.ts';
 import { safetyPerformance } from '../safetyPerformance.ts';
 import { revenueStats } from '../revenueStats.ts';
 import { monthBounds, safetyRecords } from '../safetyRecords.ts';
+import { reportPeriod, safetyReport } from '../safetyReport.ts';
 import { decisionReviews, MAX_REVIEW_NOTE_LENGTH } from '../decisionReviews.ts';
 import { staffMfa } from '../staffMfa.ts';
 import { getStaffAlertPrefs, setStaffAlertPrefs } from '../staffAlerts.ts';
@@ -399,6 +400,15 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     const bounds = monthBounds(month);
     if (!bounds) return sendJson(res, 400, { error: 'month must be YYYY-MM, this month or within the last two years' });
     return sendJson(res, 200, { month, generatedAt: Date.now(), rows: await safetyRecords(getPool(), bounds.start, bounds.end) });
+  }
+  // The trust and safety report for a half-year or a month, laid out like
+  // the DSA's harmonised transparency template (counts only).
+  if (req.method === 'GET' && url.pathname === '/admin/safety/report') {
+    if (lacks('view_audit')) return refuse('view_audit');
+    const period = url.searchParams.get('period') ?? '';
+    const bounds = reportPeriod(period);
+    if (!bounds) return sendJson(res, 400, { error: 'period must be YYYY-H1, YYYY-H2 or YYYY-MM, started and within the last two years' });
+    return sendJson(res, 200, { period, start: bounds.start, end: bounds.end, generatedAt: Date.now(), rows: await safetyReport(getPool(), bounds.start, bounds.end) });
   }
   // Subscriptions and estimated revenue (admins only).
   if (req.method === 'GET' && url.pathname === '/admin/revenue') {
