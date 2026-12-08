@@ -123,7 +123,7 @@ Open **https://alidd11.github.io/rider-comms/admin.html**, or install the Staff 
 
 On a computer the top bar holds the sections: Overview, Action inbox, Riders, Moderation, Cases, Insights and Settings. Sections with several pages list them in a row of tabs underneath:
 
-- **Moderation:** Report queue, Map content, Audit log and Decision review.
+- **Moderation:** Report queue, Map content, Audit log, Decision review and Safety report.
 - **Cases:** Case desk, Company areas and Partners.
 - **Settings:** Notifications, Official Social page, Announcements, App switches, App settings, Staff and System.
 
@@ -136,6 +136,7 @@ On a phone every page is in the menu. Press `?` for keyboard shortcuts: `g` then
 | **Riders** | Search, sortable columns, a ⋯ menu per rider and a CSV export (no email addresses). A rider's page has their account, **internal notes** (staff only in the app, but released with a formal access request, so stick to facts; deleted with the account), reports, staff history, devices and sign-ins. Suspend or Unsuspend is always visible; other actions are under **More actions**. |
 | **Moderation → Report queue** | Open reports in **priority order** (see Service levels). Each shows the rider's context and the reporter's record. Reported Social photos and Reels are blurred until you choose to see them. |
 | **Moderation → Decision review** | Admins only. A random sample of other staff's decisions from the last 30 days to agree or disagree with (a disagreement needs a note), and the agreement rate. Use disagreements in team discussion; nothing changes for the rider. |
+| **Moderation → Safety report** | Admins, moderators and support. One DSA half-year (or a month) laid out like the EU Digital Services Act's harmonised transparency template, each row carrying its DSA Transparency Database code: notices from riders by category, decisions and their timing, own-initiative moderation, account restrictions, appeals, orders from authorities and the moderation team. Counts only, exportable as CSV. Rows the Hub doesn't record yet (trusted flaggers, authority orders, the automatic content check, reversals on appeal) say **Not recorded** rather than zero. Report reasons map to DSA categories in `backend/src/safetyReport.ts`; review that mapping with legal advice before a regulator relies on it. |
 | **Insights** | Trends, growth and **Trust & safety performance**: reports received, decisions, median and 90th-percentile time to decision, the open backlog, decisions by staff member, and the **Monthly record** CSV (counts only), kept for Online Safety Act record keeping. |
 | **Revenue** (admins only) | Active subscriptions by plan and store, those set to end at renewal, new and ended in the period with churn, and estimated monthly revenue at UK list price (VAT included, before Apple's and Google's commission), from purchases verified with the stores; test purchases are left out. A CSV by plan. Actual payouts, refunds and tax need the stores' finance reports (`GET /admin/revenue`). |
 
@@ -194,6 +195,7 @@ explaining the decision for the audit log.
 | `POST /admin/riders/:riderId/notes` `{ "body": "…" }` | Adds an internal note (1–2000 characters) to a rider; support and moderators. |
 | `GET /admin/safety/performance?days=7` | Volume, time to decision, backlog and (for audit readers) decisions by staff member. |
 | `GET /admin/safety/records?month=YYYY-MM` | One month's safety record, counts only (audit readers). |
+| `GET /admin/safety/report?period=YYYY-H1\|YYYY-H2\|YYYY-MM` | The trust and safety report in the DSA template's shape, counts only (audit readers). |
 | `GET` / `POST /admin/decision-reviews` | Admins: a sample of decisions to review, and `{ "actionId", "verdict": "agree" \| "disagree", "note" }`. |
 
 Errors: `403 admin_required`, `403 forbidden_target` (the target is an admin

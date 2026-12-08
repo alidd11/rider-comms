@@ -533,6 +533,18 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       if (url.pathname === '/admin/social/brand/posts') state.brand.posts.unshift({ id: `brand-${state.brand.posts.length + 1}`, caption: body.caption, asset: body.asset, publishedAt: body.published ? Date.now() : null, revision: 1 });
       return json(200, { ok: true });
     }
+    if (url.pathname === '/admin/safety/report') {
+      if (!ROLE_PERMISSIONS[role].includes('view_audit')) return json(403, { error: 'permission_required', permission: 'view_audit' });
+      const period = url.searchParams.get('period');
+      state.reportPeriods = [...(state.reportPeriods ?? []), period];
+      return json(200, { period, start: 0, end: 1, generatedAt: Date.now(), rows: [
+        { section: 'Notices from riders (DSA Art. 16)', item: 'Notices received', code: 'SOURCE_ARTICLE_16', value: 12 },
+        { section: 'Notices from riders (DSA Art. 16)', item: 'Category: Cyber violence', code: 'STATEMENT_CATEGORY_CYBER_VIOLENCE', value: 5 },
+        { section: 'Notices from riders (DSA Art. 16)', item: 'From trusted flaggers', code: 'SOURCE_TRUSTED_FLAGGER', value: 'Not recorded' },
+        { section: 'Decisions on notices', item: 'Median time to decide (hours)', code: '', value: 3.4 },
+        { section: 'Complaints and appeals', item: 'Appeals opened', code: '', value: 1 },
+      ] });
+    }
     if (url.pathname === '/admin/safety/records') {
       if (!ROLE_PERMISSIONS[role].includes('view_audit')) return json(403, { error: 'permission_required', permission: 'view_audit' });
       const month = url.searchParams.get('month');
@@ -2292,7 +2304,7 @@ test.describe('staff dashboard', () => {
     // exposing moderation or the restricted privacy and incident queues.
     const visibleSections = await page.locator('#nav [data-view]:not([hidden])').evaluateAll((buttons) =>
       buttons.map((button) => button.textContent.replace(/\s+/g, ' ').trim()));
-    expect(visibleSections).toEqual(['Overview', 'Insights', 'Riders', 'Audit log', 'Company areas', 'Case desk', 'System']);
+    expect(visibleSections).toEqual(['Overview', 'Insights', 'Riders', 'Audit log', 'Safety report', 'Company areas', 'Case desk', 'System']);
     await expect(page.locator('#nav [data-view="moderation"]')).toBeHidden();
     if (await page.locator('#menuToggle').isVisible()) await page.keyboard.press('Escape');
     const rex = page.locator('[data-rider-id="rider_rex"]:visible');
@@ -4086,4 +4098,36 @@ test('compact rows: staff can tighten tables and lists from the account menu, an
   expect((await row.boundingBox()).height).toBeLessThan(comfortable);
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+});
+
+test('safety report: staff who read the audit log see the period in the DSA template’s shape and export it', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  await page.goto('/admin.html#safety');
+  await expect(page.locator('.page-title')).toHaveText('Safety report');
+  await expect(page.getByRole('heading', { name: 'Notices from riders (DSA Art. 16)' })).toBeVisible();
+  const notices = page.getByRole('region', { name: 'Notices from riders (DSA Art. 16)' });
+  await expect(notices.locator('tbody tr').first()).toContainText('Notices received');
+  await expect(notices.locator('tbody tr').first()).toContainText('SOURCE_ARTICLE_16');
+  await expect(notices.locator('.safety-not-recorded')).toHaveText('Not recorded');
+  // The current DSA half-year by default; months are also offered.
+  const period = page.getByRole('combobox', { name: 'Safety report period' });
+  await expect(period).toHaveValue(/^\d{4}-H[12]$/);
+  const month = await period.locator('option').nth(4).getAttribute('value');
+  await period.selectOption(month);
+  await expect(period).toBeFocused();
+  expect(state.reportPeriods.at(-1)).toBe(month);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(new RegExp(`^rider-comms-safety-report-${month}-\\d{4}-\\d{2}-\\d{2}\\.csv$`));
+});
+
+test('safety report: analysts and partnerships staff don’t see the page', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page, { role: 'analyst' });
+  await page.goto('/admin.html#safety');
+  await expect(page.locator('.page-title')).not.toHaveText('Safety report');
+  await expect(page.locator('#nav [data-view="safety"]')).toBeHidden();
+  expect(state.reportPeriods ?? []).toEqual([]);
 });

@@ -15,9 +15,9 @@
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const FORM_VIEWS = new Set(['notifications', 'announcements', 'switches', 'settings', 'social-brand']);
-  const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
-  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
-  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
+  const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'safety', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
+  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', safety: 'Safety report', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
+  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', safety: 'view_audit', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
   /** Ready-made reasons staff can start a note from; they can edit before saving. */
   const NOTE_TEMPLATES = {
     dismiss: ['Checked the conversation: no rule broken.', 'Duplicate of an earlier report.', 'Not enough to act on; watching the account.'],
@@ -131,6 +131,8 @@
   let contentQuery = '';
   let auditGroup = 'all';
   let auditRider = '';
+  // The safety report's period: a DSA half-year ("2026-H2") or a month ("2026-11").
+  let safetyPeriod = (() => { const now = new Date(); return `${now.getUTCFullYear()}-H${now.getUTCMonth() < 6 ? 1 : 2}`; })();
   let me = null;
   const allowed = (permission) => Boolean(me?.permissions?.includes(permission));
   let overviewCache = null;
@@ -154,7 +156,8 @@
     view === 'inbox' ? inboxFilter : null,
     view === 'inbox' ? inboxOwnerFilter : null,
     view === 'audit' ? auditGroup : null,
-    view === 'audit' ? auditRider : null]);
+    view === 'audit' ? auditRider : null,
+    view === 'safety' ? safetyPeriod : null]);
   const names = new Map();
 
   // ------------------------------------------------------------ Utilities
@@ -949,6 +952,7 @@
     switches: 'Pause a feature for every rider at once, for example during an incident. Every change is recorded with a note and shown here.',
     cases: 'Internal work cases: incidents, privacy requests, appeals and customer support. You see the workstreams your role covers.',
     partners: 'Seller and advertiser applications. Check each against the checklist and record the decision with a note.',
+    safety: 'What riders reported, what staff decided and how quickly, laid out like the EU Digital Services Act transparency template with its codes. Counts only. “Not recorded” means the Staff Hub doesn’t track that yet.',
     staff: 'Who can use the Staff Hub and what each role can do. Only admins add, change or remove staff.',
     system: 'Live health of the service and the outside services it uses, app crash reports, and how long each kind of data is kept.',
   };
@@ -4216,6 +4220,69 @@
     );
   }
 
+  // ------------------------------------------------------- Safety report
+  // Reporting periods: the DSA's half-years (this one and the three before),
+  // then the last twelve months.
+  function safetyPeriods() {
+    const now = new Date();
+    const options = [];
+    let year = now.getUTCFullYear();
+    let half = now.getUTCMonth() < 6 ? 1 : 2;
+    for (let i = 0; i < 4; i += 1) {
+      const range = half === 1 ? `Jan–Jun ${year}` : `Jul–Dec ${year}`;
+      options.push([`${year}-H${half}`, i === 0 ? `${range} (so far)` : range]);
+      if (half === 1) { half = 2; year -= 1; } else half = 1;
+    }
+    for (let i = 0; i < 12; i += 1) {
+      const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      const label = date.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+      options.push([date.toISOString().slice(0, 7), i === 0 ? `${label} (so far)` : label]);
+    }
+    return options;
+  }
+
+  async function renderSafetyReport(generation) {
+    const periods = safetyPeriods();
+    if (!periods.some(([value]) => value === safetyPeriod)) safetyPeriod = periods[0][0];
+    const data = await api('GET', `/admin/safety/report?period=${encodeURIComponent(safetyPeriod)}`);
+    if (!isCurrentRender(generation)) return;
+    const label = periods.find(([value]) => value === safetyPeriod)?.[1] ?? safetyPeriod;
+    const exportButton = csvExportButton('Export CSV', () => downloadCsv(`safety-report-${safetyPeriod}`, [
+      ['Period', 'Section', 'Measure', 'DSA code', 'Value'],
+      ...data.rows.map((row) => [safetyPeriod, row.section, row.item, row.code, row.value]),
+    ]));
+    const sections = [];
+    for (const row of data.rows) {
+      let section = sections.find((candidate) => candidate.title === row.section);
+      if (!section) { section = { title: row.section, rows: [] }; sections.push(section); }
+      section.rows.push(row);
+    }
+    const valueCell = (value) => typeof value === 'number'
+      ? el('td', { class: 'num', text: formatNumber(value) })
+      : el('td', { class: 'num safety-not-recorded', text: value });
+    pageEl.replaceChildren(
+      pageHeader('Safety report', `${label} · UTC`, [exportButton]),
+      filterBar([filterSelect('Period', periods, safetyPeriod, (next) => {
+        safetyPeriod = next;
+        renderAndFocus('select[aria-label="Safety report period"]');
+      }, 'Safety report period')]),
+      ...sections.flatMap((section) => [
+        el('h2', { class: 'section-title', text: section.title }),
+        el('div', { class: 'card table-card' }, [el('div', { class: 'table-scroll pin-first', tabindex: '0', role: 'region', 'aria-label': section.title }, [
+          el('table', { class: 'table safety-table' }, [
+            el('thead', {}, [el('tr', {}, [el('th', { text: 'Measure' }), el('th', { text: 'DSA code' }), el('th', { class: 'num', text: 'Value' })])]),
+            el('tbody', {}, section.rows.map((row) => el('tr', {}, [
+              el('td', { text: row.item }),
+              el('td', { class: 'safety-code' }, [row.code ? el('code', { translate: 'no', text: row.code }) : el('span', { class: 'muted', text: '—' })]),
+              valueCell(row.value),
+            ]))),
+          ]),
+        ])]),
+      ]),
+      el('p', { class: 'period-context workspace-notes', text: 'Times run from when a report arrived to when it was decided. Rider reports and Social post reports are counted together under each category. The moderation team is counted as it is today.' }),
+    );
+  }
+
   async function renderAudit(generation) {
     const query = auditRider ? `&riderId=${encodeURIComponent(auditRider)}` : '';
     const { actions } = await api('GET', `/moderation/actions?limit=200${query}`);
@@ -4947,6 +5014,8 @@
         await renderAudit(generation);
       } else if (view === 'quality') {
         await renderDecisionReview(generation);
+      } else if (view === 'safety') {
+        await renderSafetyReport(generation);
       } else if (view === 'revenue') {
         await renderRevenue(generation);
       } else if (view === 'staff') {
