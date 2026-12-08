@@ -12,6 +12,7 @@ import { SocialPilotGate } from './SocialPilotGate';
 import { C, R } from './styles';
 import { BrandMark } from './BrandMark';
 import { BRAND, BRAND_COPY } from '../../../shared/src/brand.ts';
+import { isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE } from '../../../shared/src/accountPassword.ts';
 import authHero from '../assets/brand/auth-hero.jpg';
 
 type Mode = 'login' | 'signup' | 'recover';
@@ -235,6 +236,9 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
     if (mode !== 'recover' && !password) {
       setFieldErrors({ password: 'Enter your password.' }); passwordRef.current?.focus(); return;
     }
+    if (mode === 'signup' && !isNewAccountPassword(password)) {
+      setFieldErrors({ password: NEW_ACCOUNT_PASSWORD_MESSAGE }); passwordRef.current?.focus(); return;
+    }
     if (mode === 'signup' && !termsChecked) {
       setFieldErrors({ terms: 'Accept the Terms and Community Guidelines to continue.' }); return;
     }
@@ -416,7 +420,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
             onChangeText={value => { setPassword(value); setFieldErrors(e => ({ ...e, password: undefined })); }}
             error={fieldErrors.password} onSubmitEditing={() => void submit()}
             autoComplete={mode === 'signup' ? 'new-password' : 'password'} secureTextEntry inputRef={passwordRef} disabled={busy}
-            hint={mode === 'signup' ? 'Use at least 8 characters. A unique password is best.' : undefined}/> : null}
+            hint={mode === 'signup' ? NEW_ACCOUNT_PASSWORD_MESSAGE : undefined}/> : null}
           {mode === 'signup' ? <>
             {/* One sentence: the checkbox, with both documents linked inside it. */}
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>

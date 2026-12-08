@@ -1675,4 +1675,10 @@ export const MIGRATIONS: Migration[] = [
           'account_delete'));
     `,
   },
+  {
+    name: '0094_profile_handle_cooldown',
+    sql: `
+      ALTER TABLE rider_profiles ADD COLUMN IF NOT EXISTS handle_changed_at BIGINT;
+    `,
+  },
 ];

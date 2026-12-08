@@ -22,6 +22,9 @@ export async function handleRiderRoutes(ctx: RouteContext): Promise<unknown> {
         if ('zoneTier' in body) return sendJson(res, 403, { error: 'zone_tier_managed_by_billing' });
         const r = await profileStore.update(actorId, body);
         if (!r.ok) {
+          if (r.error === 'handle_change_cooldown') {
+            return sendJson(res, 409, { error: r.error, handleChangeAvailableAt: r.handleChangeAvailableAt });
+          }
           if (r.error === OBJECTIONABLE_CONTENT) countFilterRejection(adminStatsStore);
           return sendJson(res, 400, { error: r.error });
         }
