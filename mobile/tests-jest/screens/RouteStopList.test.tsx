@@ -40,3 +40,14 @@ test('draws numbered map pins at each coordinate with the current stop order', a
   await ui.rerender(<RouteStopPins stops={[b]} />);
   expect(screen.queryByTestId('navigation-route-stop-pin-2')).toBeNull();
 });
+
+test('keeps the named start and original curated pin numbers after passing earlier checkpoints', async () => {
+  const start = { lat: 51.5, lon: -0.1, label: 'Ride start', badge: 'S' as const };
+  const stop = { lat: 51.6, lon: -0.2, label: 'Viewpoint', badge: 3 };
+  const ui = await render(<RouteStopPins stops={[start, stop]} testIdPrefix="curated-route-stop-pin" />);
+  expect(screen.getByTestId('curated-route-stop-pin-S').props.title).toBe('Start: Ride start');
+  expect(screen.getByTestId('curated-route-stop-pin-3').props.title).toBe('Stop 3: Viewpoint');
+  await ui.rerender(<RouteStopPins stops={[stop]} testIdPrefix="curated-route-stop-pin" />);
+  expect(screen.queryByTestId('curated-route-stop-pin-S')).toBeNull();
+  expect(screen.getByTestId('curated-route-stop-pin-3').props.title).toBe('Stop 3: Viewpoint');
+});

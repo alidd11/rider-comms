@@ -473,11 +473,18 @@ test('PWA Help & Support leads with contact, then questions, safety and legal pa
   // Emergencies first, then harassment, before account questions.
   await expect(page.locator('.help-emergency')).toContainText('Call the emergency services first');
   const questions = page.locator('.faq-item');
-  await expect(questions).toHaveCount(7);
+  await expect(questions).toHaveCount(8);
   await expect(questions.first().locator('summary')).toHaveText('Someone is bothering me');
   await expect(questions.first().locator('p')).toBeHidden();
   await questions.first().locator('summary').click();
   await expect(questions.first().locator('p')).toBeVisible();
+  const mapLocation = questions.filter({ hasText: 'I can’t see my location on the map' });
+  const sharedLocation = questions.filter({ hasText: 'Other riders can’t see my location' });
+  await mapLocation.locator('summary').click();
+  await expect(mapLocation.locator('p')).toContainText('tap Re-centre on the map');
+  await expect(sharedLocation.locator('p')).toBeHidden();
+  await sharedLocation.locator('summary').click();
+  await expect(sharedLocation.locator('p')).toContainText('Location sharing is off');
   await expect(page.locator('.help-links .settings-row')).toHaveText(['Privacy Policy', 'Terms of Service', 'Community Guidelines']);
   // No browser-only wording on a page the native app mirrors.
   await expect(page.locator('#sheetBody')).not.toContainText('kept in this browser');

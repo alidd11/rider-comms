@@ -249,6 +249,19 @@ test('nearby categories still need location and dismiss the iPhone keyboard', as
   }
 });
 
+test('empty nearby results name the category and offer a way to type a destination', async () => {
+  mockClient.searchNearbyPlaces.mockResolvedValue({ places: [] });
+  await renderSearchBar({ near: { lat: 51.61, lon: -0.11 } });
+  await openSearch();
+  await fireEvent.press(screen.getByRole('button', { name: 'Petrol' }));
+  await act(async () => { jest.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS); });
+
+  expect(await screen.findByText('No petrol stations nearby')).toBeTruthy();
+  expect(screen.queryByText(/Check the spelling/)).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Search by name or address' }));
+  expect(screen.getByPlaceholderText('Search for a place')).toBeTruthy();
+});
+
 test('the Petrol shortcut opens directly to nearby search without focusing the keyboard', async () => {
   const ref = React.createRef<PlaceSearchHandle>();
   const dismiss = jest.spyOn(Keyboard, 'dismiss');

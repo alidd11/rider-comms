@@ -2,7 +2,7 @@ import * as React from 'react';
 import { StyleSheet } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import { colors, lightColors, darkColors } from '../../src/theme';
-import { MapHeaderWarning } from '../../src/screens/MapHeaderWarning';
+import { MapHeaderWarning, selectMapNoticeTone } from '../../src/screens/MapHeaderWarning';
 
 test('shows a single wrap-capable map alert between the header buttons without capturing map gestures', async () => {
   const dismiss = jest.fn();
@@ -35,9 +35,22 @@ test('partial Voice outages are less urgent and still offer retry', async () => 
   const view = await render(<MapHeaderWarning message="Some riders are reconnecting." top={67} action="retry" onAction={retry} onHeight={() => {}} warning night />);
   expect(StyleSheet.flatten(view.getByTestId('map-header-warning').props.style).backgroundColor).toBe(darkColors.guidance);
   const glow = view.getByTestId('map-warning-glow', { includeHiddenElements: true });
-  expect(StyleSheet.flatten((glow.children[2] as typeof glow).props.style).borderColor).toBe(colors.warning);
+  expect(StyleSheet.flatten((glow.children[2] as typeof glow).props.style).borderColor).toBe(darkColors.warning);
   expect(view.getByRole('alert').props.accessibilityLiveRegion).toBe('polite');
   expect(view.queryByLabelText('Dismiss map message')).toBeNull();
   await fireEvent.press(view.getByRole('button', { name: 'Retry Nearby Voice' }));
   expect(retry).toHaveBeenCalledTimes(1);
+});
+
+test('a single edge selects red before amber before green and clears when no notice exists', () => {
+  expect(selectMapNoticeTone('positive', 'warning', 'error')).toBe('error');
+  expect(selectMapNoticeTone('positive', null, 'warning')).toBe('warning');
+  expect(selectMapNoticeTone(null, 'positive', null)).toBe('positive');
+  expect(selectMapNoticeTone(null, null)).toBeNull();
+});
+
+test('omits the local edge when the screen owns the shared glow but keeps the action', async () => {
+  const view = await render(<MapHeaderWarning message="Reconnecting" top={67} action="retry" onAction={() => {}} onHeight={() => {}} warning showGlow={false} />);
+  expect(view.queryByTestId('map-warning-glow', { includeHiddenElements: true })).toBeNull();
+  expect(view.getByRole('button', { name: 'Retry Nearby Voice' })).toBeTruthy();
 });

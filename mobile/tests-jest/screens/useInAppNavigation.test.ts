@@ -895,6 +895,7 @@ test('reports removed location permission when the GPS watcher fails', async () 
 });
 
 test('finishing early resets navigation state and removes the GPS watcher', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   const { result, props } = await startNavigation();
   mockSpeakNavigationPrompt.mockClear();
 
@@ -1226,6 +1227,7 @@ test('curated checkpoint progression is ordered and rejects uncertain GPS', asyn
   mockSpeakNavigationPrompt.mockClear();
   await sendFix(51.501, -0.1, 8, 0, 5);
   expect(result.current.curatedRemainingStops.map((stop) => stop.label)).toEqual(['Second viewpoint']);
+  expect(result.current.curatedStopPins).toEqual([expect.objectContaining({ label: 'Second viewpoint', badge: 2 })]);
   expect(mockSpeakNavigationPrompt).toHaveBeenCalledWith('Passed First viewpoint.');
 
   await sendFix(51.502, -0.1);
@@ -1550,4 +1552,37 @@ test('changing the guidance banner height does not restart the active GPS feed',
   expect(mockRemove).not.toHaveBeenCalled();
   await sendFix(51.5006, -0.1);
   expect(props.setCurrentLocation).toHaveBeenLastCalledWith({ lat: 51.5006, lon: -0.1 });
+});
+
+test('iOS fits a long preview once the map becomes ready and does not snap back on rerenders', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props, rerender } = await renderNavigation({ mapReady: false });
+  const map = props.mapRef.current!;
+  const coordinates = [{ lat: 51.5, lon: -0.1 }, { lat: 52.2, lon: -0.5 }, { lat: 52.63, lon: -1.13 }];
+  props.client.getDrivingRoute.mockResolvedValueOnce({ ...ROUTE, coordinates });
+  await act(async () => result.current.startInAppNavigation({ lat: 52.63, lon: -1.13, label: 'Destination' }));
+  expect(result.current.routePreview).not.toBeNull();
+  expect(map.fitToCoordinates).not.toHaveBeenCalled();
+  await rerender({ ...props, mapReady: true });
+  expect(map.fitToCoordinates).toHaveBeenCalledTimes(1);
+  expect(map.fitToCoordinates).toHaveBeenLastCalledWith(
+    coordinates.map(({ lat, lon }) => ({ latitude: lat, longitude: lon })),
+    expect.objectContaining({ edgePadding: expect.objectContaining({ top: 254, bottom: 300 }) }),
+  );
+  await rerender({ ...props, mapReady: true, navigationBannerHeight: 102 });
+  expect(map.fitToCoordinates).toHaveBeenCalledTimes(1);
+});
+
+test('ending iOS directions restores a flat neighbourhood view', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await startNavigation();
+  const map = props.mapRef.current!;
+  map.setCamera.mockClear();
+  map.animateCamera.mockClear();
+  await act(async () => { result.current.finishInAppNavigation(false); });
+  expect(map.setCamera).toHaveBeenCalledWith({
+    heading: 0, pitch: 0, altitude: 1600,
+    center: { latitude: props.currentLocation!.lat, longitude: props.currentLocation!.lon },
+  });
+  expect(map.animateCamera).not.toHaveBeenCalled();
 });

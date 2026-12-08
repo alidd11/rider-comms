@@ -7,7 +7,7 @@ import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-n
 import { MAX_PROFILE_BIO_LENGTH, type SocialVisibility } from '@rider-comms/shared';
 import { colors, spacing, pressedFeedback } from '../theme';
 import { BlockedRidersList } from './BlockedRidersList';
-import { LEGAL_LINKS } from '../legalLinks';
+import { openPublicLegalLink } from '../openPublicLegalLink';
 import { styles } from './SettingsScreen.styles';
 import { ContactSupportButton } from './ContactSupportButton';
 import { AboutPage } from './AboutPage';
@@ -140,7 +140,7 @@ function AvatarPickerModal({
           <View style={styles.modalHeader}>
             <View style={styles.modalHeaderCopy}>
               <Text style={styles.modalTitle}>Choose an avatar</Text>
-              <Text style={styles.modalSubtitle}>Choose how you appear in the app and on shared ride maps.</Text>
+              <Text style={styles.modalSubtitle}>Choose how you appear in the app and on shared ride maps. Scroll to browse more avatars.</Text>
             </View>
             <Pressable style={({ pressed }) => [styles.modalClose, styles.avatarPickerClose, pressed && pressedFeedback]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close avatar picker">
               <Ionicons name="close" size={20} color={colors.textPrimary} />
@@ -172,6 +172,7 @@ function AvatarPickerModal({
           <ScrollView
             style={styles.avatarPickerScroll}
             contentContainerStyle={styles.avatarGrid}
+            showsVerticalScrollIndicator
             persistentScrollbar
           >
             {visiblePresets.map((preset) => {
@@ -384,7 +385,7 @@ function GeneralPage(): React.JSX.Element {
   const { unitSystem, setUnitSystem } = useSettings();
   return (
     <SettingsGroup>
-      <SegmentedRow first title="Distance units" options={[['mi', 'Miles'], ['km', 'km']] as const} value={unitSystem} onChange={(unit) => setUnitSystem(unit)} />
+      <SegmentedRow first title="Distance units" options={[['mi', UNIT_LABELS.mi.name], ['km', UNIT_LABELS.km.name]] as const} value={unitSystem} onChange={(unit) => setUnitSystem(unit)} />
     </SettingsGroup>
   );
 }
@@ -419,7 +420,7 @@ function MapNavigationPage(): React.JSX.Element {
   };
   return (
     <>
-      <SettingsGroup note={TOLLS_EXEMPTIONS_RELEASED ? 'Choose your navigation provider and configure road charges.' : 'Where a route opens when you tap Go.'}>
+      <SettingsGroup note={TOLLS_EXEMPTIONS_RELEASED ? 'Choose your navigation provider and configure road charges.' : 'Choose where to open directions.'}>
         <PlainRow first title="Navigation app" value={navigationAppLabel} onPress={() => navigation.push('SettingsPage', { page: 'navigationApp' })} />
         {TOLLS_EXEMPTIONS_RELEASED ? <PlainRow title="Tolls & exemptions" onPress={() => navigation.push('SettingsPage', { page: 'tollsExemptions' })} /> : null}
       </SettingsGroup>
@@ -759,13 +760,20 @@ function EditProfilePage(): React.JSX.Element {
   }, [navigation, profileError, saving, submitted]);
 
   const avatar = getAvatarPreset(avatarId);
+  const name = nameDraft.trim();
+  const rawHandle = handleDraft.trim();
+  const nextHandle = handleLocked ? handle : rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
+  const instagram = instagramUsername && instagramDraft !== null ? normalizeSocialUsername(instagramDraft) : null;
+  const tiktok = tiktokUsername && tiktokDraft !== null ? normalizeSocialUsername(tiktokDraft) : null;
+  const hasChanges = name !== displayName || nextHandle !== handle || bioDraft.trim() !== bio
+    || Boolean(instagram && (instagram.error || instagram.value !== instagramUsername))
+    || Boolean(tiktok && (tiktok.error || tiktok.value !== tiktokUsername))
+    || Boolean(instagramUsername && instagramVisibilityDraft !== null && instagramVisibilityDraft !== instagramVisibility)
+    || Boolean(tiktokUsername && tiktokVisibilityDraft !== null && tiktokVisibilityDraft !== tiktokVisibility);
+  const saveDisabled = saving || submitted || !hasChanges;
 
   function save() {
-    const name = nameDraft.trim();
-    const rawHandle = handleDraft.trim();
-    const nextHandle = handleLocked ? handle : rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
-    const instagram = instagramUsername && instagramDraft !== null ? normalizeSocialUsername(instagramDraft) : null;
-    const tiktok = tiktokUsername && tiktokDraft !== null ? normalizeSocialUsername(tiktokDraft) : null;
+    if (saveDisabled) return;
     setInstagramError(instagram?.error ?? null);
     setTiktokError(tiktok?.error ?? null);
     if (!name) {
@@ -837,16 +845,16 @@ function EditProfilePage(): React.JSX.Element {
       ) : null}
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ disabled: saving, busy: saving }}
-        disabled={saving}
+        accessibilityState={{ disabled: saveDisabled, busy: saving }}
+        disabled={saveDisabled}
         style={({ pressed }) => [
           styles.myProfileEdit,
-          saving ? styles.myProfileEditSaving : pressed && styles.myProfileEditPressed,
+          saveDisabled ? styles.myProfileEditSaving : pressed && styles.myProfileEditPressed,
         ]}
         onPress={save}
         testID="save-profile"
       >
-        <Text style={[styles.myProfileEditText, saving && styles.myProfileEditSavingText]}>{saving ? 'Saving…' : 'Save changes'}</Text>
+        <Text style={[styles.myProfileEditText, saveDisabled && styles.myProfileEditSavingText]}>{saving ? 'Saving…' : 'Save changes'}</Text>
       </Pressable>
 
       <AvatarPickerModal visible={pickerOpen} currentId={avatarId} onSelect={setAvatarId} onClose={() => setPickerOpen(false)} />
@@ -888,8 +896,10 @@ function EmailPage(): React.JSX.Element {
   return (
     <>
       <PageSection>
-        <Text style={styles.sheetProfileName}>{verificationConfirmed ? 'Email verified' : 'Email not verified yet'}</Text>
-        <Text style={styles.sheetBodyCopy}>{verificationConfirmed ? 'Your email is verified, so Nearby Voice is available.' : 'Nearby Voice needs a verified email. Open the link we emailed you, or send a new one.'}</Text>
+        <View style={styles.emailStatusCopy} testID="email-status-copy">
+          <Text accessibilityRole="header" style={styles.sheetProfileName}>{verificationConfirmed ? 'Email verified' : 'Email not verified yet'}</Text>
+          <Text style={styles.emailStatusDetail}>{verificationConfirmed ? 'Your email is verified, so Nearby Voice is available.' : 'Nearby Voice needs a verified email. Open the link we emailed you, or send a new one.'}</Text>
+        </View>
         {!verificationConfirmed ? (
           <Pressable
             disabled={verificationSending}
@@ -953,16 +963,21 @@ function DevicesPage(): React.JSX.Element {
   return (
     <>
       <PageSection note="Sign out any device you don’t recognise.">
-        {sessions.map((session) => (
+        {sessions.map((session) => {
+          const lastActive = new Date(session.lastSeenAt).toLocaleString(undefined, {
+            day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+          });
+          return (
           <View key={session.id} style={styles.sessionRow}>
             <Ionicons name="phone-portrait-outline" size={20} color={colors.textSecondary} />
             <View style={styles.sessionInfo}>
               <Text style={styles.aboutLabel}>{session.deviceName}</Text>
-              <Text style={styles.aboutValue}>{session.current ? 'This device' : 'Active ' + new Date(session.lastSeenAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</Text>
+              <Text style={styles.aboutValue}>{session.current ? 'This device' : `Last active ${lastActive}`}</Text>
             </View>
-            {session.current ? <Text style={styles.settingRowValue}>Current</Text> : <Pressable accessibilityRole="button" accessibilityLabel={'Sign out ' + session.deviceName} disabled={sessionsLoading || revokingIds.has(session.id)} accessibilityState={{ disabled: sessionsLoading || revokingIds.has(session.id), busy: revokingIds.has(session.id) }} onPress={() => void revokeSession(session.id)} style={({ pressed }) => [styles.sessionRevoke, pressed && pressedFeedback]}><Text style={styles.sessionRevokeText}>{revokingIds.has(session.id) ? 'Signing out…' : 'Sign out'}</Text></Pressable>}
+            {session.current ? <Text style={styles.settingRowValue}>Current</Text> : <Pressable accessibilityRole="button" accessibilityLabel={`Sign out ${session.deviceName}, last active ${lastActive}`} disabled={sessionsLoading || revokingIds.has(session.id)} accessibilityState={{ disabled: sessionsLoading || revokingIds.has(session.id), busy: revokingIds.has(session.id) }} onPress={() => void revokeSession(session.id)} style={({ pressed }) => [styles.sessionRevoke, pressed && pressedFeedback]}><Text style={styles.sessionRevokeText}>{revokingIds.has(session.id) ? 'Signing out…' : 'Sign out'}</Text></Pressable>}
           </View>
-        ))}
+          );
+        })}
         {sessionsLoading && sessions.length === 0 ? (
           <View style={styles.sessionLoading} accessibilityLiveRegion="polite">
             <ActivityIndicator color={colors.accent} size="small" />
@@ -994,7 +1009,7 @@ function NavigationAppPage(): React.JSX.Element {
       <View accessibilityRole="radiogroup" style={styles.settingsSheetSection}>
         {navigationOptionsForPlatform(Platform.OS).map((option) => <NavigationProviderRow key={option.id} provider={option.id} selected={navigationProvider === option.id} onSelect={() => setNavigationProvider(option.id)} />)}
       </View>
-      <Text style={styles.pageSectionNote}>Rider Comms navigation stays in the app. Google Maps, Waze and Apple Maps hand the destination to that app.</Text>
+      <Text style={styles.pageSectionNote}>Rider Comms keeps directions here. Choosing another app opens the destination there.</Text>
     </View>
   );
 }
@@ -1017,7 +1032,8 @@ export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['I didn’t get the verification email', 'Check your spam folder, then open Settings → Account and login → Email and send a new one.'],
   ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings.'],
   ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
-  ['My location isn’t showing', 'Location is only shared when you turn it on: Go live for Nearby, or the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
+  ['I can’t see my location on the map', 'Check that location access is allowed for Rider Comms in your device settings. Then tap Re-centre on the map. If the position is still missing or inaccurate, try again somewhere with a clearer view of the sky.'],
+  ['Other riders can’t see my location', 'Location sharing is off until you turn it on. Tap Go live for Nearby, or use the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
   ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports and moderation decisions are kept for 2 years after they’re closed. Encrypted backups expire within 30 days.'],
 ];
 
@@ -1041,7 +1057,6 @@ function FaqItem({ question, answer, last }: { question: string; answer: string;
 }
 
 function HelpPage(): React.JSX.Element {
-  const open = (url: string) => { void Linking.openURL(url).catch(() => undefined); };
   return (
     <>
       <View style={styles.pageSection}>
@@ -1057,9 +1072,9 @@ function HelpPage(): React.JSX.Element {
         <View style={styles.safetyRow}><Ionicons name="location-outline" size={21} color={colors.accent} /><View style={styles.safetyCopyWrap}><Text style={styles.safetyTitle}>Control your location</Text><Text style={styles.safetyCopy}>Stop sharing on Nearby or in a group ride at any time.</Text></View></View>
       </PageSection>
       <SettingsSection title="Legal">
-        <SettingsRow icon="lock-closed-outline" title="Privacy Policy" onPress={() => open(LEGAL_LINKS.privacy)} />
-        <SettingsRow icon="document-text-outline" title="Terms of Service" onPress={() => open(LEGAL_LINKS.terms)} />
-        <SettingsRow icon="people-outline" title="Community Guidelines" last onPress={() => open(LEGAL_LINKS.guidelines)} />
+        <SettingsRow icon="lock-closed-outline" title="Privacy Policy" onPress={() => void openPublicLegalLink('privacy')} />
+        <SettingsRow icon="document-text-outline" title="Terms of Service" onPress={() => void openPublicLegalLink('terms')} />
+        <SettingsRow icon="people-outline" title="Community Guidelines" last onPress={() => void openPublicLegalLink('guidelines')} />
       </SettingsSection>
       <AboutPage title="App Information" />
     </>

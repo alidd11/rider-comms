@@ -128,7 +128,7 @@ export const styles = StyleSheet.create({
   avatarFamilyTabText: { ...type.caption, color: colors.textSecondary, fontWeight: '700', fontSize: 12 },
   avatarFamilyTabTextActive: { color: colors.accentText },
   avatarPickerScroll: { maxHeight: 330 },
-  avatarGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', rowGap: spacing.sm, paddingBottom: spacing.xs },
+  avatarGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', rowGap: spacing.sm, paddingBottom: spacing.lg },
   avatarGridItem: {
     width: '32%',
     marginRight: '1%',
@@ -193,6 +193,8 @@ export const styles = StyleSheet.create({
   sheetMeta: { ...type.caption, color: colors.textMuted, marginTop: 2 },
   sheetMetaBlock: { ...type.caption, color: colors.textMuted, margin: spacing.md },
   sheetSaveStatus: { minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginHorizontal: spacing.md, marginBottom: spacing.md },
+  emailStatusCopy: { padding: spacing.md, gap: spacing.xs },
+  emailStatusDetail: { ...type.body, color: colors.textSecondary, lineHeight: 22 },
   sheetBodyCopy: { ...type.body, color: colors.textSecondary, padding: spacing.md, lineHeight: 22 },
   sheetNote: { padding: spacing.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface },
   sheetNoteTitle: { ...type.body, color: colors.textPrimary, fontWeight: '700' },

@@ -84,6 +84,7 @@ export interface AppleCredentials {
 const APPLE_PRODUCTION = 'https://api.storekit.apple.com';
 const APPLE_SANDBOX = 'https://api.storekit-sandbox.apple.com';
 const APPLE_REQUEST_TIMEOUT_MS = 8_000;
+const APPLE_TRANSACTION_NOT_FOUND = 4040010;
 // App Store Server API subscription status values.
 const APPLE_STATUS_ACTIVE = 1;
 const APPLE_STATUS_GRACE_PERIOD = 4;
@@ -130,7 +131,12 @@ export class AppleStoreVerifier implements StoreVerifier {
       log('warn', 'apple_subscription_api_unreachable', { environment, timedOut: signal.aborted });
       throw new StoreVerificationError('store_unavailable', 502);
     }
-    if (response.status === 404) return null;
+    if (response.status === 404) {
+      // Only a transaction-not-found code warrants looking in the other
+      // environment. Apple also uses 404 for app and account failures.
+      const body = await response.json().catch(() => null) as { errorCode?: unknown } | null;
+      if (body?.errorCode === APPLE_TRANSACTION_NOT_FOUND) return null;
+    }
     if (response.status === 400) throw new StoreVerificationError('invalid_transaction');
     if (!response.ok) {
       // Record only the upstream status and environment. Never log a URL,

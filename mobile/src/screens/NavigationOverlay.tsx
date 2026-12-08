@@ -78,6 +78,7 @@ export function NavigationBanner({
   notice,
   queuedHazardNotice,
   onHeight,
+  onMainHeight,
 }: {
   top: number;
   topSafeInset?: number;
@@ -91,6 +92,7 @@ export function NavigationBanner({
   roadAlerts: NavigationRouteHazard[];
   notice: string | null;
   queuedHazardNotice?: string;
+  onMainHeight?: React.Dispatch<React.SetStateAction<number>>;
   onHeight: React.Dispatch<React.SetStateAction<number>>;
 }): React.JSX.Element {
   const { night: isNight, palette } = useNavigationPalette();
@@ -101,9 +103,14 @@ export function NavigationBanner({
     && !hasStructuredNavigationManeuver(upcomingStep.maneuver);
   const followingTextOnly = Platform.OS === 'ios' && followingStep !== null
     && !hasStructuredNavigationManeuver(followingStep.maneuver);
+  // The next hint helps when the two manoeuvres are close together. On a
+  // longer road, keep the rider's focus on the immediate instruction.
+  const showFollowing = followingStep && (Platform.OS !== 'ios' || (upcomingStep &&
+    (upcomingStep.distanceMeters <= 200 || (upcomingStep.durationSeconds > 0 && upcomingStep.durationSeconds <= 14))));
+
   return (
     <View testID="navigation-banner" style={[styles.navigationBanner, guidance.banner, isNight && guidance.bannerNight, { top }, fullWidth && styles.navigationBannerFused]} onLayout={measured(onHeight)}>
-      <View testID="navigation-banner-main" style={[styles.navigationBannerMain, fullWidth && styles.navigationBannerMainCompact, fullWidth && { paddingTop: topSafeInset + spacing.xs }]}>
+      <View testID="navigation-banner-main" onLayout={onMainHeight ? measured(onMainHeight) : undefined} style={[styles.navigationBannerMain, fullWidth && styles.navigationBannerMainCompact, fullWidth && { paddingTop: topSafeInset + spacing.xs }]}>
         {upcomingTextOnly ? null : (
           <View style={[styles.navigationManeuver, fullWidth && styles.navigationManeuverCompact]} testID="navigation-current-maneuver">
             <NavigationManeuverGlyph
@@ -134,20 +141,20 @@ export function NavigationBanner({
           )}
         </View>
       </View>
-      {followingStep ? (
+      {showFollowing && followingStep ? (
         <View style={[styles.navigationNextPreview, fullWidth && styles.navigationNextPreviewCompact, guidance.strip, isNight && guidance.stripNight]}>
           {followingTextOnly ? null : (
             <View style={styles.navigationNextGlyph} testID="navigation-following-maneuver">
               <NavigationManeuverGlyph
                 maneuver={followingStep.maneuver}
-                size={fullWidth ? 24 : 30}
+                size={fullWidth ? 20 : 30}
                 color="#FFFFFF"
                 secondaryColor="rgba(255,255,255,0.55)"
               />
             </View>
           )}
           <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNextLabel, guidance.softText]}>Then</Text>
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={followingTextOnly ? undefined : 1} style={[styles.navigationNextInstruction, guidance.text]} accessibilityLabel={followingStep.instruction}>{followingTextOnly ? followingStep.instruction : navigationInstructionRoad(followingStep.instruction) ?? followingStep.instruction}</Text>
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={followingTextOnly ? 2 : 1} style={[styles.navigationNextInstruction, guidance.text]} accessibilityLabel={followingStep.instruction}>{followingTextOnly ? followingStep.instruction : navigationInstructionRoad(followingStep.instruction) ?? followingStep.instruction}</Text>
         </View>
       ) : null}
       <NavigationRoadAhead alerts={roadAlerts} unit={unitSystem} />
@@ -186,15 +193,16 @@ export function NavigationBanner({
 }
 
 /** Bottom-left above the trip card, as in Google Maps (PWA: #navSpeedBadge). */
-export function NavigationSpeedBadge({ bottom, navigationSpeedMps, unitSystem }: {
+export function NavigationSpeedBadge({ bottom, top, navigationSpeedMps, unitSystem }: {
   bottom: number;
+  top?: number;
   navigationSpeedMps: number | null;
   unitSystem: UnitSystem;
 }): React.JSX.Element {
   const { night: isNight } = useNavigationPalette();
   return (
     <View
-      style={[styles.navigationSpeedBadge, isNight && night.card, { bottom }]}
+      style={[styles.navigationSpeedBadge, isNight && night.card, top === undefined ? { bottom } : [styles.navigationSpeedBadgeTop, { top }]]}
       accessible
       accessibilityLabel={navigationSpeedMps == null
         ? 'Current speed unavailable'
@@ -252,6 +260,7 @@ export function NavigationTripSummary({
   const { night: isNight, palette } = useNavigationPalette();
   const [expanded, setExpanded] = React.useState(false);
   const open = expanded && Boolean(tripDetails);
+  const compactIos = Platform.OS === 'ios';
   React.useEffect(() => { if (!tripDetails) setExpanded(false); }, [tripDetails]);
   const label = [styles.navigationSummaryLabel, isNight && night.mutedText];
   const value = [styles.navigationSummaryValue, isNight && night.primaryText];
@@ -266,9 +275,14 @@ export function NavigationTripSummary({
           accessibilityLabel={open ? 'Hide trip details' : 'Show trip details'}
           hitSlop={{ top: 8, bottom: 8, left: 40, right: 40 }}
           onPress={() => { haptics.select(); setExpanded((value) => !value); }}
-          style={styles.navigationSummaryHandleButton}
+          style={[styles.navigationSummaryHandleButton, compactIos && styles.navigationSummaryDetailsButton]}
         >
-          <View style={[styles.navigationSummaryHandle, isNight && night.handle]} />
+          {compactIos ? (
+            <>
+              <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationSummaryDetailsButtonText, isNight && night.mutedText]}>{open ? 'Hide trip details' : 'Trip details'}</Text>
+              <Ionicons name={open ? 'chevron-down' : 'chevron-up'} size={14} color={palette.textSecondary} />
+            </>
+          ) : <View style={[styles.navigationSummaryHandle, isNight && night.handle]} /> }
         </Pressable>
       ) : (
         <View style={[styles.navigationSummaryHandle, isNight && night.handle]} />
@@ -291,10 +305,12 @@ export function NavigationTripSummary({
               <Ionicons name="share-outline" size={22} color={palette.textPrimary} />
               <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Share ETA</Text>
             </Pressable>
+            {!compactIos ? (
             <Pressable accessibilityRole="button" accessibilityLabel="End navigation from trip details" onPress={() => { haptics.tap(); onEnd(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
               <Ionicons name="close" size={22} color={palette.danger} />
               <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, { color: palette.danger }]}>End</Text>
             </Pressable>
+            ) : null}
           </View>
           <ScrollView style={styles.navigationTripTurns} nestedScrollEnabled>
             {tripDetails.stopEditor ? (
@@ -314,6 +330,24 @@ export function NavigationTripSummary({
           </ScrollView>
         </View>
       ) : null}
+      {compactIos ? (
+        <View style={styles.navigationSummaryContent}>
+          <Pressable accessibilityRole="button" accessibilityLabel="End navigation" onPress={() => { haptics.tap(); onEnd(); }}
+            style={({ pressed }) => [styles.navigationEndButton, styles.navigationEndButtonLabeled, isNight && night.endButton, pressed && pressedFeedback]}>
+            <Ionicons name="close" size={17} color={palette.textPrimary} />
+            <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationEndButtonText, isNight && night.primaryText]}>End</Text>
+          </Pressable>
+          <View style={styles.navigationTripGlance}>
+            <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationSummaryTimeLeft, isNight && night.primaryText]}>
+              {`${formatNavigationDuration(remainingSeconds).replaceAll(' ', '\u00a0')} left`}
+            </Text>
+            <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationSummaryDetails, isNight && night.mutedText]}>
+              {`${formatNavigationDistance(remainingMeters, unitSystem)} · Arrive ${arrivalLabel}`}
+            </Text>
+            {trafficText ? <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTraffic, styles.navigationSummaryDetailsAligned]} testID="navigation-traffic">{trafficText}</Text> : null}
+          </View>
+        </View>
+      ) : (
       <View style={styles.navigationSummaryContent}>
         <Pressable accessibilityRole="button" accessibilityLabel="End navigation" onPress={() => { haptics.tap(); onEnd(); }} style={({ pressed }) => [styles.navigationEndButton, isNight && night.endButton, pressed && pressedFeedback]}>
           <Ionicons name="close" size={24} color={palette.textPrimary} />
@@ -334,6 +368,7 @@ export function NavigationTripSummary({
           <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={label}>away</Text>
         </View>
       </View>
+      )}
     </View>
   );
 }

@@ -27,63 +27,106 @@ function PrimaryButton({ label, onPress, testID }: { label: string; onPress: () 
   );
 }
 
-function ValuePropStep({ onNext }: { onNext: () => void }): React.JSX.Element {
+function IPhoneOnboardingPage({
+  children, pageId, step, onBack, onNext, nextId, nextLabel = 'Continue',
+}: {
+  children: React.ReactNode;
+  pageId: string;
+  step: number;
+  onBack?: () => void;
+  onNext: () => void;
+  nextId: string;
+  nextLabel?: string;
+}): React.JSX.Element {
   const insets = useSafeAreaInsets();
-  const verticalInsets = { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.lg };
-  const content = (
+  return (
+    <View style={styles.tourPage}>
+      <ScrollView
+        testID={pageId + '-content'}
+        style={styles.tourViewport}
+        contentContainerStyle={[styles.step, styles.tourScroll, { paddingTop: insets.top + spacing.lg }]}
+        alwaysBounceVertical={false}
+      >
+        {children}
+      </ScrollView>
+      <View style={[styles.tourFooter, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
+        <Text style={styles.tourProgress}>Step {step} of 4</Text>
+        <View style={styles.tourActions} testID="onboarding-tour-actions">
+          {onBack && (
+            <Pressable accessibilityRole="button" accessibilityLabel="Back" testID="onboarding-tour-back" onPress={onBack}
+              style={({ pressed }) => [styles.tourBack, pressed && styles.tourBackPressed]}>
+              <Text style={styles.tourBackText}>Back</Text>
+            </Pressable>
+          )}
+          <View style={styles.tourNext}>
+            <PrimaryButton label={nextLabel} testID={nextId} onPress={onNext} />
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function WelcomeContent(): React.JSX.Element {
+  return (
     <>
       <View style={styles.iconBadge}>
-        <MaterialCommunityIcons name="motorbike" size={40} color={colors.accent} />
+        <MaterialCommunityIcons name="motorbike" size={40} color={colors.accent} accessible={false} />
       </View>
       <View style={styles.copyBlock}>
-        <Text style={styles.title} accessibilityRole="header">Rider Comms</Text>
+        <Text style={styles.title} accessibilityRole="header" testID="onboarding-welcome-title">Rider Comms</Text>
         <Text style={styles.body}>
           {Platform.OS === 'ios'
-            ? 'Find your way, ride with your group and stay in touch. A short walkthrough shows you where to start.'
+            ? 'Find your way, ride with your group and stay in touch. Here’s how to get started.'
             : 'See which riders in your group are nearby, host or join a ride, and talk over group audio while you ride.'}
         </Text>
       </View>
-      <PrimaryButton label="Get started" testID="onboarding-get-started" onPress={onNext} />
     </>
   );
-  return Platform.OS === 'ios' ? (
-    <ScrollView contentContainerStyle={[styles.step, styles.tourScroll, verticalInsets]} alwaysBounceVertical={false}>
-      {content}
-    </ScrollView>
-  ) : <View style={[styles.step, verticalInsets]}>{content}</View>;
+}
+
+function ValuePropStep({ onNext }: { onNext: () => void }): React.JSX.Element {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.step, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.lg }]}>
+      <WelcomeContent />
+      <PrimaryButton label="Get started" testID="onboarding-get-started" onPress={onNext} />
+    </View>
+  );
 }
 
 const IPHONE_TOUR = [
   {
     title: 'Find your way',
+    pageId: 'onboarding-map',
     icon: 'map-outline',
     nextId: 'onboarding-map-next',
     items: [
-      ['Where to?', 'Search for a destination on the map, then preview and start directions.'],
+      ['Where to?', 'Search for an address or place, preview the route, then start directions.'],
       ['Routes', 'Open Routes from the menu to browse suggested rides.'],
       ['Road reports', 'See what’s ahead on the map. Stop safely before using the app to report a hazard.'],
     ],
   },
   {
     title: 'Ride and talk together',
+    pageId: 'onboarding-ride',
     icon: 'mic-outline',
     nextId: 'onboarding-ride-next',
     items: [
-      ['Group Ride', 'Start a private ride or join with the host’s code.'],
+      ['Group Ride', 'Open Group Ride from the map to host a private ride or join with a code.'],
       ['Ride voice', 'Turn on voice in the ride controls. You decide when to mute or unmute.'],
       ['Nearby Voice', 'Go live only when you want to talk with riders near you. It’s separate from your private ride.'],
     ],
   },
 ] as const;
 
-function IPhoneTourStep({ step, onNext }: { step: typeof IPHONE_TOUR[number]; onNext: () => void }): React.JSX.Element {
-  const insets = useSafeAreaInsets();
+function IPhoneTourContent({ step }: { step: typeof IPHONE_TOUR[number] }): React.JSX.Element {
   return (
-    <ScrollView contentContainerStyle={[styles.step, styles.tourScroll, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.lg }]} alwaysBounceVertical={false}>
+    <>
       <View style={styles.iconBadge} accessible={false}>
-        <Ionicons name={step.icon} size={34} color={colors.accent} />
+        <Ionicons name={step.icon} size={34} color={colors.accent} accessible={false} />
       </View>
-      <Text accessibilityRole="header" style={styles.title}>{step.title}</Text>
+      <Text accessibilityRole="header" testID={step.pageId + '-title'} style={styles.title}>{step.title}</Text>
       <View style={styles.tourCard}>
         {step.items.map(([label, body]) => (
           <View key={label} style={styles.tourItem}>
@@ -92,28 +135,27 @@ function IPhoneTourStep({ step, onNext }: { step: typeof IPHONE_TOUR[number]; on
           </View>
         ))}
       </View>
-      <PrimaryButton label="Continue" testID={step.nextId} onPress={onNext} />
-    </ScrollView>
+    </>
+  );
+}
+
+function IPhoneLocationContent(): React.JSX.Element {
+  return (
+    <>
+      <View style={styles.iconBadge} accessible={false}>
+        <Ionicons name="location-outline" size={34} color={colors.accent} accessible={false} />
+      </View>
+      <View style={styles.copyBlock}>
+        <Text accessibilityRole="header" testID="onboarding-location-title" style={styles.title}>Your location</Text>
+        <Text style={styles.body}>We’ll ask when you first use a feature that needs your location, such as directions. You can still open the map and search for a destination without granting location access.</Text>
+        <Text style={styles.body}>Your group sees your position only if you share it. Nearby Voice uses location to find riders, but doesn’t show them your exact position.</Text>
+      </View>
+    </>
   );
 }
 
 function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }): React.JSX.Element {
   const insets = useSafeAreaInsets();
-  if (Platform.OS === 'ios') {
-    return (
-      <ScrollView contentContainerStyle={[styles.step, styles.tourScroll, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.lg }]} alwaysBounceVertical={false}>
-        <View style={styles.iconBadge} accessible={false}>
-          <Ionicons name="location-outline" size={34} color={colors.accent} />
-        </View>
-        <View style={styles.copyBlock}>
-          <Text accessibilityRole="header" style={styles.title}>Your location</Text>
-          <Text style={styles.body}>We’ll ask when you first use a feature that needs your location, such as directions.</Text>
-          <Text style={styles.body}>Your group sees your position only if you share it. Nearby Voice uses location to find riders, but doesn’t show them your exact position.</Text>
-        </View>
-        <PrimaryButton label="Open map" testID="onboarding-continue" onPress={() => { void onContinue(); }} />
-      </ScrollView>
-    );
-  }
   return (
     <View style={[styles.step, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.lg }]}>
       <View style={styles.iconBadge}>
@@ -138,7 +180,7 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
 export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.Element {
   const [step, setStep] = React.useState(0);
   const ios = Platform.OS === 'ios';
-  const stepCount = ios ? 4 : 2;
+  const stepCount = 2;
   const tourStep = ios ? IPHONE_TOUR[step - 1] : undefined;
   const continuing = React.useRef(false);
   const advanceFrom = (expected: number) => {
@@ -162,18 +204,25 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.
     onDone();
   }, [onDone]);
 
+  if (ios) {
+    const pageId = step === 0 ? 'onboarding-welcome' : tourStep?.pageId ?? 'onboarding-location';
+    const nextId = step === 0 ? 'onboarding-get-started' : tourStep?.nextId ?? 'onboarding-continue';
+    return (
+      <View style={styles.container}>
+        {/* Remount the scroll viewport and accessibility nodes when the page changes. */}
+        <IPhoneOnboardingPage key={pageId} pageId={pageId} step={step + 1} nextId={nextId}
+          nextLabel={step === 0 ? 'Get started' : tourStep ? 'Continue' : 'Open map'}
+          onBack={step > 0 ? () => setStep(current => current === step ? current - 1 : current) : undefined}
+          onNext={step === 3 ? () => { void handleContinue(); } : () => advanceFrom(step)}>
+          {step === 0 ? <WelcomeContent /> : tourStep ? <IPhoneTourContent step={tourStep} /> : <IPhoneLocationContent />}
+        </IPhoneOnboardingPage>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
-      {step === 0 ? (
-        <ValuePropStep onNext={() => advanceFrom(0)} />
-      ) : tourStep ? (
-        // Mount a fresh native button/accessibility node for each tour page.
-        // A delayed press from the previous page must not advance this one.
-        <IPhoneTourStep key={tourStep.nextId} step={tourStep} onNext={() => advanceFrom(step)} />
-      ) : (
-        <LocationPrimingStep onContinue={handleContinue} />
-      )}
-
+      {step === 0 ? <ValuePropStep onNext={() => advanceFrom(0)} /> : <LocationPrimingStep onContinue={handleContinue} />}
       <View accessible accessibilityLabel={`Step ${step + 1} of ${stepCount}`} style={styles.dots}>
         {Array.from({ length: stepCount }, (_, index) => (
           <View key={index} style={[styles.dot, step === index && styles.dotActive]} />
@@ -191,7 +240,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xl,
   },
-  tourScroll: { flexGrow: 1, flex: undefined, gap: spacing.lg },
+  tourPage: { flex: 1 },
+  tourViewport: { flex: 1 },
+  tourScroll: { flexGrow: 1, flex: undefined, gap: spacing.lg, paddingBottom: spacing.lg },
+  tourFooter: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.sm, backgroundColor: colors.background },
+  tourProgress: { ...type.body, color: colors.textSecondary, textAlign: 'center' },
+  tourActions: { flexDirection: 'row', gap: spacing.sm, alignItems: 'stretch' },
+  tourBack: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radii.lg },
+  tourBackPressed: { backgroundColor: colors.surface },
+  tourBackText: { ...type.button, color: colors.textPrimary },
+  tourNext: { flex: 1 },
+
   tourCard: { padding: spacing.lg, gap: spacing.md, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.lg, backgroundColor: colors.surface },
   tourItem: { gap: spacing.xs },
   iconBadge: {
@@ -218,9 +277,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
     borderRadius: radii.lg,
     paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
   },
   primaryButtonPressed: { backgroundColor: colors.accentPressed },
-  primaryButtonText: { ...type.button, color: colors.accentText },
+  primaryButtonText: { ...type.button, color: colors.accentText, flexShrink: 1, textAlign: 'center' },
   dots: {
     flexDirection: 'row',
     justifyContent: 'center',

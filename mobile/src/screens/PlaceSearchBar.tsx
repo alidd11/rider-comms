@@ -576,7 +576,19 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                     actionLabel="Try again"
                     onAction={() => setRetryToken((current) => current + 1)}
                   />
-                ) : !loading && isSearchQueryValid(query) ? (
+                ) : activeCategory ? (
+                  <SearchState
+                    compact
+                    icon="search-outline"
+                    title={activeCategory === 'Petrol' ? 'No petrol stations nearby' : 'No nearby results'}
+                    copy="Try searching for a specific place or a different area."
+                    actionLabel="Search by name or address"
+                    onAction={() => {
+                      setFocusTypedSearch(true);
+                      updateQuery('');
+                    }}
+                  />
+                ) : isSearchQueryValid(query) ? (
                   <SearchState compact icon="search-outline" title="No matching places" copy="Check the spelling, or try a nearby street or postcode." />
                 ) : <SearchState compact icon="search-outline" title="Keep typing" copy="Enter at least two characters to search." />
               }

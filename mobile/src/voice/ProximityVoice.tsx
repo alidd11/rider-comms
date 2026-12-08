@@ -70,6 +70,17 @@ function PeerPresenceBridge({ peerId, onPresenceChange }: {
   return null;
 }
 
+function HeaderIssueTone({ tone, onTone }: {
+  tone: 'warning' | 'error' | null;
+  onTone: (tone: 'warning' | 'error' | null) => void;
+}): null {
+  React.useLayoutEffect(() => {
+    onTone(tone);
+    return () => onTone(null);
+  }, [tone, onTone]);
+  return null;
+}
+
 /**
  * Connects the native app to one LiveKit room per currently authorised
  * proximity peer. Pair isolation is deliberate: even a modified client can
@@ -82,6 +93,7 @@ export function ProximityVoice({
   presenceResumeVersion = 0,
   showHeaderDetails,
   renderHeaderIssue,
+  onHeaderIssueTone,
   summary,
 }: {
   enabled: boolean;
@@ -91,7 +103,8 @@ export function ProximityVoice({
   /** Only when the map also shows the rider avatar. */
   showHeaderDetails: boolean;
   /** On the iPhone browse map, the shared header owns the warning slot. */
-  renderHeaderIssue?: (issue: { message: string; partial: boolean; onRetry: () => void }) => React.ReactNode;
+  renderHeaderIssue?: (issue: { message: string; warning: boolean; onRetry: () => void }) => React.ReactNode;
+  onHeaderIssueTone?: (tone: 'warning' | 'error' | null) => void;
   /** Optional passive nearby count and privacy explanation, shown inside the riders sheet. */
   summary?: React.ReactNode;
 }): React.JSX.Element | null {
@@ -476,6 +489,8 @@ export function ProximityVoice({
     </Pressable>
   ) : null;
   const useSharedIssue = headerDetailsAvailable && Boolean(renderHeaderIssue) && statusHasIssue;
+  const issueWarning = partialConnectionIssue || (authorizationExpired && !audioSessionError);
+  const headerIssueTone = useSharedIssue ? (issueWarning ? 'warning' : 'error') : null;
   const speakerStatus = speakingSummary ? (
     <View
       accessible
@@ -503,7 +518,8 @@ export function ProximityVoice({
           <NearbyRidersIcon size={21} color={statusHasIssue ? colors.danger : localSpeaking || speakingSummary ? colors.success : colors.textPrimary} />
         </Pressable>
       ) : null}
-      {useSharedIssue ? renderHeaderIssue?.({ message: statusText, partial: partialConnectionIssue, onRetry: handleVoiceControlPress }) : null}
+      {onHeaderIssueTone && <HeaderIssueTone tone={headerIssueTone} onTone={onHeaderIssueTone} />}
+      {useSharedIssue ? renderHeaderIssue?.({ message: statusText, warning: issueWarning, onRetry: handleVoiceControlPress }) : null}
       <View
         pointerEvents="box-none"
         style={[styles.host, { top: insets.top + 72 }]}

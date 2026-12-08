@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Platform } from 'react-native';
+import { Alert, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
@@ -17,7 +17,10 @@ test('About shows the real version and copies the details support needs', async 
   await render(<AboutPage title="About" />);
   const platform = Platform.OS === 'ios' ? 'iOS' : 'Android';
   expect(screen.getByText(`Version 1.0.0 · ${platform}`)).toBeTruthy();
-  await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Copy app details' })); });
+  expect(screen.getByText('Copies your app version, OS version and rider handle. Nothing is sent.')).toBeTruthy();
+  const copyButton = screen.getByRole('button', { name: 'Copy app details' });
+  expect(StyleSheet.flatten(copyButton.props.style)).toMatchObject({ flexDirection: 'row' });
+  await act(async () => { fireEvent.press(copyButton); });
   expect(setString).toHaveBeenCalledWith(`Rider Comms 1.0.0 · ${platform} ${String(Platform.Version)}\nRider: @alex_rides`);
   expect(screen.getByText('Copied')).toBeTruthy();
 });

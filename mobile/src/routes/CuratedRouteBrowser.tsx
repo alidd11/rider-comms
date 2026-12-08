@@ -21,6 +21,7 @@ import type { InAppNavigationRoute } from '../api/directions';
 import { colors, spacing, pressedFeedback } from '../theme';
 import { styles } from './CuratedRouteBrowser.styles';
 import { useSettings } from '../settings/SettingsContext';
+import { RouteStopPins } from '../screens/RouteStopPins';
 import {
   CURATED_ROUTES,
   externalScenicPreview,
@@ -165,12 +166,21 @@ function RouteOverview({
   if (!route) return null;
 
   const roadCoordinates = roadPreview?.coordinates.map(({ lat, lon }) => ({ latitude: lat, longitude: lon })) ?? [];
+  const previewCoordinates = Platform.OS === 'ios' ? [
+    ...roadCoordinates,
+    ...[route.start, ...route.waypoints, route.end].map(({ lat, lon }) => ({ latitude: lat, longitude: lon })),
+  ] : roadCoordinates;
   const distanceDiffers = roadPreview
     ? roadPreviewDiffersFromReviewedDistance(route.distanceMiles, roadPreview.distanceMeters)
     : false;
   const credit = `${route.image.author} · ${route.image.licenseName}`;
   const externalPreview = externalScenicPreview(Platform.OS, route);
   const approach = riderLocation ? formatApproachDistance(distanceMilesToRouteStart(route, riderLocation)) : null;
+  const roadEstimate = previewStatus === 'ready' && roadPreview && roadCoordinates.length >= 2
+    ? { miles: Math.round(roadPreview.distanceMeters / 1609.344), minutes: Math.ceil(roadPreview.durationSeconds / 60) }
+    : null;
+  const plannedStops = `${route.waypoints.length} planned ${route.waypoints.length === 1 ? 'stop' : 'stops'}`;
+
 
   return (
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
@@ -206,8 +216,8 @@ function RouteOverview({
 
           <View style={styles.overviewBody}>
             <View style={styles.metaStrip}>
-              <MetaItem icon="navigate-outline" value={`${route.distanceMiles} mi`} label="Route" />
-              <MetaItem icon="time-outline" value={`${route.estimatedDurationMinutes} min`} label="Travel time*" />
+              <MetaItem icon="navigate-outline" value={`${roadEstimate?.miles ?? route.distanceMiles} mi`} label={roadEstimate ? "Route distance" : "Guide distance"} />
+              <MetaItem icon="time-outline" value={`${roadEstimate?.minutes ?? route.estimatedDurationMinutes} min`} label={roadEstimate ? "Drive estimate" : "Guide time"} />
               <MetaItem icon="speedometer-outline" value={route.difficulty} label="Difficulty" />
               {approach ? <MetaItem icon="locate-outline" value={approach.replace(' from you', '')} label="To start" /> : null}
             </View>
@@ -224,7 +234,20 @@ function RouteOverview({
               <Ionicons name="navigate" size={19} color={colors.accentText} />
               <Text style={styles.primaryButtonText}>Navigate full route</Text>
             </Pressable>
-            <Text style={styles.estimateNote}>Through the start, {route.waypoints.length} planned {route.waypoints.length === 1 ? 'stop' : 'stops'} and the finish, in order.</Text>
+            <Text style={styles.estimateNote}>Through the start, {plannedStops} and the finish, in order.</Text>
+
+            <View testID="curated-route-itinerary" style={styles.itinerary}>
+              <Text style={styles.sectionTitle}>Route itinerary</Text>
+              {[route.start, ...route.waypoints, route.end].map((point, index, points) => (
+                <View key={`${index}-${point.lat}-${point.lon}`} style={styles.itineraryRow}>
+                  <View style={styles.itineraryIndex}><Text style={styles.itineraryIndexText}>{index === 0 ? 'S' : index === points.length - 1 ? 'F' : index}</Text></View>
+                  <View style={styles.itineraryCopy}>
+                    <Text style={styles.itineraryLabel}>{point.label}</Text>
+                    <Text style={styles.itineraryType}>{index === 0 ? 'Start' : index === points.length - 1 ? 'Finish' : `Stop ${index} of ${route.waypoints.length}`}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
 
             {previewStatus === 'ready' && roadPreview && roadCoordinates.length >= 2 ? (
               <View style={styles.roadPreviewPanel}>
@@ -242,12 +265,13 @@ function RouteOverview({
                     rotateEnabled={false}
                     pitchEnabled={false}
                     toolbarEnabled={false}
-                    onMapReady={() => previewMapRef.current?.fitToCoordinates(roadCoordinates, {
+                    onMapReady={() => previewMapRef.current?.fitToCoordinates(previewCoordinates, {
                       edgePadding: { top: 28, right: 28, bottom: 28, left: 28 },
                       animated: false,
                     })}
                   >
                     <MapPolyline coordinates={roadCoordinates} strokeColor="#4285F4" strokeWidth={5} />
+                    {Platform.OS === 'ios' ? <RouteStopPins stops={route.waypoints} /> : null}
                     <Marker
                       coordinate={{ latitude: route.start.lat, longitude: route.start.lon }}
                       title={`Start: ${route.start.label}`}
@@ -260,7 +284,7 @@ function RouteOverview({
                   </MapView>
                 </View>
                 <Text style={styles.previewInfo}>
-                  {Math.round(roadPreview.distanceMeters / 1609.344)} mi · {Math.ceil(roadPreview.durationSeconds / 60)} min calculated drive · {route.waypoints.length} planned stops
+                  {plannedStops} · guide estimate {route.distanceMiles} mi / {route.estimatedDurationMinutes} min
                 </Text>
                 {distanceDiffers ? (
                   <Text style={styles.previewWarning}>Calculated distance differs from the reviewed route. Check the roads before riding.</Text>
@@ -278,19 +302,6 @@ function RouteOverview({
                 <RouteTrace route={route} width={156} height={88} />
               </View>
             )}
-
-            <View style={styles.itinerary}>
-              <Text style={styles.sectionTitle}>Route itinerary</Text>
-              {[route.start, ...route.waypoints, route.end].map((point, index, points) => (
-                <View key={`${index}-${point.lat}-${point.lon}`} style={styles.itineraryRow}>
-                  <View style={styles.itineraryIndex}><Text style={styles.itineraryIndexText}>{index === 0 ? 'S' : index === points.length - 1 ? 'F' : index}</Text></View>
-                  <View style={styles.itineraryCopy}>
-                    <Text style={styles.itineraryLabel}>{point.label}</Text>
-                    <Text style={styles.itineraryType}>{index === 0 ? 'Start' : index === points.length - 1 ? 'Finish' : `Stop ${index} of ${route.waypoints.length}`}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
 
             <Text style={styles.overviewDescription}>{route.description}</Text>
             <View style={styles.riderNote}>
@@ -339,7 +350,7 @@ function RouteOverview({
                 <Text style={styles.secondaryButtonText}>Preview in Google Maps</Text>
               </Pressable>
             )}
-            <Text style={styles.estimateNote}>*Travel time is an estimate without stops or traffic.{externalPreview?.mayOmitWaypoints ? ' This preview may omit some waypoints on mobile; confirm each stop before riding.' : ''}</Text>
+            <Text style={styles.estimateNote}>Guide times exclude stops and traffic. Calculated times may change before you ride.{externalPreview?.mayOmitWaypoints ? ' This preview may omit some waypoints on mobile; confirm each stop before riding.' : ''}</Text>
 
             <View style={styles.sourceBlock}>
               <Text style={styles.sectionTitle}>Sources & image rights</Text>

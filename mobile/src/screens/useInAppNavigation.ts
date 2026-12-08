@@ -184,6 +184,7 @@ export interface InAppNavigation {
   removeRoutePreviewStop: () => Promise<boolean>;
   startCuratedNavigation: (route: CuratedRoute) => Promise<void>;
   curatedRemainingStops: CuratedNavigationStop[];
+  curatedStopPins: readonly (CuratedNavigationStop & { badge: 'S' | number })[];
   stopFollowingRoute: () => void;
   resumeFollowingRoute: () => void;
   /** The stop on the way the route goes through, if any. */
@@ -299,6 +300,7 @@ export function useInAppNavigation(
   }, [setNavigationStops]);
   // The stop, as the last argument of a route request, only when there is one.
   const curatedStopsRef = React.useRef<CuratedNavigationStop[]>([]);
+  const [curatedOrder, setCuratedOrder] = React.useState<readonly CuratedNavigationStop[]>([]);
   const [curatedRemainingStops, setCuratedRemainingStops] = React.useState<CuratedNavigationStop[]>([]);
   const updateCuratedStops = React.useCallback((stops: CuratedNavigationStop[]) => {
     curatedStopsRef.current = stops;
@@ -569,7 +571,13 @@ export function useInAppNavigation(
     if (navigationMuted) void stopNavigationPrompt();
   }, [navigationMuted]);
 
+  const browseLocation = React.useRef(currentLocation);
+  browseLocation.current = currentLocation;
   const finishInAppNavigation = React.useCallback((arrived = false) => {
+    const lastProgress = latestRouteProgress.current;
+    latestRouteProgress.current = null;
+    const latestIosFixIsFresh = Date.now() - latestIosNavigationFixAt.current <= 15_000;
+    const browseCentre = latestIosFixIsFresh && lastProgress ? lastProgress.here : browseLocation.current;
     setActiveRoute(null);
     setForegroundOnlyRoute(null);
     setNavigationPuck(null);
@@ -598,6 +606,7 @@ export function useInAppNavigation(
     setNavigationNotice(arrived ? 'You’ve arrived.' : null);
     setNavigationStop(null);
     updateCuratedStops([]);
+    setCuratedOrder([]);
     arrivalStoppedSince.current = null;
     const trip = tripRef.current;
     tripRef.current = null;
@@ -606,7 +615,16 @@ export function useInAppNavigation(
       seconds: navigationTripSeconds(trip.trip, Date.now()),
       distanceMeters: trip.trip.distanceMeters,
     } : null);
-    mapRef.current?.animateCamera({ heading: 0, pitch: 0 }, { duration: 350 });
+    if (Platform.OS === 'ios') {
+      // Reset the whole browsing camera at once. A partial orientation
+      // animation can inherit the close guidance zoom and an obscured puck.
+      mapRef.current?.setCamera({
+        heading: 0, pitch: 0, altitude: 1600,
+        ...(browseCentre ? { center: { latitude: browseCentre.lat, longitude: browseCentre.lon } } : {}),
+      });
+    } else {
+      mapRef.current?.animateCamera({ heading: 0, pitch: 0 }, { duration: 350 });
+    }
     void stopNavigationPrompt().finally(() => {
       if (arrived && !navigationMutedRef.current) speakNavigationPrompt('You’ve arrived.');
     });
@@ -812,6 +830,17 @@ export function useInAppNavigation(
     fitRoute({ coordinates: routes.flatMap((route) => route.coordinates) }, ROUTE_PREVIEW_SHEET_PADDING, insets.top + ROUTE_PREVIEW_TOP_PADDING);
   }, [fitRoute, insets.top]);
 
+  const framedPreview = React.useRef<readonly InAppNavigationRoute[] | null>(null);
+  React.useEffect(() => {
+    // A route can resolve before MapKit is ready. Frame the rendered
+    // geometry once, rather than losing the fit or resetting a manual pan.
+    const routes = routePreview?.routes;
+    if (Platform.OS !== 'ios' || !routes || !mapReady || !mapRef.current
+      || framedPreview.current === routes) return;
+    framedPreview.current = routes;
+    fitPreview(routes);
+  }, [fitPreview, mapReady, mapRef, routePreview?.routes]);
+
   const clearPlaceCards = React.useCallback(() => {
     setSelectedPlace(null);
     setNavigationTarget(null);
@@ -839,7 +868,7 @@ export function useInAppNavigation(
         // The ways there first, with the whole trip in view between the
         // from/to bar and the card.
         setRoutePreview({ origin, target, style: 'fastest', routes, choices: routeChoices(routes), index: fastest, stop: null });
-        fitPreview(routes);
+        if (Platform.OS !== 'ios') fitPreview(routes);
       } else {
         applyInAppRoute(routes[fastest]!, origin, target, false);
         clearPlaceCards();
@@ -901,7 +930,7 @@ export function useInAppNavigation(
       const preview = { ...planning, style, stop: via ?? null, stops, routes, choices: routeChoices(routes), index: routeIndexForStyle(routes, style) };
       routePreviewRef.current = preview;
       setRoutePreview(preview);
-      fitPreview(routes);
+      if (Platform.OS !== 'ios') fitPreview(routes);
       return true;
     } catch {
       return false;
@@ -950,6 +979,7 @@ export function useInAppNavigation(
       const calculated = await client.getDrivingRoute(origin, destination, routeAvoidanceRef.current, undefined, pending);
       setNavigationStop(null);
       curatedFinishReplanAt.current = null;
+      setCuratedOrder([route.start, ...route.waypoints]);
       updateCuratedStops(pending);
       applyInAppRoute(calculated, origin, destination, false);
       setSelectedPlace(null);
@@ -1367,6 +1397,10 @@ export function useInAppNavigation(
     startInAppNavigation,
     startCuratedNavigation,
     curatedRemainingStops,
+    curatedStopPins: curatedRemainingStops.flatMap((stop) => {
+      const ordinal = curatedOrder.indexOf(stop);
+      return ordinal < 0 ? [] : [{ ...stop, badge: ordinal === 0 ? 'S' : ordinal }];
+    }),
     stopFollowingRoute,
     resumeFollowingRoute,
     routePreview: routePreview ? { target: routePreview.target, style: routePreview.style, routes: routePreview.routes, choices: routePreview.choices, index: routePreview.index, stop: routePreview.stop, stops: routePreview.stops } : null,

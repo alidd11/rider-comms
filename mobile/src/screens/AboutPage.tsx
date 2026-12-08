@@ -35,13 +35,13 @@ export function AboutPage({ title }: { title?: string } = {}): React.JSX.Element
         <View style={styles.aboutSummary}>
           <Text style={styles.aboutTitle}>Rider Comms</Text>
           <Text style={styles.aboutSummaryValue}>Version {versionLabel} · {platform}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={copied ? 'App details copied' : 'Copy app details'} testID="copy-app-details" style={({ pressed }) => [styles.myProfileEdit, styles.aboutCopy, pressed && styles.sheetActionDisabled]} onPress={() => void copyDetails()}>
+          <Pressable accessibilityRole="button" accessibilityLabel={copied ? 'App details copied' : 'Copy app details'} testID="copy-app-details" style={({ pressed }) => [styles.myProfileEdit, styles.helpContact, styles.aboutCopy, pressed && styles.sheetActionDisabled]} onPress={() => void copyDetails()}>
             <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={17} color={colors.accentText} />
             <Text style={styles.myProfileEditText}>{copied ? 'Copied' : 'Copy app details'}</Text>
           </Pressable>
         </View>
       </View>
-      <Text style={styles.pageSectionNote}>Support may ask for your app version and rider handle.</Text>
+      <Text style={styles.pageSectionNote}>Copies your app version, OS version and rider handle. Nothing is sent.</Text>
     </View>
   );
 }

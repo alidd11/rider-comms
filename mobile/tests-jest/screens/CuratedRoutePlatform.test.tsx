@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Alert, Image, Linking, Platform } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { CuratedRouteBrowser } from '../../src/routes/CuratedRouteBrowser';
 import { CURATED_ROUTES, googleMapsDirectionsUrl } from '../../src/routes/curatedRoutes';
 import { routeHeroImageUri } from '../../src/routes/routeImages';
@@ -16,10 +16,10 @@ jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({
 jest.mock('react-native-maps', () => {
   const R = jest.requireActual<typeof React>('react');
   const N = jest.requireActual<typeof import('react-native')>('react-native');
-  return { __esModule: true, default: R.forwardRef((props: { onMapReady?: () => void }, ref) => {
+  return { __esModule: true, default: R.forwardRef((props: { onMapReady?: () => void; children?: React.ReactNode }, ref) => {
     R.useImperativeHandle(ref, () => ({ fitToCoordinates: mockFit }));
-    return R.createElement(N.View, { testID: 'scenic-native-map', onLayout: props.onMapReady });
-  }), Marker: () => null, Polyline: () => null };
+    return R.createElement(N.View, { testID: 'scenic-native-map', onLayout: props.onMapReady }, props.children);
+  }), Marker: (props: Record<string, unknown>) => R.createElement(N.View, props), Polyline: () => null };
 });
 jest.mock('react-native-svg', () => ({ __esModule: true, default: () => null, Circle: () => null, Polyline: () => null }));
 
@@ -69,9 +69,14 @@ test('keeps the road preview, map fitting and directions to the starting point',
   mockGetDrivingRoute.mockResolvedValueOnce({ coordinates, distanceMeters: 60000, durationSeconds: 3000 });
   const { guide } = await openOverview();
   expect(screen.getByText('Road-following preview')).toBeTruthy();
+  expect(screen.getByText('Drive estimate')).toBeTruthy();
+  expect(screen.getByText('37 mi')).toBeTruthy();
+  expect(screen.getByText('50 min')).toBeTruthy();
+  expect(screen.getByText(/planned stop[s]? · guide estimate/)).toBeTruthy();
   await fireEvent(screen.getByTestId('scenic-native-map'), 'layout');
   expect(mockFit).toHaveBeenCalledWith([
     { latitude: 51.3, longitude: -0.6 }, { latitude: 51.25, longitude: -0.55 },
+    ...[route.start, ...route.waypoints, route.end].map(({ lat, lon }) => ({ latitude: lat, longitude: lon })),
   ], expect.objectContaining({ animated: false }));
   await fireEvent.press(screen.getByRole('button', { name: `Navigate only to the start of ${route.name}` }));
   expect(guide).toHaveBeenCalledWith(route);
@@ -154,5 +159,20 @@ test('leaves an accessible route card when neither remote nor packaged art loads
     expect(screen.getByRole('button', { name: `View ${route.name} route overview` })).toBeTruthy();
   } finally {
     jest.useRealTimers();
+  }
+});
+
+
+test('the iPhone detail maps each curated stop in the same order as its named itinerary', async () => {
+  Platform.OS = 'ios';
+  const coordinates = [route.start, route.end];
+  mockGetDrivingRoute.mockResolvedValueOnce({ coordinates, distanceMeters: 60000, durationSeconds: 3000 });
+  await openOverview();
+  expect(route.waypoints.length).toBeGreaterThan(0);
+  for (const [index, stop] of route.waypoints.entries()) {
+    const pin = screen.getByTestId(`navigation-route-stop-pin-${index + 1}`);
+    expect(pin.props.coordinate).toEqual({ latitude: stop.lat, longitude: stop.lon });
+    expect(pin.props.title).toBe(`Stop ${index + 1}: ${stop.label}`);
+    expect(within(screen.getByTestId('curated-route-itinerary')).getByText(stop.label)).toBeTruthy();
   }
 });

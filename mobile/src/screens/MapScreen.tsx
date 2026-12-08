@@ -48,7 +48,7 @@ import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
 import { useDarkOutside } from './useDarkOutside';
 import { useMapStatusBar } from './useMapStatusBar';
-import { MapHeaderWarning, MAP_HEADER_BUTTON_SIZE } from './MapHeaderWarning';
+import { MapHeaderEdgeGlow, MapHeaderWarning, MAP_HEADER_BUTTON_SIZE, mapNoticeColor, selectMapNoticeTone, type MapNoticeTone } from './MapHeaderWarning';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { navigationProviderLabel } from '../navigationPreference';
 import { formatNavigationDistance } from '../navigationGuidance';
@@ -120,15 +120,18 @@ export function MapScreen(): React.JSX.Element {
   const rootNavigation = navigation.getParent<NativeStackNavigationProp<RootStackParamList>>();
   const [segment, setSegment] = React.useState<Segment>(route.params?.segment ?? 'public');
   const [error, setError] = React.useState<string | null>(null);
+  const [voiceNoticeTone, setVoiceNoticeTone] = React.useState<MapNoticeTone | null>(null);
   const [inlineWarningHeight, setInlineWarningHeight] = React.useState(0);
   const [currentLocation, setCurrentLocation] = React.useState<{ lat: number; lon: number } | null>(null);
   const currentLocationRef = React.useRef<{ lat: number; lon: number } | null>(null);
   const currentLocationAccuracyRef = React.useRef<number | null>(null);
   const [selectedPlace, setSelectedPlace] = React.useState<PlaceResult | null>(null);
   const [destinationEta, setDestinationEta] = React.useState<{ distanceMeters: number; durationSeconds: number } | null>(null);
+  const [destinationEtaUnavailable, setDestinationEtaUnavailable] = React.useState(false);
   const destinationEtaRequestId = React.useRef(0);
   const [navigationTarget, setNavigationTarget] = React.useState<NavigationTarget | null>(null);
   const [navigationBannerHeight, setNavigationBannerHeight] = React.useState(166);
+  const [navigationBannerMainHeight, setNavigationBannerMainHeight] = React.useState(0);
   const [navigationSummaryHeight, setNavigationSummaryHeight] = React.useState(NAVIGATION_SUMMARY_BASE_HEIGHT);
   const [reduceMotionEnabled, setReduceMotionEnabled] = React.useState(false);
   const [mapReady, setMapReady] = React.useState(false);
@@ -299,6 +302,7 @@ export function MapScreen(): React.JSX.Element {
     startInAppNavigation,
     startCuratedNavigation,
     curatedRemainingStops,
+    curatedStopPins,
     stopFollowingRoute,
     resumeFollowingRoute,
     routePreview,
@@ -349,6 +353,13 @@ export function MapScreen(): React.JSX.Element {
 
   const hasStopRoute = Boolean(activeRoute || routePreview);
   const manualStops = activeRoute ? navigationStops : routePreview?.stops ?? [];
+  // Reserve the short Then row so the badge stays still when it appears.
+  // Longer safety messages take precedence, and short screens keep the
+  // old bottom-left spot rather than overlapping the right-side controls.
+  const speedTopCandidate = Math.max(navigationBannerHeight, navigationBannerMainHeight + 40) + spacing.sm;
+  const speedTop = Platform.OS === 'ios' && navigationBannerMainHeight > 0
+    && speedTopCandidate + 64 + 220 + navigationSummaryHeight <= viewportHeight ? speedTopCandidate : undefined;
+
   const allowsExtraStops = Platform.OS !== 'ios' || manualStops.length < IOS_ROUTE_STOP_LIMIT;
   const canAddRouteStop = allowsExtraStops && !editingRouteStops && !navigationLoading && !lockedForSafety;
   React.useEffect(() => {
@@ -674,21 +685,24 @@ export function MapScreen(): React.JSX.Element {
     }
     const target = selectedDestination;
     setDestinationEta(null);
-    (async () => {
-      // Browsing an address on iOS must not turn a best-effort ETA into a
-      // permission prompt. Explicit turn-by-turn directions can still ask.
-      const origin = currentLocationRef.current ?? await (Platform.OS === 'ios'
-        ? requestCurrentLocation(false, Location.Accuracy.Balanced, false, 'check')
-        : requestCurrentLocation(true));
-      if (!origin || requestId !== destinationEtaRequestId.current) return;
+    setDestinationEtaUnavailable(false);
+    void (async () => {
       try {
+        // A best-effort estimate must not prompt for location just for browsing.
+        const origin = currentLocationRef.current ?? await (Platform.OS === 'ios'
+          ? requestCurrentLocation(false, Location.Accuracy.Balanced, false, 'check')
+          : requestCurrentLocation(true));
+        if (requestId !== destinationEtaRequestId.current) return;
+        if (!origin) {
+          setDestinationEtaUnavailable(true);
+          return;
+        }
         const route = await client.getDrivingRoute({ lat: origin.lat, lon: origin.lon }, target, routeAvoidance);
         if (requestId === destinationEtaRequestId.current) {
           setDestinationEta({ distanceMeters: route.distanceMeters, durationSeconds: route.durationSeconds });
         }
       } catch {
-        // Best-effort preview only; "Start route" surfaces a real error if
-        // the route genuinely cannot be calculated.
+        if (requestId === destinationEtaRequestId.current) setDestinationEtaUnavailable(true);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -806,6 +820,15 @@ export function MapScreen(): React.JSX.Element {
   const showMapHeader = segment === 'public' && !lockedForSafety && !activeRoute && !routePreview;
   const inlineMapWarnings = Platform.OS === 'ios' && mapFocused && showMapHeader;
   const mapHeaderTop = insets.top + spacing.sm;
+  const showAnnouncement = segment === 'public' && !lockedForSafety && !activeRoute && !selectedDestination && !selectedHazard;
+  const showNearbyPending = segment === 'public' && Platform.OS === 'ios' && !selectedDestination && !activeRoute && !routePreview && !navigationArrival && !lockedForSafety;
+  const mapNoticeTone = selectMapNoticeTone(
+    error && (inlineMapWarnings || (!activeRoute && !lockedForSafety)) ? 'error' : null,
+    inlineMapWarnings ? voiceNoticeTone : null,
+    showNearbyPending && nearbyJoinStatus ? 'warning' : null,
+    showAnnouncement && announcement.announcement ? (announcement.announcement.tone === 'warning' ? 'warning' : 'positive') : null,
+  );
+  const mapNoticeNight = darkOutside || colorScheme === 'dark';
   const belowMapHeader = mapHeaderTop + Math.max(MAP_HEADER_BUTTON_SIZE, inlineMapWarnings ? inlineWarningHeight : 0) + spacing.sm;
   const drawerVisible = segment === 'public' && !lockedForSafety && !activeRoute && !routePreview && !selectedDestination && !selectedHazard && !navigationArrival;
   // Moving off with the route preview open: go, on the route it shows.
@@ -977,7 +1000,9 @@ export function MapScreen(): React.JSX.Element {
             {Platform.OS === 'ios' ? <RouteStopPins stops={manualStops} /> : null}
             {activeRoute && routeLineCoordinates && (
               <>
-                {curatedRemainingStops.map((stop, index) => (
+                {Platform.OS === 'ios' ? (
+                  <RouteStopPins stops={curatedStopPins} testIdPrefix="curated-route-stop-pin" />
+                ) : curatedRemainingStops.map((stop, index) => (
                   <Marker
                     key={`curated-stop-${index}-${stop.lat}-${stop.lon}`}
                     coordinate={{ latitude: stop.lat, longitude: stop.lon }}
@@ -1091,8 +1116,10 @@ export function MapScreen(): React.JSX.Element {
         </View>
       )}
 
+      {mapFocused && mapNoticeTone && <MapHeaderEdgeGlow tone={mapNoticeColor(mapNoticeTone, mapNoticeNight)} testID="map-notice-glow" />}
+
       {error && inlineMapWarnings ? (
-        <MapHeaderWarning night={darkOutside && colorScheme !== 'dark'} message={error} top={mapHeaderTop} action="dismiss"
+        <MapHeaderWarning showGlow={false} night={mapNoticeNight} message={error} top={mapHeaderTop} action="dismiss"
           onAction={() => setError(null)} onHeight={setInlineWarningHeight} />
       ) : null}
 
@@ -1128,11 +1155,13 @@ export function MapScreen(): React.JSX.Element {
       )}
 
       {/* Staff announcement: only when the rider is not moving or navigating. */}
-      {segment === 'public' && announcement.announcement && !lockedForSafety && !activeRoute && !selectedDestination && !selectedHazard && (
+      {showAnnouncement && announcement.announcement && (
         <AnnouncementBanner
           announcement={announcement.announcement}
           // Under the avatar row, and under the regroup chip when there is one.
           top={belowMapHeader + (regroup ? MIN_TOUCH_TARGET + spacing.sm : 0)}
+          night={mapNoticeNight}
+          showGlow={false}
           onClose={announcement.close}
         />
       )}
@@ -1175,11 +1204,14 @@ export function MapScreen(): React.JSX.Element {
           </Pressable>
           {Platform.OS === 'ios' && nearbyJoinStatus ? (
             <View style={styles.nearbyJoinStatus} pointerEvents="none">
-              <Text accessibilityRole="text" style={styles.nearbyJoinStatusText}>{nearbyJoinStatus}</Text>
+              <View style={styles.nearbyJoinStatusChip}>
+                <Ionicons name="time-outline" size={16} color={colors.warning} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+                <Text accessibilityRole="text" style={styles.nearbyJoinStatusText}>{nearbyJoinStatus}</Text>
+              </View>
             </View>
           ) : null}
           <Pressable
-            style={({ pressed }) => [styles.mapLiveButton, publicLive && styles.mapLiveButtonActive, pressed && styles.mapActionButtonPressed]}
+            style={({ pressed }) => [styles.mapLiveButton, Platform.OS === 'ios' && styles.mapLiveButtonLabeled, publicLive && styles.mapLiveButtonActive, pressed && styles.mapActionButtonPressed]}
             onPress={() => {
               haptics.tap();
               void handleNearbyToggle();
@@ -1195,7 +1227,12 @@ export function MapScreen(): React.JSX.Element {
             {nearbyTogglePending ? (
               <ActivityIndicator color={publicLive ? '#04210F' : '#04161D'} />
             ) : (
-              <NearbyRidersIcon size={24} color={publicLive ? '#04210F' : '#04161D'} />
+              <NearbyRidersIcon size={Platform.OS === 'ios' ? 22 : 24} color={publicLive ? '#04210F' : '#04161D'} />
+            )}
+            {Platform.OS === 'ios' && (
+              <Text style={[styles.mapLiveButtonLabel, publicLive && styles.mapLiveButtonLabelActive]} maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE}>
+                {nearbyTogglePending ? (publicLive ? 'Leaving…' : 'Connecting…') : publicLive ? 'Leave Nearby' : 'Go live nearby'}
+              </Text>
             )}
           </Pressable>
         </View>
@@ -1326,6 +1363,8 @@ export function MapScreen(): React.JSX.Element {
           subtitle={selectedDestinationSubtitle}
           isRegroup={selectedIsRegroup}
           eta={destinationEta}
+          etaUnavailable={destinationEtaUnavailable}
+          routeAction={Platform.OS === 'ios' && !lockedForSafety ? 'directions' : 'start'}
           unitSystem={unitSystem}
           providerLabel={selectedDestinationProvider}
           loading={navigationLoading}
@@ -1359,6 +1398,7 @@ export function MapScreen(): React.JSX.Element {
             notice={navigationNotice}
             queuedHazardNotice={Platform.OS === 'ios' && queuedReportCount > 0 ? queuedReportsText(queuedReportCount) : undefined}
             onHeight={setNavigationBannerHeight}
+            onMainHeight={Platform.OS === 'ios' ? setNavigationBannerMainHeight : undefined}
           />
           {/* Re-centre once the map has been moved, otherwise the speedometer. */}
           {!navigationFollowing ? (
@@ -1368,6 +1408,7 @@ export function MapScreen(): React.JSX.Element {
             />
           ) : (
             <NavigationSpeedBadge
+              top={speedTop}
               bottom={navigationSummaryHeight + spacing.md}
               navigationSpeedMps={navigationSpeedMps}
               unitSystem={unitSystem}
@@ -1427,8 +1468,9 @@ export function MapScreen(): React.JSX.Element {
         peerIds={ridersInZone}
         presenceResumeVersion={nearbyResumeVersion}
         showHeaderDetails={showMapHeader}
-        renderHeaderIssue={inlineMapWarnings ? ({ message, partial, onRetry }) => error ? null : (
-          <MapHeaderWarning night={darkOutside && colorScheme !== 'dark'} message={message} top={mapHeaderTop} action="retry" warning={partial}
+        onHeaderIssueTone={setVoiceNoticeTone}
+        renderHeaderIssue={inlineMapWarnings ? ({ message, warning, onRetry }) => error ? null : (
+          <MapHeaderWarning showGlow={false} night={mapNoticeNight} message={message} top={mapHeaderTop} action="retry" warning={warning}
             onAction={onRetry} onHeight={setInlineWarningHeight} />
         ) : undefined}
         summary={segment === 'public' && !activeRoute && ridersInZone.length > 0 && !selectedPlace && !selectedHazard && !error ? (

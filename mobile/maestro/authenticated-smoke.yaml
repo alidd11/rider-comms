@@ -130,12 +130,12 @@ appId: com.ridercomms.app
             - waitForAnimationToEnd
       - runFlow:
           when:
-            visible: "Get started"
+            visible:
+              id: ^onboarding-get-started$
           commands:
-            - tapOn: "Get started"
-      - tapOn:
-          id: onboarding-get-started
-          optional: true
+            - tapOn:
+                id: ^onboarding-get-started$
+                retryTapIfNoChange: false
       - runFlow:
           when:
             platform: iOS
@@ -163,18 +163,33 @@ appId: com.ridercomms.app
     when:
       platform: iOS
     commands:
-      - assertVisible: "Find your way"
+      - assertVisible:
+          id: ^onboarding-map-title$
       - waitForAnimationToEnd
-      - tapOn:
-          id: ^onboarding-map-next$
-          retryTapIfNoChange: false
-      - extendedWaitUntil:
-          visible: "Ride and talk together"
-          timeout: 15000
-      - assertVisible: "Nearby Voice"
+      # A dropped tap may leave us on this page. Never tap the later page
+      # during a retry, even though it has the same visible button label.
+      - retry:
+          maxRetries: 2
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: ^onboarding-map-next$
+                commands:
+                  - tapOn:
+                      id: ^onboarding-map-next$
+                      retryTapIfNoChange: false
+            - extendedWaitUntil:
+                visible:
+                  id: ^onboarding-ride-next$
+                timeout: 15000
+      - assertVisible:
+          id: ^onboarding-ride-title$
+      - assertVisible: '^Nearby Voice(,.*)?$'
+      - assertVisible:
+          id: ^onboarding-tour-back$
+      - takeScreenshot: authenticated-onboarding-ride
       - waitForAnimationToEnd
-      # A slow location-page transition can outlast the previous text wait.
-      # Retry the tap only while its old screen is still present.
       - retry:
           maxRetries: 2
           commands:
@@ -190,7 +205,9 @@ appId: com.ridercomms.app
                 visible:
                   id: ^onboarding-continue$
                 timeout: 25000
-      - assertVisible: '^Your location(,.*)?$'
+      - assertVisible:
+          id: ^onboarding-location-title$
+      - takeScreenshot: authenticated-onboarding-location
 - retry:
     maxRetries: 4
     commands:
@@ -211,6 +228,7 @@ appId: com.ridercomms.app
                 id: onboarding-continue
       - runFlow:
           when:
+            platform: Android
             visible: "Your location"
           commands:
             - tapOn:

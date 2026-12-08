@@ -57,6 +57,8 @@ export function DestinationCard({
   subtitle,
   isRegroup,
   eta,
+  etaUnavailable = false,
+  routeAction = 'start',
   unitSystem,
   providerLabel,
   loading,
@@ -72,6 +74,8 @@ export function DestinationCard({
   subtitle: string;
   isRegroup: boolean;
   eta: { distanceMeters: number; durationSeconds: number } | null;
+  etaUnavailable?: boolean;
+  routeAction?: 'directions' | 'start';
   unitSystem: UnitSystem;
   providerLabel: string;
   loading: boolean;
@@ -84,6 +88,9 @@ export function DestinationCard({
   onToggleRegroup: () => void;
 }): React.JSX.Element {
   const name = destination.label ?? 'Selected place';
+  const directions = routeAction === 'directions';
+  const actionText = loading ? (directions ? 'Getting directions…' : 'Starting…') : (directions ? 'Directions' : 'Start route');
+  const actionLabel = loading ? (directions ? 'Getting directions to' : 'Starting route to') : (directions ? 'Directions to' : 'Start route to');
   return (
     <View style={[styles.destinationCard, { bottom }]} accessibilityLiveRegion="polite">
       <View style={styles.destinationCardHead}>
@@ -108,22 +115,20 @@ export function DestinationCard({
         <Text style={styles.destinationCardEtaText}>
           {eta
             ? `${formatNavigationDistance(eta.distanceMeters, unitSystem)} · ${formatNavigationDuration(eta.durationSeconds)}`
-            : 'Calculating route…'}
+            : etaUnavailable ? 'Route estimate unavailable' : 'Calculating route…'}
         </Text>
       </View>
       <Pressable
         style={({ pressed }) => [styles.destinationPrimaryAction, pressed && pressedFeedback]}
         accessibilityRole="button"
-        accessibilityLabel={loading
-          ? `Starting route to ${destination.label ?? 'selected place'}`
-          : `Start route to ${destination.label ?? 'selected place'}`}
+        accessibilityLabel={`${actionLabel} ${destination.label ?? 'selected place'}`}
         accessibilityState={{ disabled: loading, busy: loading }}
         onPress={onStartRoute}
         disabled={loading}
       >
         <Ionicons name="navigate" size={18} color={colors.accentText} />
         <View>
-          <Text style={styles.destinationPrimaryTitle}>{loading ? 'Starting…' : 'Start route'}</Text>
+          <Text style={styles.destinationPrimaryTitle}>{actionText}</Text>
           <Text style={styles.destinationPrimarySubtitle}>{providerLabel}</Text>
         </View>
       </Pressable>

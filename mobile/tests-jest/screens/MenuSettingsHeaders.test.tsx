@@ -181,7 +181,7 @@ test('Settings routes each visible category and subscription row to the right sc
 
 test('nested preferences keep a route home and change units, voice and vehicle', async () => {
   const general = await openPage('general');
-  await fireEvent.press(screen.getByRole('radio', { name: 'km' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'Kilometres' }));
   expect(mockSetUnit).toHaveBeenLastCalledWith('km');
   await tap('Close settings');
   expect(mockPopTo).toHaveBeenCalledWith('Settings');
@@ -255,7 +255,8 @@ test('email settings handles sent, failed and already-verified recovery', async 
   await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t resend verification', expect.any(String)));
   mockMapClient.getMe.mockResolvedValueOnce({ emailVerified: true });
   await tap('Resend verification email');
-  expect(await screen.findByText('Email verified')).toBeTruthy();
+  expect(await screen.findByRole('header', { name: 'Email verified' })).toBeTruthy();
+  expect(screen.getByTestId('email-status-copy')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Resend verification email' })).toBeNull();
 });
 
@@ -273,9 +274,9 @@ test('device settings reports fetching and revocation errors and then removes on
   await tap('Refresh devices');
   expect(await screen.findByText(/Couldn’t load signed-in devices/)).toBeTruthy();
   mockMapClient.revokeSession.mockRejectedValueOnce(new Error('offline'));
-  await tap('Sign out Old iPhone');
+  await tap(/^Sign out Old iPhone, last active/);
   await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t sign out that device', expect.any(String)));
-  await tap('Sign out Old iPhone');
+  await tap(/^Sign out Old iPhone, last active/);
   await waitFor(() => expect(screen.queryByText('Old iPhone')).toBeNull());
   expect(screen.getByText('This iPhone')).toBeTruthy();
   expect(mockMapClient.revokeSession).toHaveBeenLastCalledWith('other');
@@ -284,8 +285,9 @@ test('device settings reports fetching and revocation errors and then removes on
 test('existing profile fields validate and save while new users get no social add buttons', async () => {
   const first = await openPage('editProfile');
   expect(screen.queryByLabelText('Instagram username')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Save changes' }).props.accessibilityState.disabled).toBe(true);
   await tap('Save changes');
-  expect(mockGoBack).toHaveBeenCalledTimes(1);
+  expect(mockGoBack).not.toHaveBeenCalled();
   await first.unmount();
   mockExisting = true;
   mockBio = 'Weekend rider';
@@ -327,6 +329,7 @@ test('avatar picker can close, change group and apply a preset', async () => {
   await tap('Change profile avatar');
   await tap('Close avatar picker');
   await tap('Change profile avatar');
+  expect(screen.getByText(/Scroll to browse more avatars/)).toBeTruthy();
   const tabs = screen.getAllByRole('tab');
   await fireEvent.press(tabs[1]);
   await fireEvent.press(screen.getAllByRole('radio', { name: / avatar$/ })[0]);
@@ -382,6 +385,11 @@ test('Help expands a FAQ and opens each legal document', async () => {
   await openPage('help');
   await tap('I can’t sign in');
   expect(screen.getByText(/Use Forgot password/)).toBeTruthy();
+  await tap('I can’t see my location on the map');
+  expect(screen.getByText(/Then tap Re-centre on the map/)).toBeTruthy();
+  expect(screen.queryByText(/Location sharing is off/)).toBeNull();
+  await tap('Other riders can’t see my location');
+  expect(screen.getByText(/Location sharing is off/)).toBeTruthy();
   for (const label of ['Privacy Policy', 'Terms of Service', 'Community Guidelines']) await tap(label);
   expect(Linking.openURL).toHaveBeenCalledTimes(3);
 });

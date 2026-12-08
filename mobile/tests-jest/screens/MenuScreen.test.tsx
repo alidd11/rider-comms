@@ -272,3 +272,16 @@ test.each([[320, 1], [402, 1.6]])('puts detail under the destination label witho
     size.mockRestore();
   }
 });
+
+test('late Social access does not insert a row in front of Settings or Help', async () => {
+  let unlock: (value: { entitlement: string }) => void = () => {};
+  mockSocialBootstrap.mockReturnValue(new Promise((resolve) => { unlock = resolve; }));
+  const nav = await renderMenu();
+  const names = () => within(screen.getByTestId('menu-content')).getAllByRole('button')
+    .map((row) => row.props.accessibilityLabel);
+  const before = names();
+  await act(async () => unlock({ entitlement: 'beta' }));
+  expect(names()).toEqual([...before, 'Social., Beta']);
+  await fireEvent.press(screen.getByLabelText('Help & Support'));
+  expect(nav.navigate).toHaveBeenLastCalledWith('SettingsPage', { page: 'help' });
+});

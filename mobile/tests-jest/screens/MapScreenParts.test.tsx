@@ -471,3 +471,22 @@ test('preview Start stays outside the scrollable iPhone stop list', async () => 
   await fireEvent.press(view.getByTestId('route-preview-start'));
   expect(onStart).toHaveBeenCalledTimes(1);
 });
+
+test('the parked destination card says Directions, not Start, and does not imply an unavailable ETA is still loading', async () => {
+  const onStartRoute = jest.fn();
+  const props = {
+    bottom: 0, destination: { lat: 51.5, lon: -0.1, label: 'Station' }, subtitle: 'High Street', isRegroup: false,
+    eta: null, unitSystem: 'mi' as const, providerLabel: 'In Rider Comms', routeAction: 'directions' as const,
+    etaUnavailable: true, loading: false, isHost: false, regroupSaving: false, regroupError: false,
+    onDismiss: jest.fn(), onStartRoute, onToggleRegroup: jest.fn(),
+  };
+  const card = await render(<DestinationCard {...props} />);
+  expect(card.getByText('Route estimate unavailable')).toBeTruthy();
+  expect(card.queryByText('Calculating route…')).toBeNull();
+  await fireEvent.press(card.getByRole('button', { name: 'Directions to Station' }));
+  expect(onStartRoute).toHaveBeenCalledTimes(1);
+
+  await card.rerender(<DestinationCard {...props} loading />);
+  const busy = card.getByRole('button', { name: 'Getting directions to Station' });
+  expect(busy.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+});

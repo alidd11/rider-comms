@@ -97,7 +97,6 @@ export const styles = StyleSheet.create({
     elevation: 8,
   },
   mapLiveButton: {
-    // An icon only: its colour says whether you're live.
     width: BOTTOM_BAR_HEIGHT,
     height: BOTTOM_BAR_HEIGHT,
     borderRadius: 14,
@@ -112,7 +111,10 @@ export const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
+  mapLiveButtonLabeled: { width: 'auto', minWidth: BOTTOM_BAR_HEIGHT, maxWidth: '66%', paddingHorizontal: spacing.sm },
   mapLiveButtonActive: { backgroundColor: '#35E68A' },
+  mapLiveButtonLabel: { ...type.caption, flexShrink: 1, fontWeight: '800', color: '#04161D' },
+  mapLiveButtonLabelActive: { color: '#04210F' },
   nearbyJoinStatus: {
     position: 'absolute',
     right: 0,
@@ -120,15 +122,17 @@ export const styles = StyleSheet.create({
     bottom: BOTTOM_BAR_HEIGHT + spacing.sm,
     alignItems: 'center',
   },
-  nearbyJoinStatusText: {
-    ...type.body,
-    color: colors.textPrimary,
+  nearbyJoinStatusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
     backgroundColor: colors.surfaceRaised,
     borderRadius: radii.md,
     overflow: 'hidden',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
+  nearbyJoinStatusText: { ...type.body, flexShrink: 1, color: colors.textPrimary },
   // Riding HUD: shown while Ride Safe has locked the map (moving, not navigating).
   hudChips: { position: 'absolute', left: spacing.md, right: spacing.md, zIndex: 10, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   hudChip: {
@@ -656,7 +660,7 @@ export const styles = StyleSheet.create({
     borderTopColor: colors.border,
     backgroundColor: colors.background,
   },
-  navigationNextPreviewCompact: { minHeight: 40, paddingHorizontal: 18, paddingVertical: spacing.xs },
+  navigationNextPreviewCompact: { minHeight: 36, paddingHorizontal: 18, paddingVertical: 2 },
   navigationNextGlyph: {
     width: 32,
     height: 32,
@@ -685,6 +689,7 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.surfaceRaised,
   },
+  navigationSpeedBadgeTop: { left: 'auto', right: spacing.md },
   navigationSpeedBadge: {
     position: 'absolute',
     left: spacing.md,
@@ -757,6 +762,8 @@ export const styles = StyleSheet.create({
     opacity: 0.55,
   },
   navigationSummaryHandleButton: { alignSelf: 'center', paddingHorizontal: spacing.lg, minHeight: 20, justifyContent: 'flex-start' },
+  navigationSummaryDetailsButton: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 32, justifyContent: 'center' },
+  navigationSummaryDetailsButtonText: { ...type.caption, color: colors.textSecondary, fontWeight: '700' },
   navigationTripDetails: { paddingBottom: spacing.md },
   navigationTripActions: { flexDirection: 'row', gap: spacing.sm },
   navigationTripAction: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16, backgroundColor: colors.surfaceRaised },
@@ -775,6 +782,12 @@ export const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   navigationSummaryPrimary: { flex: 1.08, minWidth: 78 },
+  navigationTripGlance: { flex: 1, minWidth: 0, paddingLeft: spacing.xs },
+  navigationSummaryTimeLeft: { ...type.heading, fontSize: 24, lineHeight: 30, color: colors.textPrimary },
+  navigationSummaryDetails: { ...type.caption, color: colors.textSecondary },
+  navigationSummaryDetailsAligned: { textAlign: 'left' },
+  navigationEndButtonLabeled: { width: 'auto', minWidth: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET, height: 'auto', paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', gap: spacing.xs },
+  navigationEndButtonText: { ...type.caption, color: colors.textPrimary, fontWeight: '700' },
   navigationTraffic: { ...type.caption, color: colors.warning, fontWeight: '800', marginTop: 2, textAlign: 'center' },
   navigationSummaryStat: { flex: 1, minWidth: 0, alignItems: 'center' },
   navigationSummaryDivider: { width: StyleSheet.hairlineWidth, height: 46, backgroundColor: colors.border },

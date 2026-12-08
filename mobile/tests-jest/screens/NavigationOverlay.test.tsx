@@ -13,13 +13,13 @@ const step = (instruction: string, maneuver?: string) => ({
 }) as never;
 const alert = { hazard: { id: 'a', type: 'camera', lat: 0, lon: 0 }, distanceAheadMeters: 965 } as never;
 
-function screen(night: boolean, notice: string | null, topSafeInset?: number) {
+function screen(night: boolean, notice: string | null, topSafeInset?: number, followingLegMeters = 120) {
   return (
     <NavigationNightContext.Provider value={night}>
       <NavigationBanner
         top={65}
         topSafeInset={topSafeInset}
-        upcomingStep={step('Turn right onto Camden Rd', 'turn-right')}
+        upcomingStep={{ ...(step('Turn right onto Camden Rd', 'turn-right') as object), distanceMeters: followingLegMeters, durationSeconds: 25 } as never}
         followingStep={step('Turn left onto Caledonian Rd', 'turn-left')}
         distanceToStepEnd={965}
         unitSystem="mi"
@@ -43,7 +43,7 @@ test('navigation cards take the dark colours over the night map, whatever the ph
   expect(background(view.getByTestId('navigation-summary'))).toBe(darkColors.surface);
   // The turn banner is the guidance colour day and night, as in Google Maps.
   expect(background(view.getByTestId('navigation-banner'))).toBe(darkColors.guidance);
-  expect(StyleSheet.flatten(view.getByText('11:08').props.style).color).toBe(darkColors.success);
+  expect(StyleSheet.flatten(view.getByText(Platform.OS === 'ios' ? '29 min left' : '11:08').props.style).color).toBe(Platform.OS === 'ios' ? darkColors.textPrimary : darkColors.success);
   expect(StyleSheet.flatten(view.getByText('Mobile speed camera reported').props.style).color).toBe(darkColors.textPrimary);
   expect(view.getByText('GPS signal lost')).toBeTruthy();
 
@@ -64,7 +64,7 @@ test('iOS text-only route cues display the provider instruction without inventin
     const view = await render(
       <NavigationBanner
         top={0}
-        upcomingStep={step('Turn right at the lights onto Camden Rd')}
+        upcomingStep={{ ...(step('Turn right at the lights onto Camden Rd') as object), distanceMeters: 100 } as never}
         followingStep={step('At the junction, keep left towards Caledonian Rd', 'unrecognised')}
         distanceToStepEnd={965}
         unitSystem="mi"
@@ -94,7 +94,7 @@ test('by day the cards keep the theme colours', async () => {
   const view = await render(screen(false, ROUTE_UPDATED_NOTICE));
   expect(background(view.getByTestId('navigation-summary'))).not.toBe(darkColors.surface);
   expect(background(view.getByTestId('navigation-banner'))).toBe(lightColors.guidance);
-  expect(StyleSheet.flatten(view.getByText('11:08').props.style).color).not.toBe(darkColors.success);
+  expect(StyleSheet.flatten(view.getByText(Platform.OS === 'ios' ? '29 min left' : '11:08').props.style).color).not.toBe(Platform.OS === 'ios' ? darkColors.textPrimary : darkColors.success);
 });
 
 test('road ahead outside navigation uses the day look', async () => {
@@ -146,7 +146,7 @@ test('the trip card opens while parked with the turns left, Add stop, Share ETA 
   expect(view.getByText('Arrive at Home')).toBeTruthy();
   await fireEvent.press(view.getByLabelText('Share ETA'));
   expect(onShareEta).toHaveBeenCalledTimes(1);
-  await fireEvent.press(view.getByLabelText('End navigation from trip details'));
+  await fireEvent.press(view.getByLabelText(Platform.OS === 'ios' ? 'End navigation' : 'End navigation from trip details'));
   expect(onEnd).toHaveBeenCalledTimes(1);
   await fireEvent.press(view.getByLabelText('Add stop'));
   expect(onAddStop).toHaveBeenCalledTimes(1);
@@ -233,4 +233,43 @@ test('the iPhone overview dock stays an overview action beside exactly one Re-ce
   expect(onRecentre).not.toHaveBeenCalled();
   await fireEvent.press(view.getByRole('button', { name: 'Re-centre' }));
   expect(onRecentre).toHaveBeenCalledTimes(1);
+});
+
+test('iPhone trip summary leads with remaining time, groups ETA and distance, and keeps one named End control', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const onEnd = jest.fn();
+  const tripDetails = { upcomingSteps: [], destinationLabel: 'Destination', onAddStop: jest.fn(), onShareEta: jest.fn() };
+  try {
+    const view = await render(<NavigationTripSummary bottomPadding={10} arrivalLabel="19:02" remainingSeconds={300} remainingMeters={1290} unitSystem="mi" onHeight={() => {}} onEnd={onEnd} tripDetails={tripDetails} />);
+    expect(view.getByText('5 min left')).toBeTruthy();
+    expect(view.getByText('0.8 mi · Arrive 19:02')).toBeTruthy();
+    expect(view.getByText('End')).toBeTruthy();
+    expect(view.getByText('Trip details')).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Show trip details'));
+    expect(view.getAllByRole('button', { name: /End navigation/ })).toHaveLength(1);
+    await fireEvent.press(view.getByRole('button', { name: 'End navigation' }));
+    expect(onEnd).toHaveBeenCalledTimes(1);
+  } finally {
+    platform.restore();
+  }
+});
+
+
+test('iPhone only shows the secondary Then cue for a nearby following turn', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const view = await render(screen(false, null, 59, 120));
+    expect(view.getByText('Then')).toBeTruthy();
+    await view.rerender(screen(false, null, 59, 1500));
+    expect(view.queryByText('Then')).toBeNull();
+    expect(view.getByTestId('navigation-banner-main')).toBeTruthy();
+  } finally {
+    platform.restore();
+  }
+});
+
+test('the speed badge can sit under the right side of the banner without keeping a bottom position', async () => {
+  const view = await render(<NavigationSpeedBadge top={130} bottom={25} navigationSpeedMps={12} unitSystem="mi" />);
+  expect(StyleSheet.flatten(view.getByLabelText(/Current speed/).props.style)).toMatchObject({ top: 130, left: 'auto' });
+  expect(StyleSheet.flatten(view.getByLabelText(/Current speed/).props.style).bottom).toBeUndefined();
 });

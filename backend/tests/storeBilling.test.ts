@@ -196,6 +196,31 @@ describe('AppleStoreVerifier', () => {
     assert.equal(calls.length, 2);
   });
 
+  it('does not mistake app or account errors for missing transactions', async () => {
+    for (const body of [{ errorCode: 4040002 }, { errorCode: 4040004 }, undefined, { errorCode: '4040010' }]) {
+      const { fetch, calls } = fakeFetch(({ url }) => url.includes('sandbox')
+        ? { status: 200, body: appleStatus({ originalTransactionId: '1000', productId: 'premium_monthly', expiresDate: NOW + DAY }) }
+        : { status: 404, body });
+      await assert.rejects(new AppleStoreVerifier(appleCredentials, fetch, () => NOW).verify('2000'),
+        { message: 'store_unavailable', status: 502 });
+      assert.equal(calls.length, 1);
+    }
+  });
+
+  it('keeps an unreadable 404 and a sandbox account error distinct from a missing transaction', async () => {
+    const unreadable: FetchLike = async () => ({
+      ok: false, status: 404, json: async () => { throw new SyntaxError('unreadable fixture'); }, text: async () => '',
+    });
+    await assert.rejects(new AppleStoreVerifier(appleCredentials, unreadable, () => NOW).verify('2000'),
+      { message: 'store_unavailable', status: 502 });
+    const { fetch, calls } = fakeFetch(({ url }) => ({
+      status: 404, body: { errorCode: url.includes('sandbox') ? 4040003 : 4040010 },
+    }));
+    await assert.rejects(new AppleStoreVerifier(appleCredentials, fetch, () => NOW).verify('2000'),
+      { message: 'store_unavailable', status: 502 });
+    assert.equal(calls.length, 2);
+  });
+
   it('treats expired, revoked and billing-retry subscriptions as inactive and honours grace periods', async () => {
     const run = async (transaction: Record<string, unknown>, status: number, renewal?: Record<string, unknown>) => {
       const { fetch } = fakeFetch(() => ({ status: 200, body: appleStatus({ originalTransactionId: '1', productId: 'premium_monthly', ...transaction }, status, renewal) }));
@@ -214,7 +239,7 @@ describe('AppleStoreVerifier', () => {
     await assert.rejects(new AppleStoreVerifier(appleCredentials, wrongBundle.fetch, () => NOW).verify('1'), { message: 'invalid_transaction' });
     const unknownProduct = fakeFetch(() => ({ status: 200, body: appleStatus({ originalTransactionId: '1', productId: 'coins', expiresDate: NOW + DAY }) }));
     await assert.rejects(new AppleStoreVerifier(appleCredentials, unknownProduct.fetch, () => NOW).verify('1'), { message: 'transaction_not_found' });
-    const missing = fakeFetch(() => ({ status: 404 }));
+    const missing = fakeFetch(() => ({ status: 404, body: { errorCode: 4040010 } }));
     await assert.rejects(new AppleStoreVerifier(appleCredentials, missing.fetch, () => NOW).verify('1'), (error: unknown) =>
       error instanceof StoreVerificationError && error.status === 404);
     await assert.rejects(new AppleStoreVerifier(appleCredentials, missing.fetch, () => NOW).verify('../etc'), { message: 'invalid_transaction' });

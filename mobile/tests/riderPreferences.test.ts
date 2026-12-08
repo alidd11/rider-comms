@@ -51,7 +51,7 @@ test('routes suit only the vehicles they were reviewed for', () => {
 
 test('iOS Settings summaries distinguish the sizes without changing Android labels', () => {
   assert.deepEqual(RIDER_VEHICLE_OPTIONS.map(([vehicle]) => riderVehicleSummary(vehicle, 'ios')),
-    ['Over 125 cc', 'Up to 125 cc', 'Scooter / moped', 'Car', 'Van / motorhome']);
+    ['Motorcycle · over 125 cc', 'Motorcycle · up to 125 cc', 'Scooter / moped', 'Car', 'Van / motorhome']);
   assert.ok(RIDER_VEHICLE_OPTIONS.every(([vehicle]) => riderVehicleSummary(vehicle, 'android') === riderVehicleLabel(vehicle, 'android')));
   assert.equal(riderVehicleSummary('nope' as never, 'ios'), '');
 });

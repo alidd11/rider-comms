@@ -193,7 +193,6 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
               <MenuRow icon="bicycle-outline" label="Ride" stackDetail={stackMenuContent} active={Boolean(activeRide)} detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
               <MenuRow icon="people-outline" label="Friends" stackDetail={stackMenuContent} divided detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
               <MenuRow icon="flag-outline" label="Routes" divided onPress={() => navigation.navigate('Routes')} />
-              {socialAllowed ? <MenuRow icon="camera-outline" label="Social." stackDetail={stackMenuContent} divided detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} /> : null}
             </View>
           </View>
 
@@ -205,6 +204,12 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
               <MenuRow icon="help-circle-outline" label="Help & Support" divided onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
             </View>
           </View>
+          {/* Beta access can resolve while the user taps. Never insert the optional row above those controls. */}
+          {socialAllowed ? (
+            <View style={menuChrome.card}>
+              <MenuRow icon="camera-outline" label="Social." stackDetail={stackMenuContent} detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} />
+            </View>
+          ) : null}
         </View>
 
       </ScrollView>

@@ -5,7 +5,7 @@ import { colors, pressedFeedback, spacing } from '../theme';
 import type { NavigationStop } from './useInAppNavigation';
 import { IOS_ROUTE_STOP_LIMIT } from './navigationStopPolicy';
 
-export function RouteStopNumber({ number }: { number: number }): React.JSX.Element {
+export function RouteStopNumber({ number }: { number: number | 'S' }): React.JSX.Element {
   return <View style={styles.number}><Text style={styles.numberText}>{number}</Text></View>;
 }
 
