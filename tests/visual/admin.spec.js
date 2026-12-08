@@ -1432,10 +1432,10 @@ test.describe('staff dashboard', () => {
     });
     await page.goto('/admin.html#cases');
     await expect(page.locator('.case-item')).toHaveCount(2);
-    await expect(page.locator('.case-page-note')).toContainText('2 of 2 loaded cases');
+    await expect(page.locator('.case-page-note')).toContainText('All 2 cases shown');
     await page.getByRole('button', { name: 'Load older cases' }).click();
     await expect(page.locator('.case-item')).toHaveCount(4);
-    await expect(page.locator('.case-page-note')).toContainText('4 of 4 loaded cases');
+    await expect(page.locator('.case-page-note')).toContainText('All 4 cases shown');
   });
 
   test('support sees support cases only, while analysts cannot open the case desk', async ({ page }) => {
@@ -2751,14 +2751,14 @@ test('date controls appear only where reporting changes, not on operational queu
   await expect(range).toHaveValue('7');
   await expect(page.locator('.reporting-range-caption')).toHaveText('Period');
   await range.selectOption('30');
-  await expect(page.getByText(/loaded cases updated in the last 30 days/)).toBeVisible();
+  await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 30 days. Most recently updated first.');
   await expect(page.locator('.case-item')).toHaveCount(4);
   for (const name of ['Action inbox', 'Riders', 'Moderation', 'Overview']) {
     await openSection(page, name);
     await expect(page.getByRole('combobox', { name: 'Reporting period' })).toHaveCount(0);
   }
   await openSection(page, 'Riders');
-  await expect(page.getByText(/loaded rider accounts joined in the last 7 days/)).toBeVisible();
+  await expect(page.locator('.period-context')).toHaveText('None of the 2 riders shown joined in the last 7 days.');
   await openSection(page, 'Audit log');
   await expect(page.getByRole('combobox', { name: 'Reporting period' })).toHaveValue('30');
   // The sample's limit is explained behind the info button.
@@ -3889,4 +3889,13 @@ test('system: outside services show when they last answered as a live relative t
   const title = await routes.locator('time').getAttribute('title');
   expect(title).toMatch(/\d{4}/);
   expect(title).not.toMatch(/\d:\d\d:\d\d/);
+});
+
+test('list footnotes count what is shown in plain words', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#inbox');
+  await expect(page.locator('.inbox-limit-note')).toHaveText('1 of the 2 items shown arrived in the last 7 days. Older open work stays listed until it is handled. Sorted by response target: overdue and most serious first.');
+  await page.goto('/admin.html#cases');
+  await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 7 days. Most recently updated first.');
 });

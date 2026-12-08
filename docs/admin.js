@@ -509,6 +509,15 @@
     if (days < 30) return `${days}d ago`;
     return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
+  // "3 of the 12 riders shown joined in the last 7 days." in plain words;
+  // nothing at all for an empty list.
+  function shownShare(count, total, [one, many], verb) {
+    if (!total) return '';
+    if (count === 0) return total === 1 ? `No ${many} shown ${verb}.` : `None of the ${total} ${many} shown ${verb}.`;
+    if (total === 1) return `The ${one} shown ${verb}.`;
+    if (count === total) return `All ${total} ${many} shown ${verb}.`;
+    return `${count} of the ${total} ${many} shown ${verb}.`;
+  }
   // One way to write a full date and time everywhere, in the staff member's
   // own locale and without seconds.
   function formatDateTime(ms) {
@@ -1686,7 +1695,7 @@
       form,
       ...[].concat(content),
       ...(loadMore ? [el('div', { class: 'load-more-row' }, [loadMore])] : []),
-      el('p', { class: 'period-context workspace-notes', text: `${recentlyJoined} of ${riders.length} loaded rider accounts joined in the last 7 days.` }),
+      riders.length ? el('p', { class: 'period-context workspace-notes', text: shownShare(recentlyJoined, riders.length, ['rider', 'riders'], 'joined in the last 7 days') }) : null,
     );
   }
 
@@ -2215,11 +2224,13 @@
           : 'No open reports or reported Social posts were returned for this source. Refresh to check again.')]);
 
     const recentItems = validItems.filter((item) => inReportingWindow(item.eventAt, 7)).length;
-    const sampleText = `${recentItems} of ${validItems.length} returned items arrived in the last 7 days. All open work remains visible regardless of age.`;
+    const sampleText = validItems.length
+      ? `${shownShare(recentItems, validItems.length, ['item', 'items'], 'arrived in the last 7 days')} Older open work stays listed until it is handled.`
+      : '';
     const note = response.mayHaveMore
       ? el('p', { class: 'inbox-limit-note', role: 'status',
-        text: sampleText + ' This is a bounded sample of up to 50 items; additional work may be waiting in Moderation.' })
-      : el('p', { class: 'inbox-limit-note',
+        text: `${sampleText} This shows the first 50 items; there may be more waiting in Moderation.`.trim() })
+      : el('p', { class: 'inbox-limit-note', hidden: !validItems.length,
         text: sampleText + ' Sorted by response target: overdue and most serious first.' });
 
     pageEl.replaceChildren(
@@ -3585,7 +3596,8 @@
     const note = el('p', { class: 'case-page-note' });
     const updatePageNote = () => {
       const recentCases = loadedCases.filter((item) => inReportingWindow(item.updatedAt)).length;
-      note.textContent = `${recentCases} of ${loadedCases.length} loaded cases updated in the last ${period} days · most recently updated first`;
+      note.hidden = !loadedCases.length;
+      note.textContent = `${shownShare(recentCases, loadedCases.length, ['case', 'cases'], `${recentCases === 1 && loadedCases.length === 1 ? 'was' : 'were'} updated in the last ${period} days`)} Most recently updated first.`;
     };
     updatePageNote();
     const more = el('button', { type: 'button', class: 'button', text: 'Load older cases' });
