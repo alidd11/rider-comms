@@ -1,22 +1,41 @@
 # App Store submission guide
 
-Draft App Store Connect answers for Rider Comms. Verify them against the signed release build and the intended storefronts before submission.
+Draft App Store Connect answers for Rider Comms. Verify them against the signed release build before submission.
+
+**First release: United Kingdom only.** The app and both subscriptions are
+offered in the UK App Store and on Google Play in the UK only. Other
+countries come later, and each one needs these answers checked again.
 
 ## Before you submit (you)
 
-1. **Verify the Rider Comms policies on BTS Labs** against the release build and confirm the intended storefronts.
+1. **Verify the Rider Comms policies on BTS Labs** against the release build.
+   For the UK, the Privacy Policy names BTS Labs as the data controller under
+   UK GDPR and states how long location, messages and reports are kept
+   (`RETENTION.md`).
 2. **Confirm who monitors Rider Comms support requests.** The public Support and account-deletion pages direct riders to the BTS Labs contact page.
 3. **Confirm who owns the moderation queue.** The public policy commits to
    reviewing reports within 24 hours. Verify staffing and escalation coverage
    before submitting the listing or review notes.
 4. **Create a demo account for App Review**, with the email verified.
    Ideally create a second account and make the two friends, so the reviewer
-   can see chat and the ride roster.
-5. **Apple Developer setup.** You need an Apple Developer Program membership,
+   can see chat and the ride roster. Until rider verification emails are
+   sent from btslabs.co.uk (`RESEND_USER_FROM_EMAIL`), verify the demo
+   accounts' emails from the Staff Hub (Riders → Verify email).
+5. **Set availability to the United Kingdom only.** In App Store Connect,
+   Pricing and Availability: tick only the United Kingdom, for the app and for
+   each subscription. Set the subscription prices in pounds; Apple collects
+   and pays UK VAT on App Store sales.
+6. **UK legal checks with your adviser** (see "Known judgement calls"):
+   the Online Safety Act assessments, and whether BTS Labs must pay the ICO
+   data protection fee.
+7. **Decide on Sign in with Apple** (see "4.8 sign in with Apple"): turn it on
+   on the server, or leave it off. Either is fine; the button only appears
+   when the server offers it.
+8. **Apple Developer setup.** You need an Apple Developer Program membership,
    the bundle ID `com.ridercomms.app`, and signing via
    `npx eas-cli build --platform ios --profile production`, then upload to
    TestFlight.
-6. **Test the signed release candidate on two physical iPhones.** Run [Signed iPhone acceptance](#signed-iphone-acceptance) and the checks in `ACCESSIBILITY.md`.
+9. **Test the signed release candidate on two physical iPhones.** Run [Signed iPhone acceptance](#signed-iphone-acceptance) and the checks in `ACCESSIBILITY.md`.
 
 ## App Store Connect answers
 
@@ -26,9 +45,10 @@ Draft App Store Connect answers for Rider Comms. Verify them against the signed 
 | Support URL | https://btslabs.co.uk/support/ |
 | Marketing URL (optional) | https://btslabs.co.uk/apps/rider-comms/ |
 | Category | Navigation (primary), Social Networking (secondary) |
-| Price | Proposed free download. Premium and Premium+ are monthly auto-renewing subscriptions. Verify availability and localized prices in App Store Connect and against the prices shown by StoreKit for each intended storefront. See `SUBSCRIPTIONS.md`. |
-| Sign-in required | Yes. Give the demo account in Review Notes. |
-| Encryption export | **Decide before the first upload** (see "Known judgement calls"). The build currently declares `ITSAppUsesNonExemptEncryption: false`. |
+| Availability | United Kingdom only |
+| Price | Free download. Premium and Premium+ are monthly auto-renewing subscriptions, priced in pounds for the UK storefront. Check the prices StoreKit shows on the signed build match App Store Connect. See `SUBSCRIPTIONS.md`. |
+| Sign-in required | Yes. Give the demo account in Review Notes. Riders sign in with a Rider Comms username and password, or with Sign in with Apple when the server turns it on. |
+| Encryption export | **Decide before the first App Store submission** (see "Known judgement calls"). The build currently declares `ITSAppUsesNonExemptEncryption: false`. The UK-only release doesn't need the French declaration. |
 | Content rights | The app shows riders' own content, plus Google and Apple maps under their terms. Route photos are licensed (`ROUTE_IMAGE_LICENSES.md`). |
 
 ### Age rating questionnaire
@@ -56,6 +76,7 @@ For every row: not used for tracking, and no third-party advertising.
 | Location → Precise location | Yes | App functionality |
 | User content → Emails or text messages (chat) | Yes | App functionality |
 | User content → Other user content (profile, hideouts, hazard reports) | Yes | App functionality |
+| Purchases → Purchase history (which plan, renewal date) | Yes | App functionality |
 | Usage data → Product interaction (last active, first ride) | Yes | Analytics |
 | Diagnostics → Crash data | No | App functionality |
 
@@ -77,8 +98,8 @@ check it again if a feature changes.
 Keywords leave out "rider" and "comms" because Apple already indexes the
 app name. The copy doesn't mention police or speed-camera reports: warning
 of speed cameras is illegal in some countries (the Terms flag this for legal
-review), so settle that, and the countries the app is listed in, before
-advertising it.
+review). The first release is UK only; settle this before listing the app in
+any other country, and before advertising it.
 
 **Description (4,000):**
 
@@ -129,6 +150,11 @@ take them from a TestFlight build rather than the PWA.
 >
 > **Demo account:** [username] / [password] (email verified). A second account
 > [username2] is already a friend for testing chat and rides.
+>
+> **Sign in with Apple** is offered on the sign-in and sign-up screens when
+> it's turned on. Deleting an account that used it revokes the Apple
+> sign-in for this app. [Delete this paragraph if Sign in with Apple is off
+> for the submitted build.]
 >
 > **Background audio** is used for live voice chat with your group while
 > riding (the screen is usually off) and for spoken turn-by-turn directions.
@@ -203,6 +229,7 @@ These answers match what the app sends off the device.
 | Privacy policy | https://alidd11.github.io/rider-comms/privacy.html |
 | Account deletion URL | https://alidd11.github.io/rider-comms/support.html. The "Delete your account" section covers deleting from the app, on the web without installing the app, and by email. |
 | Ads | No |
+| Countries | United Kingdom only (Production → Countries / regions) |
 | Target audience | 16 and over (the Terms' minimum age); not designed for children |
 | Content rating (IARC) | Users interact, shares location (opt-in), digital purchases (subscriptions), no other mature content |
 | App access | Sign-in required: give the same demo account as App Review |
@@ -250,7 +277,10 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
 - **2.1 completeness:**
   - Settings includes a device-level notification toggle. Verify delivery, routing and opt-out on the signed release candidate.
   - Offline maps were removed.
-  - The placeholder Apple, Google and Discord sign-in buttons were removed.
+  - The placeholder Google and Discord sign-in buttons were removed. Sign in
+    with Apple is real, and its button only appears when the server turns
+    it on (`GET /auth/apple/availability`), so a reviewer never sees a
+    button that doesn't work.
   - Hideouts use a map picker instead of typed coordinates.
   - All "test build" and "coming soon" wording is gone.
 - **3.1.1 / 3.1.2 payments:**
@@ -262,7 +292,13 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
     Policy links. Add the same two links to the App Store description.
   - The server grants a plan only after the store confirms the purchase;
     the app can't set its own plan.
-- **4.8 sign in with Apple:** not required, because there is no third-party sign-in.
+- **4.8 sign in with Apple:** the only sign-in options are a Rider Comms
+  account and Sign in with Apple, so there is no third-party sign-in that
+  would require it. When it's on, account deletion also revokes the rider's
+  Apple sign-in (`backend/src/appleRevocationOutbox.ts`). To turn it on, set
+  `APPLE_SIGN_IN_ENABLED`, `APPLE_SIGN_IN_TEAM_ID`, `APPLE_SIGN_IN_KEY_ID`,
+  `APPLE_SIGN_IN_PRIVATE_KEY` and `APPLE_SIGN_IN_REFRESH_KEY` on the server,
+  using a Sign in with Apple key from the Apple Developer account.
 - **5.1.1 data and permissions:**
   - Permission strings explain each use.
   - Purpose strings that SDK plugins add for APIs the app doesn't use (camera,
@@ -309,9 +345,10 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
   accessing the encryption within Apple's operating system." The build
   currently says `false` (exempt), which is accurate only if the app
   qualifies for an exemption. Many voice apps answer instead: uses
-  encryption, standard algorithms. That answer also asks whether the app is
-  offered in France, which needs a declaration to ANSSI. Ask your lawyer or
-  export adviser. If the answer is "uses standard encryption", set
+  encryption, standard algorithms. Apple asks this whatever the storefront.
+  The follow-up question about France (an ANSSI declaration) doesn't apply
+  while the app is UK only, but comes back if France is added. Ask your
+  lawyer or export adviser. If the answer is "uses standard encryption", set
   `ITSAppUsesNonExemptEncryption` to `true` in `mobile/app.json` and answer
   the questions in App Store Connect.
 
@@ -320,5 +357,13 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
   Rider Comms is built around riders finding and talking to each other, so
   requiring an account is defensible. If App Review pushes back, the fix is
   to let the map and routes open signed-out.
+- **UK Online Safety Act.** Chat, Nearby Voice and shared hazards make Rider
+  Comms a user-to-user service. Ofcom expects a written illegal-content risk
+  assessment and a children's access assessment. The Terms set a minimum age
+  of 16, and sign-up asks riders to confirm their age; if the children's
+  access assessment finds children are likely to use the app, the children's
+  safety duties apply and may need stronger age checks. Settle this with
+  your adviser before launch. Report, block, mute, server-side filtering and
+  the moderation queue are already in place.
 - **Nearby Voice connects riders who aren't friends.** That's the product. The
   rider list with mute, report and block, plus filtering and moderation, addresses guideline 1.2. Confirm the moderation coverage before submission.
