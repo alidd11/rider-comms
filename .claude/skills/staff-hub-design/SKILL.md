@@ -130,6 +130,13 @@ there, then check the page with each role's permissions (tests mock roles
 through `mockModerationApi(page, { role })`). A role that can't use a page
 sees "Your role doesn't include this page", not an error.
 
+## Density
+
+Staff can turn on "Compact rows" from the account menu (wide screens only;
+phones keep 44px touch targets). It sets `data-density="compact"` on
+`<html>`. A new list or table that should tighten adds its row rule to the
+Density block at the end of `admin.css`; never shrink text for density.
+
 ## Phones
 
 The Hub is an installed web app too. At 390px: no horizontal page scroll,

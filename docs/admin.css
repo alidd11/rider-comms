@@ -1569,7 +1569,7 @@ th.num .sort-button { flex-direction: row-reverse; }
 @media (min-width: 1024px) { .safety-panels { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
 .safety-kpis { margin-bottom: 16px; }
 /* Keyboard shortcuts are for keyboards: not offered in the phone menu. */
-@media (max-width: 899px) { .account-shortcuts { display: none !important; } }
+@media (max-width: 899px) { .account-shortcuts, .account-density { display: none !important; } }
 
 /* ------------------------------------------------------------ Dropdowns */
 .dropdown { position: relative; display: inline-flex; }
@@ -1685,3 +1685,14 @@ th.num .sort-button { flex-direction: row-reverse; }
   .filter-select { flex: 1 1 auto; max-width: none; min-width: 0; }
   .filter-count { flex-basis: 100%; margin-left: 0; }
 }
+
+/* ------------------------------------------------------------- Density */
+/* "Compact rows" in the account menu: tighter rows for scanning long queues.
+   Wide screens only: phones keep their 44px touch targets. */
+@media (min-width: 900px) {
+  :root[data-density="compact"] .table td { height: 40px; padding-top: 6px; padding-bottom: 6px; }
+  :root[data-density="compact"] .list-row { min-height: 44px; padding-top: 7px; padding-bottom: 7px; }
+  :root[data-density="compact"] .inbox-item { padding-top: 9px; padding-bottom: 9px; }
+  :root[data-density="compact"] .case-item { padding-top: 9px; padding-bottom: 9px; }
+}
+.staff-footer-icon-action[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }

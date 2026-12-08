@@ -463,6 +463,7 @@
     signOut: ['M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3', 'M10.5 11 13.5 8l-3-3', 'M13.5 8H6.5'],
     device: ['M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z', 'M7 12.5h2'],
     keyboard: ['M2 4.5h12v7H2z', 'M4.5 7h.01M7 7h.01M9 7h.01M11.5 7h.01', 'M5 9.5h6'],
+    rows: ['M2.5 4h11', 'M2.5 8h11', 'M2.5 12h11'],
     bell: ['M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z', 'M6.5 14a1.6 1.6 0 0 0 3 0'],
     download: ['M8 2.5v8', 'M4.5 7 8 10.5 11.5 7', 'M2.5 13.5h11'],
     more: ['M3 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M7 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
@@ -5710,6 +5711,21 @@
   const securityButton = el('button', { type: 'button', class: 'staff-footer-icon-action',
     'aria-label': 'Account security', title: 'Account security' }, [icon('lock'), actionLabel('Account security')]);
   securityButton.addEventListener('click', () => { setAccountMenu(false); void openSecurityDialog(); });
+  // Compact rows: tighter tables and lists for people who scan long queues.
+  // A per-browser preference, like the reporting period.
+  const DENSITY_KEY = 'rider-comms-staff-density';
+  const readDensity = () => { try { return localStorage.getItem(DENSITY_KEY) === 'compact'; } catch { return false; } };
+  const applyDensity = (compact) => { document.documentElement.dataset.density = compact ? 'compact' : 'comfortable'; };
+  applyDensity(readDensity());
+  const densityButton = el('button', { type: 'button', class: 'staff-footer-icon-action account-density',
+    'aria-label': 'Compact rows', 'aria-pressed': String(readDensity()), title: 'Compact rows' }, [icon('rows'), actionLabel('Compact rows')]);
+  densityButton.addEventListener('click', () => {
+    const compact = densityButton.getAttribute('aria-pressed') !== 'true';
+    densityButton.setAttribute('aria-pressed', String(compact));
+    applyDensity(compact);
+    try { localStorage.setItem(DENSITY_KEY, compact ? 'compact' : 'comfortable'); } catch { /* Per-browser preference only. */ }
+    for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.();
+  });
   const shortcutsButton = el('button', { type: 'button', class: 'staff-footer-icon-action account-shortcuts',
     'aria-label': 'Keyboard shortcuts', title: 'Keyboard shortcuts' }, [icon('keyboard'), actionLabel('Keyboard shortcuts')]);
   shortcutsButton.addEventListener('click', () => { setAccountMenu(false); openShortcuts(); });
@@ -5753,7 +5769,7 @@
         el('span', { class: 'staff-footer-meta' }, [footerRole]),
       ]),
     ]),
-    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, shortcutsButton, signOutButton]),
+    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, densityButton, shortcutsButton, signOutButton]),
     ]),
   );
   signOutButton.addEventListener('click', async () => {

@@ -4069,3 +4069,21 @@ test('design standard: every list filters through one filter bar, with search bo
   await page.getByRole('group', { name: 'Content type' }).getByRole('button', { name: 'Scenic routes' }).click();
   await expect(page.locator('.filter-bar form[role="search"] button[type="submit"]')).toHaveText('Search');
 });
+
+test('compact rows: staff can tighten tables and lists from the account menu, and it is remembered', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#riders');
+  const row = page.locator('.only-desktop tbody tr').first();
+  const comfortable = (await row.boundingBox()).height;
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  const toggle = page.getByRole('button', { name: 'Compact rows' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+  expect((await row.boundingBox()).height).toBeLessThan(comfortable);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+});
