@@ -10,7 +10,7 @@ export const MAP_HEADER_BUTTON_SIZE = 50;
 export function MapHeaderWarning({ message, top, action, onAction, onHeight, warning = false, night = false, showGlow = true, fused = false }: {
   message: string;
   top: number;
-  action: 'retry' | 'dismiss';
+  action: 'retry' | 'dismiss' | 'search';
   onAction: () => void;
   onHeight: (height: number) => void;
   warning?: boolean;
@@ -27,8 +27,8 @@ export function MapHeaderWarning({ message, top, action, onAction, onHeight, war
           color={navigationGuidancePanelColors.text} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
         <Text accessibilityRole="alert" accessibilityLiveRegion={warning ? 'polite' : 'assertive'} style={styles.message}>{message}</Text>
         <Pressable onPress={onAction} style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-          accessibilityRole="button" accessibilityLabel={action === 'retry' ? 'Retry Nearby Voice' : 'Dismiss map message'}>
-          <Ionicons name={action === 'retry' ? 'refresh' : 'close'} size={20} color={navigationGuidancePanelColors.text} />
+          accessibilityRole="button" accessibilityLabel={action === 'search' ? 'Find a route' : action === 'retry' ? 'Retry Nearby Voice' : 'Dismiss map message'}>
+          <Ionicons name={action === 'search' ? 'search-outline' : action === 'retry' ? 'refresh' : 'close'} size={20} color={navigationGuidancePanelColors.text} />
         </Pressable>
       </MapNoticeSurface>
     </>

@@ -63,7 +63,8 @@ test('the copy action blocks repeated taps while the clipboard is pending', asyn
   await act(async () => { press(); press(); });
   expect(setString).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: 'Copy app details', busy: true, disabled: true })).toBeTruthy();
-  expect(screen.getByText('Copying…')).toBeTruthy();
+  if (Platform.OS === 'ios') expect(screen.queryByText('Copying…')).toBeNull();
+  else expect(screen.getByText('Copying…')).toBeTruthy();
   await act(async () => { finish(true); });
   expect(screen.getByRole('button', { name: 'Copy app details', busy: false, disabled: false })).toBeTruthy();
   expect(screen.getByText('App details copied.')).toBeTruthy();

@@ -100,7 +100,7 @@ function DecisionContent({ riderId, client, onBack }: { riderId: string; client:
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }]}>
+      <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" keyboardShouldPersistTaps="handled" contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }]}>
         <ScreenHeader title="Decisions about your account" onBack={item ? () => setSelected(undefined) : onBack} backLabel={item ? 'Back to decisions' : 'Back to inbox'} />
         {!riderId ? <Text style={styles.body}>Sign in to view your decisions.</Text> : null}
         {riderId && !items && !loadError ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading decisions" /> : null}

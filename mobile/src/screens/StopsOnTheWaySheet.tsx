@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { ActivityIndicator, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StopOnTheWay } from '@rider-comms/shared';
+import { mapSheetSurface } from './mapSheetSurface';
 import type { PlaceAlongRoute } from '../api/client';
 import { colors, radii, spacing, type, MIN_TOUCH_TARGET } from '../theme';
 import { styles as placeSearchStyles } from './PlaceSearchBar.styles';
@@ -118,7 +119,7 @@ export function StopsOnTheWaySheet({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} accessible={false} importantForAccessibility="no" />
-      <View accessibilityViewIsModal style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} testID="stops-on-the-way">
+      <View accessibilityViewIsModal style={[styles.sheet, Platform.OS === 'ios' && [mapSheetSurface.shape, mapSheetSurface.fill], { paddingBottom: insets.bottom + spacing.md }]} testID="stops-on-the-way">
         <View style={styles.header}>
           <Text style={styles.title} accessibilityRole="header">On the way</Text>
           <Pressable
@@ -211,7 +212,7 @@ export function StopsOnTheWaySheet({
           </Text>
         ) : null}
         {hasSearch && status === 'ready' && stops.length > 0 ? (
-          <ScrollView style={styles.results} testID="stops-results" keyboardShouldPersistTaps="handled">
+          <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.results} testID="stops-results" keyboardShouldPersistTaps="handled">
             {stops.map(({ place, text, detourSeconds }) => {
               const detour = detourSeconds === null || !text
                 ? (custom && onConfirmStop ? null : 'Detour estimate unavailable') : text;

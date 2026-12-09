@@ -30,6 +30,8 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(Date.now);
+  const [viewportHeight, setViewportHeight] = React.useState(0);
+  const [contentHeight, setContentHeight] = React.useState(0);
   const focus = React.useRef<object | null>(null);
   const pending = React.useRef<object | null>(null);
 
@@ -103,9 +105,23 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
 
   const items = snapshot?.items.filter((item) => item.endsAt > now && (item.kind === 'update' || snapshot.offersEnabled)) ?? [];
   const loading = Boolean(riderId) && !snapshot && !error;
+  // Let native measure the full content, including large text and safe areas.
+  // Allow for fractional layout rounding; an empty or short inbox stays still.
+  const needsScroll = viewportHeight > 0 && contentHeight > viewportHeight + 1;
 
   return (
-    <ScrollView alwaysBounceVertical={false} overScrollMode="auto" contentInsetAdjustmentBehavior="never" testID="member-inbox-scroll" style={styles.screen} contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }]}>
+    <ScrollView
+      testID="member-inbox-scroll"
+      style={styles.screen}
+      contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }]}
+      contentInsetAdjustmentBehavior="never"
+      onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+      onContentSizeChange={(_width, height) => setContentHeight(height)}
+      scrollEnabled={needsScroll}
+      alwaysBounceVertical={false}
+      alwaysBounceHorizontal={false}
+      overScrollMode="auto"
+    >
       <ScreenHeader title="Inbox" onBack={onBack} backLabel="Back to menu" />
       {riderId ? <Pressable accessibilityRole="button" onPress={onDecisions} style={({ pressed }) => [styles.action, pressed && pressedFeedback]}>
         <Text style={styles.actionText}>Decisions about your account</Text>

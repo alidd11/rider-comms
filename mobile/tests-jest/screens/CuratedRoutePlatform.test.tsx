@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { Alert, Image, Linking, Platform, StyleSheet } from 'react-native';
+import { Alert, Dimensions, Image, Linking, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { CuratedRouteBrowser } from '../../src/routes/CuratedRouteBrowser';
 import { CURATED_ROUTES, googleMapsDirectionsUrl } from '../../src/routes/curatedRoutes';
 import { routeHeroImageUri } from '../../src/routes/routeImages';
+import { mapSheetSurface, mapSheetTopInset } from '../../src/screens/mapSheetSurface';
 
 const mockGetDrivingRoute = jest.fn().mockResolvedValue(null);
 const mockClient = { getDrivingRoute: mockGetDrivingRoute };
@@ -47,6 +48,24 @@ async function openOverview() {
   await fireEvent.press(screen.getByRole('button', { name: `View ${route.name} route overview` }));
   return { navigate, guide };
 }
+
+test.each([['ios', 844, true], ['ios', 640, false], ['android', 844, false]] as const)(
+  'uses the search sheet on %s at %i points only when it fits',
+  async (platform, height, compact) => {
+    Platform.OS = platform;
+    jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height, scale: 3, fontScale: 1 });
+    await openOverview();
+    const panel = screen.getByTestId('scenic-route-overview-panel');
+    expect(panel.props.accessibilityViewIsModal).toBe(true);
+    const style = StyleSheet.flatten(panel.props.style);
+    if (compact) {
+      expect(style).toMatchObject({ ...StyleSheet.flatten(mapSheetSurface.shape), marginTop: mapSheetTopInset(height, 59) });
+    } else {
+      expect(style.marginTop).toBeUndefined();
+    }
+    await fireEvent.press(screen.getByRole('button', { name: 'Close route overview' }));
+  },
+);
 
 test('keeps overview artwork full-bleed, with safe-area padding on its copy and controls', async () => {
   await openOverview();

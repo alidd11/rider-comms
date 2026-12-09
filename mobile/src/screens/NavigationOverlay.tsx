@@ -2,8 +2,10 @@
 // #navSummary and the navigation control dock). MapScreen owns the state;
 // these only draw it.
 import * as React from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
+import { RoadHazardIcon } from '../components/RoadHazardIcon';
+import { ActivityIndicator, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import type { InAppNavigationRoute } from '../api/directions';
 import type { NavigationRouteHazard } from '../navigationRoadEvents';
 import {
@@ -21,10 +23,10 @@ import { NavigationManeuverGlyph } from '../components/NavigationManeuverGlyph';
 import { hasStructuredNavigationManeuver } from '../navigationLiveActivity';
 import { NavigationRoadAhead } from '../components/NavigationRoadAhead';
 import { styles } from './MapScreen.styles';
+import { mapSheetSurface } from './mapSheetSurface';
 import { ROUTE_UPDATED_NOTICE } from './useInAppNavigation';
 import { haptics } from '../haptics';
 import { RouteStopList } from './RouteStopList';
-import { NavigationMusicControls } from './NavigationMusicControls';
 import type { NavigationStop } from './useInAppNavigation';
 
 // The turn banner uses the guidance colour day and night, with white type;
@@ -129,7 +131,7 @@ export function NavigationBanner({
               Without a named road, the action and full instruction show. */}
           <Text
             numberOfLines={upcomingTextOnly ? undefined : roadName ? 2 : 1}
-            style={[styles.navigationInstruction, roadName && !upcomingTextOnly ? styles.navigationRoad : null, guidance.text]}
+            style={[styles.navigationInstruction, roadName && !upcomingTextOnly ? styles.navigationRoad : null, fullWidth && upcomingTextOnly && styles.navigationTextOnlyInstruction, guidance.text]}
             accessibilityLiveRegion="polite"
             accessibilityLabel={guidanceInstruction}
           >
@@ -143,7 +145,7 @@ export function NavigationBanner({
         </View>
       </View>
       {showFollowing && followingStep ? (
-        <View style={[styles.navigationNextPreview, fullWidth && styles.navigationNextPreviewCompact, guidance.strip, isNight && guidance.stripNight]}>
+        <View style={[styles.navigationNextPreview, fullWidth && styles.navigationNextPreviewCompact, fullWidth && followingTextOnly && styles.navigationNextTextOnly, guidance.strip, isNight && guidance.stripNight]}>
           {followingTextOnly ? null : (
             <View style={styles.navigationNextGlyph} testID="navigation-following-maneuver">
               <NavigationManeuverGlyph
@@ -154,8 +156,8 @@ export function NavigationBanner({
               />
             </View>
           )}
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNextLabel, guidance.softText]}>Then</Text>
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={followingTextOnly ? 2 : 1} style={[styles.navigationNextInstruction, guidance.text]} accessibilityLabel={followingStep.instruction}>{followingTextOnly ? followingStep.instruction : navigationInstructionRoad(followingStep.instruction) ?? followingStep.instruction}</Text>
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNextLabel, fullWidth && followingTextOnly && styles.navigationNextTextOnlyLabel, guidance.softText]}>Then</Text>
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} numberOfLines={followingTextOnly ? 2 : 1} style={[styles.navigationNextInstruction, fullWidth && followingTextOnly && styles.navigationNextTextOnlyCopy, guidance.text]} accessibilityLabel={followingStep.instruction}>{followingTextOnly ? followingStep.instruction : navigationInstructionRoad(followingStep.instruction) ?? followingStep.instruction}</Text>
         </View>
       ) : null}
       <NavigationRoadAhead alerts={roadAlerts} unit={unitSystem} />
@@ -256,37 +258,56 @@ export function NavigationTripSummary({
       onRemove: (index: number) => void;
     };
     onSkipStop?: () => void;
-    allowMusicControls?: boolean;
     onOpenNearbyRiders?: () => void;
   };
 }): React.JSX.Element {
   const { night: isNight, palette } = useNavigationPalette();
   const [expanded, setExpanded] = React.useState(false);
-  const open = expanded && Boolean(tripDetails);
+  const canShowDetails = Boolean(tripDetails);
+  const open = expanded && canShowDetails;
   const compactIos = Platform.OS === 'ios';
-  React.useEffect(() => { if (!tripDetails) setExpanded(false); }, [tripDetails]);
+  const canShowDetailsRef = React.useRef(canShowDetails);
+  canShowDetailsRef.current = canShowDetails;
+  React.useEffect(() => { if (!canShowDetails) setExpanded(false); }, [canShowDetails]);
+  const snapDetails = React.useCallback((next: boolean) => {
+    if (!canShowDetailsRef.current || next === open) return;
+    haptics.select();
+    setExpanded(next);
+  }, [open]);
+  // The header owns panel swipes; the turns list and trip actions keep their
+  // normal scroll and touch responders. Ride Safe removes the header entirely.
+  const tripSwipe = React.useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, { dx, dy }) =>
+      canShowDetailsRef.current && Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
+    onPanResponderRelease: (_event, { dx, dy }) => {
+      if (Math.abs(dy) >= 36 && Math.abs(dy) > Math.abs(dx)) snapDetails(dy < 0);
+    },
+  }), [snapDetails]);
   const label = [styles.navigationSummaryLabel, isNight && night.mutedText];
   const value = [styles.navigationSummaryValue, isNight && night.primaryText];
   const divider = [styles.navigationSummaryDivider, isNight && night.divider];
   return (
-    <View testID="navigation-summary" style={[styles.navigationSummary, isNight && night.card, { paddingBottom: bottomPadding }]} onLayout={measured(onHeight)}>
+    <View testID="navigation-summary" style={[styles.navigationSummary, compactIos && [mapSheetSurface.shape, mapSheetSurface.dock, styles.navigationSummaryFused], isNight && night.card, { paddingBottom: bottomPadding }]} onLayout={measured(onHeight)}>
       {tripDetails ? (
-        <Pressable
-          testID="navigation-trip-toggle"
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
-          accessibilityLabel={open ? 'Hide trip details' : 'Show trip details'}
-          hitSlop={{ top: 8, bottom: 8, left: 40, right: 40 }}
-          onPress={() => { haptics.select(); setExpanded((value) => !value); }}
-          style={[styles.navigationSummaryHandleButton, compactIos && styles.navigationSummaryDetailsButton]}
-        >
-          {compactIos ? (
-            <>
-              <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationSummaryDetailsButtonText, isNight && night.mutedText]}>{open ? 'Hide trip details' : 'Trip details'}</Text>
-              <Ionicons name={open ? 'chevron-down' : 'chevron-up'} size={14} color={palette.textSecondary} />
-            </>
-          ) : <View style={[styles.navigationSummaryHandle, isNight && night.handle]} /> }
-        </Pressable>
+        <View testID="navigation-trip-swipe" {...tripSwipe.panHandlers}>
+          <Pressable
+            testID="navigation-trip-toggle"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            accessibilityLabel={open ? 'Hide trip details' : 'Show trip details'}
+            hitSlop={{ top: 8, bottom: 8, left: 40, right: 40 }}
+            accessibilityHint={open ? 'Collapses the trip panel' : 'Opens turns and trip actions'}
+            onPress={() => snapDetails(!open)}
+            style={[styles.navigationSummaryHandleButton, compactIos && styles.navigationSummaryDetailsButton]}
+          >
+            {compactIos ? (
+              <>
+                <View testID="navigation-trip-grabber" style={[styles.navigationSummaryHandle, styles.navigationSummaryGrabber, isNight && night.handle]} />
+                <Text accessible={false} maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationSummaryDetailsButtonText, isNight && night.mutedText]}>Trip details</Text>
+              </>
+            ) : <View style={[styles.navigationSummaryHandle, isNight && night.handle]} /> }
+          </Pressable>
+        </View>
       ) : (
         <View style={[styles.navigationSummaryHandle, isNight && night.handle]} />
       )}
@@ -295,25 +316,25 @@ export function NavigationTripSummary({
           <View style={styles.navigationTripActions}>
             {!tripDetails.stopEditor && tripDetails.stopLabel && tripDetails.onSkipStop ? (
               <Pressable accessibilityRole="button" accessibilityLabel={`Skip the stop at ${tripDetails.stopLabel}`} onPress={() => { setExpanded(false); haptics.select(); tripDetails.onSkipStop?.(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
-                <Ionicons name="play-skip-forward" size={22} color={palette.textPrimary} />
-                <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Skip stop</Text>
+                <RiderActionGlyph action="skip" color={palette.textPrimary} />
+                {!compactIos && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Skip stop</Text>}
               </Pressable>
             ) : !tripDetails.stopEditor || tripDetails.stopEditor.canAdd ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Add stop" onPress={() => { setExpanded(false); tripDetails.onAddStop(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
-                <Ionicons name="add" size={22} color={palette.textPrimary} />
-                <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Add stop</Text>
+                <RiderActionGlyph action="add" color={palette.textPrimary} />
+                {!compactIos && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Add stop</Text>}
               </Pressable>
             ) : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Share ETA" onPress={tripDetails.onShareEta} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
-              <Ionicons name="share-outline" size={22} color={palette.textPrimary} />
-              <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Share ETA</Text>
+              <RiderActionGlyph action="share" color={palette.textPrimary} />
+              {!compactIos && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Share ETA</Text>}
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel={compactIos ? 'End trip' : 'End navigation from trip details'} onPress={() => { haptics.tap(); onEnd(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
-              <Ionicons name="close" size={22} color={palette.danger} />
+              {!compactIos && <RiderActionGlyph action="close" color={palette.danger} />}
               <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, { color: palette.danger }]}>{compactIos ? 'End trip' : 'End'}</Text>
             </Pressable>
           </View>
-          <ScrollView style={styles.navigationTripTurns} nestedScrollEnabled>
+          <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.navigationTripTurns} nestedScrollEnabled>
             {tripDetails.onOpenNearbyRiders && (
               <Pressable accessibilityRole="button" accessibilityLabel="Nearby riders"
                 onPress={() => { setExpanded(false); tripDetails.onOpenNearbyRiders?.(); }}
@@ -322,7 +343,6 @@ export function NavigationTripSummary({
                 <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Nearby riders</Text>
               </Pressable>
             )}
-            {tripDetails.allowMusicControls && <NavigationMusicControls />}
             {tripDetails.stopEditor ? (
               <RouteStopList stops={tripDetails.stopEditor.stops} busy={tripDetails.stopEditor.busy}
                 onMove={tripDetails.stopEditor.onMove} onRemove={tripDetails.stopEditor.onRemove} />
@@ -427,7 +447,9 @@ export function NavigationControls({
   onToggleMute,
   onOverviewOrFollow,
   voice,
+  musicControl,
 }: {
+  musicControl?: React.ReactNode;
   bottom: number;
   canReport: boolean;
   muted: boolean;
@@ -444,15 +466,16 @@ export function NavigationControls({
 }): React.JSX.Element {
   const showOverview = following;
   return (
-    <View style={[styles.navigationActions, { bottom }]}>
+    <View pointerEvents="box-none" style={[styles.navigationActions, { bottom }]}>
+      {musicControl}
       {canReport && (
         <Pressable
-          style={({ pressed }) => [styles.navigationActionButton, pressed && styles.navigationActionButtonPressed]}
+          style={({ pressed }) => [styles.navigationActionButton, styles.navigationActionHazard, pressed && styles.navigationActionButtonPressed]}
           onPress={() => { haptics.tap(); onReport(); }}
           accessibilityRole="button"
           accessibilityLabel="Report on the road"
         >
-          <MaterialCommunityIcons name="alert-plus" size={24} color={colors.textPrimary} />
+          <RoadHazardIcon size={24} />
         </Pressable>
       )}
       {voice ? (

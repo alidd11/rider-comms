@@ -2,12 +2,13 @@
 // a chosen place with its route, the ways there before Start, and
 // "You’ve arrived" after a route.
 import * as React from 'react';
-import { Linking, PanResponder, Pressable, ScrollView, Text, View } from 'react-native';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
+import { Linking, PanResponder, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { NavigationTarget } from '../navigationLinks';
 import { formatNavigationDistance, formatNavigationDuration } from '../navigationGuidance';
 import type { UnitSystem } from '../settings/SettingsContext';
-import { colors, pressedFeedback } from '../theme';
+import { colors, MIN_TOUCH_TARGET, pressedFeedback } from '../theme';
 import { haptics } from '../haptics';
 import { routeTrafficDelayText, routeTrafficNote, type RouteStyle } from '@rider-comms/shared';
 import { styles } from './MapScreen.styles';
@@ -212,21 +213,21 @@ function PlaceContactActions({ name, phone, website }: {
         {phone ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel={`Call ${name}`}
-            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, pressed && pressedFeedback]}
+            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, Platform.OS === 'ios' && { minHeight: MIN_TOUCH_TARGET }, pressed && pressedFeedback]}
             onPress={() => void open(`tel:${phone.replace(/[ ().-]/g, '')}`, 'Couldn’t open the phone app.')}
           >
-            <Ionicons name="call-outline" size={18} color={colors.textPrimary} />
-            <Text style={styles.destinationSecondaryTitle}>Call</Text>
+            <RiderActionGlyph action="call" androidSize={18} />
+            {Platform.OS !== 'ios' && <Text style={styles.destinationSecondaryTitle}>Call</Text>}
           </Pressable>
         ) : null}
         {website ? (
           <Pressable
             accessibilityRole="link" accessibilityLabel={`Open website for ${name}`}
-            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, pressed && pressedFeedback]}
+            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, Platform.OS === 'ios' && { minHeight: MIN_TOUCH_TARGET }, pressed && pressedFeedback]}
             onPress={() => void open(website, 'Couldn’t open the website.')}
           >
-            <Ionicons name="globe-outline" size={18} color={colors.textPrimary} />
-            <Text style={styles.destinationSecondaryTitle}>Website</Text>
+            <RiderActionGlyph action="website" androidSize={18} />
+            {Platform.OS !== 'ios' && <Text style={styles.destinationSecondaryTitle}>Website</Text>}
           </Pressable>
         ) : null}
       </View>
@@ -447,8 +448,9 @@ type SheetSize = 'min' | 'peek' | 'list';
  * chooses one, as on the map). Parked only: MapScreen starts the shown route
  * itself if Ride Safe locks.
  */
-export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = false, ride, hazards = [], onChoose, onStart, onShare, onRemoveStop, stopEditor }: {
+export function RoutePreviewSheet({ bottom, fused = false, preview, unitSystem, replanning = false, ride, hazards = [], onChoose, onStart, onShare, onRemoveStop, stopEditor }: {
   bottom: number;
+  fused?: boolean;
   preview: RoutePreview;
   unitSystem: UnitSystem;
   /** Recalculates after a route style or avoidance change. */
@@ -558,7 +560,13 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
   );
 
   return (
-    <View testID="route-preview" style={[styles.routePreviewSheet, { bottom }]} accessibilityViewIsModal>
+    <View
+      testID="route-preview"
+      style={[styles.routePreviewSheet, fused
+        ? [mapSheetSurface.shape, mapSheetSurface.fill, mapSheetSurface.dock, { paddingBottom: bottom }]
+        : { bottom }]}
+      accessibilityViewIsModal
+    >
       <View {...pan.panHandlers} testID="route-preview-drag">
         <Pressable
           testID="route-preview-handle"
@@ -590,7 +598,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
         )}
       </View>
       {nativeRouteChoices}
-      <ScrollView testID="route-preview-scroll" style={routesOpen ? styles.routePreviewScrollOpen : stopEditor && (preview.stops?.length ?? 0) > 0 ? { maxHeight: 148 } : undefined} scrollEnabled={routesOpen || Boolean(stopEditor)} showsVerticalScrollIndicator={false}>
+      <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" testID="route-preview-scroll" style={routesOpen ? styles.routePreviewScrollOpen : stopEditor && (preview.stops?.length ?? 0) > 0 ? { maxHeight: 148 } : undefined} scrollEnabled={routesOpen || Boolean(stopEditor)} showsVerticalScrollIndicator={false}>
         {stopEditor && !small ? (
           <RouteStopList stops={preview.stops ?? []} busy={replanning} onMove={stopEditor.onMove} onRemove={stopEditor.onRemove} />
         ) : preview.stop && !small ? (

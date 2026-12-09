@@ -336,3 +336,21 @@ it('shows a single iPhone discovery/search surface and restores the drawer on cl
     expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
   } finally { ios.restore(); }
 });
+
+it('opens the existing search from an explicit route request and does not reopen on an unchanged request', async () => {
+  const original = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const view = await render(<Harness />);
+    expect(screen.queryByRole('button', { name: 'Back to map' })).toBeNull();
+    await view.rerender(<Harness destinationSearchRequest={1} />);
+    expect(await screen.findByRole('button', { name: 'Back to map' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
+    await view.rerender(<Harness destinationSearchRequest={1} />);
+    expect(screen.queryByRole('button', { name: 'Back to map' })).toBeNull();
+    await view.rerender(<Harness destinationSearchRequest={2} />);
+    expect(await screen.findByRole('button', { name: 'Back to map' })).toBeTruthy();
+  } finally {
+    Platform.OS = original;
+  }
+});

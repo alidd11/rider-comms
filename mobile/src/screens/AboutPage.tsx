@@ -1,9 +1,9 @@
 import * as React from 'react';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import * as Clipboard from 'expo-clipboard';
-import { colors } from '../theme';
+import { colors, MIN_TOUCH_TARGET } from '../theme';
 import { styles } from './SettingsScreen.styles';
 import { useSettings } from '../settings/SettingsContext';
 
@@ -52,11 +52,11 @@ export function AboutPage({ title }: { title?: string } = {}): React.JSX.Element
             accessibilityState={{ busy, disabled: busy }}
             disabled={busy}
             testID="copy-app-details"
-            style={({ pressed }) => [styles.myProfileEdit, styles.helpContact, styles.aboutCopy, (busy || pressed) && styles.sheetActionDisabled]}
+            style={({ pressed }) => [styles.myProfileEdit, styles.helpContact, styles.aboutCopy, Platform.OS === 'ios' && { width: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET, paddingHorizontal: 0 }, (busy || pressed) && styles.sheetActionDisabled]}
             onPress={() => void copyDetails()}
           >
-            {busy ? <ActivityIndicator size="small" color={colors.accentText} /> : <Ionicons name="copy-outline" size={17} color={colors.accentText} accessible={false} />}
-            <Text style={styles.myProfileEditText}>{busy ? 'Copying…' : 'Copy app details'}</Text>
+            {busy ? <ActivityIndicator size="small" color={colors.accentText} /> : <RiderActionGlyph action="copy" androidSize={17} color={colors.accentText} />}
+            {Platform.OS !== 'ios' && <Text style={styles.myProfileEditText}>{busy ? 'Copying…' : 'Copy app details'}</Text>}
           </Pressable>
           {result ? <Text accessibilityLiveRegion="polite" style={[styles.aboutSummaryValue, copyState === 'failed' && { color: colors.danger }]}>{result}</Text> : null}
         </View>

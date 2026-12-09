@@ -137,6 +137,8 @@ export function ScenicRoutesScreen(): React.JSX.Element {
   return (
     <View testID="scenic-routes-frame" style={[styles.container, { paddingLeft: insets.left, paddingRight: insets.right }]}>
       <ScrollView
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xxl }]}
         contentInsetAdjustmentBehavior="never"
@@ -154,6 +156,9 @@ export function ScenicRoutesScreen(): React.JSX.Element {
         />
 
         <ScrollView
+          alwaysBounceVertical={false}
+          alwaysBounceHorizontal={false}
+          overScrollMode="auto"
           keyboardShouldPersistTaps="handled"
           horizontal
           showsHorizontalScrollIndicator={false}

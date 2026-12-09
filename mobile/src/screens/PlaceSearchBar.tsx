@@ -24,7 +24,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, elevation, pressedFeedback } from '../theme';
 import { styles } from './PlaceSearchBar.styles';
-import { mapSheetSurface } from './mapSheetSurface';
+import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from './mapSheetSurface';
 import { isSearchQueryValid, IOS_PETROL_SEARCH_RADIUS_METERS, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
 import type { PlaceResult, PlaceSearchFailure, PlaceSuggestion } from '../api/places';
 import { nearbySearchCacheKey, PlacesCache, wrapPlacesSearchWithCache } from '../api/placesCache';
@@ -107,7 +107,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   // not an interactive area or a second provider search.
   const presentsOverMap = appleSearch && showBar;
   const idleDiscovery = presentsOverMap && !saveAs && !query && !focusTypedSearch;
-  const compactBrowse = presentsOverMap && !saveAs && (activeCategory !== null || idleDiscovery) && windowHeight >= 700;
+  const compactBrowse = presentsOverMap && !saveAs && (activeCategory !== null || idleDiscovery) && windowHeight >= COMPACT_MAP_SHEET_MIN_HEIGHT;
   const typeFromBrowse = appleSearch && (activeCategory !== null || idleDiscovery);
   const locationRequired = !near && (!appleSearch || activeCategory !== null);
   const mapSearchShowing = presentsOverMap && open;
@@ -402,7 +402,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
           style={[
             styles.screen,
             compactBrowse
-              ? [styles.nearbySheet, mapSheetSurface.shape, { marginTop: Math.max(insets.top + 56, Math.round(windowHeight * 0.22)) }]
+              ? [styles.nearbySheet, mapSheetSurface.shape, mapSheetSurface.fill, { marginTop: mapSheetTopInset(windowHeight, insets.top) }]
               : { paddingTop: insets.top },
           ]}
           accessibilityViewIsModal
@@ -492,6 +492,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             </Text>
           ) : null}
           <ScrollView
+            alwaysBounceVertical={false}
+            alwaysBounceHorizontal={false}
+            overScrollMode="auto"
             horizontal
             testID="search-category-strip"
             showsHorizontalScrollIndicator
@@ -521,6 +524,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
           {!query && !saveAs && appleSearch && recentQueries.length > 0 ? (
             <FlatList
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
               data={recentQueries}
               keyExtractor={(item) => item}
               keyboardShouldPersistTaps="handled"
@@ -549,6 +555,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             />
           ) : !query && recentPlaces.length > 0 ? (
             <FlatList
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
               data={recentPlaces}
               keyExtractor={(item) => `recent-${item.id}`}
               keyboardShouldPersistTaps="handled"
@@ -572,6 +581,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             )
           ) : (
             <FlatList<PlaceResult | PlaceSuggestion>
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
               data={visibleResults}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"

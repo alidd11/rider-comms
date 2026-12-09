@@ -8,6 +8,8 @@ import { useSettings } from '../settings/SettingsContext';
 import { PLAN_INFO } from '../settings/plans';
 import { RiderAvatar } from '../components/RiderAvatar';
 import { menuChrome } from '../components/menuChrome';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
+import { MenuSocialFooter } from '../components/MenuSocialFooter';
 import { useRide } from '../ride/RideContext';
 import { useFriends } from '../friends/FriendsContext';
 import { useAuth } from '../auth/AuthContext';
@@ -94,9 +96,10 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const stats = menuRideStats(history, unitSystem);
   const historyNow = Date.now();
   const latest = history[0];
-  const latestSummary = latest
-    ? rideHistoryLine(latest, unitSystem, historyNow).split(' · ').slice(0, 2).join(' · ')
-    : 'No recent rides yet.';
+  const [latestDay, latestTime, , latestDistance] = latest ? rideHistoryLine(latest, unitSystem, historyNow).split(' · ') : [];
+  const latestSummary = latest ? `${latestDay} · ${latestTime}` : 'No recent rides yet.';
+  const latestKind = latest?.kind === 'guided_nearby' ? 'Guided with Nearby Voice'
+    : latest?.kind === 'guided' ? 'Guided ride' : 'Group ride';
   const { activeRide } = useRide();
   const { incomingRequests, unreadMessageCount } = useFriends();
   const friendsCount = incomingRequests.length + unreadMessageCount;
@@ -128,11 +131,14 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           style={({ pressed }) => [menuChrome.headerControl, pressed && styles.headerPressed]}
           testID="close-menu"
         >
-          <Ionicons name="close" size={24} color={colors.textPrimary} accessible={false} />
+          <RiderActionGlyph action="close" size={24} />
         </Pressable>
       </View>
 
       <ScrollView
+        alwaysBounceVertical={false}
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
         contentContainerStyle={[menuChrome.insetContent, styles.scroll, { paddingBottom: insets.bottom + spacing.sm }]}
         onLayout={(event) => setMenuHeight(event.nativeEvent.layout.height)}
         onContentSizeChange={(_width, height) => setMenuContentHeight(height)}
@@ -156,19 +162,23 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             }}
             style={({ pressed }) => [styles.profileIdentity, compactHistory && styles.profileIdentityCompact, pressed && styles.rowPressed]}
           >
-            <View style={styles.identityRow}>
-              <RiderAvatar avatarId={avatarId} size={40} />
+            <View style={[styles.identityRow, compactHistory && styles.identityRowCompact]}>
+              <RiderAvatar avatarId={avatarId} size={compactHistory ? (stackMenuContent ? 48 : 56) : 40} />
               <View style={styles.profileCopy}>
-                <Text numberOfLines={1} style={menuChrome.profileName}>{displayName}</Text>
-                <Text numberOfLines={1} style={menuChrome.profileHandle}>{handle}</Text>
+                <Text numberOfLines={compactHistory ? undefined : 1} style={[menuChrome.profileName, compactHistory && styles.profileName]}>{displayName}</Text>
+                <Text numberOfLines={compactHistory ? undefined : 1} style={menuChrome.profileHandle}>{handle}</Text>
               </View>
               {!compactHistory && <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />}
             </View>
             {compactHistory && (
               <View style={styles.historyPreview} testID="menu-profile-history">
+                <View style={[menuChrome.iconTile, styles.lastRideGlyph]}>
+                  <Ionicons name={!latest ? 'time-outline' : latest.kind === 'guided_nearby' ? 'mic-outline' : latest.kind === 'guided' ? 'navigate-outline' : 'people-outline'} size={20} color={colors.accentInk} accessible={false} />
+                </View>
                 <View style={styles.profileCopy}>
-                  <Text style={styles.rideDate}>Recent rides</Text>
-                  <Text style={styles.rideDetails}>{latestSummary}</Text>
+                  <Text style={styles.sectionTitle}>{latest ? 'Last ride' : 'Recent rides'}</Text>
+                  {latest ? <Text style={styles.rideDate}>{latestKind}</Text> : null}
+                  <Text style={styles.rideDetails}>{latestDistance ? `${latestSummary} · ${latestDistance}` : latestSummary}</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />
               </View>
@@ -206,6 +216,11 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
         </View>
 
         <View style={styles.navigationSections}>
+          {riderId ? (
+            <View style={menuChrome.card}>
+              <MenuRow icon="mail-outline" label="Inbox" testID="menu-member-inbox" onPress={() => navigation.navigate('MemberInbox')} />
+            </View>
+          ) : null}
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Ride &amp; explore</Text>
             <View style={menuChrome.card}>
@@ -221,7 +236,6 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
               <MenuRow icon="card-outline" label="Your plan" stackDetail={stackMenuContent} testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
               <MenuRow icon="settings-outline" label="Settings" divided onPress={() => navigation.navigate('Settings')} />
               <MenuRow icon="help-circle-outline" label="Help & Support" divided onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
-              {riderId ? <MenuRow icon="mail-outline" label="Inbox" divided testID="menu-member-inbox" onPress={() => navigation.navigate('MemberInbox')} /> : null}
             </View>
           </View>
           {/* Beta access can resolve while the user taps. Never insert the optional row above those controls. */}
@@ -231,7 +245,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             </View>
           ) : null}
         </View>
-
+        {compactHistory && <MenuSocialFooter />}
       </ScrollView>
     </View>
   );
@@ -245,9 +259,12 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 1 },
   profile: { marginTop: spacing.sm },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 12, paddingHorizontal: 12, paddingVertical: spacing.xs },
-  profileIdentityCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingTop: spacing.sm, paddingBottom: 0 },
+  profileIdentityCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingHorizontal: spacing.md, paddingVertical: spacing.md },
+  profileName: { fontWeight: '800', fontSize: 21, lineHeight: 26 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', flexGrow: 1 },
-  historyPreview: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  identityRowCompact: { gap: spacing.md, paddingVertical: spacing.xs },
+  historyPreview: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, padding: spacing.sm, backgroundColor: colors.surfaceRaised, borderRadius: radii.md },
+  lastRideGlyph: { width: 36, height: 36, backgroundColor: colors.surface },
   history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },
   pastRide: { gap: 3, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   rideDate: { ...type.subheading, color: colors.textPrimary, fontSize: 14, lineHeight: 19 },

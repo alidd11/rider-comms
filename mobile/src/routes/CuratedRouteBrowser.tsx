@@ -20,6 +20,7 @@ import { useAuth } from '../auth/AuthContext';
 import type { InAppNavigationRoute } from '../api/directions';
 import { colors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
 import { styles } from './CuratedRouteBrowser.styles';
+import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from '../screens/mapSheetSurface';
 import { useSettings } from '../settings/SettingsContext';
 import { RouteStopPins } from '../screens/RouteStopPins';
 import {
@@ -112,6 +113,9 @@ function RouteOverview({
   onNavigateFullRoute: (route: CuratedRoute) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const inPanel = Platform.OS === 'ios' && height >= COMPACT_MAP_SHEET_MIN_HEIGHT;
+  const controlsTop = (inPanel ? 0 : insets.top) + spacing.sm;
   const { client } = useAuth();
   const { routeAvoidance: { highways, tolls, ferries } } = useSettings();
   const [roadPreview, setRoadPreview] = React.useState<InAppNavigationRoute | null>(null);
@@ -181,9 +185,24 @@ function RouteOverview({
 
 
   return (
-    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={styles.overviewRoot}>
+    <Modal
+      visible
+      animationType="slide"
+      transparent={inPanel}
+      presentationStyle={inPanel ? 'overFullScreen' : 'fullScreen'}
+      onRequestClose={onClose}
+    >
+      <View
+        testID="scenic-route-overview-panel"
+        accessibilityViewIsModal
+        style={[styles.overviewRoot, inPanel && [
+          styles.overviewPanel, mapSheetSurface.shape, mapSheetSurface.fill,
+          { marginTop: mapSheetTopInset(height, insets.top) },
+        ]]}
+      >
         <ScrollView
+          alwaysBounceHorizontal={false}
+          overScrollMode="auto"
           contentContainerStyle={[styles.overviewScroll, { paddingBottom: insets.bottom + spacing.xxl }]}
           contentInsetAdjustmentBehavior="never"
           alwaysBounceVertical={false}
@@ -199,7 +218,7 @@ function RouteOverview({
             )}
             <View style={styles.overviewShade} />
             <View testID="scenic-route-hero-copy" style={[styles.heroCopy, {
-              paddingTop: insets.top + spacing.sm + MIN_TOUCH_TARGET,
+              paddingTop: controlsTop + MIN_TOUCH_TARGET,
               paddingLeft: insets.left + spacing.lg,
               paddingRight: insets.right + spacing.lg,
             }]}>
@@ -381,7 +400,7 @@ function RouteOverview({
           accessibilityRole="button"
           accessibilityLabel="Close route overview"
           onPress={onClose}
-          style={({ pressed }) => [styles.closeButton, { top: insets.top + spacing.sm, right: insets.right + spacing.md }, pressed && pressedFeedback]}
+          style={({ pressed }) => [styles.closeButton, { top: controlsTop, right: insets.right + spacing.md }, pressed && pressedFeedback]}
         >
           <Ionicons name="close" size={22} color="#FFFFFF" />
         </Pressable>

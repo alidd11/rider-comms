@@ -54,7 +54,7 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
   }, [client, navigation, startRide]);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingBottom: bottom + spacing.lg }]} testID="host-ride-scroll">
+    <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.container} contentContainerStyle={[styles.content, { paddingBottom: bottom + spacing.lg }]} testID="host-ride-scroll">
       <View style={styles.iconBadge}>
         <MaterialCommunityIcons name="motorbike" size={32} color={colors.accent} />
       </View>

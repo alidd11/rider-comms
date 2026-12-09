@@ -1,9 +1,11 @@
 import * as React from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StopsOnTheWaySheet } from '../../src/screens/StopsOnTheWaySheet';
 import { styles as placeSearchStyles } from '../../src/screens/PlaceSearchBar.styles';
+
+import { mapSheetSurface } from '../../src/screens/mapSheetSurface';
 
 const SAFE_AREA_METRICS = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } };
 
@@ -199,4 +201,20 @@ test('a late add cannot close or show an obsolete result after the sheet was dis
   await view.rerender(renderSheet(false));
   await act(async () => { settle(true); });
   expect(close).not.toHaveBeenCalled();
+});
+
+test('iPhone uses the same panel surface as Discover', async () => {
+  const savedPlatform = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const view = await render(sheet(jest.fn().mockResolvedValue([])));
+    const surface = view.getByTestId('stops-on-the-way');
+    expect(StyleSheet.flatten(surface.props.style)).toMatchObject({
+      ...StyleSheet.flatten(mapSheetSurface.shape),
+      ...StyleSheet.flatten(mapSheetSurface.fill),
+    });
+    await view.unmount();
+  } finally {
+    Platform.OS = savedPlatform;
+  }
 });

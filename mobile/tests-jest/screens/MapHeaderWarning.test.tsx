@@ -76,3 +76,12 @@ test('a fused warning shares the iOS navigation footprint without taking over th
   await fireEvent.press(getByRole('button', { name: 'Dismiss map message' }));
   expect(dismiss).toHaveBeenCalledTimes(1);
 });
+
+test('the Nearby route requirement offers a real route search action', async () => {
+  const openSearch = jest.fn();
+  const view = await render(<MapHeaderWarning fused warning message="Start a route to use Nearby Voice."
+    top={67} action="search" onAction={openSearch} onHeight={() => {}} />);
+  expect(view.getByRole('alert').props.children).toBe('Start a route to use Nearby Voice.');
+  await fireEvent.press(view.getByRole('button', { name: 'Find a route' }));
+  expect(openSearch).toHaveBeenCalledTimes(1);
+});

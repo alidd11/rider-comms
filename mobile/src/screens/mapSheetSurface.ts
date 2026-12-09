@@ -13,5 +13,12 @@ export const mapSheetSurface = StyleSheet.create({
     borderBottomWidth: 0,
     borderColor: colors.border,
   },
+  fill: { backgroundColor: colors.background },
   dock: { left: 0, right: 0, bottom: 0 },
 });
+
+export const COMPACT_MAP_SHEET_MIN_HEIGHT = 700;
+
+export function mapSheetTopInset(windowHeight: number, safeTop: number): number {
+  return Math.max(safeTop + 56, Math.round(windowHeight * 0.22));
+}

@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { Platform, StyleSheet } from 'react-native';
-import { fireEvent, render } from '@testing-library/react-native';
+import { PanResponder, Platform, StyleSheet, type PanResponderGestureState } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { NavigationRoadAhead } from '../../src/components/NavigationRoadAhead';
 import { NavigationNightContext } from '../../src/navigationTone';
 import { darkColors, lightColors } from '../../src/theme';
@@ -127,6 +127,38 @@ test('the parked navigation dock has reporting but no floating Add stop control'
   expect(view.queryByRole('button', { name: 'Add stop' })).toBeNull();
 });
 
+test('parked riders can swipe the trip handle both ways without stealing taps or horizontal drags', async () => {
+  const createResponder = jest.spyOn(PanResponder, 'create');
+  const details = { upcomingSteps: [step('Keep left', 'keep-left')], destinationLabel: 'Home', onAddStop: jest.fn(), onShareEta: jest.fn() };
+  const summary = (tripDetails?: typeof details) => (
+    <NavigationTripSummary bottomPadding={0} arrivalLabel="11:08" remainingSeconds={1000} remainingMeters={5000}
+      unitSystem="mi" onHeight={() => {}} onEnd={() => {}} tripDetails={tripDetails} />
+  );
+  try {
+    const view = await render(summary(details));
+    expect(view.getByTestId('navigation-trip-swipe')).toBeTruthy();
+    const gesture = (dx: number, dy: number) => ({ dx, dy }) as PanResponderGestureState;
+    const config = () => createResponder.mock.lastCall![0];
+    expect(config().onMoveShouldSetPanResponder?.({} as never, gesture(42, -10))).toBe(false);
+    expect(config().onMoveShouldSetPanResponder?.({} as never, gesture(1, -6))).toBe(false);
+    expect(config().onMoveShouldSetPanResponder?.({} as never, gesture(0, -45))).toBe(true);
+    const drag = (dx: number, dy: number) => act(() => config().onPanResponderRelease?.({} as never, gesture(dx, dy)));
+    await drag(0, -20);
+    expect(view.queryByTestId('navigation-trip-details')).toBeNull();
+    await drag(1, -55);
+    expect(view.getByTestId('navigation-trip-details')).toBeTruthy();
+    await drag(2, 62);
+    expect(view.queryByTestId('navigation-trip-details')).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
+    expect(view.getByTestId('navigation-trip-details')).toBeTruthy();
+    await view.rerender(summary());
+    expect(view.queryByTestId('navigation-trip-swipe')).toBeNull();
+    expect(view.queryByTestId('navigation-trip-details')).toBeNull();
+  } finally {
+    createResponder.mockRestore();
+  }
+});
+
 test('the trip card opens while parked with the turns left, Add stop, Share ETA and End', async () => {
   const onAddStop = jest.fn();
   const onShareEta = jest.fn();
@@ -247,6 +279,11 @@ test('iPhone trip summary leads with remaining time, groups ETA and distance, an
     expect(view.queryByRole('button', { name: 'End navigation' })).toBeNull();
     const tripActions = view.getAllByRole('button').map((button) => button.props.accessibilityLabel);
     expect(tripActions.indexOf('End trip')).toBe(tripActions.indexOf('Share ETA') + 1);
+    expect(view.queryByText('Share ETA')).toBeNull();
+    expect(view.queryByText('Add stop')).toBeNull();
+    expect(view.getByText('End trip')).toBeTruthy();
+    await fireEvent.press(view.getByRole('button', { name: 'Share ETA' }));
+    expect(tripDetails.onShareEta).toHaveBeenCalledTimes(1);
     await fireEvent.press(view.getByRole('button', { name: 'End trip' }));
     expect(onEnd).toHaveBeenCalledTimes(1);
   } finally {

@@ -19,6 +19,7 @@ export const styles = StyleSheet.create({
   cardStatItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   cardStat: { ...type.caption, color: colors.textMuted, fontSize: 11, fontWeight: '700' },
   overviewRoot: { flex: 1, backgroundColor: colors.background },
+  overviewPanel: { overflow: 'hidden' },
   overviewScroll: { backgroundColor: colors.background },
   overviewHero: { minHeight: 300, justifyContent: 'flex-end' },
   overviewImage: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%' },

@@ -44,6 +44,7 @@ export interface MapDrawerProps {
   /** The drawer's resting height, so the map's controls can sit above it. */
   onPeekHeight: (height: number) => void;
   bottomInset: number;
+  destinationSearchRequest?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -53,7 +54,7 @@ export interface MapDrawerProps {
  * its handle for recent places.
  */
 export function MapDrawer({
-  near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style,
+  near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style, destinationSearchRequest = 0,
 }: MapDrawerProps): React.JSX.Element {
   const { riderId } = useAuth();
   const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
@@ -61,6 +62,12 @@ export function MapDrawer({
   const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
   const searchRef = React.useRef<PlaceSearchHandle>(null);
   const [searchShowing, setSearchShowing] = React.useState(false);
+  const handledSearchRequest = React.useRef(destinationSearchRequest);
+  React.useEffect(() => {
+    if (destinationSearchRequest === handledSearchRequest.current) return;
+    handledSearchRequest.current = destinationSearchRequest;
+    searchRef.current?.open();
+  }, [destinationSearchRequest]);
 
   // Home and Work: start the route, or choose the place the first time
   // (they can also be set in Settings, Map & navigation).
@@ -302,7 +309,7 @@ export function MapDrawer({
               <Text style={styles.emptyText}>Use Where to? to look up a destination.</Text>
             </View>
           ) : (
-            <ScrollView style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
+            <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
               <Text style={styles.recentTitle} accessibilityRole="header">Recent</Text>
               {recentQueries.map((query) => (
                 <Pressable

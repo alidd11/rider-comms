@@ -194,9 +194,11 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
       )}
 
       <ScrollView
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
         testID="billing-scroll"
         contentContainerStyle={[styles.scroll, ios && menuChrome.insetContent, ios && styles.iosContent, { paddingBottom: insets.bottom + (ios ? spacing.sm : spacing.xl) }]}
-        alwaysBounceVertical={!ios}
+        alwaysBounceVertical={false}
         showsVerticalScrollIndicator={ios}
       >
         {billing.message ? (

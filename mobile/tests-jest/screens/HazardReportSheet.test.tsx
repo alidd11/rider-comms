@@ -1,9 +1,11 @@
 import * as React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Pressable, Text } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { HAZARD_AUTO_CLOSE_SECONDS, HazardReportSheet } from '../../src/screens/HazardReportSheet';
 import { VoiceMuteProvider, useVoiceMute } from '../../src/voice/VoiceMuteContext';
+
+import { mapSheetSurface } from '../../src/screens/mapSheetSurface';
 
 const SAFE_AREA_METRICS = {
   insets: { top: 0, left: 0, right: 0, bottom: 0 },
@@ -170,4 +172,20 @@ describe('VoiceMuteContext', () => {
     await fireEvent.press(screen.getByText('ride-off'));
     expect(screen.getByText('muted:true connected:false')).toBeTruthy();
   });
+});
+
+test('iPhone uses the same panel surface as Discover', async () => {
+  const savedPlatform = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const view = await render(<SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}><HazardReportSheet visible onClose={jest.fn()} onReport={jest.fn()} /></SafeAreaProvider>);
+    const surface = view.getByTestId('hazard-report-surface');
+    expect(StyleSheet.flatten(surface.props.style)).toMatchObject({
+      ...StyleSheet.flatten(mapSheetSurface.shape),
+      ...StyleSheet.flatten(mapSheetSurface.fill),
+    });
+    await view.unmount();
+  } finally {
+    Platform.OS = savedPlatform;
+  }
 });

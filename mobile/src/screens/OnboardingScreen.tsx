@@ -42,6 +42,8 @@ function IPhoneOnboardingPage({
   return (
     <View style={[styles.tourPage, { paddingLeft: insets.left, paddingRight: insets.right }]}>
       <ScrollView
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
         testID={pageId + '-content'}
         style={styles.tourViewport}
         contentContainerStyle={[styles.step, styles.tourScroll, { paddingTop: insets.top + spacing.lg }]}

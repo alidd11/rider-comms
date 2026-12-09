@@ -172,6 +172,9 @@ function AvatarPickerModal({
           </View>
 
           <ScrollView
+            alwaysBounceVertical={false}
+            alwaysBounceHorizontal={false}
+            overScrollMode="auto"
             style={styles.avatarPickerScroll}
             contentContainerStyle={styles.avatarGrid}
             showsVerticalScrollIndicator
@@ -309,6 +312,9 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
     <View style={[styles.container, { backgroundColor: usesInsetSettings ? colors.background : palette.page }]}>
       <SettingsHeader title={title} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
       <ScrollView
+        alwaysBounceVertical={false}
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
         contentContainerStyle={fullWidth
           ? [usesInsetSettings && menuChrome.insetContent, { paddingBottom: insets.bottom + spacing.xl }, usesInsetSettings && page === 'myProfile' && { paddingTop: spacing.md }]
           : [styles.scroll, styles.pageScroll, usesInsetSettings && menuChrome.insetContent, { paddingTop: spacing.lg, paddingBottom: insets.bottom + spacing.xl }]}
@@ -339,6 +345,7 @@ export function SettingsScreen(): React.JSX.Element {
           scrolls when it can't fit (very large text sizes). The version is
           on the About page. */}
       <ScrollView
+        alwaysBounceHorizontal={false}
         contentContainerStyle={[usesInsetSettings && menuChrome.insetContent, { paddingBottom: insets.bottom + spacing.md }]}
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical={false}

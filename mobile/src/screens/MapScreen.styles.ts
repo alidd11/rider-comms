@@ -1,3 +1,4 @@
+import { ROAD_REPORT_BG, ROAD_REPORT_FG } from '../components/RoadHazardIcon';
 import { StyleSheet } from 'react-native';
 import { colors, lightColors, spacing, type, elevation, MIN_TOUCH_TARGET, radii } from '../theme';
 
@@ -50,6 +51,7 @@ export const styles = StyleSheet.create({
     position: 'absolute',
     right: spacing.md,
     zIndex: 10,
+    alignItems: 'flex-end',
     gap: spacing.sm,
   },
   // Rounded squares, like the hazard and Go live buttons, so the map's
@@ -70,10 +72,6 @@ export const styles = StyleSheet.create({
     elevation: 8,
   },
   mapActionButtonPressed: { transform: [{ scale: 0.96 }], opacity: 0.86 },
-  mapActionButtonActive: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accent,
-  },
   // Report on the left, Go live on the right: the middle stays map.
   mapBottomBar: {
     position: 'absolute',
@@ -90,7 +88,7 @@ export const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F5A524',
+    backgroundColor: ROAD_REPORT_BG,
     shadowColor: '#000',
     shadowOpacity: 0.25,
     shadowRadius: 12,
@@ -160,8 +158,8 @@ export const styles = StyleSheet.create({
   },
   hudButtonActive: { borderColor: colors.danger, borderWidth: 2 },
   hudButtonText: { fontSize: 20, fontWeight: '800', color: colors.textPrimary },
-  hudHazardButton: { backgroundColor: '#F5A524', borderColor: '#F5A524' },
-  hudHazardText: { color: '#1F1300' },
+  hudHazardButton: { backgroundColor: ROAD_REPORT_BG, borderColor: ROAD_REPORT_BG },
+  hudHazardText: { color: ROAD_REPORT_FG },
   // Under the Nearby Voice controls (rendered inside ProximityVoice's stack).
   nearbyCount: {
     alignSelf: 'center',
@@ -504,7 +502,6 @@ export const styles = StyleSheet.create({
   routePreviewTime: { ...type.heading, color: colors.textPrimary, fontVariant: ['tabular-nums'] },
   routePreviewTag: { ...type.caption, flexShrink: 1, color: colors.accentInk, fontWeight: '800', textAlign: 'right' },
   routePreviewMeta: { ...type.caption, color: colors.textSecondary, marginTop: 2 },
-  routePreviewListBusy: { opacity: 0.5 },
   routePreviewChip: {
     minHeight: 36,
     paddingHorizontal: spacing.md,
@@ -517,7 +514,6 @@ export const styles = StyleSheet.create({
   routePreviewChipOn: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
   routePreviewChipText: { ...type.caption, color: colors.textPrimary, fontWeight: '700' },
   routePreviewChipTextOn: { color: colors.accentInk },
-  routePreviewStartBusy: { opacity: 0.6 },
   // The time on each way there, on the map (PWA: routeBubbleIcon).
   routePreviewBubble: {
     paddingHorizontal: 10,
@@ -562,9 +558,10 @@ export const styles = StyleSheet.create({
     right: spacing.md,
     zIndex: 12,
     flexDirection: 'column',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: spacing.sm,
   },
+  navigationActionHazard: { backgroundColor: ROAD_REPORT_BG, borderColor: ROAD_REPORT_BG },
   navigationActionButton: {
     width: 54,
     height: 54,
@@ -629,6 +626,7 @@ export const styles = StyleSheet.create({
   navigationDistance: { color: colors.accentInk, fontSize: 39, lineHeight: 42, fontWeight: '800', letterSpacing: -0.9 },
   navigationDistanceCompact: { fontSize: 34, lineHeight: 38 },
   navigationInstruction: { ...type.body, color: colors.textPrimary, marginTop: 1, fontSize: 18, lineHeight: 21, fontWeight: '800' },
+  navigationTextOnlyInstruction: { fontSize: 20, lineHeight: 24 },
   // The road the turn leads onto: the banner's second-largest line.
   navigationRoad: { fontSize: 24, lineHeight: 28, letterSpacing: -0.3 },
   navigationProviderInstruction: { ...type.caption, minWidth: 0, color: colors.textSecondary, marginTop: 4, fontSize: 13, lineHeight: 17, fontWeight: '600' },
@@ -643,6 +641,9 @@ export const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   navigationNextPreviewCompact: { minHeight: 36, paddingHorizontal: 18, paddingVertical: 2 },
+  navigationNextTextOnly: { alignItems: 'flex-start', paddingVertical: 5 },
+  navigationNextTextOnlyLabel: { marginTop: 1 },
+  navigationNextTextOnlyCopy: { fontSize: 14, lineHeight: 19 },
   navigationNextGlyph: {
     width: 32,
     height: 32,
@@ -734,6 +735,7 @@ export const styles = StyleSheet.create({
     borderColor: colors.border,
     ...elevation.raised,
   },
+  navigationSummaryFused: { paddingTop: 4 },
   navigationSummaryHandle: {
     width: 46,
     height: 5,
@@ -744,7 +746,8 @@ export const styles = StyleSheet.create({
     opacity: 0.55,
   },
   navigationSummaryHandleButton: { alignSelf: 'center', paddingHorizontal: spacing.lg, minHeight: 20, justifyContent: 'flex-start' },
-  navigationSummaryDetailsButton: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 32, justifyContent: 'center' },
+  navigationSummaryDetailsButton: { alignSelf: 'stretch', alignItems: 'center', gap: 4, minHeight: 44, justifyContent: 'center' },
+  navigationSummaryGrabber: { marginBottom: 0 },
   navigationSummaryDetailsButtonText: { ...type.caption, color: colors.textSecondary, fontWeight: '700' },
   navigationTripDetails: { paddingBottom: spacing.md },
   navigationTripActions: { flexDirection: 'row', gap: spacing.sm },

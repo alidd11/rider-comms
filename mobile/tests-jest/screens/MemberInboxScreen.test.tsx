@@ -118,6 +118,23 @@ test('load failure is retryable, with a compact empty state and an invalid date 
   expect(screen.getByTestId('member-inbox-scroll').props.alwaysBounceVertical).toBe(false);
 });
 
+test('only scrolls when measured inbox contents need more room and tracks changes in either direction', async () => {
+  await render(<MemberInboxScreen {...props()} />);
+  const view = () => screen.getByTestId('member-inbox-scroll');
+  expect(view().props.scrollEnabled).toBe(false);
+  await fireEvent(view(), 'layout', { nativeEvent: { layout: { height: 640 } } });
+  await fireEvent(view(), 'contentSizeChange', 390, 640.5);
+  expect(view().props.scrollEnabled).toBe(false);
+  await fireEvent(view(), 'contentSizeChange', 390, 780);
+  expect(view().props.scrollEnabled).toBe(true);
+  await fireEvent(view(), 'layout', { nativeEvent: { layout: { height: 820 } } });
+  expect(view().props.scrollEnabled).toBe(false);
+  await fireEvent(view(), 'layout', { nativeEvent: { layout: { height: 420 } } });
+  expect(view().props.scrollEnabled).toBe(true);
+  await fireEvent(view(), 'contentSizeChange', 390, 120);
+  expect(view().props.scrollEnabled).toBe(false);
+});
+
 test('keeps a failed mark unread and lets the rider retry', async () => {
   mockClient.markMemberInboxRead.mockRejectedValueOnce(new Error('offline'));
   await render(<MemberInboxScreen {...props()} />);

@@ -56,7 +56,7 @@ export function SuspensionAppealScreen({ appeal, onBack }: { appeal: SuspendedSi
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar barStyle="light-content" />
-      <ScrollView keyboardShouldPersistTaps="handled"
+      <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.authScroll, { paddingTop: top + 24, paddingBottom: bottom + 24 }]}>
         <View style={styles.form}>
           <Text accessibilityRole="header" style={styles.title}>Account suspended</Text>

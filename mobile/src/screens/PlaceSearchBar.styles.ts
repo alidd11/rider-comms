@@ -69,7 +69,6 @@ export const styles = StyleSheet.create({
     borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
   },
   resultRowPressed: { backgroundColor: colors.surfaceRaised },
-  resultIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md, backgroundColor: colors.accentSoft },
   resultInfo: { flex: 1, minWidth: 0 },
   resultName: { ...type.body, color: colors.textPrimary, fontWeight: '700', fontSize: 15 },
   resultAddress: { ...type.caption, marginTop: 3 },
