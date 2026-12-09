@@ -89,34 +89,36 @@ appId: com.ridercomms.app
             - extendedWaitUntil:
                 notVisible: "The username or password is incorrect.*"
                 timeout: 15000
-# A locally signed simulator build can show the system password-save sheet
-# after sign-in. Decline it for the disposable test account; don't save or
-# change device settings. Onboarding and cold relaunch are still required.
+# A locally signed simulator can show the iOS Save Password sheet late,
+# including after our first visibility check (#714). Recheck it while
+# waiting for the welcome action. A missing welcome still fails after the
+# bounded retries; never save the disposable account's credentials.
 - runFlow:
     when:
       platform: iOS
     commands:
-      - waitForAnimationToEnd
-      - runFlow:
-          when:
-            visible: '^Save Password[?]$'
+      - retry:
+          maxRetries: 2
           commands:
-            - tapOn: '^Not Now$'
-# First launch (clearState) shows the two-step onboarding: welcome, then
-# location. iOS adds to labels ("Get started, ", "Group Ride, tab, 2 of 5"),
-# so each match allows a comma and more after the visible text. Sign-in can
-# take a moment, so wait for the welcome step, then retry each tap until the
-# next step shows: the iOS simulator drops taps (see #461, #463), and a
-# dropped "Get started" once left the run on this screen. Only forms used
-# elsewhere in this flow appear here.
-# The buttons are tapped by test ID, after the screen settles: on #564 four
-# taps on the "Get started" text in a row were dropped while the welcome
-# step was still animating in. Check again for the delayed iOS password
-# sheet on each retry; a sheet can cover the next button after Get started.
-- extendedWaitUntil:
-    visible:
-      id: onboarding-get-started
-    timeout: 15000
+            - runFlow:
+                when:
+                  visible: '^Save Password[?](,.*)?$'
+                commands:
+                  - tapOn: '^Not Now(,.*)?$'
+            - extendedWaitUntil:
+                visible:
+                  id: ^onboarding-get-started$
+                timeout: 15000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: ^onboarding-get-started$
+          timeout: 15000
+# Tap only when the welcome action is present. Keep the targeted post-tap
+# checks: iOS can drop a tap or put the password sheet over the next step.
 - retry:
     maxRetries: 4
     commands:
@@ -124,9 +126,9 @@ appId: com.ridercomms.app
       - runFlow:
           when:
             platform: iOS
-            visible: '^Save Password[?]$'
+            visible: '^Save Password[?](,.*)?$'
           commands:
-            - tapOn: '^Not Now$'
+            - tapOn: '^Not Now(,.*)?$'
             - waitForAnimationToEnd
       - runFlow:
           when:
@@ -139,9 +141,9 @@ appId: com.ridercomms.app
       - runFlow:
           when:
             platform: iOS
-            visible: '^Save Password[?]$'
+            visible: '^Save Password[?](,.*)?$'
           commands:
-            - tapOn: '^Not Now$'
+            - tapOn: '^Not Now(,.*)?$'
             - waitForAnimationToEnd
       - runFlow:
           when:
@@ -215,9 +217,9 @@ appId: com.ridercomms.app
       - runFlow:
           when:
             platform: iOS
-            visible: '^Save Password[?]$'
+            visible: '^Save Password[?](,.*)?$'
           commands:
-            - tapOn: '^Not Now$'
+            - tapOn: '^Not Now(,.*)?$'
             - waitForAnimationToEnd
       - runFlow:
           when:
