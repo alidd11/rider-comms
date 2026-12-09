@@ -1,0 +1,21 @@
+# Rider Social creator monetisation and payouts
+
+Owner approved taking on the payout UX in PR #654 on 29 November 2026. This is sandbox-only scope, not approval of eligibility, earnings, fees, liability or payout timing.
+
+## Creator-facing experience
+
+Creator Studio → Monetisation → Payouts. Use the existing shared Rider Social brand tokens, light/dark theme and mobile-width layout. Parity across native and installed web; use supported Stripe-hosted account links on native where embedded Connect.js is unavailable. Do not render bank or identity inputs ourselves. Do not embed Stripe-hosted account links in an unsupported WebView. Provide secure return and refresh URLs and re-fetch authenticated status after return; a return is not verification. On web prefer account_onboarding, notification_banner, account_management and payouts embedded components, with accessibility and responsive layout. Keep an authenticated Express dashboard handoff as an option if the marketplace configuration is approved.
+
+Dashboard sections: setup and requirements banner, available/pending balances by currency, lifetime net earnings only from reconciled ledger, payout history/status, masked destination from provider if permitted, earnings statements and support. Display unknown/unavailable separately from zero; no fabricated earnings, dates, verification or payout buttons. Do not label a transfer to a Stripe balance as a bank payout. Use verified provider state and reconcile delayed, reversed or failed payouts. Preserve data access after loss of monetisation eligibility, subject to lawful retention and fraud controls.
+
+Status contract: unavailable, ineligible, setup_required, action_required, under_review, ready. Ready means account onboarding/capability evidence is current and independently verified, not permission to transfer or promise of money. Eligibility independent of paid membership. Backend feature flag default off; authenticated account lookup binds creator and connected account to sandbox platform. Unknown/mismatched account or mode fails closed. No identity, bank, or tax document data stored in Rider Comms. No secrets in client, logs or repository. Keep bank management on Stripe.
+
+## Backend implementation plan
+
+Use Accounts v2; for a platform-controlled creator marketplace, recipient configuration and Express dashboard are candidates, not yet approved. Confirm who owns the customer relationship, fees, losses, disputes/refunds and settlement before creating irreversible account configuration. Verify recipient stripe_balance.stripe_transfers capability plus payout eligibility/destination independently using current provider evidence. Define earnings sources, eligibility (including age and country), tax obligations, commission, refund/hold policy and payout schedule before approving any funds flow. Do not create accounts, transfer or enable payouts until approved. Use Stripe Account Sessions scoped to the authenticated creator and needed components, or short-lived authenticated account links, never accept arbitrary connected account IDs from client. No secrets/PII in analytics; audit sensitive changes, use signed webhooks and idempotent processing. Staff finance roles separated from social/moderation; access masked account status and operational alerts, not raw KYC. No manual payout action without approved authorization model.
+
+## Coordination and acceptance
+
+PR #652 currently changes Social App.tsx, settings/profile and central migrations. Coordinate before touching those files. Add independent components/contract tests first, wire only after reconciliation. Test authentication and IDOR, account-mode and ownership mismatches, disabled flag, incomplete verification, expired links, webhook ordering/replay, return handling, currency/empty/error states, accessibility, installed PWA and iOS/Android. No deployment/merge/live actions.
+
+First increment: backend/src/creatorPayoutStatus.ts is a pure summary policy, not a Stripe adapter or exposed endpoint. Five isolated Node 22 tests passed; 100% line, branch and function coverage for module. Full local checkout unavailable (GitHub DNS failure); exact-head CI and provider integration not yet verified. No actual Stripe account created; UI remains proposed.
