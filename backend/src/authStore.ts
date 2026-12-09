@@ -1,3 +1,4 @@
+import { riderDecisionsEnabled } from './decisionNoticeStore.ts';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { errorFields, log } from './log.ts';
 import { roleCan } from './staffRoles.ts';
@@ -57,7 +58,7 @@ export interface SecurityEvent {
 const DUMMY_PASSWORD_HASH = `${'00'.repeat(16)}:${'00'.repeat(SCRYPT_KEYLEN)}`;
 
 export type SignUpResult = SignUpSession | { error: 'username_taken' | 'email_taken' | 'invalid_username' | 'invalid_email' | 'weak_password' | 'objectionable_username' };
-export type LogInResult = LoginSession | { error: 'invalid_credentials' | 'account_suspended' };
+export type LogInResult = LoginSession | { error: 'invalid_credentials' } | { error: 'account_suspended'; provenRiderId?: string };
 export type VerifyEmailResult = { riderId: string; verified: true } | { error: 'invalid_token' | 'expired_token' };
 export type ResendVerificationResult = { sent: boolean } | { error: 'not_found' | 'already_verified' };
 export type ResetPasswordResult = { reset: true } | { error: 'invalid_token' | 'expired_token' | 'weak_password' };
@@ -300,7 +301,7 @@ export class AuthStore {
     // revealed to someone who doesn't hold the account's credentials.
     // A timed suspension that has run out no longer blocks sign-in, even
     // before the maintenance job lifts it (moderationStore.liftExpiredSuspensions).
-    if (row.suspended_at !== null && (row.suspended_until === null || Number(row.suspended_until) > Date.now())) return { error: 'account_suspended' };
+    if (row.suspended_at !== null && (row.suspended_until === null || Number(row.suspended_until) > Date.now())) return { error: 'account_suspended', ...(riderDecisionsEnabled() ? { provenRiderId: row.id } : {}) };
     if (row.password_algorithm !== PASSWORD_ALGORITHM) {
       await pool.query(
         'UPDATE users SET password_hash = $1, password_algorithm = $2 WHERE id = $3',

@@ -29,6 +29,7 @@ The source-of-truth for each image is its Wikimedia Commons file page. For Geogr
 | North Coast A838 | A838 towards Durness | Steven Brown | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:A838_towards_Durness_-_geograph.org.uk_-_8260507.jpg) |
 | Causeway Coast | Causeway Coastal Route at Dunseverick | David Dixon | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Causeway_Coastal_Route,_Dunseverick_-_geograph.org.uk_-_5572416.jpg) |
 | Mourne Coast | Annalong Road on the Mourne coastal corridor | Eric Jones | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:The_cliff_top_Annalong_Road_on_the_north-eastern_outskirts_of_Ballymartin_-_geograph.org.uk_-_5927104.jpg) |
+| A7 Borders Drive | A7 north of Hawick | Steven Brown | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:A7_north_of_Hawick_-_geograph.org.uk_-_7486209.jpg) |
 
 ## Verification rule
 
@@ -59,12 +60,12 @@ Route-card photography is now shipped as controlled Rider Comms assets for both 
 Native sign-in and Ride reuse the CC0 Cairngorms photograph by Milada Vigerova.
 The existing route asset is bundled as `mobile/assets/routes/cards/snowroads.jpg`.
 [Source and CC0 evidence](https://commons.wikimedia.org/wiki/File:Cairngorms_National_Park_road_(Unsplash).jpg).
-The two older assets below are not referenced by the native launch-candidate bundle.
+The two legacy native source files below were removed after verifying that neither was included in the signed native 1.0.0 (4) bundle.
 The web references are unchanged by this change.
 
 ## Previous brand photography (web assets and prior builds)
 
-Two photographs outside the route catalogue are bundled with the native apps (`mobile/assets/hero/`) and were previously hot-linked by the PWA. Both came from Unsplash (found in the history before #412, which bundled them) and are covered by the [Unsplash License](https://unsplash.com/license): free commercial use and modification, no attribution required, but they may not be sold unaltered or used to build a competing photo service.
+The earlier native builds included two photographs outside the route catalogue. The historical links below record the Unsplash CDN IDs but do not establish the precise photo pages or their licence; they are not evidence for the current native release.
 
 | Asset | Used on | Unsplash photo ID | Source |
 | --- | --- | --- | --- |
@@ -73,6 +74,6 @@ Two photographs outside the route catalogue are bundled with the native apps (`m
 
 The web app ships the same two photographs as WebP (`docs/assets/hero/auth.webp`, `ride.webp`), re-encoded from these files at the same size.
 
-Before release, open each photo's Unsplash page, confirm it is a standard (not Unsplash+) photo and record the photographer here. Unsplash doesn't require credit, but keeping it makes a takedown or licence question easy to answer.
+Before reintroducing or separately releasing the legacy web photographs, confirm their original image pages and the exact licence. They are not needed for the current native release.
 
 The Inter typeface in `docs/fonts/` is under the SIL Open Font License (`docs/fonts/Inter-LICENSE.txt`).

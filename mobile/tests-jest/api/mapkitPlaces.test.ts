@@ -77,16 +77,17 @@ test('filters off-route stops and keeps short or missing paths safe', async () =
 
 test('maps Apple alternatives and combines routes via stops without alternatives', async () => {
   const bridge = fixture();
-  const api = createMapKitPlaces(bridge);
-  bridge.drivingLeg.mockResolvedValueOnce([leg, { ...leg, name: 'Route B', steps: [
-    { ...leg.steps[0]!, distanceMeters: 0 },
-  ] }]);
-  const route = await api.getDrivingRoute(a, b, { highways: true, tolls: true, ferries: false });
-  expect(bridge.drivingLeg).toHaveBeenCalledWith([a.lat, a.lon], [b.lat, b.lon], true, true, true);
+  const routeLeg = jest.fn<ReturnType<NonNullable<MapKitPlaceBridge['routeLeg']>>, Parameters<NonNullable<MapKitPlaceBridge['routeLeg']>>>();
+  routeLeg.mockResolvedValueOnce({ status: 'ok', legs: [
+    { ...leg, hasHighways: false },
+    { ...leg, hasHighways: false, name: 'Route B', steps: [{ ...leg.steps[0]!, distanceMeters: 0 }] },
+  ] });
+  const route = await createMapKitPlaces({ ...bridge, routeLeg }).getDrivingRoute(a, b, { highways: true, tolls: true, ferries: false });
+  expect(routeLeg).toHaveBeenCalledWith([a.lat, a.lon], [b.lat, b.lon], true, true, true, 'drive');
   expect(route.steps.map(step => step.durationSeconds)).toEqual([90, 30]);
   expect(route.alternatives?.[0]).toMatchObject({ summary: 'Route B', steps: [{ durationSeconds: 0 }] });
   bridge.drivingLeg.mockClear();
-  const result = await api.getDrivingRoute(a, b, undefined, via, []);
+  const result = await createMapKitPlaces(bridge).getDrivingRoute(a, b, undefined, via, []);
   expect(bridge.drivingLeg.mock.calls).toEqual([
     [[a.lat, a.lon], [via.lat, via.lon], false, false, false],
     [[via.lat, via.lon], [b.lat, b.lon], false, false, false],

@@ -1,4 +1,5 @@
-import type { BillingPlatform, BillingStatus, PaidZoneTier, SubscriptionPeriod } from '@rider-comms/shared';
+import type { BillingPlatform, PaidZoneTier, SubscriptionPeriod } from '@rider-comms/shared';
+import type { NativeBillingStatus } from '../api/client';
 import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, tierForProductId } from '@rider-comms/shared';
 
 /**
@@ -38,6 +39,8 @@ export interface StoreAdapter {
   disconnect(): Promise<void>;
   loadProducts(productIds: string[]): Promise<StoreProduct[]>;
   purchase(product: StoreProduct, options: { appAccountToken: string; replacing: StorePurchase | null; upgrade: boolean }): Promise<void>;
+  /** iOS only: refresh the App Store account after an explicit Restore tap. */
+  syncForRestore?(): Promise<'synced' | 'cancelled'>;
   availablePurchases(): Promise<StorePurchase[]>;
   finish(purchase: StorePurchase): Promise<void>;
   manageSubscriptions(productId?: string): Promise<void>;
@@ -50,15 +53,20 @@ export type VerifyRequest =
   | { platform: 'google'; purchaseToken: string; productId: string };
 
 export interface BillingApi {
-  getBilling(): Promise<BillingStatus>;
-  verifyPurchase(request: VerifyRequest): Promise<BillingStatus>;
+  getBilling(): Promise<NativeBillingStatus>;
+  verifyPurchase(request: VerifyRequest): Promise<NativeBillingStatus>;
 }
 
 export type VerifyOutcome =
-  | { kind: 'verified'; status: BillingStatus }
+  | { kind: 'verified'; status: NativeBillingStatus }
   | { kind: 'linked_elsewhere' }
   | { kind: 'ignored' }
   | { kind: 'failed'; message: string };
+
+export function canStartStorePurchase(status: NativeBillingStatus | null, platform: StoreAdapter['platform']): boolean {
+  return platform !== null && status?.purchasesEnabledByPlatform?.[platform] === true
+    && typeof status.appAccountToken === 'string' && status.appAccountToken.trim().length > 0;
+}
 
 export const PRODUCT_IDS: string[] = Object.values(SUBSCRIPTION_PRODUCT_IDS);
 
@@ -119,6 +127,7 @@ export async function verifyAndFinish(store: StoreAdapter, api: BillingApi, purc
       await finishQuietly(store, purchase);
       return { kind: 'linked_elsewhere' };
     }
+    if (errorStatus(error) === 502) return { kind: 'failed', message: 'The store returned a purchase, but we couldn’t verify it with the store yet. Use Restore purchases to retry without buying again.' };
     if (errorStatus(error) === 503) return { kind: 'failed', message: 'We couldn’t verify your purchase yet. If it appears in your store subscriptions, use Restore purchases when service returns.' };
     return { kind: 'failed', message: 'We couldn’t confirm your purchase yet. Check your connection; we’ll keep trying.' };
   }
@@ -133,18 +142,54 @@ async function finishQuietly(store: StoreAdapter, purchase: StorePurchase): Prom
 }
 
 export interface RestoreResult {
-  status: BillingStatus | null;
+  status: NativeBillingStatus | null;
   restored: number;
   linkedElsewhere: number;
   failed: number;
+  issue?: 'store' | 'account' | 'cancelled';
+}
+
+/** Share a verification already in flight between StoreKit updates and a Restore
+ * tap. Do not cache a result: a later tap must be able to retry a failed request. */
+export function createPurchaseVerifier(store: StoreAdapter, api: BillingApi) {
+  const pending = new Map<string, Promise<VerifyOutcome>>();
+  return (purchase: StorePurchase): Promise<VerifyOutcome> => {
+    const request = verifyRequestFor(purchase);
+    if (!request || !tierForProductId(purchase.productId, purchase.platform)) {
+      return verifyAndFinish(store, api, purchase);
+    }
+    const key = JSON.stringify(request);
+    const existing = pending.get(key);
+    if (existing) return existing;
+    const running = verifyAndFinish(store, api, purchase).finally(() => { pending.delete(key); });
+    pending.set(key, running);
+    return running;
+  };
 }
 
 /** "Restore purchases": re-link every subscription the store account owns. */
-export async function restorePurchases(store: StoreAdapter, api: BillingApi): Promise<RestoreResult> {
-  const purchases = (await store.availablePurchases()).filter((purchase) => tierForProductId(purchase.productId, purchase.platform));
+export async function restorePurchases(
+  store: StoreAdapter,
+  api: BillingApi,
+  verify = createPurchaseVerifier(store, api),
+): Promise<RestoreResult> {
   const result: RestoreResult = { status: null, restored: 0, linkedElsewhere: 0, failed: 0 };
+  let purchases: StorePurchase[];
+  try {
+    const knownSubscriptions = async () =>
+      (await store.availablePurchases()).filter((purchase) => tierForProductId(purchase.productId, purchase.platform));
+    // StoreKit already keeps current entitlements available. Don't make a
+    // separate account prompt or sync failure block a receipt we can verify.
+    purchases = await knownSubscriptions();
+    if (purchases.length === 0 && store.syncForRestore) {
+      if (await store.syncForRestore() === 'cancelled') return { ...result, issue: 'cancelled' };
+      purchases = await knownSubscriptions();
+    }
+  } catch {
+    return { ...result, issue: 'store' };
+  }
   for (const purchase of purchases) {
-    const outcome = await verifyAndFinish(store, api, purchase);
+    const outcome = await verify(purchase);
     if (outcome.kind === 'verified') {
       result.restored += 1;
       result.status = outcome.status;
@@ -154,14 +199,28 @@ export async function restorePurchases(store: StoreAdapter, api: BillingApi): Pr
       result.failed += 1;
     }
   }
-  result.status ??= await api.getBilling();
+  if (!result.status) {
+    try {
+      result.status = await api.getBilling();
+    } catch {
+      result.issue = 'account';
+    }
+  }
   return result;
 }
 
-export function restoreMessage(result: RestoreResult): string {
-  if (result.restored > 0) return 'Your subscription is restored.';
+export function restoreMessage(result: RestoreResult): string | null {
+  if (result.issue === 'cancelled') return null;
+  if (result.issue === 'store') return 'We couldn’t reach the store to restore your purchase. Try again in a moment.';
+  if (result.restored > 0) return result.status?.tier === 'free'
+    ? 'Your past purchase was found, but there’s no active subscription to restore.'
+    : 'Your subscription is restored.';
   if (result.linkedElsewhere > 0) return 'This store account’s subscription belongs to another Rider Comms account. Sign in to that account to use it.';
-  if (result.failed > 0) return 'We couldn’t reach the store to restore your purchase. Try again in a moment.';
+  if (result.failed > 0) return 'The store found a purchase. Couldn’t verify it with your Rider Comms account yet. Try Restore purchases again later.';
+  if (result.issue === 'account') return 'We couldn’t refresh your Rider Comms plan. Check your connection and try Restore purchases again.';
+  if (result.status && result.status.tier !== 'free') {
+    return 'Your Rider Comms plan is already active. No additional subscription was found in this store account.';
+  }
   return 'No subscription was found for this store account.';
 }
 

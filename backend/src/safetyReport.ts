@@ -1,3 +1,5 @@
+import { DSA_CATEGORIES, REASON_CATEGORY, type DsaCategory } from './moderationCategories.ts';
+export { DSA_CATEGORIES, REASON_CATEGORY, type DsaCategory } from './moderationCategories.ts';
 import type { Pool } from 'pg';
 import { SYSTEM_ACTOR } from './moderationStore.ts';
 import { SOLO_ADMIN_FLAG } from './approvalsStore.ts';
@@ -13,30 +15,6 @@ import { SOLO_ADMIN_FLAG } from './approvalsStore.ts';
  * Staff Hub doesn't record something yet, the row says so instead of
  * reporting a zero that would read as a fact.
  */
-
-/** DSA Transparency Database categories (STATEMENT_CATEGORY_*) and their labels. */
-export const DSA_CATEGORIES = {
-  CYBER_VIOLENCE: 'Cyber violence',
-  SCAMS_AND_FRAUD: 'Scams and/or fraud',
-  RISK_FOR_PUBLIC_SECURITY: 'Risk for public security',
-  OTHER_VIOLATION_TC: 'Other violation of the terms and conditions',
-} as const;
-export type DsaCategory = keyof typeof DSA_CATEGORIES;
-
-/**
- * How a rider's report reason maps to a DSA category. Riders choose from five
- * reasons; this is the closest DSA category for each. Sexual content and spam
- * break our terms rather than naming an illegal-content category, and "unsafe
- * behaviour" is dangerous conduct on the road, so those are reported as terms
- * violations unless a reviewer finds otherwise.
- */
-export const REASON_CATEGORY: Record<string, DsaCategory> = {
-  harassment: 'CYBER_VIOLENCE',
-  unsafe: 'OTHER_VIOLATION_TC',
-  spam: 'OTHER_VIOLATION_TC',
-  sexual: 'OTHER_VIOLATION_TC',
-  other: 'OTHER_VIOLATION_TC',
-};
 
 export type SafetyReportRow = {
   /** Template section, e.g. "Notices from riders (DSA Art. 16)". */
@@ -70,7 +48,7 @@ export async function safetyReport(pool: Pool, start: number, end: number): Prom
   // Every report, about a rider or a Social post, is kept in safety_reports
   // (a Social post report carries source_post_id). That's the lasting record:
   // a post's own report rows go when the post is removed or restored.
-  const [notices, decided, actions, socialRemovedFromNotice, appealsOpened, appealsClosed, team, solo] = await Promise.all([
+  const [notices, decided, actions, socialRemovedFromNotice, appealsOpened, appealsClosed, team, solo, issuedReasons, appealReversals] = await Promise.all([
     pool.query<{ reason: string; social: boolean; count: string }>(
       `SELECT reason, source_post_id IS NOT NULL AS social, count(*) AS count
          FROM safety_reports WHERE created_at >= $1 AND created_at < $2
@@ -128,6 +106,14 @@ export async function safetyReport(pool: Pool, start: number, end: number): Prom
       `SELECT count(*) AS count FROM moderation_actions
         WHERE action IN ('account_delete', 'push_broadcast') AND created_at >= $1 AND created_at < $2 AND starts_with(note, $3)`,
       [start, end, SOLO_ADMIN_FLAG],
+    ),
+    pool.query<{ count: string }>(
+      `SELECT count(*) AS count FROM decision_notices WHERE kind IN ('account_suspended', 'post_removed')
+        AND rider_message IS NOT NULL AND created_at >= $1 AND created_at < $2`, window,
+    ),
+    pool.query<{ count: string }>(
+      `SELECT count(*) AS count FROM decision_appeals WHERE outcome IN ('reversed', 'partly_reversed')
+        AND decided_at >= $1 AND decided_at < $2`, window,
     ),
   ]);
 
@@ -193,7 +179,8 @@ export async function safetyReport(pool: Pool, start: number, end: number): Prom
   add(SECTION.appeals, 'Appeals opened', '', count(appealsOpened.rows[0]?.count));
   add(SECTION.appeals, 'Appeals closed', '', count(closed?.count));
   add(SECTION.appeals, 'Median time to close an appeal (hours)', '', count(closed?.count) ? hours(closed?.median) : NOT_RECORDED);
-  add(SECTION.appeals, 'Decisions reversed on appeal', '', NOT_RECORDED);
+  add(SECTION.appeals, 'Decisions reversed on appeal', '', count(appealReversals.rows[0]?.count));
+  add(SECTION.appeals, 'Statements of reasons issued', '', count(issuedReasons.rows[0]?.count));
 
   add(SECTION.orders, 'Orders to act against illegal content', '', NOT_RECORDED);
   add(SECTION.orders, 'Orders to provide information', '', NOT_RECORDED);

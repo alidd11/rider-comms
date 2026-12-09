@@ -11,6 +11,7 @@ import {
   purchaseErrorListener,
   purchaseUpdatedListener,
   requestPurchase,
+  syncIOS,
 } from 'expo-iap';
 import type { Purchase, ProductSubscription } from 'expo-iap';
 import type { StoreAdapter, StoreProduct, StorePurchase } from './subscriptionFlow';
@@ -113,6 +114,17 @@ export function createStoreAdapter(): StoreAdapter {
         },
       });
     },
+    ...(platform === 'apple' && {
+      async syncForRestore() {
+        try {
+          if (!await syncIOS()) throw new Error('Purchase sync did not complete');
+          return 'synced' as const;
+        } catch (error) {
+          if (isUserCancelledError(error)) return 'cancelled' as const;
+          throw error;
+        }
+      },
+    }),
     async availablePurchases() {
       const purchases = await getAvailablePurchases({ onlyIncludeActiveItemsIOS: true });
       return (purchases ?? []).map(toStorePurchase);

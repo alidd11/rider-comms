@@ -21,9 +21,15 @@ export function ApplePlaceResultsMap({ places }: { places: readonly (PlaceResult
         latitudeDelta: Math.max(0.008, (north - south) * 1.4),
         longitudeDelta: Math.max(0.008, (east - west) * 1.4),
       };
+  // MapKit can zoom the compact preview far out when fitting a zero-area
+  // bounds. A single pin should show its immediate neighbourhood.
+  const singleCamera = pins.length === 1
+    ? { center: { latitude: first.latitude, longitude: first.longitude }, heading: 0, pitch: 0, altitude: 1200 }
+    : undefined;
+  const viewport = singleCamera ? { camera: singleCamera, initialCamera: singleCamera } : { region };
   // iOS react-native-maps uses Apple MapKit when a provider is not supplied.
   return (
-    <MapView style={styles.map} region={region} scrollEnabled={false} zoomEnabled={false}
+    <MapView key={singleCamera ? 'single' : 'multiple'} style={styles.map} {...viewport} scrollEnabled={false} zoomEnabled={false}
       pitchEnabled={false} rotateEnabled={false} accessibilityLabel="Apple map of search results">
       {pins.map(({ id, latitude, longitude }) => <Marker key={id} coordinate={{ latitude, longitude }} />)}
     </MapView>

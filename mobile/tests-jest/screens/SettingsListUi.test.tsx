@@ -3,7 +3,8 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import {
   CategoryRow, CheckRow, InfoRow, PlainRow, SegmentedRow, SettingsGroup, SettingsHeader, SwitchRow,
 } from '../../src/screens/SettingsListUi';
-import { riderVehicleLabel } from '../../src/riderPreferences';
+import { riderVehicleLabel, riderVehicleSummary } from '../../src/riderPreferences';
+import { colors } from '../../src/theme';
 
 test('uses a shared Settings header with reachable back and close actions', async () => {
   const back = jest.fn();
@@ -21,28 +22,45 @@ test('vehicle labels describe the selection without changing the stored option',
   const choose = jest.fn();
   const open = jest.fn();
   const openHelp = jest.fn();
-  const large = riderVehicleLabel('motorcycle_large', 'ios');
-  const small = riderVehicleLabel('motorcycle_small', 'ios');
+  const large = riderVehicleLabel('motorcycle', 'ios');
+  const small = riderVehicleLabel('scooter', 'ios');
   await render(
     <SettingsGroup compact title="Motorcycles and scooters" note="Changes which rides appear in Routes.">
-      <CategoryRow first title="Vehicle details" value={large} icon="bicycle" tint="#8e5cf6" onPress={open} />
-      <CheckRow title={large} selected onPress={() => choose('motorcycle_large')} />
-      <CheckRow title={small} selected={false} onPress={() => choose('motorcycle_small')} />
+      <CategoryRow first title="Vehicle details" value={riderVehicleSummary('motorcycle', 'ios')} spokenValue={large} icon="bicycle" tint="#8e5cf6" onPress={open} />
+      <CheckRow title={large} selected onPress={() => choose('motorcycle')} />
+      <CheckRow title={small} selected={false} onPress={() => choose('scooter')} />
       <PlainRow title="Help" value="Vehicle types" onPress={openHelp} />
       <InfoRow title="Route directions are unchanged." />
     </SettingsGroup>,
   );
   expect(screen.getByRole('header', { name: 'Motorcycles and scooters' })).toBeTruthy();
   expect(screen.getByText('Changes which rides appear in Routes.')).toBeTruthy();
+  expect(screen.getAllByText('Motorcycle')).toHaveLength(2);
   expect(screen.getByRole('radio', { name: large }).props.accessibilityState.selected).toBe(true);
   expect(screen.getByRole('radio', { name: small }).props.accessibilityState.selected).toBe(false);
   await fireEvent.press(screen.getByRole('radio', { name: small }));
   await fireEvent.press(screen.getByRole('button', { name: `Vehicle details, ${large}` }));
   await fireEvent.press(screen.getByRole('button', { name: 'Help, Vehicle types' }));
-  expect(choose).toHaveBeenCalledWith('motorcycle_small');
+  expect(choose).toHaveBeenCalledWith('scooter');
   expect(open).toHaveBeenCalledTimes(1);
   expect(openHelp).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Route directions are unchanged.' })).toBeNull();
+});
+
+test('iOS destructive labels use the theme danger colour and retain their action', async () => {
+  const open = jest.fn();
+  await render(<PlainRow first title="Delete account" danger chevron={false} onPress={open} />);
+  expect(screen.getByText('Delete account')).toHaveStyle({ color: colors.danger });
+  await fireEvent.press(screen.getByRole('button', { name: 'Delete account' }));
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+test('iOS vehicle summaries retain all categories and fall back to existing Android wording', () => {
+  expect(riderVehicleSummary('motorcycle_small', 'ios')).toBe('Motorcycle');
+  expect(riderVehicleSummary('scooter', 'ios')).toBe('Scooter');
+  expect(riderVehicleSummary('van', 'ios')).toBe('Van');
+  expect(riderVehicleSummary('car', 'ios')).toBe('Car');
+  expect(riderVehicleSummary('motorcycle_small', 'android')).toBe(riderVehicleLabel('motorcycle_small', 'android'));
 });
 
 test('switches and segmented radio controls only dispatch their intended action', async () => {

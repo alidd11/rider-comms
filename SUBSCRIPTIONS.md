@@ -1,7 +1,6 @@
 # Subscriptions: store setup
 
-Rider Comms sells two auto-renewing monthly subscriptions. They only widen
-the Nearby range.
+Rider Comms has two auto-renewing paid tiers. Both stores support monthly products; iOS also supports annual products when available from StoreKit. A plan sets the maximum Nearby range, and the rider can choose a shorter range on a supported iPhone and backend.
 
 | Plan | Product ID (both stores) | Price | Nearby range |
 | --- | --- | --- | --- |

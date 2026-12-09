@@ -41,3 +41,12 @@ test('avoids a world-spanning viewport when results cross the date line', async 
     latitude: 3, longitude: 179.5, latitudeDelta: 0.1, longitudeDelta: 0.1,
   });
 });
+
+test('one result uses a neighbourhood-scale camera centered on its pin', async () => {
+  await render(<ApplePlaceResultsMap places={[{ id: 'fuel', name: 'Forecourt', address: '', lat: 51.5, lon: -0.12 }]} />);
+  const map = screen.getByTestId('apple-map');
+  expect(map.props.region).toBeUndefined();
+  expect(map.props.camera).toEqual({
+    center: { latitude: 51.5, longitude: -0.12 }, heading: 0, pitch: 0, altitude: 1200,
+  });
+});

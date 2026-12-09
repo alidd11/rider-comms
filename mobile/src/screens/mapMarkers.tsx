@@ -18,6 +18,7 @@ import { RiderAvatar } from '../components/RiderAvatar';
 import type { RiderAvatarStatus } from '../components/RiderAvatar';
 import { HazardMarkerIcon } from '../components/HazardIcon';
 import { HAZARD_TYPE_META } from './HazardReportSheet';
+import type { NavigationPuckGlide } from '../navigationPuckGlide';
 
 export function bearingDegrees(from: { lat: number; lon: number }, to: { lat: number; lon: number }): number {
   const toRad = (value: number) => (value * Math.PI) / 180;
@@ -30,6 +31,16 @@ export function bearingDegrees(from: { lat: number; lon: number }, to: { lat: nu
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
+/**
+ * Use a few stable sizes at settled camera zoom levels. Keep the rider
+ * legible even on a country overview, not the same size as a street pin.
+ */
+export function riderPuckScale(latitudeDelta: number): number {
+  if (!Number.isFinite(latitudeDelta) || latitudeDelta <= 0) return 1;
+  if (latitudeDelta >= 0.18) return 0.68;
+  return latitudeDelta >= 0.045 ? 0.84 : 1;
+}
+
 export function HazardMarker({
   hazard,
   selected,
@@ -37,17 +48,20 @@ export function HazardMarker({
 }: {
   hazard: HazardReport;
   selected: boolean;
-  onPress: () => void;
+  onPress?: () => void;
 }): React.JSX.Element {
   const meta = HAZARD_TYPE_META[hazard.type];
   const size = selected ? 44 : 36;
   return (
     <Marker
       coordinate={{ latitude: hazard.lat, longitude: hazard.lon }}
-      title={meta.label}
-      description="Reported by a nearby rider"
+      accessibilityLabel={onPress ? meta.label : undefined}
+      tappable={Boolean(onPress)}
       onPress={onPress}
-      anchor={{ x: 0.5, y: 1 }}
+      anchor={{ x: 0.5, y: 62 / 64 }}
+      // The iPhone map anchors the view center by default. Put the artwork
+      // tip, not the middle of the badge, on the reported coordinate.
+      centerOffset={{ x: 0, y: size * (0.5 - 62 / 64) }}
       tracksViewChanges={selected}
       zIndex={selected ? 12 : 6}
     >
@@ -69,14 +83,25 @@ export function SmoothSelfMarker({
   displayName,
   shareRideLocation,
   status,
+  approximate = false,
+  scale = 1,
 }: {
   location: { lat: number; lon: number };
   avatarId: string;
   displayName: string;
   shareRideLocation: boolean;
   status: RiderAvatarStatus;
+  approximate?: boolean;
+  scale?: number;
 }): React.JSX.Element {
   const directCoordinate = Platform.OS === 'ios';
+  const [redrawing, setRedrawing] = React.useState(directCoordinate);
+  React.useEffect(() => {
+    if (!directCoordinate) return;
+    setRedrawing(true);
+    const timer = setTimeout(() => setRedrawing(false), 250);
+    return () => clearTimeout(timer);
+  }, [approximate, avatarId, directCoordinate, scale, status]);
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
   const hasMounted = React.useRef(false);
   const [initialCoordinate] = React.useState(() => ({ latitude: location.lat, longitude: location.lon }));
@@ -98,11 +123,18 @@ export function SmoothSelfMarker({
       ref={markerRef}
       coordinate={directCoordinate ? { latitude: location.lat, longitude: location.lon } : initialCoordinate}
       title={displayName || 'Your location'}
-      description={shareRideLocation ? 'Your live group-ride location' : 'Your location'}
-      anchor={{ x: 0.5, y: 1 }}
-      tracksViewChanges={false}
+      description={approximate ? 'Your approximate location' : shareRideLocation ? 'Your live group-ride location' : 'Your location'}
+      anchor={{ x: 0.5, y: directCoordinate ? 0.5 : 1 }}
+      tracksViewChanges={redrawing}
     >
-      <RiderAvatar avatarId={avatarId} size={44} mapMarker selected status={status} />
+      {directCoordinate ? (
+        <View style={[
+          styles.browsePuck,
+          { width: Math.round(45 * scale), height: Math.round(45 * scale), opacity: approximate ? 0.78 : 1 },
+        ]}>
+          <RiderAvatar avatarId={avatarId} size={Math.round(34 * scale)} selected status={status} />
+        </View>
+      ) : <RiderAvatar avatarId={avatarId} size={Math.round(44 * scale)} mapMarker selected status={status} />}
     </Marker>
   );
 }
@@ -119,52 +151,93 @@ export function NavigationPuckMarker({
   now,
   target,
   glideMs,
+  routeGlide,
   coneDegrees,
   avatarId,
   displayName,
   description,
+  reduceMotion = false,
+  scale = 1,
 }: {
   now: { lat: number; lon: number };
   target: { lat: number; lon: number };
   glideMs: number;
+  routeGlide?: NavigationPuckGlide;
   coneDegrees: number | null;
   avatarId: string;
   displayName: string;
   description: string;
+  reduceMotion?: boolean;
+  scale?: number;
 }): React.JSX.Element {
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
   const [initialCoordinate] = React.useState(() => ({ latitude: now.lat, longitude: now.lon }));
+  const isAppleMap = Platform.OS === 'ios';
+  const { lat: fromLat, lon: fromLon } = now;
+  const { lat: toLat, lon: toLon } = target;
+  const sample = `${fromLat}/${fromLon}/${toLat}/${toLon}/${glideMs}`;
+  const [glideFrame, setGlideFrame] = React.useState<{ sample: string; routeGlide?: NavigationPuckGlide; latitude: number; longitude: number } | null>(null);
   // Markers are drawn once as a bitmap; redraw briefly when the cone turns
-  // (it moves in 5 degree steps, so this is rare while riding straight).
+  // or the map settles at a different scale.
   const [redrawing, setRedrawing] = React.useState(true);
   React.useEffect(() => {
     setRedrawing(true);
     const timer = setTimeout(() => setRedrawing(false), 300);
     return () => clearTimeout(timer);
-  }, [coneDegrees]);
+  }, [coneDegrees, scale]);
 
   React.useEffect(() => {
+    if (isAppleMap) return;
     markerRef.current?.animateMarkerToCoordinate(
       { latitude: target.lat, longitude: target.lon },
       glideMs,
     );
-  }, [glideMs, target.lat, target.lon]);
+  }, [glideMs, isAppleMap, target.lat, target.lon]);
 
+  React.useEffect(() => {
+    if (!isAppleMap || reduceMotion || glideMs <= 0 || (!routeGlide && fromLat === toLat && fromLon === toLon)) return;
+    // The iOS native marker animation refuses additional commands until its
+    // current animation finishes. Use a bounded coordinate glide that always
+    // gives the newest matched fix priority, without redrawing the avatar.
+    const start = performance.now();
+    const deltaLongitude = ((toLon - fromLon + 540) % 360) - 180;
+    const timer = setInterval(() => {
+      const progress = Math.min(1, Math.max(0, (performance.now() - start) / glideMs));
+      const point = routeGlide?.(progress);
+      setGlideFrame({
+        sample,
+        routeGlide,
+        latitude: point?.lat ?? fromLat + (toLat - fromLat) * progress,
+        longitude: point?.lon ?? ((fromLon + deltaLongitude * progress + 540) % 360) - 180,
+      });
+      if (progress === 1) clearInterval(timer);
+    }, 50);
+    return () => clearInterval(timer);
+  }, [fromLat, fromLon, glideMs, isAppleMap, reduceMotion, routeGlide, sample, toLat, toLon]);
+
+  const coordinate = isAppleMap
+    ? (!reduceMotion && glideFrame?.sample === sample && glideFrame.routeGlide === routeGlide
+      ? { latitude: glideFrame.latitude, longitude: glideFrame.longitude }
+      : { latitude: now.lat, longitude: now.lon })
+    : initialCoordinate;
+
+  const box = Math.round(PUCK_BOX_SIZE * scale);
+  const avatarSize = Math.round(36 * scale);
   return (
     <Marker
       ref={markerRef}
-      coordinate={initialCoordinate}
+      coordinate={coordinate}
       title={displayName || 'Your location'}
       description={description}
       anchor={{ x: 0.5, y: 0.5 }}
       tracksViewChanges={redrawing}
     >
-      <View style={styles.navigationPuck}>
+      <View style={[styles.navigationPuck, { width: box, height: box }]}>
         {coneDegrees !== null && (
           <Svg
             testID="navigation-puck-cone"
-            width={PUCK_BOX_SIZE}
-            height={PUCK_BOX_SIZE}
+            width={box}
+            height={box}
             viewBox={`0 0 ${PUCK_BOX_SIZE} ${PUCK_BOX_SIZE}`}
             style={StyleSheet.absoluteFill}
           >
@@ -180,7 +253,13 @@ export function NavigationPuckMarker({
             </G>
           </Svg>
         )}
-        <RiderAvatar avatarId={avatarId} size={PUCK_AVATAR_SIZE} mapMarker={false} selected status="none" />
+        {isAppleMap ? (
+          <View testID="navigation-puck-location-ring" style={[styles.navigationLocationRing, { width: avatarSize + 6, height: avatarSize + 6 }]}>
+            <RiderAvatar avatarId={avatarId} size={avatarSize} mapMarker={false} selected status="none" />
+          </View>
+        ) : (
+          <RiderAvatar avatarId={avatarId} size={Math.round(PUCK_AVATAR_SIZE * scale)} mapMarker={false} selected status="none" />
+        )}
       </View>
     </Marker>
   );
@@ -252,11 +331,15 @@ export function riderMapLabel(displayName: string): string {
 }
 
 const styles = StyleSheet.create({
+  browsePuck: { alignItems: 'center', justifyContent: 'center', borderRadius: 999, borderWidth: 1.5, borderColor: 'rgba(96,210,235,0.75)', backgroundColor: 'rgba(31,107,126,0.28)' },
   navigationPuck: {
-    width: PUCK_BOX_SIZE,
-    height: PUCK_BOX_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  navigationLocationRing: {
+    alignItems: 'center', justifyContent: 'center', borderRadius: 999,
+    borderWidth: 2, borderColor: '#F2FBFF', backgroundColor: '#101D26',
+    shadowColor: '#062233', shadowOpacity: 0.7, shadowRadius: 2, shadowOffset: { width: 0, height: 1 },
   },
   memberMarker: { alignItems: 'center' },
   memberLabel: {

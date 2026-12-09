@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { navigationLiveActivityContent, rideLiveActivityContent } from '../src/navigationLiveActivity.ts';
+import { formatNavigationDistance } from '../../shared/src/navigationGuidance.ts';
 
 const require = createRequire(import.meta.url);
 const { patchWidget, patchGeneratedWidget } = require('../plugins/withCompactNavigationIsland.cjs') as {
@@ -21,7 +22,9 @@ test('compact Island adds distance and a minimal icon without replacing expanded
   assert.equal(generated.slice(0, compactStart), upstream.slice(0, compactStart));
   assert.match(generated, /compactTrailing: \{\s+if !compactLocationUnavailable\(context\), let distance = compactTurnDistance/);
   assert.match(generated, /minimal: \{\s+compactSymbol/);
-  assert.match(generated, /guard state\.progress != nil/);
+  assert.doesNotMatch(generated, /state\.progress/);
+  assert.match(generated, /state\.title\.firstIndex\(of: "·"\)/);
+  assert.match(generated, /split\(whereSeparator: \{ \$0\.isWhitespace \}\)/);
   assert.match(generated, /context\.isStale \|\| context\.state\.title == "GPS unavailable"/);
   assert.match(generated, /location\.slash/);
   assert.equal(patchWidget(generated), generated, 'applying the config plugin twice does not duplicate code');
@@ -58,4 +61,28 @@ test('navigation publishes a distance-prefixed title; a group ride supplies no p
   const ride = rideLiveActivityContent({ riderCount: 2 });
   assert.equal(ride.progressBar, undefined);
   assert.equal(ride.dynamicIslandImageName, 'ride_group');
+});
+
+test('compact distance validates actual native labels without progress or route text', async () => {
+  const generated = patchWidget(await readFile(upstreamTemplate, 'utf8'));
+  const patternSource = generated.match(/of: "(\^[^"\n]+)", options: \.regularExpression/)?.[1];
+  assert.ok(patternSource);
+  const pattern = new RegExp(patternSource);
+  const parse = (title: string) => {
+    const separator = title.indexOf('·');
+    if (separator < 0) return null;
+    const prefix = title.slice(0, separator).trim().split(/\s+/).join(' ');
+    return pattern.test(prefix) ? prefix : null;
+  };
+  for (const [metres, unit] of [[128, 'mi'], [480, 'mi'], [128, 'km'], [1030, 'km'], [12000, 'km']] as const) {
+    const distanceLabel = formatNavigationDistance(metres, unit);
+    const title = `${distanceLabel} · Turn right onto Abbey Road`;
+    assert.equal(parse(title), distanceLabel);
+  }
+  assert.equal(parse('  420\u00a0ft\t·Turn right'), '420 ft');
+  assert.equal(parse(rideLiveActivityContent({ riderCount: 2 }).title), null);
+  assert.equal(parse('GPS unavailable'), null);
+  assert.equal(parse('12 High Street · 420 ft'), null);
+  assert.equal(parse('420 ft to Abbey Road · Turn right'), null);
+  assert.equal(parse('420ft · Turn right'), null);
 });

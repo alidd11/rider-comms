@@ -52,12 +52,13 @@ function patchWidget(source) {
   }
 
   private func compactTurnDistance(state: LiveActivityAttributes.ContentState) -> String? {
-    // The native bridge exposes title/subtitle and progress but no distance field.
-    // Navigation supplies "420 ft · Turn right"; group-only activities have
-    // no progress. Validate the prefix so no names or route text can leak here.
-    guard state.progress != nil,
-          let separator = state.title.range(of: " · ") else { return nil }
-    let distance = String(state.title[..<separator.lowerBound])
+    // Navigation supplies "420 ft · Turn right". Group rides have no distance
+    // prefix. Validate the prefix and return only the number and unit; the
+    // bridge’s optional progress bar is independent of the next turn distance.
+    guard let separator = state.title.firstIndex(of: "·") else { return nil }
+    let distance = state.title[..<separator]
+      .split(whereSeparator: { $0.isWhitespace })
+      .joined(separator: " ")
     return distance.range(
       of: "^[0-9]{1,6}([.][0-9])? (m|km|ft|mi)$", options: .regularExpression
     ) == nil ? nil : distance

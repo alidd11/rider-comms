@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 import { HostPanel } from '../../src/ride/HostPanel';
 import type { ActiveRide } from '../../src/ride/RideContext';
@@ -7,12 +7,13 @@ import { MIN_TOUCH_TARGET, spacing } from '../../src/theme';
 
 let mockRide: ActiveRide | null = null;
 const mockTopInset = 59;
-const mockClient = {};
+const mockClient = { joinRide: jest.fn() };
+const mockStartRide = jest.fn();
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: jest.fn() }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: mockTopInset, bottom: 0 }) }));
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient }) }));
 jest.mock('../../src/ride/RideContext', () => ({
-  useRide: () => ({ activeRide: mockRide, roster: [], shareRideLocation: false }),
+  useRide: () => ({ activeRide: mockRide, roster: [], shareRideLocation: false, startRide: mockStartRide }),
 }));
 jest.mock('../../src/ride/RecentRides', () => ({ RecentRides: () => null }));
 jest.mock('../../src/ride/RideRoster', () => ({ RideRoster: () => null }));
@@ -45,4 +46,22 @@ test('the Ride header keeps its heading and full-size back target in one safe-ar
   await app.rerender(<HostPanel />);
   expect(screen.queryByTestId('ride-back')).toBeNull();
   expect(within(screen.getByTestId('ride-header')).getByRole('header', { name: 'Ride' })).toBeTruthy();
+});
+
+test('keyboard and Join button cannot submit the same invite twice before render', async () => {
+  mockRide = null;
+  let resolveJoin!: (ride: { rideId: string }) => void;
+  mockClient.joinRide.mockImplementationOnce(() => new Promise((resolve) => { resolveJoin = resolve; }));
+  await render(<HostPanel />);
+  const input = screen.getByLabelText('Ride invite code');
+  await fireEvent.changeText(input, 'ABC234');
+  // Invoke the same rendered handlers before React commits the busy UI.
+  let fiber = screen.getByRole('button', { name: "Join ride" }).unstable_fiber;
+  while (fiber && typeof fiber.memoizedProps?.onPress !== 'function') fiber = fiber.return;
+  const press = fiber?.memoizedProps?.onPress;
+  expect(press).toBeInstanceOf(Function);
+  await act(async () => { void screen.getByLabelText('Ride invite code').props.onSubmitEditing(); void press(); });
+  expect(mockClient.joinRide).toHaveBeenCalledTimes(1);
+  await act(async () => { resolveJoin({ rideId: 'joined' }); });
+  expect(mockStartRide).toHaveBeenCalledWith({ rideId: 'joined', code: 'ABC234', isHost: false }, false);
 });

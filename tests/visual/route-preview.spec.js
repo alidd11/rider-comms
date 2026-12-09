@@ -22,10 +22,10 @@ test('PWA calculates the actual road preview only after opening a curated route'
   });
 
   await openFromMenu(page, 'routes');
-  await expect(page.locator('.curated-route-card')).toHaveCount(21);
+  await expect(page.locator('.curated-route-card')).toHaveCount(22);
   expect(await page.evaluate(() => window.__riderCommsTestRouteRequests.length)).toBe(0);
 
-  await page.locator('.curated-route-card').first().click();
+  await page.getByRole('button', { name: 'View Surrey Hills Circuit route overview' }).click();
   await expect(page.locator('.route-detail')).toBeVisible();
   await expect(page.locator('[data-road-preview].ready')).toBeVisible();
   await expect(page.locator('[data-road-preview-fallback]')).toBeHidden();
@@ -43,7 +43,7 @@ test('PWA does not mislabel the waypoint sketch if road preview fails', async ({
   await mockAuthenticatedApi(page);
   await page.goto('/');
   await openFromMenu(page, 'routes');
-  await page.locator('.curated-route-card').first().click();
+  await page.getByRole('button', { name: 'View Surrey Hills Circuit route overview' }).click();
   await expect(page.locator('[data-road-preview-metrics]')).toHaveText('Road preview unavailable. Waypoint sketch only.');
   await expect(page.locator('[data-road-preview-fallback]')).toBeVisible();
   await expect(page.locator('[data-road-preview].ready')).toHaveCount(0);
@@ -66,7 +66,7 @@ test('PWA road preview honours the rider’s saved navigation avoidances', async
   await page.locator('#closeSheetAll').click();
   await page.evaluate(() => { window.__riderCommsTestRouteRequests = []; });
   await openFromMenu(page, 'routes');
-  await page.locator('.curated-route-card').first().click();
+  await page.getByRole('button', { name: 'View Surrey Hills Circuit route overview' }).click();
   await expect.poll(() => page.evaluate(() => window.__riderCommsTestRouteRequests.length)).toBe(1);
   const request = (await page.evaluate(() => window.__riderCommsTestRouteRequests))[0];
   expect(request).toMatchObject({

@@ -1,7 +1,9 @@
+import { handleRiderDecisions, handleScopedAppeal } from './routes/decisions.ts';
 import { accountActionOrigins } from './accountWebLinks.ts';
 import { readJsonBody } from './serverHttp.ts';
 import { appSwitches } from './appSwitches.ts';
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { errorFields, log } from './log.ts';
 import { RequestMetrics, routeKey } from './requestMetrics.ts';
 import { apiPath, openApiDocument, requiresVerifiedEmail } from './apiCatalogue.ts';
@@ -51,6 +53,7 @@ import { AppleIdentityError } from './appleIdentity.ts';
 import type { createAppleLifecycle } from './appleLifecycle.ts';
 import type { createAppleSignInService } from './appleSignInService.ts';
 import { handleAccountRoutes } from './routes/account.ts';
+import { handleMemberInbox } from './routes/memberInbox.ts';
 import { handleLiveRoutes } from './routes/live.ts';
 import { handleSafetyRoutes } from './routes/safety.ts';
 import { handleProfileRoutes } from './routes/profiles.ts';
@@ -324,10 +327,15 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
     const startedAt = Date.now();
     const id = requestId(req, REQUEST_ID_PATTERN);
     let actorIdForLog: string | undefined;
+    let unexpectedFailure = false;
     const address = clientAddress(req, options.trustProxy === true);
     applyResponsePolicy(res, id);
     res.once('finish', () => {
       try {
+        if (unexpectedFailure) {
+          requestMetrics.record('UNKNOWN', '/internal-error', res.statusCode, Date.now() - startedAt);
+          return;
+        }
         const error = responseErrorCode(res);
         const method = req.method ?? 'UNKNOWN';
         const path = apiPath(new URL(req.url ?? '/', 'http://localhost').pathname);
@@ -365,6 +373,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
         }
       }
       if (await handleAppleAuth({ ...deps, req, res, url, address }, options.appleAuth)) return;
+      if ((await handleScopedAppeal({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handlePublicRoutes({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handleBillingNotificationRoutes({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handleSocialMediaRoute({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
@@ -388,7 +397,9 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
           });
         }
       }
+      if ((await handleRiderDecisions(ctx)) !== NOT_HANDLED) return;
       if ((await handleAccountRoutes(ctx, options.appleStepUp)) !== NOT_HANDLED) return;
+      if ((await handleMemberInbox(ctx)) !== NOT_HANDLED) return;
       // Before the verified-email gate: any signed-in rider can get notifications.
       if ((await handlePushRoutes(ctx)) !== NOT_HANDLED) return;
       // Before the verified-email gate: a purchase must always be recorded.
@@ -412,17 +423,13 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
     } catch (error) {
       if (error instanceof RequestError) return sendJson(res, error.status, { error: error.message });
       if (error instanceof URIError) return sendJson(res, 400, { error: 'invalid URL encoding' });
-      const failedPath = new URL(req.url ?? '/', 'http://localhost').pathname;
-      const failureMessage = error instanceof Error ? error.message : String(error);
-      log('error', 'request_failed', {
-        requestId: id,
-        method: req.method,
-        path: failedPath,
-        riderId: actorIdForLog,
-        message: failureMessage,
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-      reportOperationalError('request_failed', `${req.method} ${failedPath} (request ${id}): ${failureMessage}`);
+      unexpectedFailure = true;
+      // Even a syntactically valid external request ID can carry private data.
+      const failureId = randomUUID();
+      log('error', 'request_failed', { requestId: failureId, status: 500 });
+      reportOperationalError('request_failed', `HTTP 500 (request ${failureId})`);
+      if (res.headersSent) return res.destroy();
+      res.setHeader('X-Request-ID', failureId);
       return sendJson(res, 500, { error: 'internal_error' });
     }
   });

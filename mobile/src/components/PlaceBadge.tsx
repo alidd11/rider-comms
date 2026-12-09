@@ -5,7 +5,7 @@ import { colors } from '../theme';
 
 /**
  * A filled icon on a colour per kind of place, so Home, Work and Petrol read
- * at a glance, as in Google Maps and Waze (PWA: .place-badge). Every colour
+ * at a glance (PWA: .place-badge). Every colour
  * keeps at least 3:1 contrast with the white icon.
  */
 export const PLACE_BADGES = {

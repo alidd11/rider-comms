@@ -39,42 +39,64 @@ export function withSavedPlace(current: SavedPlaces, slot: SavedPlaceSlot, place
 
 
 export type SavedApplePlaces = Partial<Record<SavedPlaceSlot, string>>;
+export type SavedPostcodeQueries = Partial<Record<SavedPlaceSlot, string>>;
 
-export function readSavedPlaceRecords(raw: string | null): { legacy: SavedPlaces; apple: SavedApplePlaces } {
+/** Store only a rider's complete, explicitly selected UK postcode query. */
+export function normalizeSavedPostcode(input: string): string | null {
+  const compact = input.trim().toUpperCase().replace(/\s+/g, '');
+  if (!/^(?:GIR0AA|[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2})$/.test(compact)) return null;
+  return `${compact.slice(0, -3)} ${compact.slice(-3)}`;
+}
+
+export function readSavedPlaceRecords(raw: string | null): { legacy: SavedPlaces; apple: SavedApplePlaces; postcode: SavedPostcodeQueries } {
   const legacy = parseSavedPlaces(raw);
   const apple: SavedApplePlaces = {};
+  const postcode: SavedPostcodeQueries = {};
   try {
     const source = JSON.parse(raw ?? '{}');
     for (const slot of SAVED_PLACE_SLOTS) {
       const value = source?.[slot]?.applePlaceId;
       if (typeof value === 'string' && value.length > 0 && value.length <= 512) apple[slot] = value;
-      if (apple[slot] || legacy[slot]?.id.startsWith('apple:')) delete legacy[slot];
+      const query = source?.[slot]?.postcodeQuery;
+      const normalized = typeof query === 'string' && query.length <= 9 && normalizeSavedPostcode(query);
+      if (!apple[slot] && normalized) postcode[slot] = normalized;
+      if (apple[slot] || postcode[slot] || legacy[slot]?.id.startsWith('apple:')) delete legacy[slot];
     }
   } catch { /* Ignore malformed on-device records. */ }
-  return { legacy, apple };
+  return { legacy, apple, postcode };
 }
 
 export function updateSavedPlaceRecords(
-  current: ReturnType<typeof readSavedPlaceRecords>, slot: SavedPlaceSlot, place: PlaceResult | null,
+  current: ReturnType<typeof readSavedPlaceRecords>, slot: SavedPlaceSlot, place: PlaceResult | null, riderQuery?: string,
 ) {
-  const { legacy, apple } = { legacy: { ...current.legacy }, apple: { ...current.apple } };
+  const { legacy, apple, postcode } = { legacy: { ...current.legacy }, apple: { ...current.apple }, postcode: { ...current.postcode } };
   if (place?.id.startsWith('apple:')) {
     const id = place.appleIdentifier;
-    if (!id || id.length > 512) return current;
+    if (!id || id.length > 512) {
+      const query = riderQuery && normalizeSavedPostcode(riderQuery);
+      if (!query || normalizeSavedPostcode(place.name) !== query) return current;
+      delete legacy[slot];
+      delete apple[slot];
+      postcode[slot] = query;
+      return { legacy, apple, postcode };
+    }
     delete legacy[slot];
+    delete postcode[slot];
     apple[slot] = id;
   } else {
     delete apple[slot];
-    return { legacy: withSavedPlace(legacy, slot, place), apple };
+    delete postcode[slot];
+    return { legacy: withSavedPlace(legacy, slot, place), apple, postcode };
   }
-  return { legacy, apple };
+  return { legacy, apple, postcode };
 }
 
 export function encodeSavedPlaceRecords(current: ReturnType<typeof readSavedPlaceRecords>): string {
-  const result: Partial<Record<SavedPlaceSlot, PlaceResult | { applePlaceId: string }>> = { ...current.legacy };
+  const result: Partial<Record<SavedPlaceSlot, PlaceResult | { applePlaceId: string } | { postcodeQuery: string }>> = { ...current.legacy };
   for (const slot of SAVED_PLACE_SLOTS) {
     const id = current.apple[slot];
     if (id) result[slot] = { applePlaceId: id };
+    else if (current.postcode[slot]) result[slot] = { postcodeQuery: current.postcode[slot] };
   }
   return JSON.stringify(result);
 }

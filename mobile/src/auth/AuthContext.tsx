@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -18,7 +19,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE, NEW_ACCOUNT_PASSWORD_MIN_LENGTH } from '@rider-comms/shared';
+import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE } from '@rider-comms/shared';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
@@ -26,6 +27,8 @@ import { LEGAL_LINKS } from '../legalLinks';
 import { AUTH_ACCENT, AUTH_BUTTON_INK, AUTH_MUTED, styles } from './AuthContext.styles';
 import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
+import { SuspendedSignIn } from '../api/suspensionAppeal';
+import { SuspensionAppealScreen } from './SuspensionAppealScreen';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
 import type { LoginSession } from '../api/client';
 import { getNativeMapKitPlaces } from '../api/nativeMapKitPlaces';
@@ -150,7 +153,22 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const [notice, setNotice] = React.useState<string | null>(signedOutNotice);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [appeal, setAppeal] = React.useState<SuspendedSignIn | null>(null);
+  const closeAppeal = React.useCallback(() => setAppeal(null), []);
+  const openAppeal = React.useCallback((proof: SuspendedSignIn) => {
+    Keyboard.dismiss();
+    setPassword('');
+    setPasswordVisible(false);
+    setAppeal(proof);
+  }, []);
   const [passwordVisible, setPasswordVisible] = React.useState(false);
+  // XCTest does not reliably expose focused on React Native text fields.
+  // Keep the normal selector as the prefix and expose actual native focus
+  // to the sign-in smoke test without altering the spoken label or layout.
+  const [editingAuthField, setEditingAuthField] = React.useState<'username' | 'password' | null>(null);
+  const endEditingAuthField = (field: 'username' | 'password') =>
+    setEditingAuthField((editing) => editing === field ? null : editing);
+
   const [rememberMe, setRememberMe] = React.useState(true);
   const [agreedToTerms, setAgreedToTerms] = React.useState(false);
   const [appleEnabled, setAppleEnabled] = React.useState(false);
@@ -158,11 +176,42 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   React.useEffect(() => {
     if (Platform.OS !== 'ios') return;
     let active = true;
+    let pending = false;
+    let resolved = false;
+    let retryScheduled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const client = new RiderCommsClient(API_BASE_URL);
-    void Promise.resolve().then(() => client.appleAvailability()).then((response) => {
-      if (active && response?.enabled === true) setAppleEnabled(true);
-    }).catch(() => { /* Older servers and unavailable Apple service leave email sign-in unchanged. */ });
-    return () => { active = false; appleActive.current?.cancel(); appleActive.current = null; };
+    const check = async () => {
+      if (!active || pending || resolved) return;
+      pending = true;
+      try {
+        const response = await client.appleAvailability();
+        resolved = true;
+        if (active) setAppleEnabled(response.enabled === true);
+      } catch (failure) {
+        // Do not repeatedly call disabled or older servers. A timeout or a
+        // brief loss of connectivity should not hide Apple login for the session.
+        if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500
+          && failure.status !== 408 && failure.status !== 429) resolved = true;
+        if (active && !resolved && !retryScheduled) {
+          retryScheduled = true;
+          retry = setTimeout(() => { void check(); }, 1_500);
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    void check();
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check();
+    });
+    return () => {
+      active = false;
+      if (retry !== undefined) clearTimeout(retry);
+      foreground.remove();
+      appleActive.current?.cancel();
+      appleActive.current = null;
+    };
   }, []);
 
 
@@ -244,7 +293,8 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
         await onAuthenticated(await publicClient.logIn(normalizedUsername, password), rememberMe);
       }
     } catch (submitError) {
-      setError(authErrorMessage(submitError));
+      if (mode === 'login' && submitError instanceof SuspendedSignIn) openAppeal(submitError);
+      else setError(authErrorMessage(submitError));
     } finally {
       setBusy(false);
     }
@@ -264,13 +314,21 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       return;
     }
     const client = new RiderCommsClient(API_BASE_URL);
+    const denied: { appeal?: SuspendedSignIn } = {};
     const flow = createAppleAuthorizationFlow<StoredSession>({
       available: nativeAppleAuthorization.available,
       authorize: nativeAppleAuthorization.authorize,
       issue: (purpose, signal) => client.issueAppleChallenge(purpose, signal),
-      redeem: (proof, signal) => client.completeAppleSignIn(proof, isSignup
-        ? { username: normalizedUsername, acceptTerms: true, ageConfirmed: true }
-        : null, signal),
+      redeem: async (proof, signal) => {
+        try {
+          return await client.completeAppleSignIn(proof, isSignup
+            ? { username: normalizedUsername, acceptTerms: true, ageConfirmed: true }
+            : null, signal);
+        } catch (error) {
+          if (error instanceof SuspendedSignIn) denied.appeal = error;
+          throw error;
+        }
+      },
     });
     appleActive.current = flow;
     setBusy(true);
@@ -278,6 +336,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       const result = await flow.run(isSignup ? 'signup' : 'login');
       if (appleActive.current !== flow) return;
       if (result.status === 'authenticated') await onAuthenticated(result.session, isSignup || rememberMe);
+      else if (result.status === 'failed' && denied.appeal) openAppeal(denied.appeal);
       else if (result.status !== 'cancelled') setError('Couldn’t sign in with Apple. Try again or use your Rider Comms login.');
     } finally {
       if (appleActive.current === flow) {
@@ -299,6 +358,8 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
     setPassword('');
     setPasswordVisible(false);
   }
+
+  if (appeal) return <SuspensionAppealScreen appeal={appeal} onBack={closeAppeal} />;
 
   return (
     <ImageBackground
@@ -344,7 +405,9 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <View style={styles.fieldWrap}>
                 <MaterialCommunityIcons name="account-outline" size={18} color={AUTH_MUTED} style={styles.fieldIcon} />
                 <TextInput
-                  testID="auth-username"
+                  testID={ios && editingAuthField === 'username' ? 'auth-username-editing' : 'auth-username'}
+                  onFocus={ios ? () => setEditingAuthField('username') : undefined}
+                  onBlur={ios ? () => endEditingAuthField('username') : undefined}
                   accessibilityLabel="Username"
                   autoFocus={false}
                   autoCapitalize="none"
@@ -385,7 +448,9 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <View style={styles.fieldWrap}>
                 <MaterialCommunityIcons name="lock-outline" size={18} color={AUTH_MUTED} style={styles.fieldIcon} />
                 <TextInput
-                  testID="auth-password"
+                  testID={ios && editingAuthField === 'password' ? 'auth-password-editing' : 'auth-password'}
+                  onFocus={ios ? () => setEditingAuthField('password') : undefined}
+                  onBlur={ios ? () => endEditingAuthField('password') : undefined}
                   accessibilityLabel="Password"
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -431,7 +496,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 </View>
               ) : (
                 <>
-                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. Password: at least {NEW_ACCOUNT_PASSWORD_MIN_LENGTH} characters.</Text>
+                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. {NEW_ACCOUNT_PASSWORD_MESSAGE}</Text>
                   <View style={styles.termsRow}>
                     <Pressable
                       accessibilityRole="checkbox"

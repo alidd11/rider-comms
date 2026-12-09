@@ -56,7 +56,7 @@ export function applyCors(req: http.IncomingMessage, res: http.ServerResponse, a
   if (!allowedOrigins.has(origin)) return false;
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-ID');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Expose-Headers', 'Retry-After, X-Request-ID');
   res.setHeader('Access-Control-Max-Age', '600');
   return true;

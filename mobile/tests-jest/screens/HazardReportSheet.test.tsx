@@ -29,6 +29,41 @@ describe('HazardReportSheet', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('gives a parked rider time to read and dismiss without a countdown', async () => {
+    const onClose = jest.fn();
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HazardReportSheet visible stayOpenWhileParked onClose={onClose} onReport={jest.fn()} />
+      </SafeAreaProvider>,
+    );
+    expect(screen.queryByText(/Closes in/)).toBeNull();
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+    expect(onClose).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close report sheet' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes an open parked picker as soon as parked evidence is lost', async () => {
+    const onClose = jest.fn();
+    const onReport = jest.fn();
+    function sheet(visible: boolean, parked: boolean) {
+      return (
+        <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+          <HazardReportSheet visible={visible} stayOpenWhileParked={parked} onClose={onClose} onReport={onReport} />
+        </SafeAreaProvider>
+      );
+    }
+    const { rerender } = await render(sheet(true, true));
+    await rerender(sheet(true, false));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await rerender(sheet(false, false));
+    await rerender(sheet(true, false));
+    expect(screen.getByText(/Closes in 10 seconds/)).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(10_000); });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onReport).not.toHaveBeenCalled();
+  });
+
   it('keeps one-tap category selection separate from dismissing the sheet', async () => {
     const onClose = jest.fn();
     const onReport = jest.fn();
@@ -56,6 +91,60 @@ describe('HazardReportSheet', () => {
     );
     await act(async () => { jest.advanceTimersByTime(30_000); });
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('only sends a map report after deliberate confirmation', async () => {
+    const onReport = jest.fn();
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HazardReportSheet visible confirmBeforeSending onClose={jest.fn()} onReport={onReport} />
+      </SafeAreaProvider>,
+    );
+    expect(screen.queryByRole('button', { name: 'Hidden police' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Police checkpoint' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Police' }));
+    expect(screen.getByRole('button', { name: 'Hidden police' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Police checkpoint' }));
+    expect(screen.getByRole('header', { name: 'Report police checkpoint?' })).toBeTruthy();
+    expect(onReport).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose another type' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'All report types' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Road closure' }));
+    expect(onReport).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Send report' }));
+    expect(onReport).toHaveBeenCalledTimes(1);
+    expect(onReport).toHaveBeenCalledWith('road_closure');
+  });
+
+  it('preserves the exact police subtype after confirming', async () => {
+    const onReport = jest.fn();
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HazardReportSheet visible confirmBeforeSending onClose={jest.fn()} onReport={onReport} />
+      </SafeAreaProvider>,
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Police' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Hidden police' }));
+    expect(onReport).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Send report' }));
+    expect(onReport).toHaveBeenCalledWith('hidden_police');
+  });
+
+  it('drops an unconfirmed map report when the sheet closes', async () => {
+    const onReport = jest.fn();
+    function sheet(visible: boolean) {
+      return (
+        <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+          <HazardReportSheet visible={visible} confirmBeforeSending onClose={jest.fn()} onReport={onReport} />
+        </SafeAreaProvider>
+      );
+    }
+    const { rerender } = await render(sheet(true));
+    await fireEvent.press(screen.getByRole('button', { name: 'Accident' }));
+    await rerender(sheet(false));
+    await rerender(sheet(true));
+    expect(screen.queryByRole('button', { name: 'Send report' })).toBeNull();
+    expect(onReport).not.toHaveBeenCalled();
   });
 });
 

@@ -4,7 +4,7 @@ import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { PlaceResult } from '../../src/api/places';
-import { recentPlacesStorageKey } from '../../src/search/recentPlaces';
+import { recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../../src/search/recentPlaces';
 import { savedPlacesStorageKey } from '../../src/search/savedPlaces';
 import { resolveSavedApplePlace } from '../../src/api/nativeMapKitPlaces';
 import { MapDrawer } from '../../src/screens/MapDrawer';
@@ -17,7 +17,7 @@ const SAFE_AREA_METRICS = {
 
 // One stable client: a new object per render would re-run the search bar's
 // effects forever.
-const mockAuth = { riderId: 'rider-1', client: { searchNearbyPlaces: jest.fn() } };
+const mockAuth = { riderId: 'rider-1', client: { searchNearbyPlaces: jest.fn(), suggestPlaces: jest.fn(), placeDetails: jest.fn() } };
 jest.mock('../../src/api/nativeMapKitPlaces', () => ({ resolveSavedApplePlace: jest.fn() }));
 jest.mock('../../src/screens/ApplePlaceResultsMap', () => ({ ApplePlaceResultsMap: () => null }));
 
@@ -53,6 +53,29 @@ function Harness(overrides: Partial<MapDrawerProps>): React.JSX.Element {
 
 beforeEach(async () => {
   await AsyncStorage.clear();
+  mockAuth.client.suggestPlaces.mockReset();
+  mockAuth.client.placeDetails.mockReset();
+});
+
+it('saves a selected postcode without an Apple identifier and asks the rider to confirm a fresh result', async () => {
+  const place = { ...ACE, id: 'apple:postcode-fixture', name: 'SW1A 1AA', address: 'London, England' };
+  mockAuth.client.suggestPlaces.mockResolvedValue({ suggestions: [place] });
+  mockAuth.client.placeDetails.mockResolvedValue({ place });
+  const onSelectPlace = jest.fn();
+  const onRouteToPlace = jest.fn();
+  const key = savedPlacesStorageKey('rider-1');
+  await render(<Harness onSelectPlace={onSelectPlace} onRouteToPlace={onRouteToPlace} />);
+  await fireEvent.press(screen.getByLabelText('Set Home'));
+  await fireEvent.changeText(screen.getByPlaceholderText('Your home address'), 'sw1a 1aa');
+  await fireEvent.press(await screen.findByLabelText('SW1A 1AA, London, England'));
+  expect(onSelectPlace).toHaveBeenCalledTimes(1);
+  expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({ home: { postcodeQuery: 'SW1A 1AA' } });
+  expect(await AsyncStorage.getItem(recentPlacesStorageKey('rider-1'))).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Home, SW1A 1AA'));
+  expect(screen.getByDisplayValue('SW1A 1AA')).toBeTruthy();
+  expect(onRouteToPlace).not.toHaveBeenCalled();
+  await fireEvent.press(await screen.findByLabelText('SW1A 1AA, London, England'));
+  expect(onSelectPlace).toHaveBeenCalledTimes(2);
 });
 
 it('opens Group Ride and keeps the Home, Work and Petrol shortcuts', async () => {
@@ -106,7 +129,8 @@ it('Petrol opens search on nearby petrol stations', async () => {
   await fireEvent.press(screen.getByLabelText('Petrol stations nearby'));
   // The search's Nearby heading, as well as the Petrol shortcut's own line.
   expect(screen.getAllByText('Nearby')).toHaveLength(2);
-  expect(screen.getByDisplayValue('Petrol')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Type a place or address' }).props.accessibilityValue).toEqual({ text: 'Petrol' });
+  expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
 });
 
 it('opens to recent places, and a chosen place closes it again', async () => {
@@ -283,4 +307,15 @@ it('never starts an older shortcut route after a second tap supersedes it', asyn
   } finally {
     resolve.mockReset();
   }
+});
+
+
+it('reopens typed iPhone recents from the map drawer instead of routing to stored coordinates', async () => {
+  await AsyncStorage.setItem(recentSearchQueriesStorageKey('rider-1'), JSON.stringify(['N8 8AA']));
+  const onSelectPlace = jest.fn();
+  await render(<Harness onSelectPlace={onSelectPlace} />);
+  await fireEvent.press(screen.getByLabelText('Show recent places'));
+  await fireEvent.press(await screen.findByLabelText('Search again: N8 8AA'));
+  expect(screen.getByDisplayValue('N8 8AA')).toBeTruthy();
+  expect(onSelectPlace).not.toHaveBeenCalled();
 });

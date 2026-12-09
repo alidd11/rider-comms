@@ -207,7 +207,7 @@
       event.preventDefault();
       const password = $('#entryResetPassword').value;
       message.hidden = true;
-      if (password.length < 8 || password.length > 128) {
+      if (!isNewPasswordAllowed(password)) {
         message.classList.add('error');
         message.textContent = AUTH_ERROR_MESSAGES.weak_password;
         message.hidden = false;

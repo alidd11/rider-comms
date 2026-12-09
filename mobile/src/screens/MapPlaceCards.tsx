@@ -2,7 +2,7 @@
 // a chosen place with its route, the ways there before Start, and
 // "You’ve arrived" after a route.
 import * as React from 'react';
-import { PanResponder, Pressable, ScrollView, Text, View } from 'react-native';
+import { Linking, PanResponder, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { NavigationTarget } from '../navigationLinks';
 import { formatNavigationDistance, formatNavigationDuration } from '../navigationGuidance';
@@ -16,13 +16,26 @@ import type { RouteAvoidance } from '../routeOptionsPreference';
 import type { HazardReport } from '@rider-comms/shared';
 import { routeHazardStrip, routeHazards, routeHazardsSummary, type RouteHazardMarker } from '../navigationRoadEvents';
 import { HazardNavigationIcon } from '../components/HazardIcon';
+import { placeContact } from '../search/placeContact';
+import { RouteStopList } from './RouteStopList';
 
-export function ArrivalCard({ bottom, arrival, unitSystem, onDone }: {
+export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }: {
   bottom: number;
   arrival: NavigationArrival;
   unitSystem: UnitSystem;
   onDone: () => void;
+  onSaveRide?: () => Promise<boolean>;
 }): React.JSX.Element {
+  const [saveState, setSaveState] = React.useState<'ready' | 'saving' | 'saved' | 'error'>('ready');
+  const saving = React.useRef(false);
+  async function saveRide() {
+    if (!onSaveRide || saving.current || saveState === 'saved') return;
+    saving.current = true;
+    setSaveState('saving');
+    const saved = await onSaveRide().catch(() => false);
+    saving.current = false;
+    setSaveState(saved ? 'saved' : 'error');
+  }
   return (
     <View testID="navigation-arrival" style={[styles.destinationCard, { bottom }]} accessibilityLiveRegion="polite">
       <View style={styles.destinationCardHead}>
@@ -39,6 +52,20 @@ export function ArrivalCard({ bottom, arrival, unitSystem, onDone }: {
       <Text style={styles.arrivalStats}>
         {`${formatNavigationDuration(arrival.seconds)} · ${formatNavigationDistance(arrival.distanceMeters, unitSystem)}`}
       </Text>
+      {onSaveRide && (
+        <>
+          <Pressable accessibilityRole="button"
+            accessibilityState={{ busy: saveState === 'saving', disabled: saveState === 'saving' || saveState === 'saved' }}
+            disabled={saveState === 'saving' || saveState === 'saved'}
+            style={({ pressed }) => [styles.destinationSecondaryAction, pressed && pressedFeedback]}
+            onPress={() => void saveRide()}>
+            <Text style={styles.destinationSecondaryTitle}>{saveState === 'saved' ? 'Ride saved' : saveState === 'saving' ? 'Saving…' : 'Save to Recent rides'}</Text>
+          </Pressable>
+          <Text style={styles.destinationCardCoords} accessibilityLiveRegion="polite">
+            {saveState === 'error' ? 'Couldn’t save this ride. Try again.' : 'Saves your ride summary on this phone, not your route or other riders.'}
+          </Text>
+        </>
+      )}
       <Pressable
         style={({ pressed }) => [styles.destinationPrimaryAction, pressed && pressedFeedback]}
         accessibilityRole="button"
@@ -54,8 +81,12 @@ export function DestinationCard({
   bottom,
   destination,
   subtitle,
+  phone,
+  website,
   isRegroup,
   eta,
+  etaUnavailable = false,
+  routeAction = 'start',
   unitSystem,
   providerLabel,
   loading,
@@ -69,8 +100,12 @@ export function DestinationCard({
   bottom: number;
   destination: NavigationTarget;
   subtitle: string;
+  phone?: string;
+  website?: string;
   isRegroup: boolean;
   eta: { distanceMeters: number; durationSeconds: number } | null;
+  etaUnavailable?: boolean;
+  routeAction?: 'directions' | 'start';
   unitSystem: UnitSystem;
   providerLabel: string;
   loading: boolean;
@@ -83,6 +118,10 @@ export function DestinationCard({
   onToggleRegroup: () => void;
 }): React.JSX.Element {
   const name = destination.label ?? 'Selected place';
+  const contact = placeContact({ phone, website });
+  const directions = routeAction === 'directions';
+  const actionText = loading ? (directions ? 'Getting directions…' : 'Starting…') : (directions ? 'Directions' : 'Start route');
+  const actionLabel = loading ? (directions ? 'Getting directions to' : 'Starting route to') : (directions ? 'Directions to' : 'Start route to');
   return (
     <View style={[styles.destinationCard, { bottom }]} accessibilityLiveRegion="polite">
       <View style={styles.destinationCardHead}>
@@ -92,6 +131,7 @@ export function DestinationCard({
         <View style={styles.destinationCardCopy}>
           <Text numberOfLines={2} style={styles.destinationCardTitle}>{name}</Text>
           <Text numberOfLines={2} style={styles.destinationCardCoords}>{subtitle}</Text>
+          {contact.phone ? <Text style={styles.destinationCardCoords}>{contact.phone}</Text> : null}
         </View>
         <Pressable
           accessibilityRole="button"
@@ -106,26 +146,30 @@ export function DestinationCard({
         <Ionicons name="map-outline" size={15} color={colors.accent} />
         <Text style={styles.destinationCardEtaText}>
           {eta
-            ? `${formatNavigationDistance(eta.distanceMeters, unitSystem)} · ${formatNavigationDuration(eta.durationSeconds)}`
-            : 'Calculating route…'}
+            ? `${formatNavigationDistance(eta.distanceMeters, unitSystem)} by road · ${formatNavigationDuration(eta.durationSeconds)}`
+            : etaUnavailable ? 'Route estimate unavailable' : 'Calculating route…'}
         </Text>
       </View>
       <Pressable
         style={({ pressed }) => [styles.destinationPrimaryAction, pressed && pressedFeedback]}
         accessibilityRole="button"
-        accessibilityLabel={loading
-          ? `Starting route to ${destination.label ?? 'selected place'}`
-          : `Start route to ${destination.label ?? 'selected place'}`}
+        accessibilityLabel={`${actionLabel} ${destination.label ?? 'selected place'}`}
         accessibilityState={{ disabled: loading, busy: loading }}
         onPress={onStartRoute}
         disabled={loading}
       >
         <Ionicons name="navigate" size={18} color={colors.accentText} />
         <View>
-          <Text style={styles.destinationPrimaryTitle}>{loading ? 'Starting…' : 'Start route'}</Text>
+          <Text style={styles.destinationPrimaryTitle}>{actionText}</Text>
           <Text style={styles.destinationPrimarySubtitle}>{providerLabel}</Text>
         </View>
       </Pressable>
+      {contact.phone || contact.website ? (
+        <PlaceContactActions
+          key={JSON.stringify([name, destination.lat, destination.lon, contact.phone, contact.website])}
+          name={name} phone={contact.phone} website={contact.website}
+        />
+      ) : null}
       {isHost ? (
         <Pressable
           testID="regroup-action"
@@ -149,6 +193,44 @@ export function DestinationCard({
   );
 }
 
+function PlaceContactActions({ name, phone, website }: {
+  name: string; phone?: string; website?: string;
+}): React.JSX.Element {
+  const [error, setError] = React.useState('');
+  async function open(url: string, failure: string) {
+    setError('');
+    try { await Linking.openURL(url); }
+    catch { setError(failure); }
+  }
+  return (
+    <>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {phone ? (
+          <Pressable
+            accessibilityRole="button" accessibilityLabel={`Call ${name}`}
+            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, pressed && pressedFeedback]}
+            onPress={() => void open(`tel:${phone.replace(/[ ().-]/g, '')}`, 'Couldn’t open the phone app.')}
+          >
+            <Ionicons name="call-outline" size={18} color={colors.textPrimary} />
+            <Text style={styles.destinationSecondaryTitle}>Call</Text>
+          </Pressable>
+        ) : null}
+        {website ? (
+          <Pressable
+            accessibilityRole="link" accessibilityLabel={`Open website for ${name}`}
+            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, pressed && pressedFeedback]}
+            onPress={() => void open(website, 'Couldn’t open the website.')}
+          >
+            <Ionicons name="globe-outline" size={18} color={colors.textPrimary} />
+            <Text style={styles.destinationSecondaryTitle}>Website</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {error ? <Text style={styles.destinationActionError} accessibilityLiveRegion="polite">{error}</Text> : null}
+    </>
+  );
+}
+
 function arrivalClock(seconds: number): string {
   return new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
@@ -159,33 +241,41 @@ const STYLE_CHIPS: ReadonlyArray<{ style: RouteStyle; label: string; icon: React
   { style: 'no_motorways', label: 'No motorways', icon: 'cancel' },
 ];
 
-const AVOID_CHIPS: ReadonlyArray<{ key: 'tolls' | 'ferries'; label: string }> = [
+const AVOID_CHIPS: ReadonlyArray<{ key: keyof RouteAvoidance; label: string }> = [
   { key: 'tolls', label: 'Tolls' },
   { key: 'ferries', label: 'Ferries' },
 ];
 
 /**
- * The top of the route preview (PWA: #routePreviewTop), as in Google Maps:
- * where from and to, Back, and Route options: how to get there (Fastest,
- * Twisty, No motorways, as in Calimoto and Scenic) and Avoid (tolls,
+ * The top of the route preview (PWA: #routePreviewTop): origin, destination,
+ * Back, route style (Fastest, Twisty, No motorways) and Avoid (tolls,
  * ferries). Tapping the destination goes back to search for another.
  */
-export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false, onBack, onChangeDestination, onStyle, onToggleAvoid, onAddStop }: {
+export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupported = true, motorwayAvoidanceSupported = false, replanning = false, onBack, onChangeDestination, onStyle, onToggleAvoid, onAddStop, allowsMultipleStops = false }: {
   top: number;
   preview: RoutePreview;
   /** Settings → Map & navigation's avoid choices, changeable here too. */
   avoidance: RouteAvoidance;
-  /** Asking Google again: the options wait. */
+  ferryAvoidanceSupported?: boolean;
+  motorwayAvoidanceSupported?: boolean;
+  /** A route update is in progress: the options wait. */
   replanning?: boolean;
   onBack: () => void;
   onChangeDestination: () => void;
   onStyle: (style: RouteStyle) => void;
-  onToggleAvoid: (key: 'tolls' | 'ferries') => void;
+  onToggleAvoid: (key: keyof RouteAvoidance) => void;
   /** Petrol, a café or food on the way (StopsOnTheWaySheet); one stop. */
   onAddStop?: () => void;
+  allowsMultipleStops?: boolean;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
-  const avoiding = AVOID_CHIPS.filter(({ key }) => avoidance[key]).length;
+  const cycling = preview.mode === 'cycle';
+  const avoidChips = [
+    ...(motorwayAvoidanceSupported ? [{ key: 'highways' as const, label: 'Motorways' }] : []),
+    ...AVOID_CHIPS.filter(({ key }) => ferryAvoidanceSupported || key !== 'ferries'),
+  ];
+  const avoided = avoidChips.filter(({ key }) => avoidance[key]);
+  const avoiding = avoided.length;
   // The button counts what's changed from the plain fastest way.
   const changed = avoiding + (preview.style === 'fastest' ? 0 : 1);
   const styleName = STYLE_CHIPS.find(({ style }) => style === preview.style)?.label ?? 'Fastest';
@@ -208,34 +298,35 @@ export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false
           </View>
         </View>
         <View style={styles.routePreviewTools}>
-          {onAddStop && !preview.stop ? (
+          {onAddStop && (allowsMultipleStops || !preview.stop) ? (
             <Pressable
               testID="route-preview-add-stop"
               accessibilityRole="button"
-              accessibilityLabel="Add a stop"
-              accessibilityHint="Petrol, cafés or food on the way"
+              accessibilityLabel="Add stop"
+              accessibilityHint="Search for a place or browse nearby stops"
               accessibilityState={{ disabled: replanning }}
               disabled={replanning}
               onPress={() => { haptics.select(); onAddStop(); }}
-              style={({ pressed }) => [styles.routePreviewAvoidButton, replanning && styles.routePreviewBusy, pressed && pressedFeedback]}
+              style={({ pressed }) => [styles.routePreviewAvoidButton, styles.routePreviewAddStopButton, replanning && styles.routePreviewBusy, pressed && pressedFeedback]}
             >
-              <Ionicons name="add" size={24} color={colors.textPrimary} />
+              <Ionicons name="add" size={17} color={colors.textPrimary} />
+              <Text maxFontSizeMultiplier={1.3} style={styles.addStopControlLabel}>Add stop</Text>
             </Pressable>
           ) : null}
-          <Pressable
+          {cycling ? <Ionicons name="bicycle-outline" size={20} color={colors.textPrimary} accessibilityLabel="Cycling route" /> : <Pressable
             testID="route-preview-options"
             accessibilityRole="button"
-            accessibilityLabel={`Route options, ${styleName}${avoiding ? ', avoiding tolls or ferries' : ''}`}
+            accessibilityLabel={`Route options, ${styleName}${avoiding ? `, avoiding ${avoided.map(({ label }) => label.toLowerCase()).join(', ')}` : ''}`}
             accessibilityState={{ expanded: open }}
             onPress={() => { haptics.select(); setOpen((value) => !value); }}
             style={({ pressed }) => [styles.routePreviewAvoidButton, open && styles.routePreviewAvoidButtonOpen, pressed && pressedFeedback]}
           >
             <Ionicons name="options-outline" size={21} color={colors.textPrimary} />
             {changed ? <Text style={styles.routePreviewAvoidCount}>{changed}</Text> : null}
-          </Pressable>
+          </Pressable>}
         </View>
       </View>
-      {open ? (
+      {open && !cycling ? (
         <View testID="route-preview-options-menu" style={[styles.routePreviewOptions, replanning && styles.routePreviewBusy]} accessibilityLabel="Route options">
           <Text style={styles.routePreviewOptionsTitle}>How to get there</Text>
           <View accessibilityRole="radiogroup" accessibilityLabel="How to get there" style={styles.routePreviewOptionsList}>
@@ -266,7 +357,7 @@ export function RoutePreviewTopBar({ top, preview, avoidance, replanning = false
           </View>
           <Text style={styles.routePreviewOptionsTitle}>Avoid</Text>
           <View style={styles.routePreviewAvoidRow} accessibilityLabel="Avoid">
-            {AVOID_CHIPS.map(({ key, label }) => (
+            {avoidChips.map(({ key, label }) => (
               <Pressable
                 key={key}
                 testID={`route-preview-avoid-${key}`}
@@ -315,7 +406,7 @@ function RouteHazardChips({ summary }: { summary: NonNullable<ReturnType<typeof 
 
 /**
  * The chosen way as a straight line from you to the destination with each
- * report where it is on it, as in Waze's trip overview; close ones share an
+ * report where it lies; close ones share an
  * icon with a count, closures and accidents ringed red. Read out as one
  * sentence (PWA: routeHazardStripMarkup).
  */
@@ -344,19 +435,19 @@ function RouteHazardStrip({ markers, label, testID }: { markers: readonly RouteH
 type SheetSize = 'min' | 'peek' | 'list';
 
 /**
- * The card for the chosen way before Start (PWA: #routePreview), as in
- * Google Maps: big time (amber when traffic adds to it), distance, arrival,
+ * The card for the chosen way before Start (PWA: #routePreview):
+ * prominent travel time (amber for traffic delays), distance, arrival,
  * main road and a traffic note, with Start and Share; in a group ride, who's
  * in it and Share route. Three sizes, swiped between or stepped with the
  * handle: small (time and Start), the chosen way, and every way (a tap
  * chooses one, as on the map). Parked only: MapScreen starts the shown route
  * itself if Ride Safe locks.
  */
-export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = false, ride, hazards = [], onChoose, onStart, onShare, onRemoveStop }: {
+export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = false, ride, hazards = [], onChoose, onStart, onShare, onRemoveStop, stopEditor }: {
   bottom: number;
   preview: RoutePreview;
   unitSystem: UnitSystem;
-  /** Asking Google again after a style or avoid change. */
+  /** Recalculates after a route style or avoidance change. */
   replanning?: boolean;
   /** In a group ride: up to three riders' avatars and how many there are. */
   ride?: { count: number; avatars: React.ReactNode[] } | null;
@@ -365,11 +456,12 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
   onChoose: (index: number) => void;
   onStart: () => void;
   onShare: () => void;
-  /** Takes out the stop added from the top bar's Add a stop. */
+  /** Takes out the stop added from the top bar's Add stop. */
   onRemoveStop?: () => void;
+  stopEditor?: { onMove: (index: number, direction: -1 | 1) => void; onRemove: (index: number) => void };
 }): React.JSX.Element {
   const [size, setSize] = React.useState<SheetSize>('peek');
-  // The arrival time moves on while the card is open, as in Google Maps.
+  // Keep the arrival time current while the card is open.
   const [, setClock] = React.useState(0);
   React.useEffect(() => {
     const timer = setInterval(() => setClock((tick) => tick + 1), 30_000);
@@ -379,11 +471,10 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
   const choice = preview.choices.find((item) => item.index === preview.index) ?? preview.choices[0];
   const route = preview.routes[preview.index] ?? preview.routes[0]!;
   const traffic = routeTrafficDelayText(route.durationSeconds, route.typicalDurationSeconds);
-  // Twisty asked for, but the bendiest way Google had is also the quickest
-  // (often so in town): say so, rather than seem to ignore it.
+  // If the twistiest option is also quickest, explain why the route did not change.
   const twistyIsFastest = preview.style === 'twisty' && choice?.label === 'Fastest';
   const note = twistyIsFastest
-    ? 'Also the twistiest way Google found'
+    ? 'Also the twistiest route found'
     : routeTrafficNote(route.durationSeconds, route.typicalDurationSeconds, choice?.label === 'Fastest');
   // What riders have reported on each way (PWA: routeHazards).
   const reported = React.useMemo(
@@ -415,16 +506,61 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
       if (Math.abs(gesture.dy) >= 40) step(gesture.dy > 0 ? -1 : 1);
     },
   }), [step]);
-  const meta = [`Arrive ${arrivalClock(route.durationSeconds)}`, route.summary ? `via ${route.summary}` : ''].filter(Boolean).join(' · ');
+  const meta = [preview.mode === 'cycle' ? 'Cycling' : '', `Arrive ${arrivalClock(route.durationSeconds)}`, route.summary ? `via ${route.summary}` : ''].filter(Boolean).join(' · ');
   const small = size === 'min';
+  const routesOpen = size === 'list' && others > 0;
+  const nativeRouteChoices = stopEditor ? (
+    others > 0 ? (
+      <Pressable
+        testID="route-preview-more"
+        accessibilityRole="button"
+        accessibilityLabel={routesOpen ? 'Hide route choices' : `Compare ${preview.choices.length} routes`}
+        accessibilityState={{ expanded: routesOpen, disabled: replanning }}
+        disabled={replanning}
+        onPress={() => setSize(routesOpen ? 'peek' : 'list')}
+        style={styles.routePreviewMore}
+      >
+        <Text style={styles.routePreviewMoreText}>{routesOpen ? 'Hide route choices' : `Compare ${preview.choices.length} routes`}</Text>
+        <Ionicons name={routesOpen ? 'chevron-down' : 'chevron-up'} size={18} color={colors.accentInk} />
+      </Pressable>
+    ) : (
+      <View style={styles.routePreviewMore}>
+        <Text style={styles.routePreviewMoreText} accessibilityLiveRegion="polite">
+          {replanning ? 'Checking route options…' : (preview.stops?.length ?? 0) > 0 ? 'One route through your stops' : 'No alternative routes available'}
+        </Text>
+      </View>
+    )
+  ) : null;
+  const actions = (
+    <View style={styles.routePreviewActions}>
+      <Pressable
+        testID="route-preview-start"
+        style={({ pressed }) => [styles.routePreviewStart, replanning && styles.routePreviewBusy, pressed && pressedFeedback]}
+        accessibilityRole="button"
+        accessibilityLabel={`Start route to ${name}`}
+        accessibilityState={{ disabled: replanning }}
+        disabled={replanning}
+        onPress={() => { haptics.tap(); onStart(); }}
+      >
+        <Ionicons name="navigate" size={19} color={colors.accentText} />
+        <Text style={styles.routePreviewStartText}>Start</Text>
+      </Pressable>
+      {small ? null : (
+        <Pressable accessibilityRole="button" accessibilityLabel="Share route" onPress={onShare} style={({ pressed }) => [styles.routePreviewSecondary, styles.routePreviewRound, pressed && pressedFeedback]}>
+          <Ionicons name="share-outline" size={20} color={colors.textPrimary} />
+        </Pressable>
+      )}
+    </View>
+  );
+
   return (
     <View testID="route-preview" style={[styles.routePreviewSheet, { bottom }]} accessibilityViewIsModal>
       <View {...pan.panHandlers} testID="route-preview-drag">
         <Pressable
           testID="route-preview-handle"
           accessibilityRole="button"
-          accessibilityLabel={small ? 'Show the route details' : size === 'list' ? 'Hide the other routes' : others ? 'Show the other routes' : 'Make the card smaller'}
-          onPress={() => setSize(small ? 'peek' : size === 'list' ? 'peek' : others ? 'list' : 'min')}
+          accessibilityLabel={small ? 'Show the route details' : routesOpen ? 'Hide the other routes' : others ? 'Show the other routes' : 'Make the card smaller'}
+          onPress={() => setSize(small || routesOpen ? 'peek' : others ? 'list' : 'min')}
           style={styles.routePreviewHandle}
         >
           <View style={styles.routePreviewHandleBar} />
@@ -449,8 +585,11 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
           </>
         )}
       </View>
-      <ScrollView style={size === 'list' ? styles.routePreviewScrollOpen : undefined} scrollEnabled={size === 'list'} showsVerticalScrollIndicator={false}>
-        {preview.stop && !small ? (
+      {nativeRouteChoices}
+      <ScrollView testID="route-preview-scroll" style={routesOpen ? styles.routePreviewScrollOpen : stopEditor && (preview.stops?.length ?? 0) > 0 ? { maxHeight: 148 } : undefined} scrollEnabled={routesOpen || Boolean(stopEditor)} showsVerticalScrollIndicator={false}>
+        {stopEditor && !small ? (
+          <RouteStopList stops={preview.stops ?? []} busy={replanning} onMove={stopEditor.onMove} onRemove={stopEditor.onRemove} />
+        ) : preview.stop && !small ? (
           <View testID="route-preview-stop" style={styles.routePreviewRide}>
             <Ionicons name="flag-outline" size={18} color={colors.accentInk} />
             <Text style={styles.routePreviewRideText} numberOfLines={1}>{`Stop: ${preview.stop.label}`}</Text>
@@ -470,26 +609,8 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
             </Pressable>
           </View>
         ) : null}
-        <View style={styles.routePreviewActions}>
-          <Pressable
-            testID="route-preview-start"
-            style={({ pressed }) => [styles.routePreviewStart, replanning && styles.routePreviewBusy, pressed && pressedFeedback]}
-            accessibilityRole="button"
-            accessibilityLabel={`Start route to ${name}`}
-            accessibilityState={{ disabled: replanning }}
-            disabled={replanning}
-            onPress={() => { haptics.tap(); onStart(); }}
-          >
-            <Ionicons name="navigate" size={19} color={colors.accentText} />
-            <Text style={styles.routePreviewStartText}>Start</Text>
-          </Pressable>
-          {small ? null : (
-            <Pressable accessibilityRole="button" accessibilityLabel="Share route" onPress={onShare} style={({ pressed }) => [styles.routePreviewSecondary, styles.routePreviewRound, pressed && pressedFeedback]}>
-              <Ionicons name="share-outline" size={20} color={colors.textPrimary} />
-            </Pressable>
-          )}
-        </View>
-        {others > 0 && !small ? (
+        {stopEditor ? null : actions}
+        {!stopEditor && others > 0 && !small ? (
           <Pressable
             testID="route-preview-more"
             accessibilityRole="button"
@@ -501,7 +622,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
             <Ionicons name={size === 'list' ? 'chevron-down' : 'chevron-up'} size={18} color={colors.accentInk} />
           </Pressable>
         ) : null}
-        {size === 'list' ? (
+        {routesOpen ? (
           <View testID="route-preview-details">
             <Text style={styles.routePreviewHeading} accessibilityRole="header">Routes</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel="Routes" style={styles.routePreviewList}>
@@ -518,7 +639,8 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
                     key={item.index}
                     testID={`route-preview-row-${item.index}`}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected }}
+                    accessibilityState={stopEditor ? { selected, disabled: replanning } : { selected }}
+                    disabled={stopEditor ? replanning : undefined}
                     accessibilityLabel={[item.text, arrive.toLowerCase(), distance, via, delay, hazardsOnWay?.label.toLowerCase() ?? ''].filter(Boolean).join(', ')}
                     onPress={() => { if (!selected) { haptics.select(); onChoose(item.index); } }}
                     style={({ pressed }) => [styles.routePreviewRow, selected && styles.routePreviewRowSelected, pressed && pressedFeedback]}
@@ -536,6 +658,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
           </View>
         ) : null}
       </ScrollView>
+      {stopEditor ? actions : null}
     </View>
   );
 }

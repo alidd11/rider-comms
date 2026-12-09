@@ -1,20 +1,25 @@
 import * as React from 'react';
-import { Dimensions, Linking, StyleSheet } from 'react-native';
+import { Dimensions, Linking, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { MenuScreen } from '../../src/screens/MenuScreen';
+import { RideHistoryScreen } from '../../src/ride/RecentRides';
 import { ApiError } from '../../src/api/client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { RIDER_SOCIAL_URL, rideHistoryStorageKey } from '@rider-comms/shared';
 
+const initialPlatform = Platform.OS;
+afterEach(() => { Platform.OS = initialPlatform; });
+
 const mockSocialBootstrap = jest.fn<Promise<{ entitlement: string }>, []>();
+let mockRiderId = 'rider_menu';
 let mockActiveRide: object | null = null;
 let mockIncoming: unknown[] = [];
 let mockUnread = 0;
 let mockClient = { getSocialBootstrap: () => mockSocialBootstrap() };
 
 jest.mock('../../src/auth/AuthContext', () => ({
-  useAuth: () => ({ client: mockClient, riderId: 'rider_menu' }),
+  useAuth: () => ({ client: mockClient, riderId: mockRiderId }),
 }));
 jest.mock('../../src/settings/SettingsContext', () => ({
   useSettings: () => ({ avatarId: 'helmet-teal', displayName: 'Ali', handle: '@ali', zoneTier: 'free', unitSystem: 'mi' }),
@@ -41,6 +46,8 @@ async function renderMenu(nav = navigation()) {
 }
 
 beforeEach(() => {
+  Platform.OS = 'android';
+  mockRiderId = 'rider_menu';
   mockSocialBootstrap.mockReset();
   mockClient = { getSocialBootstrap: () => mockSocialBootstrap() };
   mockActiveRide = null;
@@ -131,7 +138,8 @@ test('the rows go where they say, with Live and new counts', async () => {
   expect(nav.navigate).toHaveBeenCalledWith('Billing');
   await fireEvent.press(screen.getByLabelText('Help & Support'));
   expect(nav.navigate).toHaveBeenCalledWith('SettingsPage', { page: 'help' });
-  await fireEvent.press(screen.getByLabelText('View profile'));
+  expect(screen.getByTestId('menu-profile-card')).toBe(screen.getByRole('button', { name: 'View profile, Ali, @ali' }));
+  await fireEvent.press(screen.getByTestId('menu-profile-card'));
   expect(nav.navigate).toHaveBeenCalledWith('SettingsPage', { page: 'myProfile' });
   await fireEvent.press(screen.getByLabelText('Close menu'));
   expect(nav.goBack).toHaveBeenCalled();
@@ -140,13 +148,15 @@ test('the rows go where they say, with Live and new counts', async () => {
 
 test('the ride stats total the rides kept on this device', () => {
   const { menuRideStats } = jest.requireActual('../../src/screens/MenuScreen') as typeof import('../../src/screens/MenuScreen');
-  expect(menuRideStats([], 'mi')).toEqual({ rides: '0', time: '0m', distance: '0', distanceLabel: 'Miles' });
+  expect(menuRideStats([], 'mi')).toEqual({ rides: '0', countLabel: 'Rides', time: '0m', distance: 'Not recorded', distanceLabel: 'Distance' });
   const history = [
     { endedAt: 2, durationMs: 5_400_000, riders: 3, distanceMeters: 86_000 },
     { endedAt: 1, durationMs: 900_000, riders: 1, distanceMeters: null },
   ];
-  expect(menuRideStats(history, 'km')).toEqual({ rides: '2', time: '1h 45m', distance: '86.0', distanceLabel: 'Kilometres' });
-  expect(menuRideStats(history.slice(1), 'mi').time).toBe('15m');
+  expect(menuRideStats(history, 'km')).toEqual({ rides: '2', countLabel: 'Rides', time: '1h 45m', distance: '86.0 km', distanceLabel: 'Recorded distance' });
+  expect(menuRideStats(history.slice(1), 'mi')).toMatchObject({ countLabel: 'Ride', time: '15m', distance: 'Not recorded' });
+  expect(menuRideStats([{ ...history[1]!, distanceMeters: 0 }], 'mi').distance).toBe('0 mi');
+  expect(menuRideStats([{ ...history[1]!, distanceMeters: 5 }], 'mi').distance).toBe('<0.1 mi');
 });
 
 test('the menu puts recent rides in the profile card above all navigation', async () => {
@@ -154,8 +164,8 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
   await renderMenu();
   expect(screen.getByText('Menu')).toBeTruthy();
   expect(screen.getByText('Recent rides')).toBeTruthy();
-  expect(within(screen.getByTestId('menu-profile-card')).getByTestId('menu-profile-history')).toBeTruthy();
-  expect(within(screen.getByTestId('menu-profile-card')).queryByRole('button', { name: 'Edit profile' })).toBeNull();
+  expect(within(screen.getByTestId('menu-profile-group')).getByTestId('menu-profile-history')).toBeTruthy();
+  expect(within(screen.getByTestId('menu-profile-group')).queryByRole('button', { name: 'Edit profile' })).toBeNull();
 
   expect(screen.getByText('Ride & explore')).toBeTruthy();
   expect(screen.getByText('Account & support')).toBeTruthy();
@@ -173,9 +183,23 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
 test('keeps the menu scannable without repeating the version or widening Social access', async () => {
   mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
   await renderMenu();
-  expect(screen.getAllByTestId('menu-row-divider')).toHaveLength(4);
+  expect(screen.getAllByTestId('menu-row-divider')).toHaveLength(5);
   expect(screen.queryByText(/^Rider Comms v/)).toBeNull();
   expect(screen.queryByLabelText(/Social\./)).toBeNull();
+});
+
+test('the signed-in menu opens the in-app inbox directly', async () => {
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  const nav = await renderMenu();
+  await fireEvent.press(screen.getByRole('button', { name: 'Inbox' }));
+  expect(nav.navigate).toHaveBeenCalledWith('MemberInbox');
+});
+
+test('the menu does not offer the Inbox when there is no signed-in rider', async () => {
+  mockRiderId = '';
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  await renderMenu();
+  expect(screen.queryByRole('button', { name: 'Inbox' })).toBeNull();
 });
 
 test('totals the rides kept on this device once there are some', async () => {
@@ -185,10 +209,12 @@ test('totals the rides kept on this device once there are some', async () => {
     { endedAt: Date.now() - 86_400_000, durationMs: 900_000, riders: 2, distanceMeters: null },
   ]));
   await renderMenu();
-  expect(screen.getByText(/^Today ·/)).toBeTruthy();
+  expect(screen.getByText('Latest ride · Today')).toBeTruthy();
   expect(screen.getByTestId('menu-ride-stats')).toBeTruthy();
   expect(screen.getByLabelText('Rides: 2')).toBeTruthy();
-  expect(screen.getByText(/^Yesterday ·/)).toBeTruthy();
+  expect(screen.getByText('Yesterday')).toBeTruthy();
+  expect(screen.getByText(/Distance not recorded$/)).toBeTruthy();
+  expect(screen.getByLabelText('Recorded distance: 50.0 mi')).toBeTruthy();
   expect(screen.queryByText('Saved on this device')).toBeNull();
   expect(screen.queryByLabelText(/^(Show|Hide) recent rides$/)).toBeNull();
   await AsyncStorage.clear();
@@ -200,11 +226,15 @@ test('scroll stays off when the menu fits but enables when content needs it', as
   await renderMenu();
   const content = screen.getByTestId('menu-content');
   expect(content.props.scrollEnabled).toBe(false);
+  expect(content.props.showsVerticalScrollIndicator).toBe(false);
   await fireEvent(content, 'layout', { nativeEvent: { layout: { width: 320, height: 480 } } });
   await fireEvent(content, 'contentSizeChange', 320, 640);
   expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(true);
+  expect(screen.getByTestId('menu-content').props.canCancelContentTouches).toBe(true);
+  expect(screen.getByTestId('menu-content').props.showsVerticalScrollIndicator).toBe(true);
   await fireEvent(content, 'contentSizeChange', 320, 450);
   expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(false);
+  expect(screen.getByTestId('menu-content').props.showsVerticalScrollIndicator).toBe(false);
 });
 
 test('stacks visible ride totals at accessibility text sizes instead of shrinking them', async () => {
@@ -217,7 +247,7 @@ test('stacks visible ride totals at accessibility text sizes instead of shrinkin
     ]));
     await renderMenu();
     expect(StyleSheet.flatten(screen.getByTestId('menu-ride-stats').props.style).flexDirection).toBe('column');
-    expect(screen.getByText('7h 0m').props.adjustsFontSizeToFit).toBe(false);
+    expect(screen.getByText('7h 0m').props.adjustsFontSizeToFit).toBeFalsy();
     expect(screen.getByText('Ride time').props.numberOfLines).toBeUndefined();
   } finally {
     size.mockRestore();
@@ -230,7 +260,117 @@ test('Your plan navigates on the first tap even while another menu request is pe
   const nav = await renderMenu();
   const entry = screen.getByTestId('menu-your-plan');
   expect(entry.props.pointerEvents).toBe('box-only');
+  expect(screen.getByTestId('menu-content').props.keyboardShouldPersistTaps).toBe('handled');
+  expect(screen.getByTestId('menu-content').props.canCancelContentTouches).toBe(false);
   await fireEvent.press(entry);
   expect(nav.navigate).toHaveBeenCalledTimes(1);
   expect(nav.navigate).toHaveBeenCalledWith('Billing');
+});
+
+test('says the rider identity without VoiceOver hints and keeps the close button full-size', async () => {
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  await renderMenu();
+  const profile = screen.getByRole('button', { name: 'View profile, Ali, @ali' });
+  expect(profile.props.accessibilityHint).toBeUndefined();
+  expect(StyleSheet.flatten(screen.getByTestId('close-menu').props.style)).toMatchObject({ width: 48, height: 48 });
+});
+
+test.each([[320, 1], [402, 1.6]])('puts detail under the destination label without clipping at width %s and scale %s', async (width, fontScale) => {
+  const original = Dimensions.get('window');
+  const size = jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ ...original, width, fontScale }));
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'beta' });
+  mockActiveRide = { id: 'ride-a' };
+  mockUnread = 100;
+  try {
+    await renderMenu();
+    const live = within(screen.getByRole('button', { name: 'Ride, Live' })).getByText('Live');
+    expect(live.props.numberOfLines).toBeUndefined();
+    expect(StyleSheet.flatten(live.parent?.parent?.props.style)).toMatchObject({ flexDirection: 'column', alignItems: 'flex-start' });
+    for (const [name, detail] of [['Friends, 99+ new', '99+ new'], ['Your plan, Free', 'Free'], ['Social., Beta', 'Beta']]) {
+      expect(within(screen.getByRole('button', { name })).getByText(detail).props.numberOfLines).toBeUndefined();
+    }
+  } finally {
+    size.mockRestore();
+  }
+});
+
+test('late Social access does not insert a row in front of Settings or Help', async () => {
+  let unlock: (value: { entitlement: string }) => void = () => {};
+  mockSocialBootstrap.mockReturnValue(new Promise((resolve) => { unlock = resolve; }));
+  const nav = await renderMenu();
+  const names = () => within(screen.getByTestId('menu-content')).getAllByRole('button')
+    .map((row) => row.props.accessibilityLabel);
+  const before = names();
+  await act(async () => unlock({ entitlement: 'beta' }));
+  expect(names()).toEqual([...before, 'Social., Beta']);
+  await fireEvent.press(screen.getByLabelText('Help & Support'));
+  expect(nav.navigate).toHaveBeenLastCalledWith('SettingsPage', { page: 'help' });
+});
+
+test('the iPhone profile card opens one compact recent rides destination', async () => {
+  Platform.OS = 'ios';
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'none' });
+  await AsyncStorage.setItem(rideHistoryStorageKey('rider_menu'), JSON.stringify([
+    { endedAt: Date.now(), durationMs: 60_000, riders: 1, distanceMeters: 0 },
+    { endedAt: Date.now() - 86_400_000, durationMs: 1_200_000, riders: 2, distanceMeters: null },
+  ]));
+  try {
+    const nav = await renderMenu();
+    const card = screen.getByRole('button', { name: 'Recent rides, Ali, @ali, Today · 1 min' });
+    expect(within(card).getByText('Recent rides')).toBeTruthy();
+    expect(within(card).getByText('Today · 1 min')).toBeTruthy();
+    expect(screen.queryByText('Yesterday')).toBeNull();
+    expect(screen.queryByText('0 mi')).toBeNull();
+    expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
+    await fireEvent.press(card);
+    expect(nav.navigate).toHaveBeenCalledWith('RideHistory');
+  } finally {
+    await AsyncStorage.clear();
+  }
+});
+
+test('the iPhone profile card remains an actionable entry before the first ride', async () => {
+  Platform.OS = 'ios';
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'none' });
+  const nav = await renderMenu();
+  expect(screen.getByText('No recent rides yet.')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: /^Recent rides, Ali/ }));
+  expect(nav.navigate).toHaveBeenCalledWith('RideHistory');
+});
+
+test('ride history shows actual saved rides, distinguishes missing distance and retains profile access', async () => {
+  Platform.OS = 'ios';
+  const nav = navigation();
+  await AsyncStorage.setItem(rideHistoryStorageKey('rider_menu'), JSON.stringify([
+    { endedAt: Date.now(), durationMs: 60_000, riders: 1, distanceMeters: 0 },
+    { endedAt: Date.now() - 86_400_000, durationMs: 1_200_000, riders: 2, distanceMeters: null },
+  ]));
+  try {
+    await render(<SafeAreaProvider initialMetrics={METRICS}>
+      <RideHistoryScreen navigation={nav as never} route={{ key: 'RideHistory', name: 'RideHistory' } as never} />
+    </SafeAreaProvider>);
+    await act(async () => {});
+    expect(screen.getByTestId('profile-ride-history-screen')).toBeTruthy();
+    expect(screen.getByTestId('ride-history-view-profile')).toBeTruthy();
+    expect(screen.getByText('Group rides and guided rides saved on this phone.')).toBeTruthy();
+    expect(screen.getByText('Today')).toBeTruthy();
+    expect(screen.getByText('Yesterday')).toBeTruthy();
+    expect(screen.getByText(/Just you · 0 mi$/)).toBeTruthy();
+    expect(screen.getByText(/Distance not recorded$/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'View profile' }));
+    expect(nav.navigate).toHaveBeenCalledWith('SettingsPage', { page: 'myProfile' });
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to menu' }));
+    expect(nav.goBack).toHaveBeenCalledTimes(1);
+  } finally {
+    await AsyncStorage.clear();
+  }
+});
+
+test('history describes what will appear when no rides are saved', async () => {
+  Platform.OS = 'ios';
+  await render(<SafeAreaProvider initialMetrics={METRICS}>
+    <RideHistoryScreen navigation={navigation() as never} route={{ key: 'RideHistory', name: 'RideHistory' } as never} />
+  </SafeAreaProvider>);
+  await act(async () => {});
+  expect(screen.getByText('Completed group rides and guided rides you save will appear here.')).toBeTruthy();
 });

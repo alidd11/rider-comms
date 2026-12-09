@@ -60,14 +60,14 @@
     sexual: 'Sexual content',
     other: 'Other',
   };
-  const ACTION_LABELS = { dismiss: 'Dismissed a report', suspend: 'Suspended rider', unsuspend: 'Unsuspended rider', verify_email: 'Verified email', social_post_restore: 'Restored a Social post', social_post_remove: 'Removed a Social post', staff_grant: 'Gave a staff role', staff_revoke: 'Removed a staff role', data_export: 'Exported data', account_delete: 'Deleted an account', sign_out_everywhere: 'Signed out everywhere', password_reset_sent: 'Sent a password reset', staff_mfa_reset: 'Reset two-step sign-in', push_broadcast: 'Sent a push notification', hazard_remove: 'Removed a hazard', scenic_route_remove: 'Removed a scenic route', app_switch_on: 'Turned on', app_switch_off: 'Turned off', announcement_publish: 'Published an announcement', announcement_end: 'Ended an announcement', scenic_route_edit: 'Edited a scenic route', hazard_expire: 'Took a hazard off the map', app_setting_change: 'Changed an app setting', social_brand_change: 'Changed official Social content' };
+  const ACTION_LABELS = { dismiss: 'Dismissed a report', suspend: 'Suspended rider', unsuspend: 'Unsuspended rider', verify_email: 'Verified email', social_post_restore: 'Restored a Social post', social_post_remove: 'Removed a Social post', staff_grant: 'Gave a staff role', staff_revoke: 'Removed a staff role', data_export: 'Exported data', member_inbox_publish: 'Published a member inbox item', member_inbox_end: 'Stopped a member inbox item', account_delete: 'Deleted an account', sign_out_everywhere: 'Signed out everywhere', password_reset_sent: 'Sent a password reset', staff_mfa_reset: 'Reset two-step sign-in', push_broadcast: 'Sent a push notification', hazard_remove: 'Removed a hazard', scenic_route_remove: 'Removed a scenic route', app_switch_on: 'Turned on', app_switch_off: 'Turned off', announcement_publish: 'Published an announcement', announcement_end: 'Ended an announcement', scenic_route_edit: 'Edited a scenic route', hazard_expire: 'Took a hazard off the map', app_setting_change: 'Changed an app setting', social_brand_change: 'Changed official Social content' };
   const ACTION_GROUPS = [
     ['all', 'All actions', null],
     ['reports', 'Reports', ['dismiss', 'suspend', 'unsuspend']],
     ['social', 'Social posts', ['social_post_restore', 'social_post_remove', 'social_brand_change']],
     ['accounts', 'Accounts', ['verify_email', 'data_export', 'account_delete', 'sign_out_everywhere', 'password_reset_sent']],
     ['staff', 'Staff', ['staff_grant', 'staff_revoke', 'staff_mfa_reset']],
-    ['app', 'App', ['push_broadcast', 'hazard_remove', 'hazard_expire', 'scenic_route_remove', 'scenic_route_edit', 'app_switch_on', 'app_switch_off', 'announcement_publish', 'announcement_end', 'app_setting_change']],
+    ['app', 'App', ['push_broadcast', 'hazard_remove', 'hazard_expire', 'scenic_route_remove', 'scenic_route_edit', 'app_switch_on', 'app_switch_off', 'announcement_publish', 'announcement_end', 'member_inbox_publish', 'member_inbox_end', 'app_setting_change']],
   ];
 
   const pageEl = document.getElementById('page');
@@ -1798,6 +1798,9 @@
     if (error.code === 'not_suspended') return 'This rider is not suspended.';
     if (error.code === 'already_suspended') return 'This rider is already suspended.';
     if (error.code === 'already_reviewed') return 'Another admin has just reviewed this decision.';
+    if (error.code === 'original_reviewer') return 'Another moderator or administrator must review this appeal.';
+    if (error.code === 'invalid_outcome') return 'Check the appeal outcome and make sure any new end is earlier than the current one.';
+    if (error.code === 'rider_decision_required') return 'Add a guideline and message for the rider before saving.';
     if (error.code === 'own_decision') return 'You can’t review your own decision.';
     if (error.code === 'not_found') return 'That rider no longer exists.';
     if (error.code === 'reauth_cancelled') return 'Not changed: your password is needed for staff changes.';
@@ -1838,22 +1841,30 @@
         note.focus();
         return;
       }
-      if (button.dataset.action === 'suspend' && !(await confirmAction({
-        title: 'Suspend this rider?',
-        description: 'They are signed out everywhere and cannot sign in until the suspension ends or staff unsuspend them.',
-        confirmLabel: 'Suspend rider',
-        danger: true,
-      }))) return;
-      if (button.dataset.action === 'remove' && !(await confirmAction({
-        title: 'Remove this Social post?',
-        description: 'The post and its media will be removed for everyone. This cannot be undone.',
-        confirmLabel: 'Remove post',
-        danger: true,
-      }))) return;
+      const suspension = button.dataset.action === 'suspend';
+      const removal = button.dataset.action === 'remove';
+      let riderDecision;
+      if (suspension || removal) {
+        const settings = {
+          title: suspension ? 'Suspend this rider?' : 'Remove this Social post?',
+          description: suspension
+            ? 'They are signed out everywhere and cannot sign in until the suspension ends or staff unsuspend them.'
+            : 'The post and its media will be removed for everyone. This cannot be undone.',
+          confirmLabel: suspension ? 'Suspend rider' : 'Remove post',
+          danger: true,
+        };
+        const guidelineOptions = me?.decisionForm?.guidelines;
+        if (guidelineOptions) {
+          const decision = await actionDialog({ ...settings, decisionGuidelines: guidelineOptions, initialNote: text });
+          if (!decision) return;
+          riderDecision = decision.riderDecision;
+          note.value = decision.note;
+        } else if (!(await confirmAction(settings))) return;
+      }
       for (const other of card.querySelectorAll('button')) other.disabled = true;
       errorEl.textContent = '';
       try {
-        await run(text);
+        await run(note.value.trim(), riderDecision);
         await render();
         const done = { dismiss: 'Report dismissed', suspend: 'Rider suspended', unsuspend: 'Suspension lifted',
           remove: 'Post removed', restore: 'Post restored' }[button.dataset.action];
@@ -1999,7 +2010,7 @@
         const length = el('select', { class: 'input select', 'aria-label': `Suspension length for report ${report.id}` }, SUSPENSION_LENGTHS.map(([value, label]) => el('option', { value, text: label, selected: value === '7' })));
         actions.append(dismiss, length, suspend);
         wireAction(card, dismiss, note, (text) => api('POST', `/moderation/reports/${encodeURIComponent(report.id)}/resolve`, { resolution: 'dismiss', note: text }));
-        wireAction(card, suspend, note, (text) => api('POST', `/moderation/reports/${encodeURIComponent(report.id)}/resolve`, { resolution: 'suspend', note: text, ...(length.value ? { days: Number(length.value) } : {}) }));
+        wireAction(card, suspend, note, (text, riderDecision) => api('POST', `/moderation/reports/${encodeURIComponent(report.id)}/resolve`, { resolution: 'suspend', note: text, riderDecision, ...(length.value ? { days: Number(length.value) } : {}) }));
         // Ready-made reasons as one compact picker instead of a wall of chips.
         const reasons = el('select', { class: 'input select note-reason', 'aria-label': `Start the note from a reason for report ${report.id}` }, [
           el('option', { value: '', text: 'Start from a reason…' }),
@@ -2200,7 +2211,7 @@
     const restore = el('button', { type: 'button', class: 'button', dataset: { action: 'restore' }, text: 'Restore post' });
     const remove = el('button', { type: 'button', class: 'button button-danger', dataset: { action: 'remove' }, text: 'Remove post' });
     wireAction(card, restore, note, (text) => api('POST', `/moderation/social-posts/${encodeURIComponent(post.id)}/restore`, { note: text }));
-    wireAction(card, remove, note, (text) => api('POST', `/moderation/social-posts/${encodeURIComponent(post.id)}/remove`, { note: text }));
+    wireAction(card, remove, note, (text, riderDecision) => api('POST', `/moderation/social-posts/${encodeURIComponent(post.id)}/remove`, { note: text, riderDecision }));
     card.append(noteField, el('div', { class: 'actions' }, [restore, remove]), el('p', { class: 'error-text', role: 'alert' }));
     return card;
   }
@@ -2685,7 +2696,7 @@
         if (!extra.test) Object.assign(broadcastDraft, { title: '', body: '', route: '#map' });
         await render();
         // With another admin on the team, a send to everyone waits for them.
-        flash(extra.test ? 'Test sent to your devices.'
+        flash(extra.test ? 'Test queued. Check Send history for the result.'
           : result.approval ? 'Sent to another admin to approve. It goes out once they do.'
           : `Sending to ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'}.`);
       } catch (failure) {
@@ -2726,6 +2737,20 @@
         ]),
       ]),
     ]);
+    const testReference = (item) => {
+      if (!item.test || item.sentBy !== session.riderId || !item.delivered ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.id)) return null;
+      const button = el('button', { type: 'button', class: 'button button-small', text: 'Copy test reference' });
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(item.id);
+          flash('Test reference copied.');
+        } catch {
+          flash(`Test reference: ${item.id}`, 'info');
+        }
+      });
+      return button;
+    };
     const row = (item) => el('li', { class: 'list-row broadcast-row' }, [
       el('div', { class: 'broadcast-copy' }, [
         el('strong', { text: item.title }),
@@ -2734,14 +2759,19 @@
       ]),
       el('div', { class: 'trail' }, [
         item.test ? badge('Test', null, true) : null,
-        item.status === 'sending' ? badge('Sending', 'accent') : item.status === 'failed' ? badge('Failed', 'danger')
-          : el('span', { class: 'broadcast-count', text: `${formatNumber(item.delivered)} of ${formatNumber(item.devices)} devices` }),
+        item.status === 'sending' ? badge('Queued', 'accent') : item.status === 'failed' ? badge('Failed', 'danger')
+          : item.devices === 0 ? badge(item.test ? 'No devices registered for this account' : 'No eligible devices', 'warning')
+          : item.delivered === 0 ? badge('No devices accepted by the push service', 'warning')
+          : el('span', { class: 'broadcast-count', text: `Push service accepted ${formatNumber(item.delivered)} of ${formatNumber(item.devices)} devices` }),
+        testReference(item),
       ]),
     ]);
     pageEl.replaceChildren(
       pageHeader('Notifications', `Reaches ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'} on ${formatNumber(devices)} ${devices === 1 ? 'device' : 'devices'}`),
       compose,
-      el('h2', { class: 'section-title', text: 'Sent' }),
+      el('h2', { class: 'section-title', text: 'Send history' }),
+      el('p', { class: 'muted', text: 'Accepted means the push service took the request. It does not confirm the notification appeared on the device.' }),
+      el('p', { class: 'muted', text: 'If your test finds no registered devices, open Rider Comms on your phone using this account and check Settings → Notifications.' }),
       el('div', { class: 'card' }, [data.items.length
         ? el('ul', { class: 'list' }, data.items.map(row))
         : emptyState('inbox', 'Nothing sent yet', null)]),
@@ -2754,9 +2784,17 @@
   const ANNOUNCEMENT_BODY_MAX = 240;
   const ANNOUNCEMENT_DURATIONS = [['21600000', '6 hours'], ['86400000', '1 day'], ['259200000', '3 days'], ['604800000', '1 week'], ['1209600000', '2 weeks'], ['2592000000', '30 days']];
   const announcementDraft = { title: '', body: '', tone: 'info', start: '', duration: '86400000' };
+  let messageChannel = 'map';
+  function messageChannels() {
+    return filterBar([segmented([['map', 'Map announcements'], ['member', 'Member inbox']], messageChannel, (next) => {
+      messageChannel = next;
+      void render();
+    }, 'Publishing surface')]);
+  }
 
   /** In-app notices riders see on the map when they are not moving (admins only). */
   async function renderAnnouncements(generation) {
+    if (messageChannel === 'member') return renderMemberInbox(generation);
     const { items } = await api('GET', '/admin/announcements');
     if (!isCurrentRender(generation)) return;
     await loadNames(items.flatMap((item) => [item.createdBy, item.endedBy]).filter(Boolean));
@@ -2873,11 +2911,148 @@
     const live = items.filter((item) => stateOf(item) === 'live').length;
     pageEl.replaceChildren(
       pageHeader('Announcements', live ? `${live} showing to riders now` : 'Nothing showing to riders now'),
+      messageChannels(),
       compose,
       el('h2', { class: 'section-title', text: 'Recent' }),
       el('div', { class: 'card' }, [items.length
         ? el('ul', { class: 'list' }, items.map(row))
         : emptyState('inbox', 'No announcements yet', null)]),
+    );
+  }
+
+  const memberInboxDraft = { title: '', body: '', kind: 'update', start: '', duration: '86400000' };
+
+  function inboxAudience(kind) {
+    return kind === 'offer' ? 'Riders who opted in to offers' : 'All riders';
+  }
+
+  async function renderMemberInbox(generation) {
+    let items;
+    try {
+      ({ items } = await api('GET', '/admin/member-inbox'));
+    } catch (failure) {
+      // Keep the sibling channel accessible during backend rollout or rollback.
+      // Authentication and permission errors still use the shared route guard.
+      if (!(failure instanceof ApiError) || failure.status !== 404) throw failure;
+      if (!isCurrentRender(generation)) return;
+      const retry = el('button', { type: 'button', class: 'button button-primary', text: 'Retry' });
+      retry.addEventListener('click', () => void render());
+      pageEl.replaceChildren(
+        pageHeader('Member inbox', null),
+        messageChannels(),
+        el('div', { class: 'card' }, [
+          emptyState('inbox', 'Member inbox isn’t available on this version of the service yet.', 'You can still use Map announcements.'),
+          el('div', { class: 'retry-action' }, [retry]),
+        ]),
+      );
+      return;
+    }
+    if (!isCurrentRender(generation)) return;
+    const title = el('input', { class: 'input', maxlength: 60, autocomplete: 'off' });
+    const body = el('textarea', { class: 'note', maxlength: 240, rows: 3 });
+    const kind = el('select', { class: 'input select' }, [['update', 'Update'], ['offer', 'Offer']].map(([value, text]) => el('option', { value, text })));
+    const start = el('input', { class: 'input', type: 'datetime-local' });
+    const duration = el('select', { class: 'input select' }, ANNOUNCEMENT_DURATIONS.map(([value, text]) => el('option', { value, text })));
+    for (const [key, node] of Object.entries({ title, body, kind, start, duration })) node.value = memberInboxDraft[key];
+    const previewTitle = el('strong', { class: 'switch-title' });
+    const previewBody = el('p', { class: 'broadcast-meta' });
+    const previewAudience = el('p', { class: 'muted' });
+    const sync = () => {
+      Object.assign(memberInboxDraft, { title: title.value, body: body.value, kind: kind.value, start: start.value, duration: duration.value });
+      previewTitle.textContent = title.value.trim() || 'Title';
+      previewBody.textContent = body.value.trim() || 'Message';
+      previewAudience.textContent = inboxAudience(kind.value);
+    };
+    for (const node of [title, body, start]) node.addEventListener('input', sync);
+    for (const node of [kind, duration]) node.addEventListener('change', sync);
+    sync();
+    const error = el('p', { class: 'error-text', role: 'alert' });
+    const review = el('button', { class: 'button button-primary', type: 'button', text: 'Review inbox item' });
+    review.addEventListener('click', async () => {
+      const now = Date.now();
+      const startsAt = start.value ? new Date(start.value).getTime() : now;
+      const endsAt = startsAt + Number(duration.value);
+      const input = { title: title.value.trim(), body: body.value.trim(), kind: kind.value, startsAt, endsAt };
+      error.textContent = !input.title ? 'Add a title.' : !input.body ? 'Add a message.'
+        : !Number.isFinite(endsAt) || endsAt <= now ? 'Choose a start and duration that end in the future.' : '';
+      if (error.textContent) return;
+      const scheduled = startsAt > now;
+      review.disabled = true;
+      try {
+        const choice = await actionDialog({
+          title: scheduled ? 'Schedule this inbox item?' : 'Publish this inbox item?',
+          description: `“${input.title}”\n${input.body}\nAudience: ${inboxAudience(input.kind)}. ${scheduled ? `Starts ${formatDateTime(startsAt)}.` : 'Starts now.'} Ends ${formatDateTime(endsAt)}. No push or map banner.`,
+          confirmLabel: scheduled ? 'Schedule inbox item' : 'Publish to inbox',
+        });
+        if (!choice) return;
+        await api('POST', '/admin/member-inbox', { ...input, note: choice.note });
+        Object.assign(memberInboxDraft, { title: '', body: '', kind: 'update', start: '', duration: '86400000' });
+        if (!isCurrentRender(generation)) return;
+        await render();
+        flash(scheduled ? 'Inbox item scheduled.' : 'Inbox item published.');
+      } catch (failure) {
+        error.textContent = failure.message || 'Couldn’t save the inbox item. Try again.';
+      } finally {
+        review.disabled = false;
+      }
+    });
+    const field = (text, control) => el('label', { class: 'case-field' }, [el('span', { text }), control]);
+    const compose = el('section', { class: 'card broadcast-compose', 'aria-label': 'New inbox item' }, [
+      el('div', { class: 'broadcast-form' }, [
+        field('Title', title), field('Message', body),
+        el('div', { class: 'announcement-fields' }, [field('Type', kind), field('Starts (empty for now)', start), field('Runs for', duration)]),
+        error, el('div', { class: 'actions' }, [review]),
+      ]),
+      el('section', { class: 'announcement-preview', 'aria-label': 'Rider inbox preview' }, [
+        el('h2', { class: 'section-title', text: 'Rider inbox preview' }),
+        previewTitle, previewBody, previewAudience,
+        el('p', { class: 'muted', text: 'Inbox only. No push notification or map banner.' }),
+      ]),
+    ]);
+    const now = Date.now();
+    const stateOf = (item) => item.endedAt != null ? (item.endedAt < item.startsAt ? 'Cancelled' : 'Withdrawn')
+      : item.endsAt <= now ? 'Expired' : item.startsAt > now ? 'Scheduled' : 'Live';
+    const row = (item) => {
+      const status = stateOf(item);
+      const scheduled = status === 'Scheduled';
+      const available = scheduled || status === 'Live';
+      const verb = scheduled ? 'Cancel' : 'Withdraw';
+      const stop = available ? el('button', { class: 'button button-small', type: 'button', text: verb, 'aria-label': `${verb} ${item.title}` }) : null;
+      stop?.addEventListener('click', async () => {
+        stop.disabled = true;
+        try {
+          const choice = await actionDialog({
+            title: `${verb} this inbox item?`,
+            description: scheduled ? `“${item.title}” will not appear in riders’ inboxes.` : `“${item.title}” will stop appearing in riders’ inboxes.`,
+            confirmLabel: `${verb} inbox item`, danger: true,
+          });
+          if (!choice) return;
+          await api('POST', `/admin/member-inbox/${encodeURIComponent(item.id)}/end`, { note: choice.note });
+          if (!isCurrentRender(generation)) return;
+          await render();
+          flash(scheduled ? 'Inbox item cancelled.' : 'Inbox item withdrawn.');
+        } catch (failure) {
+          flash(failure.message || 'Couldn’t stop this item. Try again.', 'danger');
+        } finally {
+          stop.disabled = false;
+        }
+      });
+      return el('li', { class: 'list-row broadcast-row', dataset: { inboxItem: item.id } }, [
+        el('div', { class: 'broadcast-copy' }, [
+          el('span', { class: 'switch-title' }, [el('strong', { text: item.title }), badge(status, scheduled ? 'accent' : available ? 'success' : null)]),
+          el('span', { class: 'muted', text: item.body }),
+          el('span', { class: 'broadcast-meta', text: `${inboxAudience(item.kind)} · ${formatDateTime(item.startsAt)} – ${formatDateTime(item.endedAt ?? item.endsAt)}` }),
+        ]),
+        el('div', { class: 'trail' }, [stop]),
+      ]);
+    };
+    pageEl.replaceChildren(
+      pageHeader('Member inbox', `${items.filter((item) => stateOf(item) === 'Live').length} live`,
+        [], 'Send an update to all riders or an offer to riders who opted in. Items stay in the inbox and never interrupt the map.'),
+      messageChannels(), compose,
+      el('h2', { class: 'section-title', text: 'Recent inbox items' }),
+      el('div', { class: 'card' }, [items.length ? el('ul', { class: 'list' }, items.map(row))
+        : emptyState('inbox', 'No inbox items yet', 'Publish or schedule the first item above.')]),
     );
   }
 
@@ -3055,9 +3230,39 @@
    * reason (with ready-made starts), and for suspensions how long. Resolves
    * { note, days } or null when cancelled.
    */
-  function actionDialog({ title, description, confirmLabel, danger = false, templates = [], withLength = false, fields = [] }) {
+  function actionDialog({ title, description, confirmLabel, danger = false, templates = [], withLength = false, fields = [], decisionGuidelines = null, initialNote = '' }) {
     return new Promise((resolve) => {
       const { field: noteField, input: note } = auditNote({ id: 'actionNote', hint: 'Why you’re making this change.' });
+      note.value = initialNote;
+      const riderReason = decisionGuidelines && el('select', { class: 'input select', 'aria-label': 'Guideline section' }, [
+        el('option', { value: '', text: 'Choose the guideline' }),
+        ...Object.entries(decisionGuidelines).map(([key, rule]) => el('option', { value: key, text: rule.heading })),
+      ]);
+      const riderMessage = decisionGuidelines && el('textarea', { class: 'note', rows: 4, maxlength: 1000, 'aria-label': 'Message to the rider' });
+      const legalGround = decisionGuidelines && el('input', { class: 'input', maxlength: 500, 'aria-label': 'Legal ground (if applicable)' });
+      const preview = decisionGuidelines && el('p', { class: 'card-description', text: 'Choose a guideline and enter a message to preview the notice.' });
+      const startingMessageText = 'We reviewed what happened and found that it broke the rule selected above because ';
+      const startingMessage = decisionGuidelines && el('button', { type: 'button', class: 'button button-small', text: 'Use a starting message' });
+      const decisionIsReady = () => Boolean(riderReason?.value && riderMessage.value.trim() && riderMessage.value.trim() !== startingMessageText.trim());
+      let decisionError = false;
+      const updatePreview = () => {
+        const rule = riderReason.value ? decisionGuidelines[riderReason.value].heading : 'Choose a guideline';
+        const ground = legalGround.value.trim();
+        preview.textContent = [`${rule}: ${riderMessage.value.trim() || 'No message entered.'}`, ground ? `Legal ground: ${ground}` : ''].filter(Boolean).join('\n');
+        startingMessage.disabled = Boolean(riderMessage.value.trim());
+        if (decisionError && decisionIsReady()) {
+          decisionError = false;
+          error.textContent = '';
+        }
+      };
+      startingMessage?.addEventListener('click', () => {
+        riderMessage.value = startingMessageText;
+        updatePreview();
+        riderMessage.focus();
+      });
+      riderReason?.addEventListener('change', updatePreview);
+      riderMessage?.addEventListener('input', updatePreview);
+      legalGround?.addEventListener('input', updatePreview);
       // Extra text fields the change itself needs (an edit), each required.
       const inputs = fields.map((field) => {
         const input = el(field.multiline ? 'textarea' : 'input', {
@@ -3079,6 +3284,20 @@
         el('h2', { class: 'card-title', id: 'actionTitle', text: title }),
         description ? el('p', { class: 'card-description', text: description }) : null,
         length ? el('label', { class: 'field-label' }, ['How long', length]) : null,
+        decisionGuidelines ? el('fieldset', { class: 'card rider-decision-section' }, [
+          el('legend', { text: 'What the rider sees' }),
+          el('div', { class: 'rider-decision-fields' }, [
+            el('p', { class: 'card-description', text: 'Explain the decision. Don’t identify the reporter or include private staff information.' }),
+            el('label', { class: 'field-label' }, ['Guideline section', riderReason]),
+            el('label', { class: 'field-label' }, ['Message to the rider', riderMessage]),
+            startingMessage,
+            el('label', { class: 'field-label' }, ['Legal ground (if applicable)', legalGround]),
+            el('div', { class: 'rider-decision-preview' }, [
+              el('h3', { class: 'field-label', text: 'Notice preview' }),
+              preview,
+            ]),
+          ]),
+        ]) : null,
         ...inputs.map(({ field, input }) => el('label', { class: 'field-label' }, [field.label, input])),
         chips,
         noteField,
@@ -3091,6 +3310,7 @@
       dialog.addEventListener('close', () => { dialog.remove(); resolve(result); });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
+        decisionError = false;
         const empty = inputs.find(({ input }) => !input.value.trim());
         if (empty) {
           error.textContent = `${empty.field.label} can’t be empty.`;
@@ -3102,8 +3322,16 @@
           note.focus();
           return;
         }
+        if (decisionGuidelines && !decisionIsReady()) {
+          decisionError = true;
+          error.textContent = 'Choose a guideline and write a message for the rider.';
+          (!riderReason.value ? riderReason : riderMessage).focus();
+          return;
+        }
         result = {
           note: note.value.trim(), days: length && length.value ? Number(length.value) : null,
+          riderDecision: decisionGuidelines ? { guidelineKey: riderReason.value, message: riderMessage.value.trim(),
+            ...(legalGround.value.trim() ? { legalGround: legalGround.value.trim() } : {}) } : undefined,
           fields: Object.fromEntries(inputs.map(({ field, input }) => [field.name, input.value.trim()])),
         };
         dialog.close();
@@ -3330,8 +3558,8 @@
     const exportData = action('Export data', { show: allowed('manage_staff') });
     const deleteAccount = action('Delete account', { danger: true, show: allowed('manage_staff') && !rider.isAdmin && !rider.staffRole && !isSelf });
     const path = (end) => `/moderation/riders/${encodeURIComponent(rider.riderId)}/${end}`;
-    suspend?.addEventListener('click', () => run(suspend, { title: `Suspend ${name}?`, description: 'They are signed out everywhere and can’t sign in until it ends or someone unsuspends them. Open reports against them close as actioned.', confirmLabel: 'Suspend', danger: true, templates: NOTE_TEMPLATES.suspend, withLength: true },
-      ({ note, days }) => api('POST', path('suspend'), days ? { note, days } : { note })));
+    suspend?.addEventListener('click', () => run(suspend, { title: `Suspend ${name}?`, description: 'They are signed out everywhere and can’t sign in until it ends or someone unsuspends them. Open reports against them close as actioned.', confirmLabel: 'Suspend', danger: true, templates: NOTE_TEMPLATES.suspend, withLength: true, decisionGuidelines: me?.decisionForm?.guidelines },
+      ({ note, days, riderDecision }) => api('POST', path('suspend'), { note, riderDecision, ...(days ? { days } : {}) })));
     unsuspend?.addEventListener('click', () => run(unsuspend, { title: `Unsuspend ${name}?`, description: 'They can sign in again straight away.', confirmLabel: 'Unsuspend', templates: ['Appeal accepted.', 'Suspended by mistake.'] },
       ({ note }) => api('POST', path('unsuspend'), { note })));
     verify?.addEventListener('click', () => run(verify, { title: `Mark ${name}’s email verified?`, description: 'Only for riders you have confirmed yourself, for example while verification emails can’t be delivered.', confirmLabel: 'Mark verified', templates: ['Known rider; verification email not delivered.'] },
@@ -3865,7 +4093,7 @@
       throw error;
     }
     if (!isCurrentRender(generation)) return;
-    const { item, events } = payload;
+    const { item, events, decisionAppeal } = payload;
     // Staff and riders show by name, falling back to their ID.
     const staffList = me?.role === 'admin'
       ? await api('GET', '/admin/staff').then((response) => (Array.isArray(response.staff) ? response.staff : [])).catch(() => null)
@@ -3945,9 +4173,52 @@
     updatePriority.addEventListener('click', () => void commit('priority', { priority: priority.value }));
     assign.addEventListener('click', () => void commit('assign', { assigneeId: isMine ? null : session.riderId }));
     addNote.addEventListener('click', () => void commit('notes', {}));
+    let reviewActions = null;
+    if (decisionAppeal) {
+      const publicMessage = el('textarea', { class: 'note', rows: 3, maxlength: 750, 'aria-label': 'Appeal outcome message to the rider' });
+      const end = el('input', { type: 'datetime-local', class: 'input', 'aria-label': 'New suspension end' });
+      const allowedOutcome = decisionAppeal.kind === 'account_suspended'
+        ? ['upheld', 'reversed', 'partly_reversed'] : ['upheld', 'reversed'];
+      const outcome = el('select', { class: 'input', 'aria-label': 'Appeal outcome' }, [
+        el('option', { value: '', text: 'Choose an outcome' }),
+        ...allowedOutcome.map((value) => el('option', { value, text: ({
+          upheld: 'Uphold the decision', reversed: 'Reverse the decision', partly_reversed: 'Shorten the suspension',
+        })[value] })),
+      ]);
+      const endField = el('label', { class: 'field-label', hidden: true }, ['New suspension end', end]);
+      outcome.addEventListener('change', () => { endField.hidden = outcome.value !== 'partly_reversed'; });
+      const apply = el('button', { type: 'button', class: 'button button-primary', text: 'Record appeal outcome' });
+      actionButtons.push(apply);
+      apply.addEventListener('click', () => {
+        const requiresEnd = outcome.value === 'partly_reversed';
+        const shortenedUntil = Date.parse(end.value);
+        if (!outcome.value || !publicMessage.value.trim() || (requiresEnd && !(shortenedUntil > Date.now()))) {
+          message.textContent = 'Choose the outcome, write the rider’s message, and set a new end if shortening the suspension.';
+          return;
+        }
+        void commit('decision', { outcome: outcome.value, riderMessage: publicMessage.value.trim(),
+          ...(requiresEnd ? { shortenedUntil } : {}) });
+      });
+      reviewActions = el('fieldset', { class: 'card' }, [
+        el('legend', { text: 'Rider appeal decision' }),
+        decisionAppeal.outcome ? el('p', { class: 'case-help', text: 'This appeal already has a recorded outcome.' }) :
+          decisionAppeal.independentReviewerNeeded ? el('p', { class: 'case-help', text: 'You made the original decision. Ask another moderator or administrator to review this appeal.' }) :
+            el('div', {}, [
+              el('label', { class: 'field-label' }, ['Outcome', outcome]),
+              endField,
+              el('label', { class: 'field-label' }, ['What the rider sees', publicMessage]),
+              apply,
+            ]),
+      ]);
+      for (const option of status.options) {
+        if (['resolved', 'closed'].includes(option.value)) option.disabled = true;
+      }
+    }
     const controls = el('section', { class: 'card case-controls', 'aria-label': 'Case actions' }, [
       el('h2', { class: 'card-title', text: 'Manage case' }),
-      el('p', { class: 'case-help', text: 'Every change requires an internal note and a recent password re-check. No message is sent to the rider.' }),
+      el('p', { class: 'case-help', text: decisionAppeal
+        ? 'The audit note stays internal. Only the appeal outcome message is shared with the rider.'
+        : 'Every change requires an internal note and a recent password re-check. No message is sent to the rider.' }),
       el('div', { class: 'case-control-grid' }, [
         el('label', { class: 'case-field' }, [el('span', { text: 'Status' }), status, updateStatus]),
         el('label', { class: 'case-field' }, [el('span', { text: 'Priority' }), priority, updatePriority]),
@@ -3955,6 +4226,7 @@
       el('div', { class: 'case-owner-action' }, [assign]),
       noteField,
       addNote,
+      reviewActions,
       el('details', { class: 'case-follow-up workspace-disclosure' }, [
         el('summary', { text: item.dueAt
           ? 'Internal follow-up · ' + formatDateTime(item.dueAt)

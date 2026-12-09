@@ -262,7 +262,7 @@ describe('route-ahead navigation hazard selection', () => {
 
   it('uses the measured navigation banner height so road-ahead alerts can’t hide the route camera target', () => {
     assert.match(mapScreenSource, /const \[navigationBannerHeight, setNavigationBannerHeight\] = React\.useState\(166\)/);
-    assert.match(inAppNavigationHookSource, /const topOcclusion = insets\.top \+ spacing\.sm \+ navigationBannerHeight/);
+    assert.match(inAppNavigationHookSource, /const navigationTopOcclusion = navigationBannerHeight \+ \(Platform\.OS === 'ios' \? 0 : insets\.top \+ spacing\.sm\)/);
     // The banner (NavigationOverlay) measures itself and reports through onHeight.
     assert.match(mapScreenSource, /onHeight=\{setNavigationBannerHeight\}/);
     assert.match(navigationOverlaySource, /onHeight\(\(current\) => Math\.abs\(current - height\) > 1 \? height : current\)/);

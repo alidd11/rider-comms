@@ -1,3 +1,4 @@
+import { parseRiderDecision, riderDecisionsEnabled } from '../decisionNoticeStore.ts';
 import { emailDeliveryStatus } from '../email.ts';
 import { MAX_MODERATION_NOTE_LENGTH, MAX_SUSPENSION_DAYS, REPORT_RESOLUTIONS, REPORT_STATUSES } from '../moderationStore.ts';
 import type { ReportResolution, ReportStatus } from '../moderationStore.ts';
@@ -94,7 +95,11 @@ export async function handleModerationRoutes(ctx: RouteContext): Promise<unknown
       }
       const until = suspensionEnd(body.days);
       if (until === undefined) return sendJson(res, 400, { error: `days must be a whole number from 1 to ${MAX_SUSPENSION_DAYS}, or left out for no end` });
-      const result = await moderationStore.resolveReport(decodeURIComponent(s[2]), actorId, body.resolution as ReportResolution, note, Date.now(), until);
+      const riderDecision = body.resolution === 'suspend' ? parseRiderDecision(body.riderDecision) : null;
+      if (body.resolution === 'suspend' && riderDecisionsEnabled() && !riderDecision) {
+        return sendJson(res, 400, { error: 'rider_decision_required' });
+      }
+      const result = await moderationStore.resolveReport(decodeURIComponent(s[2]), actorId, body.resolution as ReportResolution, note, Date.now(), until, riderDecision ?? undefined);
       if (!result.ok) {
         return sendJson(res, result.error === 'not_found' ? 404 : result.error === 'already_resolved' ? 409 : 403, { error: result.error });
       }
@@ -112,7 +117,9 @@ export async function handleModerationRoutes(ctx: RouteContext): Promise<unknown
       const until = suspensionEnd(body.days);
       if (until === undefined) return sendJson(res, 400, { error: `days must be a whole number from 1 to ${MAX_SUSPENSION_DAYS}, or left out for no end` });
       const riderId = decodeURIComponent(s[2]);
-      const result = await moderationStore.suspendRider(riderId, actorId, note, until);
+      const riderDecision = parseRiderDecision(body.riderDecision);
+      if (riderDecisionsEnabled() && !riderDecision) return sendJson(res, 400, { error: 'rider_decision_required' });
+      const result = await moderationStore.suspendRider(riderId, actorId, note, until, Date.now(), riderDecision ?? undefined);
       if (!result.ok) return sendJson(res, result.error === 'not_found' ? 404 : result.error === 'already_suspended' ? 409 : 403, { error: result.error });
       authStore.forgetRider(riderId);
       await ejectFromVoice(ctx, riderId, await voiceMembershipsOf(ctx, riderId));

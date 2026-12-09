@@ -32,6 +32,21 @@ assert.ok(native.includes('transport=true'), 'Explicit transport evidence is req
 assert.ok(native.includes('if [ "$attempt" -eq 2 ] || [ "$transport" != true ]; then'), 'One recovery maximum');
 assert.ok(!native.includes('scripts/maestro_transport.py'), 'No duplicate Python Maestro classifier');
 assert.ok(!native.includes('maestro-ios-first-attempt.xml'), 'No obsolete duplicate evidence path');
+// Petrol must open the keyboard-free browse control, not the typing field.
+const [maestroSmoke, placeSearch] = await Promise.all([
+  readFile(new URL('../mobile/maestro/authenticated-smoke.yaml', import.meta.url), 'utf8'),
+  readFile(new URL('../mobile/src/screens/PlaceSearchBar.tsx', import.meta.url), 'utf8'),
+]);
+const petrolBrowseId = maestroSmoke.match(/id: drawer-petrol[\s\S]*?- assertVisible:\s+id: \^([a-z-]+)\$/)?.[1];
+assert.ok(petrolBrowseId && placeSearch.includes(`testID="${petrolBrowseId}"`),
+  'Maestro Petrol browse selector must exist on the native search control');
+// A late iOS credential sheet must be checked again during the welcome wait,
+// without skipping onboarding or globally relaxing product assertions.
+const welcomeGate = maestroSmoke.match(/- runFlow:\n {4}when:\n {6}platform: iOS\n {4}commands:\n {6}- retry:[\s\S]*?(?=\n- runFlow:\n {4}when:\n {6}platform: Android)/)?.[0];
+assert.ok(welcomeGate, 'The iOS onboarding wait must have an iOS-only recovery loop');
+assert.match(welcomeGate, /maxRetries: 2\n {10}commands:/, 'Bound late credential-sheet recovery');
+assert.match(welcomeGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n {16}commands:\n {18}- tapOn: '\^Not Now\(,\.\*\)\?\$'\n {12}- extendedWaitUntil:\n {16}visible:\n {18}id: \^onboarding-get-started\$/,
+  'Recheck and dismiss the system prompt before every required welcome assertion');
 const pages = workflows.find(({ path }) => path.endsWith('pages.yml'))?.source ?? '';
 assert.match(pages, /- run: npm ci(?:\n|$)/, 'Pages deployment must install the exact lockfile with npm ci');
 assert.doesNotMatch(pages, /- run: npm install(?:\n|$)/, 'Pages deployment must not mutate dependency resolution');

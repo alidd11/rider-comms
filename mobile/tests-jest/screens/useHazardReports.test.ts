@@ -84,6 +84,36 @@ test('a reply without a hazard list keeps the hazards already shown', async () =
   expect(result.current.hazards).toEqual([fakeHazard('h1')]);
 });
 
+test('a delayed refresh cannot wipe a just-reported marker or its detail card', async () => {
+  let resolveOld!: (value: { hazards: HazardReport[] }) => void;
+  const client = {
+    getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('new')] }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; })),
+  };
+  const { result } = await renderHazards({ client });
+  await act(async () => { await result.current.openReportSheet(); });
+  await act(async () => { await result.current.handleReport('police'); });
+  await act(async () => { resolveOld({ hazards: [] }); });
+  expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['new']);
+  expect(result.current.selectedHazard?.id).toBe('new');
+  await act(async () => { jest.advanceTimersByTime(60_000); });
+  expect(client.getNearbyHazards).toHaveBeenCalledTimes(2);
+  expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['new']);
+});
+
+test('an older refresh cannot restore an obsolete road report over a newer list', async () => {
+  let resolveOld!: (value: { hazards: HazardReport[] }) => void;
+  const client = {
+    getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('latest')] }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; })),
+  };
+  const { result } = await renderHazards({ client });
+  await act(async () => { jest.advanceTimersByTime(60_000); });
+  expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['latest']);
+  await act(async () => { resolveOld({ hazards: [fakeHazard('obsolete')] }); });
+  expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['latest']);
+});
+
 test('clears hazards and skips fetching without a current location', async () => {
   const client = { getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('h1')] })) };
   const { result } = await renderHazards({ client, hasCurrentLocation: false });
@@ -227,7 +257,7 @@ test('reporting without any known location is a no-op', async () => {
   expect(client.createHazard).not.toHaveBeenCalled();
 });
 
-test('confirming a hazard increments its confirmation count and clears the selection', async () => {
+test('confirming waits for server counts and clears the selection', async () => {
   const client = {
     getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('h1')] })),
     confirmHazard: jest.fn(async () => ({})),
@@ -244,11 +274,11 @@ test('confirming a hazard increments its confirmation count and clears the selec
   });
 
   expect(client.confirmHazard).toHaveBeenCalledWith('h1');
-  expect(result.current.hazards[0]!.confirmations).toBe(1);
+  expect(result.current.hazards[0]!.confirmations).toBe(0);
   expect(result.current.selectedHazardId).toBeNull();
 });
 
-test('denying a hazard increments its denial count', async () => {
+test('denying a hazard never invents a denial count', async () => {
   const client = {
     getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('h1')] })),
     denyHazard: jest.fn(async () => ({})),
@@ -261,7 +291,23 @@ test('denying a hazard increments its denial count', async () => {
   });
 
   expect(client.denyHazard).toHaveBeenCalledWith('h1');
+  expect(result.current.hazards[0]!.denials).toBe(0);
+  expect(client.getNearbyHazards).toHaveBeenCalledTimes(1);
+
+  // Apply actual counts only when the already scheduled refresh returns.
+  client.getNearbyHazards.mockResolvedValueOnce({ hazards: [{ ...fakeHazard('h1'), denials: 1 }] });
+  await act(async () => { jest.advanceTimersByTime(60_000); });
   expect(result.current.hazards[0]!.denials).toBe(1);
+});
+
+test('expires the report confirmation even if its pin stays selected', async () => {
+  const { result } = await renderHazards();
+  await act(async () => { await result.current.openReportSheet(); });
+  await act(async () => { await result.current.handleReport('police'); });
+  expect(result.current.reportNotice?.text).toBe('Police reported.');
+  await act(async () => { jest.advanceTimersByTime(5_000); });
+  expect(result.current.selectedHazardId).toBe('new');
+  expect(result.current.reportNotice).toBeNull();
 });
 
 test('surfaces a generic alert and still clears selection when a vote fails', async () => {
@@ -331,7 +377,7 @@ describe('a report made with no signal', () => {
     const { result, announce } = await reportOffline(createHazard);
     expect(Alert.alert).not.toHaveBeenCalled();
     expect(result.current.queuedReportCount).toBe(1);
-    expect(announce).toHaveBeenLastCalledWith('No signal. Your police report will send when you’re back in signal.');
+    expect(announce).toHaveBeenLastCalledWith('Your police report is waiting to send. We’ll try again shortly.');
 
     // Still no signal on the first retry.
     await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_RETRY_MS); });
@@ -342,6 +388,22 @@ describe('a report made with no signal', () => {
     expect(createHazard).toHaveBeenLastCalledWith('police', 51.5, -0.1);
     expect(result.current.queuedReportCount).toBe(0);
     expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['sent']);
+    expect(announce).toHaveBeenLastCalledWith('Police report sent.');
+  });
+
+  test('preserves a report through a server outage and timeout until it is accepted', async () => {
+    const createHazard = jest.fn()
+      .mockRejectedValueOnce(new ApiError(503, {}))
+      .mockRejectedValueOnce(new ApiError(408, {}))
+      .mockResolvedValueOnce(fakeHazard('recovered'));
+    const { result, announce } = await reportOffline(createHazard);
+    expect(result.current.queuedReportCount).toBe(1);
+    expect(result.current.hazards).toEqual([]);
+    await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_RETRY_MS); });
+    expect(result.current.queuedReportCount).toBe(1);
+    await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_RETRY_MS); });
+    expect(result.current.queuedReportCount).toBe(0);
+    expect(result.current.hazards.map((hazard) => hazard.id)).toEqual(['recovered']);
     expect(announce).toHaveBeenLastCalledWith('Police report sent.');
   });
 
@@ -360,12 +422,12 @@ describe('a report made with no signal', () => {
     const { result, announce } = await reportOffline(createHazard);
     await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_MAX_AGE_MS + QUEUED_REPORT_RETRY_MS); });
     expect(result.current.queuedReportCount).toBe(0);
-    expect(announce).toHaveBeenLastCalledWith('Couldn’t send your earlier police report. There was no signal for too long.');
+    expect(announce).toHaveBeenLastCalledWith('Couldn’t send your earlier police report before it expired.');
   });
 
   test('the map text counts the waiting reports', () => {
-    expect(queuedReportsText(1)).toBe('Road report waiting for signal.');
-    expect(queuedReportsText(3)).toBe('3 road reports waiting for signal.');
+    expect(queuedReportsText(1)).toBe('Road report waiting to send.');
+    expect(queuedReportsText(3)).toBe('3 road reports waiting to send.');
   });
 });
 

@@ -35,6 +35,7 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
   const { client } = useAuth();
   const [code, setCode] = React.useState(inviteCode ?? '');
   const [loading, setLoading] = React.useState(false);
+  const joinInFlight = React.useRef(false);
   const [codeFocused, setCodeFocused] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const codeInputRef = React.useRef<TextInputInstance>(null);
@@ -48,7 +49,8 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
   }, [inviteCode]);
 
   const handleJoin = React.useCallback(async () => {
-    if (!isCompleteRideCode(code)) return;
+    if (!isCompleteRideCode(code) || joinInFlight.current) return;
+    joinInFlight.current = true;
     setLoading(true);
     setError(null);
     try {
@@ -64,6 +66,7 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
       else if (err instanceof ApiError && err.status === 403) setError(rideRefusalMessage(err));
       else setError('Couldn’t reach Rider Comms. Check your connection and try again.');
     } finally {
+      joinInFlight.current = false;
       setLoading(false);
     }
   }, [client, code, startRide]);

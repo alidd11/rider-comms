@@ -212,7 +212,8 @@ test('message previews are short and on one line', () => {
   assert.ok(long.endsWith('…'));
 });
 
-test('staff push counts accepted tickets and does not count provider errors as delivery', async () => {
+test('staff push counts accepted tickets and logs receipt identifiers only for its explicit test', async (t) => {
+  const logs = t.mock.method(console, 'log', () => {});
   const audience = Array.from({ length: 3 }, (_, index) => ({
     kind: 'expo' as const, riderId: 'rider', address: `ExponentPushToken[fixture00${index}]`,
   }));
@@ -230,9 +231,32 @@ test('staff push counts accepted tickets and does not count provider errors as d
       ] }),
     }),
   });
-  assert.deepEqual(await notifier.broadcast({ title: 'Test', body: 'Test', route: '#map', tag: 'test' }, 'rider'),
+  const testId = 'a2ba512d-1111-2222-3333-444444444444';
+  assert.deepEqual(await notifier.broadcast({ title: 'Test', body: 'Test', route: '#map', tag: 'broadcast:' + testId }, 'rider'),
     { riders: 1, devices: 3, delivered: 1 });
   assert.deepEqual(removed.flat(), [audience[2]!.address]);
+  assert.equal(logs.mock.callCount(), 1);
+  const safe = JSON.parse(String(logs.mock.calls[0]?.arguments[0]));
+  assert.deepEqual({ event: safe.event, testId: safe.testId, receiptIds: safe.receiptIds }, {
+    event: 'push_staff_test_receipts', testId, receiptIds: ['ba01d6be-1111-2222-3333-444444444444'],
+  });
+  assert.doesNotMatch(JSON.stringify(safe), /ExponentPushToken|fixture/);
+});
+
+test('never logs raw provider errors during push delivery or staff testing', async (t) => {
+  const errors = t.mock.method(console, 'error', () => {});
+  const devices = [{ kind: 'expo' as const, address: 'ExponentPushToken[fixture00]', riderId: 'fixture-rider' }];
+  const notifier = new PushNotifier({
+    store: { listForRider: async () => devices, listBroadcastAudience: async () => devices } as never,
+    getProfile: async () => ({}),
+    fetchImpl: async () => { throw new Error('Private provider response and token'); },
+  });
+  const message = { title: 'Fixture', body: 'Fixture', route: '#map', tag: 'test' };
+  await notifier.notify('fixture-rider', 'message', message);
+  await notifier.broadcast(message, 'fixture-rider');
+  const lines = errors.mock.calls.map((call) => String(call.arguments[0]));
+  assert.deepEqual(lines.map((line) => JSON.parse(line).event), ['push_failed', 'push_broadcast_batch_failed']);
+  assert.doesNotMatch(lines.join(' '), /Private provider response|fixture-rider|ExponentPushToken/);
 });
 
 test('an HTTP success with omitted tickets cannot count those devices as accepted', async () => {

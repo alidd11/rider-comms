@@ -212,6 +212,12 @@ Source: [Highland Council winter-service material](https://www.highland.gov.uk/d
 
 Do not represent a 500+ mile multi-day itinerary as one ordinary route card. Rider Comms should surface the best reproducible sections (such as Durness–Tongue) until the product has proper multi-day itinerary support.
 
+### A7 Borders Drive: Selkirk to Hawick
+
+- [VisitScotland](https://www.visitscotland.com/planning/travel-in-scotland/driving-road-trips/borders-historic-route) identifies the signed A7 corridor. [Transport Scotland, item 74](https://www.transport.gov.scot/road-order/the-north-east-north-west-south-east-and-south-west-scotland-trunk-roads-temporary-prohibitions-of-traffic-and-overtaking-and-temporary-speed-restrictions-no-9-order-2026/) identifies the approximately 14.3 km between the A699 at Selkirk and Galalaw Roundabout.
+- [The Loan junction](https://www.geograph.org.uk/photo/6300076) is an approximate start anchor; Ashkirk and Galalaw are approximate carriageway midpoints across opposite bus stops (NaPTAN pairs 69001054/69001055 and 6900461/6900462). These are pass-through points, not parking locations. [Department for Transport NaPTAN](https://www.data.gov.uk/dataset/ff93ffc1-6656-47d8-9155-85ea0b8f2251/naptan): contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+- Suitability refers to the signed A7 corridor, not vehicle dimensions, approach roads or diversions. Routing uses ordinary driving directions and does not verify access for a particular vehicle. Check [current roadworks](https://www.traffic.gov.scot/traffic-information/roadworks) and follow posted signs. The provider calculates geometry; no tourism map geometry was copied. Photo rights are recorded separately.
+
 ## Conditions sources
 
 - England: [one.network](https://one.network/uk)
@@ -222,3 +228,24 @@ Do not represent a 500+ mile multi-day itinerary as one ordinary route card. Rid
 ## Ongoing review rule
 
 A route being in the catalogue is not permanent. Re-check road-authority conditions, source availability and image licensing before store releases and periodically thereafter. If long-term works materially change the ride, prefer temporarily removing or annotating the route over leaving a famous but misleading recommendation in place.
+
+### Cycle and moped planning guides (9 December 2026)
+
+These guides do not enter the driving catalogue. They link to their source
+and conditions pages, with no in-app navigation or approach route. The
+editorial mileage is the length of the guide, not the distance from the rider.
+
+- **Bristol and Bath Railway Path (pedal bike):** The [Walk Wheel Cycle Trust route guide](https://www.walkwheelcycletrust.org.uk/bbrp/)
+  identifies National Cycle Network Route 4 and lists 13.9 miles and 75 minutes.
+  It identifies Warmley, Bitton and Saltford as stops, notes road sections
+  in Bath and points to remaining improvement works at the Bristol end.
+  [South Gloucestershire Council](https://engage.zencity.io/south-gloucestershire-council/en-GB/projects/bristolbathrailwaypath)
+  reports phased improvements and past temporary closures. This is not a
+  live all-clear, and the guide has no motor-vehicle handoff.
+- **A7 from Selkirk to Hawick (moped):** The [VisitScotland itinerary](https://www.visitscotland.com/planning/travel-in-scotland/driving-road-trips/borders-historic-route)
+  and Transport Scotland schedule cited above identify the A7 corridor and
+  its approximate 9-mile distance. The 30-minute value is a planning estimate,
+  not a provider ETA. [Traffic Scotland](https://www.traffic.gov.scot/traffic-information/roadworks)
+  is the conditions source; its listing included recent rolling traffic
+  controls north of Hawick. Check signs and diversions locally. The guide
+  neither verifies the approach nor overrides [Highway Code rule 253](https://www.gov.uk/guidance/the-highway-code/motorways-253-to-273).

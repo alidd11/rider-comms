@@ -31,6 +31,19 @@ describe('API catalogue', () => {
     assert.deepEqual(protectedPaths, ['/auth/apple/step-up/challenge', '/auth/apple/step-up/complete']);
   });
 
+  it('documents scoped appeals separately from signed-in rider and staff operations', () => {
+    const doc = openApiDocument() as { paths: Record<string, Record<string, { security?: unknown[]; responses: Record<string, unknown> }>> };
+    const scoped = doc.paths['/auth/appeals/{noticeId}']!.get!;
+    assert.deepEqual(scoped.security, [{ appeal: [] }]);
+    assert.ok(scoped.responses[404]);
+    assert.equal(scoped.responses[401], undefined);
+    assert.equal(doc.paths['/account/decisions']!.get!.security, undefined);
+    assert.ok(doc.paths['/account/decisions']!.get!.responses[401]);
+    const decision = API_ENDPOINTS.find(({ path }) => path === '/admin/cases/{caseId}/decision');
+    assert.equal(decision?.access, 'staff');
+    assert.equal(decision.reauth, true);
+  });
+
   it('has no duplicates and gives staff endpoints their permission', () => {
     const keys = API_ENDPOINTS.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
     assert.equal(new Set(keys).size, keys.length);

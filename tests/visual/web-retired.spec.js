@@ -74,14 +74,19 @@ test('a password reset link sets a new password on its own screen', async ({ pag
   expect(page.url()).not.toContain('tok-reset-789');
   const password = page.locator('#entryResetPassword');
   // Too short: the browser's own validation stops it before any request.
-  await password.fill('short');
+  await password.fill('Short!');
   await page.locator('#entryResetSubmit').click();
   expect(await password.evaluate((input) => input.validity.valid)).toBe(false);
   expect(bodies).toEqual([]);
-  await password.fill('a-new-long-password');
+  await expect(page.locator('#entryResetRequirements')).toContainText('at least one special character');
+  await password.fill('noSpecial');
+  await page.locator('#entryResetSubmit').click();
+  await expect(page.locator('#entryResetMessage')).toContainText('at least one special character');
+  expect(bodies).toEqual([]);
+  await password.fill('abcd123!');
   await page.locator('#entryResetSubmit').click();
   await expect(page.locator('#entryResetMessage')).toHaveText('Password updated. Open the Rider Comms app and sign in.');
-  expect(bodies).toEqual([{ token: 'tok-reset-789', password: 'a-new-long-password' }]);
+  expect(bodies).toEqual([{ token: 'tok-reset-789', password: 'abcd123!' }]);
   await expect(page.locator('#entryResetForm')).toBeHidden();
 });
 
@@ -90,7 +95,8 @@ test('a shared ride invite hands over to the app and keeps the code visible', as
   // The page immediately tries ridercomms://, which never finishes loading
   // in a browser without the app, so don't wait for the load event.
   await page.goto('/#ride/join/ABC234', { waitUntil: 'commit' });
-  await expect(page.locator('#entryHandoff')).toBeVisible();
+  // Commit happens before WebKit loads and runs the deferred startup scripts.
+  await expect(page.locator('#entryHandoff')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#entryHandoffCode')).toHaveText('Ride code: ABC234');
   await expect(page.locator('#entryHandoffOpen')).toHaveAttribute('href', 'ridercomms://join?code=ABC234');
   // Without the app installed nothing takes over, so the screen says what to do.

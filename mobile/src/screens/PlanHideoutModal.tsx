@@ -10,7 +10,7 @@ import { colors, spacing, pressedFeedback } from '../theme';
 import { styles } from './FriendChatScreen.styles';
 import { SHEET_GRAB_ZONE, useDragToDismiss } from '../components/useDragToDismiss';
 
-/** Plan a hideout by tapping the map or using the rider's location. */
+/** Share only a point chosen by the rider, after their explicit confirmation. */
 export function PlanHideoutModal({
   visible,
   onClose,
@@ -21,7 +21,6 @@ export function PlanHideoutModal({
   onCreate: (name: string, lat: number, lon: number) => Promise<void>;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
-  const sheetDrag = useDragToDismiss(onClose);
   const [name, setName] = React.useState('');
   const [pin, setPin] = React.useState<{ latitude: number; longitude: number } | null>(null);
   const [saving, setSaving] = React.useState(false);
@@ -29,73 +28,131 @@ export function PlanHideoutModal({
   const [error, setError] = React.useState<string | null>(null);
   const mapRef = React.useRef<MapView | null>(null);
 
+  const visit = React.useRef<object | null>(null);
+  const choice = React.useRef(0);
+  const savingVisit = React.useRef<object | null>(null);
+  const locatingVisit = React.useRef<object | null>(null);
   const canSubmit = name.trim().length > 0 && pin !== null && !saving;
+  const close = React.useCallback(() => {
+    visit.current = null;
+    onClose();
+  }, [onClose]);
+  const sheetDrag = useDragToDismiss(close);
 
-  // Start from the rider's position when location is already allowed; never
-  // prompt from here. Without it the rider can still tap anywhere on the map.
-  const locateRider = React.useCallback(async (prompt: boolean) => {
-    setLocating(true);
-    try {
-      const permission = prompt ? await Location.requestForegroundPermissionsAsync() : await Location.getForegroundPermissionsAsync();
-      if (!permission.granted) {
-        if (prompt) setError('Allow location access in Settings, or tap the map to choose a spot.');
-        return;
-      }
-      const position = await Location.getLastKnownPositionAsync() ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const next = { latitude: position.coords.latitude, longitude: position.coords.longitude };
-      setPin(next);
-      setError(null);
-      mapRef.current?.animateToRegion({ ...next, latitudeDelta: 0.02, longitudeDelta: 0.02 }, 250);
-    } catch {
-      if (prompt) setError('Couldn’t find your location. Tap the map to choose a spot.');
-    } finally {
-      setLocating(false);
-    }
+  const centre = React.useCallback((point: { latitude: number; longitude: number }) => {
+    mapRef.current?.animateToRegion({ ...point, latitudeDelta: 0.02, longitudeDelta: 0.02 }, 250);
   }, []);
 
-  React.useEffect(() => {
-    if (visible && !pin) void locateRider(false);
-  }, [visible, pin, locateRider]);
+  React.useLayoutEffect(() => {
+    if (!visible) return undefined;
+    const opened = {};
+    visit.current = opened;
+    setName('');
+    setPin(null);
+    setSaving(false);
+    setLocating(false);
+    setError(null);
+    const initialChoice = choice.current;
+    const canCentre = () => visit.current === opened && choice.current === initialChoice;
+    const centreFromCache = async () => {
+      try {
+        const permission = await Location.getForegroundPermissionsAsync();
+        if (!permission.granted || !canCentre()) return;
+        const cached = await Location.getLastKnownPositionAsync();
+        // Convenient camera centring only. No marker or shareable point.
+        if (cached && canCentre()) centre({ latitude: cached.coords.latitude, longitude: cached.coords.longitude });
+      } catch {
+        // A camera hint must not interrupt manual selection.
+      }
+    };
+    void centreFromCache();
+    return () => { visit.current = null; };
+  }, [centre, visible]);
+
+  const choosePin = (point: { latitude: number; longitude: number }) => {
+    if (!visit.current || savingVisit.current === visit.current) return;
+    choice.current += 1;
+    locatingVisit.current = null;
+    setLocating(false);
+    setPin(point);
+    setError(null);
+  };
+
+  const locateRider = async () => {
+    const opened = visit.current;
+    if (!opened || locatingVisit.current === opened || savingVisit.current === opened) return;
+    locatingVisit.current = opened;
+    const thisChoice = ++choice.current;
+    const current = () => visit.current === opened && choice.current === thisChoice;
+    setLocating(true);
+    setError(null);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!current()) return;
+      if (!permission.granted) {
+        setError('Allow location access in Settings, or tap the map to choose a spot.');
+        return;
+      }
+      const fix = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      if (!current()) return;
+      const next = { latitude: fix.coords.latitude, longitude: fix.coords.longitude };
+      setPin(next);
+      centre(next);
+    } catch {
+      if (current()) setError('Couldn’t find your location. Tap the map to choose a spot.');
+    } finally {
+      if (current()) {
+        locatingVisit.current = null;
+        setLocating(false);
+      }
+    }
+  };
 
   const handleCreate = async () => {
-    if (!pin) return;
+    const opened = visit.current;
+    if (!opened || !pin || !name.trim() || savingVisit.current === opened) return;
+    savingVisit.current = opened;
+    choice.current += 1;
+    locatingVisit.current = null;
+    setLocating(false);
     setSaving(true);
     setError(null);
     try {
       await onCreate(name.trim(), pin.latitude, pin.longitude);
-      setName('');
-      setPin(null);
-      onClose();
+      if (visit.current === opened) close();
     } catch (err) {
-      setError(userFacingError(err, 'Couldn’t create that hideout.'));
+      if (visit.current === opened) setError(userFacingError(err, 'Couldn’t share that meeting point.'));
     } finally {
-      setSaving(false);
+      if (savingVisit.current === opened) savingVisit.current = null;
+      if (visit.current === opened) setSaving(false);
     }
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <Pressable accessible={false} style={styles.modalBackdrop} onPress={onClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={close}>
+      <Pressable accessible={false} style={styles.modalBackdrop} onPress={close}>
         <Animated.View style={{ transform: [{ translateY: sheetDrag.translateY }] }}>
         <Pressable accessible={false} style={[styles.modalSheet, { paddingBottom: insets.bottom + spacing.md }]} onPress={(e) => e.stopPropagation()}>
           <View {...sheetDrag.panHandlers} style={SHEET_GRAB_ZONE}><View style={styles.modalHandle} /></View>
           <View style={styles.modalHeader}>
             <View style={styles.modalHeaderCopy}>
-              <Text style={styles.modalTitle}>Plan a hideout</Text>
-              <Text style={styles.modalSubtitle}>Save a meeting point to plan around together.</Text>
+              <Text style={styles.modalTitle}>Share a meeting point</Text>
+              <Text style={styles.modalSubtitle}>Choose a spot to share in this chat. This doesn’t share your live location.</Text>
             </View>
-            <Pressable style={({ pressed }) => [styles.modalClose, pressed && pressedFeedback]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close hideout planner">
+            <Pressable style={({ pressed }) => [styles.modalClose, pressed && pressedFeedback]} onPress={close} accessibilityRole="button" accessibilityLabel="Close meeting point planner">
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </Pressable>
           </View>
 
           <TextInput
             style={styles.modalInput}
-            accessibilityLabel="Hideout name"
+            accessibilityLabel="Meeting point name"
             placeholder="Name, like Petrol station on the A40"
             placeholderTextColor={colors.textMuted}
             value={name}
             onChangeText={setName}
+            editable={!saving}
+            maxLength={100}
           />
 
           <Text style={styles.modalSectionLabel}>Location</Text>
@@ -103,11 +160,11 @@ export function PlanHideoutModal({
             <MapView
               ref={mapRef}
               style={styles.pickerMap}
-              initialRegion={{ latitude: pin?.latitude ?? 54.5, longitude: pin?.longitude ?? -3.0, latitudeDelta: pin ? 0.02 : 9, longitudeDelta: pin ? 0.02 : 9 }}
-              onPress={(event: MapPressEvent) => { setPin(event.nativeEvent.coordinate); setError(null); }}
-              accessibilityLabel="Map. Tap to place the hideout."
+              initialRegion={{ latitude: 54.5, longitude: -3.0, latitudeDelta: 9, longitudeDelta: 9 }}
+              onPress={(event: MapPressEvent) => choosePin(event.nativeEvent.coordinate)}
+              accessibilityLabel="Map. Tap to choose a meeting point."
             >
-              {pin ? <Marker coordinate={pin} draggable onDragEnd={(event) => setPin(event.nativeEvent.coordinate)} /> : null}
+              {pin ? <Marker coordinate={pin} draggable={!saving} onDragEnd={(event) => choosePin(event.nativeEvent.coordinate)} /> : null}
             </MapView>
           </View>
           <View style={styles.pickerActions}>
@@ -115,8 +172,9 @@ export function PlanHideoutModal({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Use my current location"
-              onPress={() => void locateRider(true)}
-              disabled={locating}
+              onPress={() => void locateRider()}
+              accessibilityState={{ busy: locating, disabled: locating || saving }}
+              disabled={locating || saving}
               style={({ pressed }) => [styles.pickerLocate, pressed && pressedFeedback]}
             >
               {locating ? <ActivityIndicator color={colors.accentInk} /> : <Ionicons name="locate" size={18} color={colors.accentInk} />}
@@ -133,7 +191,8 @@ export function PlanHideoutModal({
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={saving ? 'Saving hideout' : 'Save hideout'}
+            accessibilityLabel="Share meeting point"
+            accessibilityState={{ busy: saving, disabled: !canSubmit }}
             style={[styles.modalDone, !canSubmit && styles.modalDoneDisabled]}
             onPress={handleCreate}
             disabled={!canSubmit}
@@ -141,7 +200,7 @@ export function PlanHideoutModal({
             {saving ? (
               <ActivityIndicator color={colors.accentText} />
             ) : (
-              <Text style={styles.modalDoneText}>Save hideout</Text>
+              <Text style={styles.modalDoneText}>Share meeting point</Text>
             )}
           </Pressable>
         </Pressable>

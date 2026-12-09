@@ -18,6 +18,10 @@ export const styles = StyleSheet.create({
   saveCurrentText: { ...type.caption, color: colors.textSecondary, flex: 1 },
   saveRemove: { ...type.caption, fontWeight: '700', color: colors.danger },
   screen: { flex: 1, backgroundColor: colors.background },
+  nearbySheet: {
+    borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg,
+    borderTopWidth: 1, borderColor: colors.border, overflow: 'hidden',
+  },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: 10 },
   backButton: {
     width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: radii.lg,
@@ -29,10 +33,14 @@ export const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border, ...elevation.raised,
   },
   input: { flex: 1, ...type.body, color: colors.textPrimary, paddingVertical: 0 },
+  categoryInput: { flex: 1, minHeight: 44, justifyContent: 'center' },
+  categoryInputText: { ...type.body, color: colors.textPrimary },
+  categoryInputPlaceholder: { color: colors.textMuted },
   // The strip takes only its chips' height: without flexGrow 0 a horizontal
   // ScrollView fills the spare column height and stretches every chip into
   // a tall oval (Android, and taller than intended on iOS).
   categoryStrip: { flexGrow: 0, flexShrink: 0 },
+  categoryBrowseHint: { ...type.caption, color: colors.textSecondary, marginHorizontal: spacing.md, marginBottom: spacing.xs },
   categories: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: 3, paddingBottom: 12, alignItems: 'center' },
   category: {
     minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14,
@@ -44,7 +52,7 @@ export const styles = StyleSheet.create({
   resultsContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.lg },
   resultsHeader: {
     minHeight: 58, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between',
-    paddingHorizontal: 5, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border,
+    paddingHorizontal: spacing.xs, paddingVertical: 10,
   },
   resultsEyebrow: { ...type.label, fontSize: 12 },
   resultsTitle: { ...type.subheading, fontSize: 16, marginTop: 2 },
@@ -54,13 +62,16 @@ export const styles = StyleSheet.create({
     minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 5,
     paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
+  searchResultCard: {
+    marginTop: spacing.sm, paddingHorizontal: spacing.sm,
+    borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
+  },
   resultRowPressed: { backgroundColor: colors.surfaceRaised },
   resultIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md, backgroundColor: colors.accentSoft },
   resultInfo: { flex: 1, minWidth: 0 },
   resultName: { ...type.body, color: colors.textPrimary, fontWeight: '700', fontSize: 15 },
   resultAddress: { ...type.caption, marginTop: 3 },
   resultTrailing: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  resultDistance: { ...type.caption, fontSize: 12 },
   state: { flex: 1, minHeight: 280, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl },
   stateCompact: { flex: 0, minHeight: 210 },
   stateIcon: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: radii.lg, backgroundColor: colors.surfaceRaised, marginBottom: spacing.md },

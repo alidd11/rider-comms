@@ -286,6 +286,9 @@ test('core PWA screens render without runtime errors or viewport overflow', asyn
 
 test('map keeps Google Roadmap language with rider-first overlays on iPhone 17 Pro Max', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'iphone-17-pro-max-webkit', 'Final mockup screenshots target iPhone 17 Pro Max geometry.');
+  // This journey renders and captures several full screens in WebKit.
+  // Keep individual assertion timeouts unchanged on slower shared runners.
+  test.setTimeout(90_000);
 
   await mockAuthenticatedApi(page, 'stationary', ({ url }) => {
     if (url.pathname === '/friends/activity') {
@@ -645,6 +648,8 @@ test('map keeps Google Roadmap language with rider-first overlays on iPhone 17 P
 
 test('PWA screens have no automatically detectable accessibility violations', async ({ page }, testInfo) => {
   test.skip(!AXE_PROJECTS.has(testInfo.project.name), 'Audited once per colour scheme');
+  // Each screen gets its own axe scan; the aggregate can exceed 30s.
+  test.setTimeout(90_000);
   await page.goto('/');
   await expect(page.locator('#authScreen')).toBeVisible();
   await expectNoAxeViolations(page, 'login');

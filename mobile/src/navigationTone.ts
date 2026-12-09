@@ -3,7 +3,7 @@
 // summary never sit as white slabs over the night map. In dark mode the
 // adaptive theme colours are already dark, so nothing changes.
 import * as React from 'react';
-import { colors, darkColors } from './theme';
+import { colors, darkColors, lightColors } from './theme';
 import type { ThemeColors } from './theme';
 
 export const NavigationNightContext = React.createContext(false);
@@ -21,3 +21,10 @@ export function useNavigationPalette(): { night: boolean; palette: ThemeColors }
  * Everywhere else text scales freely.
  */
 export const GLANCE_TEXT_MAX_SCALE = 1.4;
+
+/** Shared opaque surface and text for turn guidance and inline map notices. */
+export const navigationGuidancePanelColors = {
+  day: lightColors.guidance,
+  night: darkColors.guidance,
+  text: '#FFFFFF',
+} as const;

@@ -22,13 +22,13 @@ describe('Settings mockup contract', () => {
     }
     assert.equal((root.match(/<CategoryRow /g) ?? []).length, 10);
     // The root shows the current choice where there is one.
-    assert.match(root, /title="Vehicle details" value=\{riderVehicleLabel\(riderVehicle, Platform\.OS\)\}/);
+    assert.match(root, /title="Vehicle details" value=\{riderVehicleSummary\(riderVehicle, Platform\.OS\)\} spokenValue=\{riderVehicleLabel\(riderVehicle, Platform\.OS\)\}/);
     assert.match(root, /title="Your plan" value=\{PLAN_INFO\[zoneTier\]\.name\} onPress=\{\(\) => navigation\.push\('Billing'\)\}/);
     // The version is on the About page, not under the list.
     assert.doesNotMatch(root, /Version \{appVersion\}/);
     // The pages, in the same order as the PWA's.
     const pages = settingsSource.slice(settingsSource.indexOf('function GeneralPage('), settingsSource.indexOf('const VISIBILITY_LABELS'));
-    const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={ios && group === \'Motorcycles\' ? \'Motorcycles and scooters\' : group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"', 'title="Ride Safe auto-lock"', 'title={heading}',
+    const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"', 'title="Ride Safe auto-lock"', 'title={heading}',
       'title="Nearby rider visibility"', 'title="Blocked riders"', 'title="Login info"', 'title="Email"', 'title="Signed-in devices"',
       'title="Advanced"', 'title="Sign out"', 'title="Reset settings"', 'title="Delete account"'];
     cursor = -1;
@@ -55,7 +55,8 @@ describe('Settings mockup contract', () => {
   assert.match(pages, /Account deletion is permanent\. See the Privacy Policy for details on what may be retained\./);
   assert.doesNotMatch(pages, /permanently removes it and its data straight away/);
     // Sub-pages have back and an X that closes every Settings level.
-    assert.match(settingsSource, /MENU_PAGES\.has\(page\) \? \(\) => navigation\.popToTop\(\) : \(\) => navigation\.popTo\('Settings'\)/);
+    assert.match(settingsSource, /const fromMenu = MENU_PAGES\.has\(page\)/);
+    assert.match(settingsSource, /usesInsetSettings && fromMenu \? undefined\s+: fromMenu \? \(\) => navigation\.popToTop\(\) : \(\) => navigation\.popTo\('Settings'\)/);
     assert.match(settingsSource, /onClose=\{close\}/);
     for (const old of ['Communication', 'Units & Preferences', 'accountHub', 'unitsPreferences']) {
       assert.ok(!settingsSource.includes(old), `Old Settings category still present: ${old}`);
@@ -96,8 +97,8 @@ describe('Settings mockup contract', () => {
       assert.ok(settingsSource.includes(`page === '${key}'`), `Missing Settings page: ${key}`);
       assert.ok(settingsSource.includes(`openPage('${key}')`), `Settings root doesn’t open page: ${key}`);
     }
-    // About closes Help & Support rather than taking a row on the root.
-    assert.ok(settingsSource.includes('<AboutPage title="About" />'), 'Help & Support must end with About');
+    // App Information closes Help & Support rather than taking a row on the root.
+    assert.ok(settingsSource.includes('<AboutPage title="App Information" />'), 'Help & Support must end with App Information');
     for (const key of ['navigationApp', 'blockedRiders', 'email', 'devices']) {
       assert.ok(settingsSource.includes(`page === '${key}'`), `Missing Settings page: ${key}`);
       assert.ok(settingsSource.includes(`navigation.push('SettingsPage', { page: '${key}' })`), `No row opens page: ${key}`);
@@ -140,7 +141,7 @@ describe('Settings mockup contract', () => {
 
   it('matches backend and PWA profile field limits', () => {
     assert.match(settingsSource, /value=\{nameDraft\}[\s\S]*?maxLength=\{50\}/);
-    assert.match(settingsSource, /value=\{handleDraft\}[\s\S]*?maxLength=\{25\}/);
+    assert.match(settingsSource, /editable=\{!handleLocked\}[^\n]+value=\{handleLocked \? handle : handleDraft\}[^\n]+maxLength=\{25\}/);
   });
 
   it('only shows Instagram and TikTok controls for already-linked profiles', () => {

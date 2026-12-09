@@ -262,3 +262,18 @@ in place. Record appeal decisions in the audit log note.
 - A monitored support address for appeals and erasure requests.
 - Retention is decided: closed reports and decisions are kept for 2 years
   (see `RETENTION.md`).
+
+## Rider decisions and appeals (draft)
+
+The backend can store decision reasons separately from internal notes and
+show reporters a generic outcome. The existing Social removal pipeline
+permanently deletes removed posts and queues their media for deletion; a
+successful later appeal cannot restore a deleted post.
+
+Leave `RIDER_DECISIONS_ENABLED` off until the rider-facing mobile and web
+flows are ready, the support address is confirmed, and the solicitor has
+reviewed the guideline and appeal wording in `legal/decision-copy.json`
+and the legal drafts. This flag gates rider access and the Staff Hub form.
+The migration and stores record notices and generic report outcomes before
+they become accessible. The UK-only release and existing storefront settings
+are unchanged by this work.

@@ -29,6 +29,8 @@ export interface RiderProfile {
   /** Rider Comms updates: notifications staff send to every rider. */
   notifyUpdates: boolean;
   shareLocation: boolean;
+  /** Private, account-scoped preference. null means no selection, undefined means an older server. */
+  nearbyRangeMiles?: number | null;
   instagramUsername: string;
   instagramVisibility: SocialVisibility;
   tiktokUsername: string;

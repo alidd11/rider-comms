@@ -2,6 +2,7 @@ import { RIDE_CODE_IDLE_TTL_MS } from '@rider-comms/shared';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { MOVEMENT_ANCHOR_WINDOW_MS } from './presenceStore.ts';
 import { CLIENT_ERROR_RETENTION_DAYS, epochDay } from './clientErrorStore.ts';
+import { MEMBER_INBOX_RETENTION_MS } from './memberInbox.ts';
 
 // Scheduled retention sweep for data that request paths only prune lazily.
 // Presence, ride locations and expired hazard reports are otherwise removed
@@ -61,6 +62,7 @@ export interface RetentionSweepCounts {
   safetyReports: number;
   moderationActions: number;
   supportCases: number;
+  memberInboxItems: number;
 }
 
 export interface RetentionSweepStatus {
@@ -124,6 +126,8 @@ export class RetentionStore {
         'DELETE FROM push_subscriptions WHERE updated_at < $1',
         [now - PUSH_SUBSCRIPTION_IDLE_MS],
       );
+      // The credential is no longer accepted at its expiry even if the sweeper hasn't run yet.
+      await client.query('DELETE FROM decision_appeal_tokens WHERE expires_at <= $1', [now]);
       // Assignment history cascades with its report.
       const safetyReports = await client.query(
         "DELETE FROM safety_reports WHERE status <> 'open' AND resolved_at < $1",
@@ -137,6 +141,9 @@ export class RetentionStore {
       const supportCases = await client.query(
         "DELETE FROM company_cases WHERE status IN ('resolved', 'closed') AND updated_at < $1",
         [now - MODERATION_RECORD_RETENTION_MS],
+      );
+      const memberInboxItems = await client.query(
+        'DELETE FROM member_inbox_items WHERE LEAST(ended_at, ends_at) < $1', [now - MEMBER_INBOX_RETENTION_MS],
       );
       const counts: RetentionSweepCounts = {
         presence: presence.rowCount ?? 0,
@@ -154,6 +161,7 @@ export class RetentionStore {
         safetyReports: safetyReports.rowCount ?? 0,
         moderationActions: moderationActions.rowCount ?? 0,
         supportCases: supportCases.rowCount ?? 0,
+        memberInboxItems: memberInboxItems.rowCount ?? 0,
       };
       // Recorded in the same transaction, so a recorded success always
       // means these deletes committed.

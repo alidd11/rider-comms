@@ -45,8 +45,8 @@ test('billing text remains legible in light and dark appearance', () => {
 test('profile save feedback uses the checked palette pairs without reducing label opacity', () => {
   const settings = readFileSync(new URL('../src/screens/SettingsScreen.tsx', import.meta.url), 'utf8');
   const styles = readFileSync(new URL('../src/screens/SettingsScreen.styles.ts', import.meta.url), 'utf8');
-  assert.match(settings, /saving \? styles\.myProfileEditSaving : pressed && styles\.myProfileEditPressed/);
-  assert.match(settings, /styles\.myProfileEditText, saving && styles\.myProfileEditSavingText/);
+  assert.match(settings, /saveDisabled \? styles\.myProfileEditSaving : pressed && styles\.myProfileEditPressed/);
+  assert.match(settings, /styles\.myProfileEditText, saveDisabled && styles\.myProfileEditSavingText/);
   assert.match(styles, /myProfileEditPressed: \{ backgroundColor: colors\.accentPressed \}/);
   assert.match(styles, /myProfileEditSaving: \{ backgroundColor: colors\.surfaceRaised \}/);
   assert.match(styles, /myProfileEditSavingText: \{ color: colors\.textSecondary \}/);

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -7,7 +7,7 @@ import type { RootStackParamList } from '../navigation';
 import { colors, MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../theme';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { RideSafeSurface } from '../safety/RideSafeSurface';
-import { LEGAL_LINKS } from '../legalLinks';
+import { openPublicLegalLink } from '../openPublicLegalLink';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Legal'>;
 
@@ -18,11 +18,11 @@ const sections = [
   { title: 'Riding safety', text: 'Don’t look at or touch your phone while moving. Rider Comms locks distracting controls when it detects you’re riding. Stop somewhere safe first.' },
 ];
 
-const links: Array<{ label: string; url: string; icon: keyof typeof Ionicons.glyphMap }> = [
-  { label: 'Privacy Policy', url: LEGAL_LINKS.privacy, icon: 'lock-closed-outline' },
-  { label: 'Terms of Service', url: LEGAL_LINKS.terms, icon: 'document-text-outline' },
-  { label: 'Community Guidelines', url: LEGAL_LINKS.guidelines, icon: 'people-outline' },
-  { label: 'Contact support', url: LEGAL_LINKS.support, icon: 'help-buoy-outline' },
+const links: Array<{ label: string; page: Parameters<typeof openPublicLegalLink>[0]; icon: keyof typeof Ionicons.glyphMap }> = [
+  { label: 'Privacy Policy', page: 'privacy', icon: 'lock-closed-outline' },
+  { label: 'Terms of Service', page: 'terms', icon: 'document-text-outline' },
+  { label: 'Community Guidelines', page: 'guidelines', icon: 'people-outline' },
+  { label: 'Contact support', page: 'support', icon: 'help-buoy-outline' },
 ];
 
 export function LegalScreen(props: Props): React.JSX.Element {
@@ -47,7 +47,7 @@ function LegalScreenContent({ navigation }: Props): React.JSX.Element {
             key={link.label}
             accessibilityRole="link"
             accessibilityLabel={link.label}
-            onPress={() => { void Linking.openURL(link.url).catch(() => undefined); }}
+            onPress={() => { void openPublicLegalLink(link.page); }}
             style={({ pressed }) => [styles.linkRow, pressed && styles.linkRowPressed]}
           >
             <Ionicons name={link.icon} size={20} color={colors.textSecondary} />

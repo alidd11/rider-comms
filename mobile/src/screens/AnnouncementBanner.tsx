@@ -6,7 +6,9 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import type { Announcement } from '../api/client';
-import { colors, elevation, MIN_TOUCH_TARGET, spacing } from '../theme';
+import { MIN_TOUCH_TARGET, spacing } from '../theme';
+import { navigationGuidancePanelColors } from '../navigationTone';
+import { MapHeaderEdgeGlow, mapHeaderMessageStyles, mapHeaderPanelColor, mapNoticeColor } from './MapHeaderWarning';
 
 export const ANNOUNCEMENT_CLOSED_KEY = 'riderComms.announcementClosed';
 export const ANNOUNCEMENT_REFRESH_MS = 5 * 60 * 1000;
@@ -63,58 +65,45 @@ export function AnnouncementBanner({
   announcement,
   top,
   onClose,
+  night = false,
+  showGlow = true,
 }: {
   announcement: Announcement;
   top: number;
   onClose: () => void;
+  night?: boolean;
+  showGlow?: boolean;
 }): React.JSX.Element {
   const warning = announcement.tone === 'warning';
-  const accent = warning ? colors.warning : colors.accent;
+  const glowTone = mapNoticeColor(warning ? 'warning' : 'positive', night);
   return (
-    <View
-      testID="announcement-banner"
-      style={[styles.banner, { top, borderLeftColor: accent }]}
-      accessibilityRole="summary"
-    >
-      <Ionicons name="information-circle-outline" size={22} color={accent} style={styles.icon} />
-      <View style={styles.copy}>
-        <Text style={styles.title}>{announcement.title}</Text>
-        <Text style={styles.body}>{announcement.body}</Text>
+    <>
+      {showGlow && <MapHeaderEdgeGlow tone={glowTone} testID="announcement-glow" />}
+      <View testID="announcement-banner" style={[mapHeaderMessageStyles.card, styles.banner, { top, backgroundColor: mapHeaderPanelColor(night) }]}>
+        <Ionicons name={warning ? 'warning-outline' : 'information-circle-outline'} size={20} color={navigationGuidancePanelColors.text} />
+        <View style={styles.copy} accessibilityLiveRegion="polite">
+          <Text accessibilityRole="header" style={styles.title}>{announcement.title}</Text>
+          <Text style={styles.body}>{announcement.body}</Text>
+        </View>
+        <Pressable
+          testID="announcement-close"
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close announcement"
+          style={({ pressed }) => [styles.close, pressed && styles.pressed]}
+        >
+          <Ionicons name="close" size={20} color={navigationGuidancePanelColors.text} />
+        </Pressable>
       </View>
-      <Pressable
-        testID="announcement-close"
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Close announcement"
-        hitSlop={4}
-        style={styles.close}
-      >
-        <Ionicons name="close" size={18} color={colors.textMuted} />
-      </Pressable>
-    </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  banner: {
-    position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
-    zIndex: 9,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    paddingVertical: 10,
-    paddingLeft: 12,
-    paddingRight: 4,
-    borderRadius: 16,
-    borderLeftWidth: 4,
-    backgroundColor: colors.surfaceRaised,
-    ...elevation.raised,
-  },
-  icon: { marginTop: 1 },
-  copy: { flex: 1, minWidth: 0, gap: 2 },
-  title: { fontSize: 15, fontWeight: '800', color: colors.textPrimary },
-  body: { fontSize: 14, lineHeight: 19, color: colors.textSecondary },
-  close: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, marginVertical: -8, alignItems: 'center', justifyContent: 'center' },
+  banner: { zIndex: 9, gap: spacing.xs },
+  copy: { flex: 1, minWidth: 0, gap: 2, paddingVertical: spacing.xs },
+  title: { fontSize: 15, fontWeight: '800', color: navigationGuidancePanelColors.text },
+  body: { fontSize: 14, lineHeight: 19, color: navigationGuidancePanelColors.text },
+  close: { width: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.65 },
 });

@@ -1709,4 +1709,103 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE rider_profiles ADD COLUMN IF NOT EXISTS handle_changed_at BIGINT;
     `,
   },
+  {
+    // Private Nearby Voice preference; a missing choice keeps the plan default.
+    name: '0096_nearby_voice_range',
+    sql: `
+      ALTER TABLE rider_profiles ADD COLUMN IF NOT EXISTS nearby_range_miles DOUBLE PRECISION
+        CHECK (nearby_range_miles IS NULL OR nearby_range_miles IN (0.5, 1, 3, 6, 10, 20));
+    `,
+  },
+  {
+    name: '0097_member_inbox',
+    sql: `
+      CREATE TABLE member_inbox_items (
+        id UUID PRIMARY KEY,
+        title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 60),
+        body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 240),
+        kind TEXT NOT NULL CHECK (kind IN ('update', 'offer')),
+        starts_at BIGINT NOT NULL,
+        ends_at BIGINT NOT NULL CHECK (ends_at > starts_at),
+        created_at BIGINT NOT NULL,
+        ended_at BIGINT
+      );
+      CREATE INDEX member_inbox_active_idx ON member_inbox_items (starts_at DESC, created_at DESC, id DESC) WHERE ended_at IS NULL;
+      CREATE INDEX member_inbox_retention_idx ON member_inbox_items ((LEAST(ended_at, ends_at)));
+      CREATE TABLE member_inbox_preferences (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        offers_enabled BOOLEAN NOT NULL DEFAULT false
+      );
+      CREATE TABLE member_inbox_reads (
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        item_id UUID NOT NULL REFERENCES member_inbox_items(id) ON DELETE CASCADE,
+        read_at BIGINT NOT NULL,
+        PRIMARY KEY (rider_id, item_id)
+      );
+      CREATE INDEX member_inbox_reads_item_idx ON member_inbox_reads (item_id);
+      ALTER TABLE moderation_actions DROP CONSTRAINT IF EXISTS moderation_actions_action_check;
+      ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_action_check
+        CHECK (action IN ('dismiss', 'suspend', 'unsuspend', 'verify_email', 'social_post_restore', 'social_post_remove',
+          'staff_grant', 'staff_revoke', 'data_export', 'sign_out_everywhere', 'password_reset_sent', 'staff_mfa_reset',
+          'push_broadcast', 'hazard_remove', 'scenic_route_remove', 'app_switch_on', 'app_switch_off',
+          'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change',
+          'account_delete', 'member_inbox_publish', 'member_inbox_end'));
+    `,
+  },
+  {
+    name: '0098_moderation_decision_notices',
+    sql: `
+      ALTER TABLE moderation_actions DROP CONSTRAINT moderation_actions_action_check;
+      ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_action_check
+        CHECK (action IN ('dismiss', 'suspend', 'unsuspend', 'verify_email', 'social_post_restore', 'social_post_remove',
+          'staff_grant', 'staff_revoke', 'data_export', 'sign_out_everywhere', 'password_reset_sent', 'staff_mfa_reset',
+          'push_broadcast', 'hazard_remove', 'scenic_route_remove', 'app_switch_on', 'app_switch_off',
+          'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change',
+          'account_delete', 'member_inbox_publish', 'member_inbox_end', 'appeal_decision'));
+      CREATE TABLE decision_notices (
+        id UUID PRIMARY KEY,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        moderation_action_id TEXT NOT NULL REFERENCES moderation_actions(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN
+          ('account_suspended', 'account_reinstated', 'post_removed', 'report_outcome', 'appeal_outcome')),
+        report_id TEXT,
+        post_id TEXT,
+        scope TEXT CHECK (scope IN ('account', 'post')),
+        restriction_until BIGINT,
+        category TEXT,
+        guideline_key TEXT,
+        legal_ground TEXT CHECK (char_length(legal_ground) BETWEEN 1 AND 500),
+        rider_message TEXT CHECK (char_length(rider_message) BETWEEN 1 AND 1000),
+        source TEXT CHECK (source IN ('report', 'staff')),
+        automated_detection BOOLEAN NOT NULL DEFAULT FALSE,
+        outcome TEXT CHECK (outcome IN
+          ('action_taken', 'no_action', 'upheld', 'reversed', 'partly_reversed')),
+        created_at BIGINT NOT NULL,
+        read_at BIGINT,
+        CHECK ((kind = 'report_outcome') = (report_id IS NOT NULL)),
+        CHECK (kind <> 'report_outcome' OR (outcome IS NOT NULL AND outcome IN ('action_taken', 'no_action')
+          AND scope IS NULL AND post_id IS NULL AND restriction_until IS NULL AND category IS NULL
+          AND guideline_key IS NULL AND legal_ground IS NULL AND rider_message IS NULL AND source IS NULL
+          AND NOT automated_detection))
+      );
+      CREATE INDEX decision_notices_action_idx ON decision_notices (moderation_action_id);
+      CREATE INDEX decision_notices_inbox_idx ON decision_notices (rider_id, created_at DESC, id DESC);
+      CREATE UNIQUE INDEX decision_notices_report_outcome_idx ON decision_notices (report_id) WHERE report_id IS NOT NULL;
+      ALTER TABLE users ADD COLUMN active_suspension_notice_id UUID REFERENCES decision_notices(id) ON DELETE SET NULL;
+      CREATE TABLE decision_appeal_tokens (
+        notice_id UUID PRIMARY KEY REFERENCES decision_notices(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at BIGINT NOT NULL
+      );
+      CREATE INDEX decision_appeal_tokens_expiry_idx ON decision_appeal_tokens (expires_at);
+      CREATE TABLE decision_appeals (
+        notice_id UUID PRIMARY KEY REFERENCES decision_notices(id) ON DELETE CASCADE,
+        case_id UUID NOT NULL UNIQUE REFERENCES company_cases(id) ON DELETE CASCADE,
+        created_at BIGINT NOT NULL,
+        outcome TEXT CHECK (outcome IN ('upheld', 'reversed', 'partly_reversed')),
+        decided_at BIGINT,
+        CHECK ((outcome IS NULL) = (decided_at IS NULL))
+      );
+    `,
+  },
 ];

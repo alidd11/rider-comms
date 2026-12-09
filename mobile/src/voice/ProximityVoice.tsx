@@ -2,7 +2,7 @@ import { userFacingError } from '../errors/userFacingError';
 import * as React from 'react';
 import { useVoiceMute } from './VoiceMuteContext';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LiveKitRoom, useConnectionState, useRemoteParticipants } from '@livekit/react-native';
 import { ConnectionState } from 'livekit-client';
@@ -31,6 +31,7 @@ import { colors, elevation, radii, spacing, type } from '../theme';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { VoicePeopleSheet } from './VoicePeopleSheet';
 import { useNearbyVoiceAuthorization } from './useNearbyVoiceAuthorization';
+import { useRecentVoiceReports } from './useRecentVoiceReports';
 
 /** Riders heard this session stay listed (up to this many) so they can be
  * reported after they've moved out of range. */
@@ -70,6 +71,17 @@ function PeerPresenceBridge({ peerId, onPresenceChange }: {
   return null;
 }
 
+function HeaderIssueTone({ tone, onTone }: {
+  tone: 'warning' | 'error' | null;
+  onTone: (tone: 'warning' | 'error' | null) => void;
+}): null {
+  React.useLayoutEffect(() => {
+    onTone(tone);
+    return () => onTone(null);
+  }, [tone, onTone]);
+  return null;
+}
+
 /**
  * Connects the native app to one LiveKit room per currently authorised
  * proximity peer. Pair isolation is deliberate: even a modified client can
@@ -79,17 +91,30 @@ function PeerPresenceBridge({ peerId, onPresenceChange }: {
 export function ProximityVoice({
   enabled,
   peerIds = [],
+  presenceResumeVersion = 0,
   showHeaderDetails,
+  showTripPeople = false,
+  onCloseTripPeople,
+  renderHeaderIssue,
+  onHeaderIssueTone,
   summary,
 }: {
   enabled: boolean;
   peerIds?: string[];
+  /** Fresh server presence has been confirmed after returning to iOS. */
+  presenceResumeVersion?: number;
   /** Only when the map also shows the rider avatar. */
   showHeaderDetails: boolean;
+  /** The map shows this sheet from Trip details only while confirmed parked. */
+  showTripPeople?: boolean;
+  onCloseTripPeople?: () => void;
+  /** On the iPhone browse map, the shared header owns the warning slot. */
+  renderHeaderIssue?: (issue: { message: string; warning: boolean; onRetry: () => void }) => React.ReactNode;
+  onHeaderIssueTone?: (tone: 'warning' | 'error' | null) => void;
   /** Optional passive nearby count and privacy explanation, shown inside the riders sheet. */
   summary?: React.ReactNode;
 }): React.JSX.Element | null {
-  const { client } = useAuth();
+  const { client, riderId } = useAuth();
   const { activeRide } = useRide();
   const active = enabled && !activeRide;
   const [connections, setConnections] = React.useState<ProximityVoiceConnection[]>([]);
@@ -129,7 +154,7 @@ export function ProximityVoice({
   const [mutedPeers, setMutedPeers] = React.useState<Set<string>>(new Set());
   const [recentPeers, setRecentPeers] = React.useState<Map<string, string>>(new Map());
   const [peopleOpen, setPeopleOpen] = React.useState(false);
-  const { lockedForSafety } = useMovementSafety();
+  const { lockedForSafety, movementState } = useMovementSafety();
   const headerDetailsAvailable = showHeaderDetails && !lockedForSafety;
   React.useEffect(() => {
     if (!headerDetailsAvailable) setPeopleOpen(false);
@@ -141,6 +166,17 @@ export function ProximityVoice({
   );
   const connectedPeers = React.useMemo(() => prunePeerSet(roomConnectedPeers, eligiblePeerIds), [roomConnectedPeers, eligiblePeerIds]);
   const availablePeers = React.useMemo(() => prunePeerSet(remotePeers, connectedPeers), [remotePeers, connectedPeers]);
+  const reportHistory = useRecentVoiceReports(riderId, active, Platform.OS === 'ios' && !activeRide, availablePeers, peerNames);
+  const tripPeopleAvailable = active && showTripPeople && !lockedForSafety && movementState !== 'moving';
+  const reportAvailable = (headerDetailsAvailable || tripPeopleAvailable) && movementState !== 'moving'
+    && (active || movementState === 'stationary');
+  const reportAllowed = React.useRef(reportAvailable);
+  reportAllowed.current = reportAvailable;
+  const canReport = (id: string) => reportAllowed.current && reportHistory.canReport(id);
+  const hasRecentReports = reportHistory.peers.size > 0;
+  React.useEffect(() => {
+    if (!active && (!reportAvailable || !hasRecentReports)) setPeopleOpen(false);
+  }, [active, hasRecentReports, reportAvailable]);
   // Ignore callbacks from intentionally muted, removed or replaced rooms.
   const activeRoomTokens = React.useRef(new Map<string, string>());
   activeRoomTokens.current = new Map(connections.filter((connection) => eligiblePeerIds.has(connection.peerId))
@@ -208,7 +244,8 @@ export function ProximityVoice({
       setMutedPeers(new Set());
       setRecentPeers(new Map());
       setPeopleOpen(false);
-      setManuallyMuted(false);
+      // The shared mute is explicit rider intent. Leaving Nearby or entering
+      // a private ride must not turn the microphone back on.
       return;
     }
 
@@ -282,9 +319,9 @@ export function ProximityVoice({
     client,
     hasAuthorized,
     peerRosterKey,
+    presenceResumeVersion,
     refreshVersion,
     resumeVersion,
-    setManuallyMuted,
     startRequest,
   ]);
 
@@ -352,7 +389,21 @@ export function ProximityVoice({
     return () => reportConnected('proximity', false);
   }, [proximityConnected, reportConnected]);
 
-  if (!active) return null;
+  if (!active) {
+    if (!reportAvailable || !hasRecentReports) return null;
+    return (
+      <>
+        <Pressable accessibilityRole="button" accessibilityLabel="Report a nearby rider"
+          onPress={() => setPeopleOpen(true)} style={({ pressed }) => [styles.peopleButton, { top: insets.top + spacing.sm }, pressed && styles.statusPressed]}>
+          <Ionicons name="flag-outline" size={17} color={colors.textPrimary} />
+          <Text style={styles.reportShortcutLabel} maxFontSizeMultiplier={1.2}>Report</Text>
+        </Pressable>
+        <VoicePeopleSheet reportOnly visible={peopleOpen} onClose={() => setPeopleOpen(false)} client={client}
+          peers={reportHistory.peers} canReport={canReport} mutedPeers={mutedPeers}
+          statusOf={() => ''} onToggleMute={() => {}} onBlocked={reportHistory.forget} />
+      </>
+    );
+  }
 
   const speakingPeerIds = [...speakingPeers].filter((peerId) => availablePeers.has(peerId));
   const speakingNames = speakingPeerIds.map((peerId) => peerNames.get(peerId) ?? 'Nearby rider');
@@ -468,6 +519,9 @@ export function ProximityVoice({
       </Text>
     </Pressable>
   ) : null;
+  const useSharedIssue = headerDetailsAvailable && Boolean(renderHeaderIssue) && statusHasIssue;
+  const issueWarning = partialConnectionIssue || (authorizationExpired && !audioSessionError);
+  const headerIssueTone = useSharedIssue ? (issueWarning ? 'warning' : 'error') : null;
   const speakerStatus = speakingSummary ? (
     <View
       accessible
@@ -495,22 +549,28 @@ export function ProximityVoice({
           <NearbyRidersIcon size={21} color={statusHasIssue ? colors.danger : localSpeaking || speakingSummary ? colors.success : colors.textPrimary} />
         </Pressable>
       ) : null}
+      {onHeaderIssueTone && <HeaderIssueTone tone={headerIssueTone} onTone={onHeaderIssueTone} />}
+      {useSharedIssue ? renderHeaderIssue?.({ message: statusText, warning: issueWarning, onRetry: handleVoiceControlPress }) : null}
       <View
         pointerEvents="box-none"
         style={[styles.host, { top: insets.top + 72 }]}
         accessibilityLiveRegion="polite"
       >
-        {statusHasIssue || !showHeaderDetails ? voiceStatus : null}
+        {!useSharedIssue && (statusHasIssue || !showHeaderDetails) ? voiceStatus : null}
         {!showHeaderDetails ? speakerStatus : null}
       </View>
       <VoicePeopleSheet
-        visible={peopleOpen && headerDetailsAvailable}
-        onClose={() => setPeopleOpen(false)}
+        visible={(peopleOpen && headerDetailsAvailable) || tripPeopleAvailable}
+        onClose={() => {
+          if (showTripPeople) onCloseTripPeople?.();
+          setPeopleOpen(false);
+        }}
         nearbySummary={summary}
-        voiceStatus={statusHasIssue ? null : voiceStatus}
+        voiceStatus={statusHasIssue && !useSharedIssue ? null : voiceStatus}
         speakerStatus={speakerStatus}
         client={client}
         peers={recentPeers}
+        canReport={Platform.OS === 'ios' ? canReport : undefined}
         mutedPeers={mutedPeers}
         statusOf={(peerId) => proximityPeerVoiceStatus({
           muted: mutedPeers.has(peerId),
@@ -520,6 +580,7 @@ export function ProximityVoice({
         })}
         onToggleMute={(peerId) => changePeerMute(peerId, !mutedPeers.has(peerId))}
         onBlocked={(peerId) => {
+          reportHistory.forget(peerId);
           changePeerMute(peerId, true);
           setRefreshVersion((version) => version + 1);
         }}
@@ -621,6 +682,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
     backgroundColor: colors.surface, ...elevation.raised,
   },
+  reportShortcutLabel: { color: colors.textPrimary, fontSize: 10, fontWeight: '700' },
   textError: { color: colors.danger },
   textWarning: { color: colors.warning },
 });

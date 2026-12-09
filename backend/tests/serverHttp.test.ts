@@ -106,7 +106,7 @@ describe('applyCors', () => {
     const { res, headers } = fakeRes();
     assert.equal(applyCors(fakeReq({ origin: 'https://app.example.com' }), res, new Set(['https://app.example.com'])), true);
     assert.equal(headers['Access-Control-Allow-Origin'], 'https://app.example.com');
-    assert.equal(headers['Access-Control-Allow-Methods'], 'GET, POST, PUT, DELETE, OPTIONS');
+    assert.equal(headers['Access-Control-Allow-Methods'], 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   });
 });
 

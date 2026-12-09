@@ -54,6 +54,8 @@ export async function exportRiderData(riderId: string, now = Date.now()): Promis
        FROM rider_profiles WHERE rider_id = $1`,
     ),
     subscriptions: await many('SELECT platform, product_id, tier, active, will_renew, expires_at, verified_at FROM store_subscriptions WHERE rider_id = $1'),
+    memberInboxPreferences: await one('SELECT offers_enabled FROM member_inbox_preferences WHERE rider_id = $1'),
+    memberInboxReads: await many('SELECT item_id, read_at FROM member_inbox_reads WHERE rider_id = $1 ORDER BY read_at, item_id'),
     friends: await many(
       `SELECT f.friend_id AS rider_id, p.display_name, p.handle, f.created_at
        FROM friendships f LEFT JOIN rider_profiles p ON p.rider_id = f.friend_id WHERE f.rider_id = $1 ORDER BY f.created_at`,

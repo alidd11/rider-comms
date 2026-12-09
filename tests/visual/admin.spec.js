@@ -96,7 +96,7 @@ async function openMenuIfPhone(page) {
 }
 
 /** Minimal in-memory moderation backend. */
-async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false } = {}) {
+async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false, decisionForm = null } = {}) {
   const state = {
     accessItems: [],
     brand: { bio: 'Rides, routes and rider safety from the Rider Comms team.', revision: 1, posts: [] },
@@ -137,6 +137,7 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
     riderFilters: [],
     alertPrefs: { dailyDigest: false, urgentAlerts: false },
     broadcasts: [],
+    memberInbox: [],
     announcements: [
       { id: 'ann-old', title: 'Bank holiday', body: 'Busy roads all weekend.', tone: 'info', startsAt: Date.now() - 5 * 86_400_000, endsAt: Date.now() - 4 * 86_400_000,
         createdBy: 'rider_admin', createdAt: Date.now() - 5 * 86_400_000, note: 'Seasonal', endedBy: null, endedAt: null },
@@ -239,6 +240,23 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       return json(200, state.appSettings);
     }
     if (url.pathname === '/admin/settings') return json(200, state.appSettings);
+    if (url.pathname === '/admin/member-inbox') {
+      if (request.method() !== 'POST') return json(200, { items: state.memberInbox });
+      const body = request.postDataJSON();
+      state.posts.push({ path: url.pathname, body });
+      const { note: _note, ...fields } = body;
+      const item = { ...fields, id: `inbox-${state.memberInbox.length + 1}`, createdAt: Date.now(), endedAt: null };
+      state.memberInbox.unshift(item);
+      return json(201, { item });
+    }
+    const inboxEnd = url.pathname.match(/^\/admin\/member-inbox\/([^/]+)\/end$/);
+    if (inboxEnd && request.method() === 'POST') {
+      state.posts.push({ path: url.pathname, body: request.postDataJSON() });
+      const item = state.memberInbox.find((entry) => entry.id === inboxEnd[1]);
+      if (!item) return json(404, { error: 'not_found' });
+      item.endedAt = Date.now();
+      return json(200, { item });
+    }
     if (url.pathname === '/admin/announcements') {
       if (request.method() === 'POST') {
         const body = request.postDataJSON();
@@ -293,7 +311,7 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
     if (mfa && !state.mfaPassed && (url.pathname.startsWith('/admin') || url.pathname.startsWith('/moderation'))) {
       return json(403, { error: 'mfa_required' });
     }
-    if (url.pathname === '/admin/me') return json(200, { riderId: ADMIN_ID, role, permissions: ROLE_PERMISSIONS[role] });
+    if (url.pathname === '/admin/me') return json(200, { riderId: ADMIN_ID, role, permissions: ROLE_PERMISSIONS[role], ...(decisionForm ? { decisionForm } : {}) });
     if (url.pathname === '/auth/reauthenticate') {
       const { password } = request.postDataJSON();
       if (password !== 'right-password') return json(401, { error: 'invalid_credentials' });
@@ -1863,6 +1881,44 @@ test.describe('staff dashboard', () => {
     expect(state.posts[1]).toEqual({ path: '/moderation/riders/rider_badactor/unsuspend', body: { note: 'Appeal accepted.' } });
   });
 
+
+  for (const colorScheme of ['light', 'dark']) {
+    test(`keeps the rider notice separate from the staff audit note in ${colorScheme}`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ colorScheme });
+      await signIn(page);
+      const state = await mockModerationApi(page, {
+        decisionForm: { guidelines: { zero_tolerance: { heading: 'Zero tolerance', anchor: 'zero-tolerance' } } },
+      });
+      await page.goto('/admin.html#moderation');
+      const card = page.locator('.report[data-report-id="report-1"]');
+      await card.locator('textarea').fill('Internal review notes.');
+      await card.getByRole('button', { name: 'Suspend rider' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Suspend this rider?' });
+      await dialog.getByRole('button', { name: 'Suspend rider' }).click();
+      await expect(dialog.getByRole('alert')).toContainText('Choose a guideline');
+      expect(state.posts).toHaveLength(0);
+      await dialog.getByRole('combobox', { name: 'Guideline section' }).selectOption('zero_tolerance');
+      await dialog.getByRole('textbox', { name: 'Message to the rider' }).fill('We reviewed the messages.');
+      await expect(dialog.getByRole('alert')).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: 'Use a starting message' })).toBeDisabled();
+      await dialog.getByRole('textbox', { name: 'Legal ground (if applicable)' }).fill('Example legal basis');
+      const riderPanel = dialog.getByRole('group', { name: 'What the rider sees' });
+      const previewHeading = riderPanel.getByRole('heading', { name: 'Notice preview' });
+      await previewHeading.scrollIntoViewIfNeeded();
+      await expect(riderPanel).toContainText('Zero tolerance: We reviewed the messages.');
+      await expect(riderPanel).toContainText('Legal ground: Example legal basis');
+      await expect(riderPanel).not.toContainText('Internal review notes.');
+      await testInfo.attach('decision-preview', { body: await dialog.screenshot(), contentType: 'image/png' });
+      await expectNoAxeViolations(page);
+      await dialog.getByRole('button', { name: 'Suspend rider' }).click();
+      await expect(page.locator('.empty-title')).toHaveText('No open reports');
+      expect(state.posts[0].body).toEqual({
+        resolution: 'suspend', note: 'Internal review notes.', days: 7,
+        riderDecision: { guidelineKey: 'zero_tolerance', message: 'We reviewed the messages.', legalGround: 'Example legal basis' },
+      });
+    });
+  }
+
   test('overview shows KPIs with period comparisons and switches between 7 and 30 days', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);
@@ -3125,7 +3181,7 @@ test('notifications: an admin previews, tests, then sends to riders with a note;
   await expect(preview).toContainText('Winter riding');
   await expect(preview).toContainText('Roads are icy this week.');
   await page.getByRole('button', { name: 'Send test to my devices' }).click();
-  await expect(page.locator('.flash')).toHaveText('Test sent to your devices.');
+  await expect(page.locator('.flash')).toHaveText('Test queued. Check Send history for the result.');
   expect(state.posts.at(-1)).toEqual({ path: '/admin/broadcasts', body: { title: 'Winter riding', body: 'Roads are icy this week.', route: '#friends', test: true } });
   // The test send keeps the draft.
   await expect(page.getByLabel('Title')).toHaveValue('Winter riding');
@@ -3138,8 +3194,49 @@ test('notifications: an admin previews, tests, then sends to riders with a note;
   expect(state.posts.at(-1)).toEqual({ path: '/admin/broadcasts', body: { title: 'Winter riding', body: 'Roads are icy this week.', route: '#friends', note: 'Seasonal safety' } });
   const sent = page.locator('.broadcast-row');
   await expect(sent).toHaveCount(2);
-  await expect(sent.first()).toContainText('14 of 15 devices');
+  await expect(sent.first()).toContainText('Push service accepted 14 of 15 devices');
   await expect(sent.nth(1)).toContainText('Test');
+});
+
+test('notification history distinguishes registration, push acceptance and phone delivery', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  const now = Date.now();
+  state.broadcasts.push(...[[0, 0], [1, 0], [1, 1]].map(([devices, delivered], index) => ({
+    id: `test-${index}`, title: `Push check ${index}`, body: 'Test only', sentBy: ADMIN_ID,
+    route: '#map', test: true, devices, delivered, status: 'sent', createdAt: now, finishedAt: now,
+  })));
+  await page.goto('/admin.html#notifications');
+  const rows = page.locator('.broadcast-row');
+  await expect(rows.nth(0).getByText('No devices registered for this account', { exact: true })).toBeVisible();
+  await expect(rows.nth(1).getByText('No devices accepted by the push service', { exact: true })).toBeVisible();
+  await expect(rows.nth(2)).toContainText('Push service accepted 1 of 1 devices');
+  await expect(page.getByText(/does not confirm the notification appeared on the device/)).toBeVisible();
+  await expect(page.getByText(/using this account and check Settings/)).toBeVisible();
+});
+
+test('notification history offers a diagnostic reference only for an accepted self-test', async ({ page }) => {
+  const own = 'a2ba512d-1111-2222-3333-444444444444';
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (text) => { window.__copiedPushReference = text; } },
+  }));
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  const now = Date.now();
+  const record = { id: own, title: 'My private test', body: 'Test only', sentBy: ADMIN_ID,
+    route: '#map', test: true, devices: 1, delivered: 1, status: 'sent', createdAt: now, finishedAt: now };
+  state.broadcasts.push(record, { ...record, title: 'Not my test', sentBy: 'another-staff' }, { ...record, title: 'Not a test', test: false });
+  await page.goto('/admin.html#notifications');
+  const copy = page.getByRole('button', { name: 'Copy test reference' });
+  await expect(copy).toHaveCount(1);
+  await expect(page.locator('.broadcast-row').filter({ hasText: 'My private test' }).getByRole('button', { name: 'Copy test reference' })).toBeVisible();
+  await copy.click();
+  await expect(page.getByText('Test reference copied.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.__copiedPushReference)).toBe(own);
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('Clipboard unavailable'); }; });
+  await copy.click();
+  await expect(page.getByText(`Test reference: ${own}`, { exact: true })).toBeVisible();
 });
 
 test('app switches: an admin pauses a feature with a note and sees who changed what; moderators don’t see the page', async ({ page }) => {
@@ -3204,6 +3301,117 @@ test('announcements: an admin writes one, sees the preview, publishes with a not
   await expect(page.locator('.flash')).toHaveText('Announcement ended.');
   expect(state.posts.at(-1)).toEqual({ path: '/admin/announcements/ann-2/end', body: { note: 'Thaw' } });
   await expect(page.locator('.page-subtitle')).toHaveText('Nothing showing to riders now');
+});
+
+test('member inbox: preview the exact content and audience, then publish and withdraw with an audit note', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  await page.goto('/admin.html#announcements');
+  await expect(page.getByRole('button', { name: 'Map announcements' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Member inbox' }).click();
+  await expect(page.getByRole('heading', { name: 'Member inbox', exact: true })).toBeVisible();
+  await expect(page.getByText('No inbox items yet')).toBeVisible();
+  const preview = page.getByRole('region', { name: 'Rider inbox preview' });
+  await page.getByRole('button', { name: 'Review inbox item' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Add a title.' })).toBeVisible();
+  await page.getByLabel('Title', { exact: true }).fill('Weekend update');
+  await page.getByLabel('Message', { exact: true }).fill('Read the <strong>literal text</strong>.');
+  await page.getByRole('combobox', { name: 'Type', exact: true }).selectOption('offer');
+  await expect(preview).toContainText('Weekend update');
+  await expect(preview).toContainText('Read the <strong>literal text</strong>.');
+  await expect(preview).toContainText('Riders who opted in to offers');
+  await expect(preview).toContainText('No push notification or map banner');
+  await page.getByRole('button', { name: 'Review inbox item' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Publish this inbox item?' });
+  await expect(dialog).toContainText('Read the <strong>literal text</strong>.');
+  await expect(dialog).toContainText('Audience: Riders who opted in to offers');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(state.posts).toEqual([]);
+  await page.getByRole('button', { name: 'Review inbox item' }).click();
+  dialog = page.getByRole('dialog', { name: 'Publish this inbox item?' });
+  await dialog.getByRole('button', { name: 'Publish to inbox' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Write a reason first');
+  await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Agreed offer copy.');
+  await dialog.getByRole('button', { name: 'Publish to inbox' }).click();
+  const posted = () => state.posts.filter(({ path }) => path.startsWith('/admin/member-inbox'));
+  await expect(page.locator('.flash')).toHaveText('Inbox item published.');
+  expect(posted()[0]).toMatchObject({ path: '/admin/member-inbox', body: { title: 'Weekend update', kind: 'offer', note: 'Agreed offer copy.' } });
+  await expect(page.locator('[data-inbox-item]').first()).toContainText('Live');
+  await page.getByRole('button', { name: 'Withdraw Weekend update' }).click();
+  const withdraw = page.getByRole('dialog', { name: 'Withdraw this inbox item?' });
+  await withdraw.getByRole('textbox', { name: 'Note for the audit log' }).fill('No longer needed.');
+  await withdraw.getByRole('button', { name: 'Withdraw inbox item' }).click();
+  await expect(page.locator('.flash')).toHaveText('Inbox item withdrawn.');
+  await expect(page.locator('[data-inbox-item]').first()).toContainText('Withdrawn');
+  expect(posted()[1]).toEqual({ path: '/admin/member-inbox/inbox-1/end', body: { note: 'No longer needed.' } });
+  await page.getByRole('button', { name: 'Map announcements' }).click();
+  await expect(page.getByRole('heading', { name: 'Announcements', exact: true })).toBeVisible();
+  expect(state.posts.every(({ path }) => path.startsWith('/admin/member-inbox'))).toBe(true);
+});
+
+test('member inbox: an older service does not trap the Staff app away from map announcements', async ({ page }) => {
+  const state = await mockModerationApi(page);
+  let inboxAvailable = false;
+  await page.route('**/admin/member-inbox', (route) => inboxAvailable
+    ? route.fallback()
+    : route.fulfill({ status: 404, json: { error: 'not_found' } }));
+  await page.goto('/staff/#announcements');
+  await page.getByRole('textbox', { name: 'Rider Comms username' }).fill('ali');
+  await page.getByLabel('Password', { exact: true }).fill('right-password');
+  await page.getByRole('button', { name: 'Sign in to Operations Hub' }).click();
+  await page.getByRole('button', { name: 'Member inbox' }).click();
+  await expect(page.getByText('Member inbox isn’t available on this version of the service yet.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Member inbox' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Map announcements' }).click();
+  await expect(page.getByRole('heading', { name: 'Announcements', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Member inbox' }).click();
+  await expect(page.getByText('Member inbox isn’t available on this version of the service yet.')).toBeVisible();
+  inboxAvailable = true;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('No inbox items yet')).toBeVisible();
+  expect(state.posts).toEqual([]);
+});
+
+for (const scheme of ['light', 'dark']) {
+  test(`member inbox: accessibility in ${scheme} mode`, async ({ page }, testInfo) => {
+    if (!AXE_PROJECTS.has(testInfo.project.name) && !['desktop-1280', 'phone-320'].includes(testInfo.project.name)) test.skip();
+    await page.emulateMedia({ colorScheme: scheme });
+    await signIn(page);
+    await mockModerationApi(page);
+    await page.goto('/admin.html#announcements');
+    await page.getByRole('button', { name: 'Member inbox' }).click();
+    await expect(page.getByRole('heading', { name: 'Member inbox', exact: true })).toBeVisible();
+    await expectNoAxeViolations(page, `Member inbox (${scheme})`);
+  });
+}
+
+test('member inbox: schedule and cancel without going live', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  await page.goto('/admin.html#announcements');
+  await page.getByRole('button', { name: 'Member inbox' }).click();
+  await page.getByLabel('Title', { exact: true }).fill('Rider update');
+  await page.getByLabel('Message', { exact: true }).fill('A planned member update.');
+  const future = await page.evaluate(() => {
+    const date = new Date(Date.now() + 2 * 86_400_000);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
+  await page.getByLabel('Starts (empty for now)', { exact: true }).fill(future);
+  await page.getByRole('button', { name: 'Review inbox item' }).click();
+  const schedule = page.getByRole('dialog', { name: 'Schedule this inbox item?' });
+  await expect(schedule).toContainText('Audience: All riders');
+  await schedule.getByRole('textbox', { name: 'Note for the audit log' }).fill('Planned update.');
+  await schedule.getByRole('button', { name: 'Schedule inbox item' }).click();
+  await expect(page.locator('.flash')).toHaveText('Inbox item scheduled.');
+  await expect(page.locator('[data-inbox-item]').first()).toContainText('Scheduled');
+  expect(state.memberInbox[0].startsAt).toBeGreaterThan(Date.now());
+  await page.getByRole('button', { name: 'Cancel Rider update' }).click();
+  const cancel = page.getByRole('dialog', { name: 'Cancel this inbox item?' });
+  await cancel.getByRole('textbox', { name: 'Note for the audit log' }).fill('Rescheduled externally.');
+  await cancel.getByRole('button', { name: 'Cancel inbox item' }).click();
+  await expect(page.locator('.flash')).toHaveText('Inbox item cancelled.');
+  await expect(page.locator('[data-inbox-item]').first()).toContainText('Cancelled');
 });
 
 test('app settings: an admin changes hazard lifetimes and the oldest app version, each with a note', async ({ page }) => {
