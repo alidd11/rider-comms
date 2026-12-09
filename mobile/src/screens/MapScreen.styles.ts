@@ -20,6 +20,7 @@ export const styles = StyleSheet.create({
     right: spacing.md,
     zIndex: 9,
   },
+  mapHeaderAboveNotice: { zIndex: 15 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   // The rider's avatar in a thin light ring with a soft shadow; a small menu
   // badge on its corner says it opens the menu (PWA: #mapAvatarButton).
@@ -111,9 +112,6 @@ export const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  mapLiveRouteHint: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '66%', padding: spacing.sm,
-    borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  mapLiveRouteHintText: { ...type.caption, flexShrink: 1, color: colors.textSecondary },
   mapLiveButtonActive: { backgroundColor: '#35E68A' },
   // Riding HUD: shown while Ride Safe has locked the map (moving, not navigating).
   hudChips: { position: 'absolute', left: spacing.md, right: spacing.md, zIndex: 10, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

@@ -19,8 +19,7 @@ export const styles = StyleSheet.create({
   saveRemove: { ...type.caption, fontWeight: '700', color: colors.danger },
   screen: { flex: 1, backgroundColor: colors.background },
   nearbySheet: {
-    borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg,
-    borderTopWidth: 1, borderColor: colors.border, overflow: 'hidden',
+    overflow: 'hidden',
   },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: 10 },
   backButton: {
@@ -46,6 +45,9 @@ export const styles = StyleSheet.create({
     minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14,
     borderRadius: radii.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
   },
+  discoveryHeading: { ...type.subheading, marginHorizontal: spacing.md, marginTop: spacing.xs, marginBottom: spacing.sm },
+  discoveryCategories: { alignItems: 'stretch' },
+  discoveryCategory: { minHeight: 66, minWidth: 92, justifyContent: 'center', flexDirection: 'column' },
   categoryActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   categoryText: { ...type.caption, fontSize: 14, color: colors.textSecondary },
   categoryTextActive: { color: colors.accentText },

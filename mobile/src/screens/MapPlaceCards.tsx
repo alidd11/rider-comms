@@ -18,6 +18,7 @@ import { routeHazardStrip, routeHazards, routeHazardsSummary, type RouteHazardMa
 import { HazardNavigationIcon } from '../components/HazardIcon';
 import { placeContact } from '../search/placeContact';
 import { RouteStopList } from './RouteStopList';
+import { mapSheetSurface } from './mapSheetSurface';
 
 export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }: {
   bottom: number;
@@ -79,6 +80,7 @@ export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }:
 
 export function DestinationCard({
   bottom,
+  fused = false,
   destination,
   subtitle,
   phone,
@@ -98,6 +100,7 @@ export function DestinationCard({
   onToggleRegroup,
 }: {
   bottom: number;
+  fused?: boolean;
   destination: NavigationTarget;
   subtitle: string;
   phone?: string;
@@ -123,7 +126,8 @@ export function DestinationCard({
   const actionText = loading ? (directions ? 'Getting directions…' : 'Starting…') : (directions ? 'Directions' : 'Start route');
   const actionLabel = loading ? (directions ? 'Getting directions to' : 'Starting route to') : (directions ? 'Directions to' : 'Start route to');
   return (
-    <View style={[styles.destinationCard, { bottom }]} accessibilityLiveRegion="polite">
+    <View testID="map-destination-panel" style={[styles.destinationCard, fused
+      ? [mapSheetSurface.shape, mapSheetSurface.dock, { paddingBottom: bottom }] : { bottom }]} accessibilityLiveRegion="polite">
       <View style={styles.destinationCardHead}>
         <View style={styles.destinationCardIcon}>
           <Ionicons name={isRegroup ? 'flag' : 'location'} size={20} color={colors.accent} />

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert, StyleSheet } from 'react-native';
+import { Alert, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { PlaceResult } from '../../src/api/places';
@@ -127,8 +127,9 @@ it('changes or removes a saved place on a long press', async () => {
 it('Petrol opens search on nearby petrol stations', async () => {
   await render(<Harness />);
   await fireEvent.press(screen.getByLabelText('Petrol stations nearby'));
-  // The search's Nearby heading, as well as the Petrol shortcut's own line.
-  expect(screen.getAllByText('Nearby')).toHaveLength(2);
+  // Only the active search panel is visible; the base shortcut steps aside.
+  expect(screen.getAllByText('Nearby')).toHaveLength(1);
+  expect(screen.queryByTestId('drawer-petrol')).toBeNull();
   expect(screen.getByRole('button', { name: 'Type a place or address' }).props.accessibilityValue).toEqual({ text: 'Petrol' });
   expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
 });
@@ -318,4 +319,20 @@ it('reopens typed iPhone recents from the map drawer instead of routing to store
   await fireEvent.press(await screen.findByLabelText('Search again: N8 8AA'));
   expect(screen.getByDisplayValue('N8 8AA')).toBeTruthy();
   expect(onSelectPlace).not.toHaveBeenCalled();
+});
+
+it('shows a single iPhone discovery/search surface and restores the drawer on close', async () => {
+  const ios = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    await render(<Harness />);
+    expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Where to?' }));
+    expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Where to?' })).toBeNull();
+    expect(screen.queryByTestId('drawer-group-ride')).toBeNull();
+    expect(screen.getAllByTestId('place-search-modal')).toHaveLength(1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
+    expect(screen.getByRole('button', { name: 'Where to?' })).toBeTruthy();
+    expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
+  } finally { ios.restore(); }
 });

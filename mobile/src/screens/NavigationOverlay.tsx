@@ -234,7 +234,7 @@ export function NavigationTripSummary({
   onHeight: React.Dispatch<React.SetStateAction<number>>;
   /** "+8 min traffic" when today's traffic is adding time. */
   trafficText?: string;
-  /** End sits at the left of the trip card, away from the turn, as in Google Maps. */
+  /** Ends guidance from the compact summary or expanded trip actions. */
   onEnd: () => void;
   /**
    * The card's expanded half (PWA: #navTripDetails): the turns left, Add
@@ -308,19 +308,17 @@ export function NavigationTripSummary({
               <Ionicons name="share-outline" size={22} color={palette.textPrimary} />
               <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Share ETA</Text>
             </Pressable>
-            {!compactIos ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="End navigation from trip details" onPress={() => { haptics.tap(); onEnd(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={compactIos ? 'End trip' : 'End navigation from trip details'} onPress={() => { haptics.tap(); onEnd(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
               <Ionicons name="close" size={22} color={palette.danger} />
-              <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, { color: palette.danger }]}>End</Text>
+              <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, { color: palette.danger }]}>{compactIos ? 'End trip' : 'End'}</Text>
             </Pressable>
-            ) : null}
           </View>
           <ScrollView style={styles.navigationTripTurns} nestedScrollEnabled>
             {tripDetails.onOpenNearbyRiders && (
               <Pressable accessibilityRole="button" accessibilityLabel="Nearby riders"
                 onPress={() => { setExpanded(false); tripDetails.onOpenNearbyRiders?.(); }}
                 style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
-                <Ionicons name="people-outline" size={20} color={palette.textPrimary} />
+                <NearbyRidersIcon size={20} color={palette.textPrimary} />
                 <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Nearby riders</Text>
               </Pressable>
             )}
@@ -344,11 +342,6 @@ export function NavigationTripSummary({
       ) : null}
       {compactIos ? (
         <View style={styles.navigationSummaryContent}>
-          <Pressable accessibilityRole="button" accessibilityLabel="End navigation" onPress={() => { haptics.tap(); onEnd(); }}
-            style={({ pressed }) => [styles.navigationEndButton, styles.navigationEndButtonLabeled, isNight && night.endButton, pressed && pressedFeedback]}>
-            <Ionicons name="close" size={17} color={palette.textPrimary} />
-            <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationEndButtonText, isNight && night.primaryText]}>End</Text>
-          </Pressable>
           <View style={styles.navigationTripGlance}>
             <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationSummaryTimeLeft, isNight && night.primaryText]}>
               {`${formatNavigationDuration(remainingSeconds).replaceAll(' ', '\u00a0')} left`}
@@ -358,6 +351,13 @@ export function NavigationTripSummary({
             </Text>
             {trafficText ? <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTraffic, styles.navigationSummaryDetailsAligned]} testID="navigation-traffic">{trafficText}</Text> : null}
           </View>
+          {!open && (
+            <Pressable accessibilityRole="button" accessibilityLabel="End navigation" onPress={() => { haptics.tap(); onEnd(); }}
+              style={({ pressed }) => [styles.navigationEndButton, styles.navigationEndButtonLabeled, isNight && night.endButton, pressed && pressedFeedback]}>
+              <Ionicons name="close" size={17} color={palette.textPrimary} />
+              <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationEndButtonText, isNight && night.primaryText]}>End</Text>
+            </Pressable>
+          )}
         </View>
       ) : (
       <View style={styles.navigationSummaryContent}>
@@ -426,7 +426,6 @@ export function NavigationControls({
   onReport,
   onToggleMute,
   onOverviewOrFollow,
-  onFindStops,
   voice,
 }: {
   bottom: number;
@@ -436,8 +435,6 @@ export function NavigationControls({
   onReport: () => void;
   onToggleMute: () => void;
   onOverviewOrFollow: () => void;
-  /** Petrol, cafés or food on the way; parked only, like reporting. */
-  onFindStops?: () => void;
   /**
    * Nearby Voice or group ride voice, while navigating (PWA: #navVoiceBtn):
    * a tap mutes or unmutes the microphone, a long press offers Leave
@@ -445,23 +442,9 @@ export function NavigationControls({
    */
   voice?: { muted: boolean; onToggleMute: () => void; onMore: () => void } | null;
 }): React.JSX.Element {
-  // iOS has a separate, labelled Re-centre action when following is paused.
-  // Keep Overview available in the dock even if the rider has panned away.
-  const showOverview = Platform.OS === 'ios' || following;
+  const showOverview = following;
   return (
     <View style={[styles.navigationActions, { bottom }]}>
-      {canReport && onFindStops && (
-        <Pressable
-          style={({ pressed }) => [styles.navigationActionButton, pressed && styles.navigationActionButtonPressed]}
-          onPress={onFindStops}
-          accessibilityRole="button"
-          accessibilityLabel="Add stop"
-          accessibilityHint="Search for a place or browse nearby stops"
-        >
-          <Ionicons name="add" size={18} color={colors.textPrimary} />
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={styles.addStopControlLabel}>Add stop</Text>
-        </Pressable>
-      )}
       {canReport && (
         <Pressable
           style={({ pressed }) => [styles.navigationActionButton, pressed && styles.navigationActionButtonPressed]}
@@ -503,7 +486,7 @@ export function NavigationControls({
         style={({ pressed }) => [styles.navigationActionButton, !showOverview && styles.navigationActionButtonActive, pressed && styles.navigationActionButtonPressed]}
         onPress={onOverviewOrFollow}
         accessibilityRole="button"
-        accessibilityLabel={showOverview ? 'Show route overview' : 'Resume navigation follow mode'}
+        accessibilityLabel={showOverview ? 'Show route overview' : Platform.OS === 'ios' ? 'Re-centre' : 'Resume navigation follow mode'}
         accessibilityHint={showOverview ? 'Shows the full route on the map' : 'Keeps the map centred on your ride'}
       >
         <Ionicons

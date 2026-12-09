@@ -8,7 +8,7 @@ const settingsScreenSource = await readFile(new URL('../src/screens/SettingsScre
   + await readFile(new URL('../src/screens/SettingsListUi.tsx', import.meta.url), 'utf8');
 
 const settingsSource = settingsScreenSource.replace('/** What Ride Safe', () => notificationSource + '\n/** What Ride Safe');
-assert.match(settingsScreenSource, /page === 'notifications' \? <NotificationsPage/);
+assert.match(settingsScreenSource, /page === 'notifications' \? <><NotificationsPage \/><MemberInboxOffersSettings \/><\/> : null/);
 
 describe('Settings mockup contract', () => {
   it('has a root of categories, each opening its own page', () => {

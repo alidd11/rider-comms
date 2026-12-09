@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { MemberInboxScreen } from '../../src/screens/MemberInboxScreen';
+import { MemberInboxOffersSettings } from '../../src/screens/MemberInboxOffersSettings';
 import { ApiError, type MemberInboxItem, type MemberInboxSnapshot } from '../../src/api/client';
 
 let mockRiderId = 'rider';
@@ -59,34 +60,62 @@ test('loads on focus, uses a single read request and retains unread until confir
   expect(screen.getByText(/Update.* · Read/)).toBeTruthy();
 });
 
-test('offers start off, opt in explicitly, and hide immediately after the server confirms opt out', async () => {
-  mockClient.getMemberInbox.mockResolvedValueOnce({ items: [update, offer], offersEnabled: false })
-    .mockResolvedValueOnce({ items: [update, offer], offersEnabled: true });
-  await render(<MemberInboxScreen {...props()} />);
-  const toggle = await screen.findByTestId('inbox-offers-switch');
-  expect(toggle.props.value).toBe(false);
-  expect(screen.queryByText('Optional offer')).toBeNull();
-  await fireEvent(toggle, 'valueChange', true);
-  expect(await screen.findByText('Optional offer')).toBeTruthy();
-  await fireEvent(screen.getByTestId('inbox-offers-switch'), 'valueChange', false);
-  await waitFor(() => expect(screen.queryByText('Optional offer')).toBeNull());
-  expect(mockClient.setMemberInboxOffers.mock.calls).toEqual([[true], [false]]);
+test('offers are managed in Settings, start off and only reflect saved changes', async () => {
+  mockClient.getMemberInbox.mockResolvedValueOnce({ items: [update, offer], offersEnabled: false });
+  const inbox = await render(<MemberInboxScreen {...props()} />);
   expect(screen.getByText('App update')).toBeTruthy();
+  expect(screen.queryByText('Optional offer')).toBeNull();
+  expect(screen.queryByLabelText('Show offers')).toBeNull();
+  await inbox.unmount();
+
+  mockClient.getMemberInbox.mockResolvedValueOnce({ items: [update, offer], offersEnabled: false });
+  let finish!: (value: { offersEnabled: boolean }) => void;
+  mockClient.setMemberInboxOffers.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  await render(<MemberInboxOffersSettings />);
+  const toggle = await screen.findByLabelText('Show offers');
+  expect(toggle.props.value).toBe(false);
+  await fireEvent(toggle, 'valueChange', true);
+  expect(screen.getByLabelText('Show offers').props.value).toBe(false);
+  expect(screen.getByLabelText('Show offers').props.disabled).toBe(true);
+  await act(async () => { finish({ offersEnabled: true }); });
+  expect(screen.getByLabelText('Show offers').props.value).toBe(true);
+  await fireEvent(screen.getByLabelText('Show offers'), 'valueChange', false);
+  expect(screen.getByLabelText('Show offers').props.value).toBe(false);
+  expect(mockClient.setMemberInboxOffers.mock.calls).toEqual([[true], [false]]);
 });
 
-test('load failure is retryable, with an honest empty state and an invalid date omitted', async () => {
+test('a failed offers write does not pretend to have saved; recheck loads server state', async () => {
+  mockClient.getMemberInbox.mockRejectedValueOnce(new ApiError(404, { error: 'not_found' }));
+  mockClient.setMemberInboxOffers.mockRejectedValueOnce(new Error('offline'));
+  await render(<MemberInboxOffersSettings />);
+  expect(await screen.findByText('Inbox preferences aren’t available yet.')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry inbox preference' }));
+  await fireEvent(screen.getByLabelText('Show offers'), 'valueChange', true);
+  expect(screen.getByText('Couldn’t confirm your inbox preference.')).toBeTruthy();
+  expect(screen.queryByLabelText('Show offers')).toBeNull();
+  mockClient.getMemberInbox.mockResolvedValueOnce({ items: [], offersEnabled: true });
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry inbox preference' }));
+  expect(screen.getByLabelText('Show offers').props.value).toBe(true);
+});
+
+test('the preference is not available or fetched when signed out', async () => {
+  mockRiderId = '';
+  await render(<MemberInboxOffersSettings />);
+  expect(screen.queryByLabelText('Show offers')).toBeNull();
+  expect(mockClient.getMemberInbox).not.toHaveBeenCalled();
+});
+
+test('load failure is retryable, with a compact empty state and an invalid date omitted', async () => {
   mockClient.getMemberInbox.mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce({ items: [{ ...update, startsAt: Number.NaN, readAt: 0 }], offersEnabled: false })
-    .mockRejectedValueOnce(new Error('offline'));
-  mockClient.setMemberInboxOffers.mockResolvedValueOnce({ offersEnabled: true });
+    .mockResolvedValueOnce({ items: [{ ...update, startsAt: Number.NaN, readAt: 0 }], offersEnabled: false });
   await render(<MemberInboxScreen {...props()} />);
   await fireEvent.press(await screen.findByRole('button', { name: 'Refresh inbox' }));
   expect(screen.getByText('Update · Read')).toBeTruthy();
   expect(screen.queryByText(/Invalid Date/)).toBeNull();
-  await fireEvent(await screen.findByTestId('inbox-offers-switch'), 'valueChange', true);
   mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: true });
   await fireEvent.press(await screen.findByRole('button', { name: 'Refresh inbox' }));
   expect(await screen.findByText('No messages yet.')).toBeTruthy();
+  expect(screen.getByTestId('member-inbox-scroll').props.alwaysBounceVertical).toBe(false);
 });
 
 test('keeps a failed mark unread and lets the rider retry', async () => {
@@ -173,7 +202,7 @@ test('shows an unavailable state on an older backend and can recover on refresh'
   await render(<MemberInboxScreen {...props()} />);
   expect(await screen.findByText('Inbox isn’t available on this version of the service yet.')).toBeTruthy();
   expect(screen.queryByText('No messages yet.')).toBeNull();
-  expect(screen.queryByTestId('inbox-offers-switch')).toBeNull();
+  expect(screen.queryByLabelText('Show offers')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Refresh inbox' }));
   expect(await screen.findByText('App update')).toBeTruthy();
   expect(screen.queryByText('Inbox isn’t available on this version of the service yet.')).toBeNull();
@@ -189,7 +218,7 @@ test('hides stale inbox controls if the server rolls back to a version without I
   await fireEvent.press(screen.getByRole('button', { name: 'Refresh inbox' }));
   expect(await screen.findByText('Inbox isn’t available on this version of the service yet.')).toBeTruthy();
   expect(screen.queryByText('App update')).toBeNull();
-  expect(screen.queryByTestId('inbox-offers-switch')).toBeNull();
+  expect(screen.queryByLabelText('Show offers')).toBeNull();
 });
 
 test('account decisions open only when explicitly chosen in the signed-in inbox', async () => {

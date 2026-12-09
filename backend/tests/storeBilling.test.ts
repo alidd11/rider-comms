@@ -81,7 +81,9 @@ describe('AppleStoreVerifier', () => {
   });
 
   it('reports only the upstream status and environment when Apple rejects verification', async () => {
-    const denied = fakeFetch(() => ({ status: 401, body: { fixture: 'never-expose-upstream-body' } }));
+    const denied = fakeFetch(({ url }) => url.includes('sandbox')
+      ? { status: 404, body: { errorCode: 4040010 } }
+      : { status: 401, body: { fixture: 'never-expose-upstream-body' } });
     const output: unknown[][] = [];
     const previous = console.warn;
     console.warn = (...args: unknown[]) => { output.push(args); };
@@ -96,6 +98,37 @@ describe('AppleStoreVerifier', () => {
     assert.equal(log.environment, 'production');
     assert.equal(log.upstreamStatus, 401);
     assert.doesNotMatch(JSON.stringify(log), /never-expose|2000|Bearer|Authorization/i);
+  });
+
+  it('restores only a rider-bound Apple sandbox purchase when production access is not yet enabled', async () => {
+    const account = 'ae1c1079-ad2e-4e9f-9442-cecce5bc252e';
+    const transaction = {
+      originalTransactionId: '1234', productId: 'premium_monthly', expiresDate: NOW + DAY,
+      appAccountToken: account, environment: 'Sandbox',
+    };
+    const local = fakeFetch(({ url }) => url.includes('sandbox')
+      ? { status: 200, body: appleStatus(transaction) }
+      : { status: 401 });
+    const state = await new AppleStoreVerifier(appleCredentials, local.fetch, () => NOW).verify('1234');
+    assert.equal(state.environment, 'sandbox');
+    assert.equal(state.accountToken, account);
+    assert.equal(state.active, true);
+    assert.equal(local.calls.length, 2);
+    for (const fields of [
+      { appAccountToken: undefined }, { appAccountToken: 'not-a-uuid' },
+      { environment: 'Production' }, { bundleId: 'com.example.other' },
+    ]) {
+      const rejected = fakeFetch(({ url }) => url.includes('sandbox')
+        ? { status: 200, body: appleStatus({ ...transaction, ...fields }) } : { status: 401 });
+      await assert.rejects(new AppleStoreVerifier(appleCredentials, rejected.fetch, () => NOW).verify('1234'), {
+        message: 'store_unavailable', status: 502,
+      });
+    }
+    const unauthorizedBoth = fakeFetch(() => ({ status: 401 }));
+    await assert.rejects(new AppleStoreVerifier(appleCredentials, unauthorizedBoth.fetch, () => NOW).verify('1234'), {
+      message: 'store_unavailable', status: 502,
+    });
+    assert.equal(unauthorizedBoth.calls.length, 2);
   });
 
   it('keeps network and malformed response failures retryable without logging purchase data', async () => {

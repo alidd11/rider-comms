@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import * as Location from 'expo-location';
 import type { BrowseMapFix } from './useBrowseMapLocation';
 
-const QUICK_FIX_MS = 3_000;
+const QUICK_FIX_MS = 5_000;
 const RECENTRE_TIMEOUT_MS = 10_000;
 
 export function freshBrowseRecentreFix(fix: BrowseMapFix | null, since: number, now: number): fix is BrowseMapFix {
@@ -23,8 +23,13 @@ export function useBrowseMapRecentre(
   const inFlight = React.useRef(false);
   const wasBackgrounded = React.useRef(AppState.currentState === 'background');
   const foregroundSince = React.useRef(Date.now());
+  const deliverWatched = React.useRef<((fix: BrowseMapFix | null) => void) | null>(null);
   const latest = React.useRef({ enabled, foregroundFix, onCentre, onFailure });
   latest.current = { enabled, foregroundFix, onCentre, onFailure };
+
+  React.useEffect(() => {
+    deliverWatched.current?.(foregroundFix);
+  }, [foregroundFix]);
 
   React.useEffect(() => {
     if (!enabled) {
@@ -37,6 +42,8 @@ export function useBrowseMapRecentre(
       if (state === 'background') {
         wasBackgrounded.current = true;
         generation.current += 1;
+        deliverWatched.current?.(null);
+        deliverWatched.current = null;
         inFlight.current = false;
         setPending(false);
       } else if (state === 'active' && wasBackgrounded.current) {
@@ -46,6 +53,8 @@ export function useBrowseMapRecentre(
     });
     return () => {
       generation.current += 1;
+      deliverWatched.current?.(null);
+      deliverWatched.current = null;
       inFlight.current = false;
       subscription.remove();
     };
@@ -73,32 +82,37 @@ export function useBrowseMapRecentre(
         latest.current.onFailure('permission');
         return;
       }
-      const requestedAt = Date.now();
-      const sample = await Promise.race([
-        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
-        new Promise<null>(resolve => { timeout = setTimeout(() => resolve(null), RECENTRE_TIMEOUT_MS); }),
-      ]);
-      if (!isCurrent()) return;
-      const newlyWatched = latest.current.foregroundFix;
-      const requestedFix = sample && {
-        lat: sample.coords.latitude, lon: sample.coords.longitude,
-        accuracy: sample.coords.accuracy ?? Number.NaN, timestamp: sample.timestamp,
-      };
-      const receivedAt = Date.now();
-      const hasRequestedFix = freshBrowseRecentreFix(requestedFix, requestedAt, receivedAt);
-      if (freshBrowseRecentreFix(newlyWatched, foregroundSince.current, receivedAt)
-          && (!hasRequestedFix || newlyWatched.timestamp >= requestedFix.timestamp)) {
-        latest.current.onCentre(newlyWatched);
-      } else if (hasRequestedFix) {
-        latest.current.onCentre(requestedFix);
-      } else {
-        latest.current.onFailure('location');
+      const watchedAfterPermission = latest.current.foregroundFix;
+      if (freshBrowseRecentreFix(watchedAfterPermission, foregroundSince.current, Date.now())) {
+        latest.current.onCentre(watchedAfterPermission);
+        return;
       }
+      // A native one-shot can return a recent cached reading or report location
+      // unknown while the foreground watch is still acquiring a fix. Only a
+      // usable fix wins; neither a stale reading nor a rejection ends the wait.
+      const fix = await new Promise<BrowseMapFix | null>(resolve => {
+        const accept = (candidate: BrowseMapFix | null) => {
+          if (isCurrent() && freshBrowseRecentreFix(candidate, foregroundSince.current, Date.now())) resolve(candidate);
+        };
+        deliverWatched.current = candidate => {
+          if (candidate === null && !isCurrent()) resolve(null);
+          else accept(candidate);
+        };
+        timeout = setTimeout(() => resolve(null), RECENTRE_TIMEOUT_MS);
+        void Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).then(sample => {
+          accept({ lat: sample.coords.latitude, lon: sample.coords.longitude,
+            accuracy: sample.coords.accuracy ?? Number.NaN, timestamp: sample.timestamp });
+        }).catch(() => { /* The foreground watch can still deliver a fix. */ });
+      });
+      if (!isCurrent()) return;
+      if (fix) latest.current.onCentre(fix);
+      else latest.current.onFailure('location');
     } catch {
       if (isCurrent()) latest.current.onFailure('location');
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
       if (isCurrent()) {
+        deliverWatched.current = null;
         inFlight.current = false;
         setPending(false);
       }

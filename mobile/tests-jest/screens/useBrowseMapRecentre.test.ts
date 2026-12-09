@@ -72,7 +72,8 @@ test('does not accept a pre-resume fix even if it is only a second old', async (
   jest.setSystemTime(begin + 1_000);
   await act(async () => { appStateListener('active'); });
   position.mockResolvedValue(sample(51.50, begin));
-  await act(async () => { await view.result.current.recentre(); });
+  await act(async () => { void view.result.current.recentre(); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
   expect(view.centre).not.toHaveBeenCalled();
   expect(view.failure).toHaveBeenCalledWith('location');
 });
@@ -117,7 +118,8 @@ test('shows an honest permission or lookup failure without moving the camera', a
   const view = await harness();
   await act(async () => { await view.result.current.recentre(); });
   expect(position).not.toHaveBeenCalled();
-  await act(async () => { await view.result.current.recentre(); });
+  await act(async () => { void view.result.current.recentre(); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
   expect(view.failure.mock.calls).toEqual([['permission'], ['location']]);
   expect(view.centre).not.toHaveBeenCalled();
 });
@@ -162,4 +164,26 @@ test('a malformed new native sample does not displace a valid foreground watch s
   await act(async () => { deliver(sample(53, Number.NaN)); });
   expect(view.centre).toHaveBeenCalledWith(live);
   expect(view.failure).not.toHaveBeenCalled();
+});
+
+test('accepts a recent native reading taken just before the tap in this foreground session', async () => {
+  const view = await harness();
+  jest.setSystemTime(begin + 4_000);
+  position.mockResolvedValue(sample(52, begin + 2_000));
+  await act(async () => { await view.result.current.recentre(); });
+  expect(view.centre.mock.calls).toEqual([[point(52, begin + 2_000)]]);
+  expect(view.failure).not.toHaveBeenCalled();
+});
+
+test('a native error waits for a foreground update and centres as soon as it arrives', async () => {
+  const view = await harness();
+  position.mockRejectedValueOnce(new Error('Location unknown'));
+  await act(async () => { void view.result.current.recentre(); });
+  expect(view.result.current.pending).toBe(true);
+  expect(view.failure).not.toHaveBeenCalled();
+  await act(async () => { await jest.advanceTimersByTimeAsync(1_000); });
+  const live = point(52.04, Date.now());
+  await view.rerender({ enabled: true, live });
+  expect(view.centre.mock.calls).toEqual([[live]]);
+  expect(view.result.current.pending).toBe(false);
 });

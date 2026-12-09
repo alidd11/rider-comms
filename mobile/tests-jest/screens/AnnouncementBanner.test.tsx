@@ -96,3 +96,14 @@ test('uses a guidance-style panel and non-interactive green information and ambe
   expect(screen.queryByTestId('announcement-glow', { includeHiddenElements: true })).toBeNull();
   expect(screen.getByText(winter.title)).toBeTruthy();
 });
+
+test('a positive announcement can use the same full-bleed iPhone surface as errors', async () => {
+  const close = jest.fn();
+  await render(<AnnouncementBanner announcement={{ ...winter, tone: 'info' }} top={67} onClose={close} fused />);
+  const panel = screen.getByTestId('announcement-banner-surface');
+  expect(StyleSheet.flatten(panel.props.style)).toMatchObject({ top: 0, left: 0, right: 0, paddingTop: 67 });
+  expect(panel.props.pointerEvents).toBe('box-none');
+  expect(screen.getByTestId('announcement-banner-backdrop', { includeHiddenElements: true }).props.pointerEvents).toBe('none');
+  await fireEvent.press(screen.getByRole('button', { name: 'Close announcement' }));
+  expect(close).toHaveBeenCalledTimes(1);
+});

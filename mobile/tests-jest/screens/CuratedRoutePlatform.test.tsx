@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Image, Linking, Platform } from 'react-native';
+import { Alert, Image, Linking, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { CuratedRouteBrowser } from '../../src/routes/CuratedRouteBrowser';
 import { CURATED_ROUTES, googleMapsDirectionsUrl } from '../../src/routes/curatedRoutes';
@@ -13,7 +13,7 @@ let mockRiderVehicle: string = 'motorcycle_large';
 const mockAvoidance = { highways: false, tolls: false, ferries: false };
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient }) }));
 jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ riderVehicleEligibility: mockVehicle, riderVehicle: mockRiderVehicle, routeAvoidance: mockAvoidance }) }));
-jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 12, right: 14 }) }));
 jest.mock('react-native-maps', () => {
   const R = jest.requireActual<typeof React>('react');
   const N = jest.requireActual<typeof import('react-native')>('react-native');
@@ -47,6 +47,21 @@ async function openOverview() {
   await fireEvent.press(screen.getByRole('button', { name: `View ${route.name} route overview` }));
   return { navigate, guide };
 }
+
+test('keeps overview artwork full-bleed, with safe-area padding on its copy and controls', async () => {
+  await openOverview();
+  const scroll = screen.getByTestId('scenic-route-overview-scroll');
+  expect(scroll.props.contentInsetAdjustmentBehavior).toBe('never');
+  expect(StyleSheet.flatten(scroll.props.contentContainerStyle).paddingTop).toBeUndefined();
+  expect(StyleSheet.flatten(scroll.props.contentContainerStyle).paddingBottom).toBeGreaterThan(34);
+  expect(StyleSheet.flatten(screen.getByTestId('scenic-route-hero-copy').props.style)).toMatchObject({
+    paddingLeft: 12 + 24,
+    paddingRight: 14 + 24,
+    paddingTop: expect.any(Number),
+  });
+  await fireEvent.press(screen.getByRole('button', { name: 'Close route overview' }));
+  expect(screen.queryByTestId('scenic-route-overview-scroll')).toBeNull();
+});
 
 test('on iOS only offers the in-app full itinerary, not a Google handoff', async () => {
   Platform.OS = 'ios';

@@ -20,7 +20,7 @@ export const styles = StyleSheet.create({
   cardStat: { ...type.caption, color: colors.textMuted, fontSize: 11, fontWeight: '700' },
   overviewRoot: { flex: 1, backgroundColor: colors.background },
   overviewScroll: { backgroundColor: colors.background },
-  overviewHero: { height: 300, justifyContent: 'flex-end' },
+  overviewHero: { minHeight: 300, justifyContent: 'flex-end' },
   overviewImage: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%' },
   overviewImageFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised },
   overviewShade: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(4,7,10,0.42)' },

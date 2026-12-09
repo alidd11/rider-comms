@@ -54,3 +54,25 @@ test('omits the local edge when the screen owns the shared glow but keeps the ac
   expect(view.queryByTestId('map-warning-glow', { includeHiddenElements: true })).toBeNull();
   expect(view.getByRole('button', { name: 'Retry Nearby Voice' })).toBeTruthy();
 });
+
+test('a fused warning shares the iOS navigation footprint without taking over the avatar or map taps', async () => {
+  const dismiss = jest.fn();
+  const resize = jest.fn();
+  const { getByTestId, getByRole } = await render(
+    <MapHeaderWarning message="Location not available. Try again with a clearer GPS signal." top={69}
+      action="dismiss" onAction={dismiss} onHeight={resize} fused />,
+  );
+  const surface = getByTestId('map-header-warning-surface');
+  const backdrop = getByTestId('map-header-warning-backdrop', { includeHiddenElements: true });
+  const row = getByTestId('map-header-warning');
+  expect(StyleSheet.flatten(surface.props.style)).toMatchObject({ top: 0, left: 0, right: 0, paddingTop: 69 });
+  expect(surface.props.pointerEvents).toBe('box-none');
+  expect(backdrop.props.pointerEvents).toBe('none');
+  expect(row.props.pointerEvents).toBe('box-none');
+  expect(StyleSheet.flatten(row.props.style).marginHorizontal).toBeGreaterThan(50);
+  expect(getByRole('alert').props.numberOfLines).toBeUndefined();
+  await fireEvent(row, 'layout', { nativeEvent: { layout: { height: 82.1 } } });
+  expect(resize).toHaveBeenCalledWith(83); // Safe-area padding is not counted twice.
+  await fireEvent.press(getByRole('button', { name: 'Dismiss map message' }));
+  expect(dismiss).toHaveBeenCalledTimes(1);
+});

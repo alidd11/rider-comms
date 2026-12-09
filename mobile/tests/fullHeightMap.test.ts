@@ -15,5 +15,5 @@ test('the browsing map reaches behind the status bar without an opaque surface',
 
 test('map controls still start below the iPhone top inset', () => {
   assert.match(screen, /const mapHeaderTop = insets\.top \+ spacing\.sm;/);
-  assert.match(screen, /styles\.searchSlot, styles\.searchRow, \{ top: mapHeaderTop \}/);
+  assert.match(screen, /pointerEvents="box-none" style=\{\[styles\.searchSlot, styles\.searchRow, inlineMapWarnings && styles\.mapHeaderAboveNotice, \{ top: mapHeaderTop \}/);
 });

@@ -34,6 +34,7 @@ import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
 import { disablePush } from '../notifications/pushNotifications';
 import { NotificationsPage } from './NotificationsPage';
+import { MemberInboxOffersSettings } from './MemberInboxOffersSettings';
 import { NearbyRangeSettings } from './NearbyRangeSettings';
 
 const UNIT_LABELS: Record<UnitSystem, { name: string; blurb: string }> = {
@@ -1152,7 +1153,7 @@ export function SettingsPageScreen({ route }: SettingsPageProps): React.JSX.Elem
       {page === 'voiceSound' ? <VoiceSoundPage /> : null}
       {page === 'rideSafe' ? <RideSafePage /> : null}
       {page === 'vehicle' ? <VehiclePage /> : null}
-      {page === 'notifications' ? <NotificationsPage /> : null}
+      {page === 'notifications' ? <><NotificationsPage /><MemberInboxOffersSettings /></> : null}
       {page === 'account' ? <AccountPage /> : null}
       {page === 'privacy' ? <PrivacyPage /> : null}
       {page === 'navigationApp' ? <NavigationAppPage /> : null}

@@ -23,12 +23,14 @@ beforeEach(() => {
   jest.mocked(Location.getCurrentPositionAsync).mockResolvedValue(position);
 });
 jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ riderVehicleEligibility: mockVehicleEligibility }) }));
-jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 12, right: 14 }) }));
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => mockNavigation }));
 jest.mock('../../src/routes/CuratedRouteBrowser', () => ({ CuratedRouteBrowser: (props: React.ComponentProps<typeof CuratedRouteBrowser>) => { mockBrowser = props; return null; } }));
 
 test('Routes applies safe-area padding once and keeps the last item out of the home indicator', async () => {
   const view = await render(<ScenicRoutesScreen />);
+  const frame = view.getByTestId('scenic-routes-frame');
+  expect(StyleSheet.flatten(frame.props.style)).toMatchObject({ paddingLeft: 12, paddingRight: 14 });
   const outer = view.getByTestId('scenic-routes-scroll');
   const content = StyleSheet.flatten(outer.props.contentContainerStyle);
   expect(outer.props.contentInsetAdjustmentBehavior).toBe('never');
@@ -39,15 +41,18 @@ test('Routes applies safe-area padding once and keeps the last item out of the h
 
 test('opens route search, applies a duration and category, and clears the query', async () => {
   await render(<ScenicRoutesScreen />);
-  await fireEvent.press(screen.getByRole('button', { name: 'Search and filter routes' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Filters' }));
   await fireEvent.changeText(screen.getByLabelText('Search scenic routes'), 'coast');
   await fireEvent.press(screen.getByRole('button', { name: 'Under 90 min' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Coastal' }));
   expect(mockBrowser).toMatchObject({ query: 'coast', rideWindow: 'quick', category: 'coastal' });
   await fireEvent.press(screen.getByRole('button', { name: 'Clear search' }));
   expect(mockBrowser.query).toBe('');
-  await fireEvent.press(screen.getByRole('button', { name: 'Close route search and filters' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Close route filters' }));
   expect(screen.queryByLabelText('Search scenic routes')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Clear route filters' }));
+  expect(mockBrowser).toMatchObject({ query: '', rideWindow: 'all', category: 'all' });
+  expect(screen.queryByRole('button', { name: 'Clear route filters' })).toBeNull();
 });
 
 test('uses an existing location permission and hands route or start to the map', async () => {
