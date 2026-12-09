@@ -26,6 +26,12 @@ export function isNavigationGpsNotice(value: string | null): boolean {
     || value === NAV_GPS_PERMISSION_NOTICE;
 }
 
+/** Route-join confirmation needs an actual stopped reading, not just Ride Safe being unlocked. */
+export function hasStoppedNavigationFix(speedMps: number | null, notice: string | null): boolean {
+  return speedMps !== null && Number.isFinite(speedMps) && speedMps >= 0 && speedMps <= 0.5
+    && !isNavigationGpsNotice(notice);
+}
+
 export class NavigationGpsTracker {
   private health: NavigationGpsHealth = 'healthy';
   private lastFixAt = 0;

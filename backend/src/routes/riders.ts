@@ -28,8 +28,9 @@ export async function handleRiderRoutes(ctx: RouteContext): Promise<unknown> {
           if (r.error === OBJECTIONABLE_CONTENT) countFilterRejection(adminStatsStore);
           return sendJson(res, 400, { error: r.error });
         }
-        // Turning sharing off takes the rider off the Nearby map straight away.
-        if (body.shareLocation === false) await goOffline(ctx, actorId);
+        // A changed range invalidates existing pairs until the next fresh fix,
+        // as does withdrawing location sharing. Private ride rooms are untouched.
+        if (body.shareLocation === false || typeof body.nearbyRangeMiles === 'number') await goOffline(ctx, actorId);
         return sendJson(res, 200, r.profile);
       }
     }

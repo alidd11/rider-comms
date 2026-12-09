@@ -111,7 +111,8 @@ function fakeMap() {
 }
 
 interface Props {
-  client: { getDrivingRoute: jest.Mock };
+  client: { getDrivingRoute: jest.Mock; getCyclingRoute?: jest.Mock };
+  mode?: 'drive' | 'cycle';
   mapRef: { current: ReturnType<typeof fakeMap> | null };
   mapReady: boolean;
   reduceMotionEnabled: boolean;
@@ -168,6 +169,7 @@ async function renderNavigation(overrides: Partial<Props> = {}) {
       p.routeAvoidance,
       true,
       p.lockedForStopEditing,
+      p.mode,
     ),
     { initialProps: props },
   ) };
@@ -1591,4 +1593,32 @@ test('ending iOS directions restores a flat neighbourhood view', async () => {
     center: { latitude: props.currentLocation!.lat, longitude: props.currentLocation!.lon },
   });
   expect(map.animateCamera).not.toHaveBeenCalled();
+});
+
+test('keeps cycling mode from preview through added stops and active navigation', async () => {
+  const client = { getDrivingRoute: jest.fn(), getCyclingRoute: jest.fn().mockResolvedValue(ROUTE) };
+  const { result } = await renderNavigation({ mode: 'cycle', client, routeAvoidance: { highways: true, tolls: true, ferries: true } });
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION); });
+  expect(result.current.routePreview?.mode).toBe('cycle');
+  const stop = { lat: 51.502, lon: -0.099, name: 'Coffee' };
+  await act(async () => { await result.current.addNavigationStop(stop); });
+  expect(client.getCyclingRoute).toHaveBeenLastCalledWith({ lat: 51.5, lon: -0.1 }, DESTINATION, { lat: stop.lat, lon: stop.lon, label: stop.name }, []);
+  await act(async () => { result.current.startRoutePreview(); });
+  expect(result.current.activeRoute).not.toBeNull();
+  await act(async () => { await result.current.removeRouteStop(0); });
+  expect(client.getCyclingRoute).toHaveBeenLastCalledWith({ lat: 51.5, lon: -0.1 }, DESTINATION, null, []);
+  expect(client.getDrivingRoute).not.toHaveBeenCalled();
+});
+
+test('No motorways remains strict when editing stops after Start', async () => {
+  const client = { getDrivingRoute: jest.fn().mockResolvedValue(ROUTE) };
+  const { result } = await renderNavigation({ client });
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION); });
+  await act(async () => { await result.current.setRoutePreviewStyle('no_motorways'); });
+  await act(async () => { result.current.startRoutePreview(); });
+  await act(async () => { await result.current.addNavigationStop({ lat: 51.502, lon: -0.099, name: 'Coffee' }); });
+  expect(client.getDrivingRoute).toHaveBeenLastCalledWith(
+    { lat: 51.5, lon: -0.1 }, DESTINATION, { highways: true, tolls: false, ferries: false },
+    { lat: 51.502, lon: -0.099, label: 'Coffee' },
+  );
 });

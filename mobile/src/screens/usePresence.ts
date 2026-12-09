@@ -43,8 +43,11 @@ export function usePresence(
     preferRecentFix?: boolean,
   ) => Promise<{ lat: number; lon: number; accuracyMeters: number; recordedAt: number } | null>,
   setError: (value: string | null) => void,
+  routeEligible = true,
 ): Presence {
-  const [publicLive, setPublicLive] = React.useState(false);
+  const [requestedLive, setPublicLive] = React.useState(false);
+  // Stop voice and location submission on the same render the route ends.
+  const publicLive = requestedLive && routeEligible;
   const [ridersInZone, setRidersInZone] = React.useState<string[]>([]);
   const [nearbyJoinStatus, setNearbyJoinStatus] = React.useState<string | null>(null);
   const [nearbyResumeVersion, setNearbyResumeVersion] = React.useState(0);
@@ -58,8 +61,13 @@ export function usePresence(
     return result;
   }, []);
   const toggleInFlight = React.useRef(false);
-  const eligibility = React.useRef({ activeRide, lockedForSafety });
-  eligibility.current = { activeRide, lockedForSafety };
+  const lastStartupCleanup = React.useRef<RiderCommsClient | null>(null);
+  const eligibility = React.useRef({ activeRide, lockedForSafety, routeEligible, routeVersion: 0 });
+  const previous = eligibility.current;
+  eligibility.current = {
+    activeRide, lockedForSafety, routeEligible,
+    routeVersion: previous.routeVersion + Number(previous.routeEligible !== routeEligible),
+  };
   const mounted = React.useRef(true);
   React.useEffect(() => {
     mounted.current = true;
@@ -70,13 +78,24 @@ export function usePresence(
     // Public Nearby and private ride voice are mutually exclusive. Durable
     // shareLocation remains the rider's consent preference, but disabling it
     // in Settings or entering a private ride must end the live public session.
-    if (publicLive && (!shareLocation || activeRide)) setPublicLive(false);
-  }, [activeRide, publicLive, shareLocation]);
+    if (!requestedLive) return;
+    if (!routeEligible) {
+      setPublicLive(false);
+      setShareLocation(false);
+    } else if (!shareLocation || activeRide) {
+      setPublicLive(false);
+    }
+  }, [activeRide, requestedLive, routeEligible, setShareLocation, shareLocation]);
 
   React.useEffect(() => {
     if (!publicLive) {
       setRidersInZone([]);
-      void enqueuePresence(() => client.leavePresence()).catch(() => {});
+      // Clear possible presence from a previously killed session once.
+      // Normal route-end and manual leave already use the live effect cleanup.
+      if (lastStartupCleanup.current !== client) {
+        lastStartupCleanup.current = client;
+        void enqueuePresence(() => client.leavePresence()).catch(() => {});
+      }
       return;
     }
     let cancelled = false;
@@ -86,7 +105,7 @@ export function usePresence(
     let wasBackgrounded = AppState.currentState === 'background';
 
     async function tick() {
-      if (cancelled || inFlight) return;
+      if (cancelled || inFlight || !eligibility.current.routeEligible) return;
       inFlight = true;
       const resumeAtStart = resumeRequested;
       try {
@@ -100,7 +119,7 @@ export function usePresence(
         }
         const { lat, lon, accuracyMeters, recordedAt } = location;
         const response = await enqueuePresence(async () => {
-          if (cancelled) return null;
+          if (cancelled || !eligibility.current.routeEligible) return null;
           return client.updatePresence(lat, lon, accuracyMeters, recordedAt);
         });
         if (!cancelled && response) {
@@ -165,7 +184,10 @@ export function usePresence(
       setShareLocation(false);
       return;
     }
-    const canJoin = () => mounted.current && !eligibility.current.activeRide && !eligibility.current.lockedForSafety;
+    if (!eligibility.current.routeEligible) return;
+    const routeVersion = eligibility.current.routeVersion;
+    const canJoin = () => mounted.current && !eligibility.current.activeRide && !eligibility.current.lockedForSafety
+      && eligibility.current.routeEligible && eligibility.current.routeVersion === routeVersion;
     toggleInFlight.current = true;
     setNearbyJoinStatus('Checking your account…');
     try {
@@ -248,5 +270,5 @@ export function usePresence(
     }
   }, [client, enqueuePresence, publicLive, requestCurrentLocation, riderId, setError, setShareLocation, shareLocation]);
 
-  return { publicLive, ridersInZone, nearbyJoinStatus, nearbyResumeVersion, handleNearbyToggle };
+  return { publicLive, ridersInZone, nearbyJoinStatus: routeEligible ? nearbyJoinStatus : null, nearbyResumeVersion, handleNearbyToggle };
 }

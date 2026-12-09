@@ -1676,9 +1676,45 @@ export const MIGRATIONS: Migration[] = [
     `,
   },
   {
+    // Four-eyes approval: deleting an account or pushing to every rider waits
+    // for a second admin. The row is the record of who asked, who decided and
+    // why; the action itself is still logged in moderation_actions when it runs.
+    name: '0093_staff_approvals',
+    sql: `
+      CREATE TABLE IF NOT EXISTS staff_approvals (
+        id UUID PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('account_delete', 'push_broadcast')),
+        payload JSONB NOT NULL,
+        summary TEXT NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 300),
+        target_rider_id TEXT,
+        requested_by TEXT NOT NULL,
+        request_note TEXT NOT NULL CHECK (char_length(request_note) BETWEEN 1 AND 2000),
+        created_at BIGINT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled', 'failed')),
+        decided_by TEXT,
+        decision_note TEXT CHECK (decision_note IS NULL OR char_length(decision_note) BETWEEN 1 AND 2000),
+        decided_at BIGINT
+      );
+      CREATE INDEX IF NOT EXISTS staff_approvals_pending_idx ON staff_approvals (created_at) WHERE status = 'pending';
+      -- One pending request per rider for a deletion, so two can't race.
+      CREATE UNIQUE INDEX IF NOT EXISTS staff_approvals_one_pending_delete
+        ON staff_approvals (target_rider_id) WHERE status = 'pending' AND kind = 'account_delete';
+    `,
+  },
+  {
     name: '0094_profile_handle_cooldown',
     sql: `
       ALTER TABLE rider_profiles ADD COLUMN IF NOT EXISTS handle_changed_at BIGINT;
+    `,
+  },
+  {
+    // Private Nearby Voice preference; a missing choice keeps the plan default.
+    name: '0096_nearby_voice_range',
+    sql: `
+      ALTER TABLE rider_profiles ADD COLUMN IF NOT EXISTS nearby_range_miles DOUBLE PRECISION
+        CHECK (nearby_range_miles IS NULL OR nearby_range_miles IN (0.5, 1, 3, 6, 10, 20));
     `,
   },
 ];

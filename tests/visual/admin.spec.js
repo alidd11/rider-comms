@@ -533,6 +533,38 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       if (url.pathname === '/admin/social/brand/posts') state.brand.posts.unshift({ id: `brand-${state.brand.posts.length + 1}`, caption: body.caption, asset: body.asset, publishedAt: body.published ? Date.now() : null, revision: 1 });
       return json(200, { ok: true });
     }
+    if (url.pathname === '/admin/approvals' || url.pathname.startsWith('/admin/approvals/')) {
+      if (!ROLE_PERMISSIONS[role].includes('manage_staff')) return json(403, { error: 'permission_required', permission: 'manage_staff' });
+      state.approvals ??= [
+        { id: '11111111-1111-4111-8111-111111111111', kind: 'push_broadcast', payload: {}, summary: 'Push to every rider: “Winter riding”', targetRiderId: null,
+          requestedBy: 'rider_maya', requestNote: 'Seasonal safety', createdAt: Date.now() - 600_000, expiresAt: Date.now() + 80_000_000, status: 'pending', decidedBy: null, decisionNote: null, decidedAt: null },
+        { id: '22222222-2222-4222-8222-222222222222', kind: 'account_delete', payload: {}, summary: 'Delete @rex’s account', targetRiderId: 'rider_rex',
+          requestedBy: ADMIN_ID, requestNote: 'Asked by email', createdAt: Date.now() - 300_000, expiresAt: Date.now() + 80_000_000, status: 'pending', decidedBy: null, decisionNote: null, decidedAt: null },
+        { id: '33333333-3333-4333-8333-333333333333', kind: 'account_delete', payload: {}, summary: 'Delete @old’s account', targetRiderId: 'rider_old',
+          requestedBy: 'rider_maya', requestNote: 'Asked by email', createdAt: Date.now() - 90_000_000, expiresAt: Date.now() - 3_600_000, status: 'rejected', decidedBy: 'rider_admin', decisionNote: 'Identity not confirmed', decidedAt: Date.now() - 80_000_000 },
+      ];
+      if (request.method() === 'GET') return json(200, { items: state.approvals });
+      const [, , , id, step] = url.pathname.split('/');
+      const item = state.approvals.find((candidate) => candidate.id === id);
+      if (!item) return json(404, { error: 'not_found' });
+      state.posts.push({ path: url.pathname, body: request.postDataJSON() });
+      item.status = { approve: 'approved', reject: 'rejected', cancel: 'cancelled' }[step];
+      item.decidedBy = 'rider_admin';
+      item.decisionNote = request.postDataJSON()?.note ?? 'Withdrawn by the requester';
+      return json(200, { approval: item });
+    }
+    if (url.pathname === '/admin/safety/report') {
+      if (!ROLE_PERMISSIONS[role].includes('view_audit')) return json(403, { error: 'permission_required', permission: 'view_audit' });
+      const period = url.searchParams.get('period');
+      state.reportPeriods = [...(state.reportPeriods ?? []), period];
+      return json(200, { period, start: 0, end: 1, generatedAt: Date.now(), rows: [
+        { section: 'Notices from riders (DSA Art. 16)', item: 'Notices received', code: 'SOURCE_ARTICLE_16', value: 12 },
+        { section: 'Notices from riders (DSA Art. 16)', item: 'Category: Cyber violence', code: 'STATEMENT_CATEGORY_CYBER_VIOLENCE', value: 5 },
+        { section: 'Notices from riders (DSA Art. 16)', item: 'From trusted flaggers', code: 'SOURCE_TRUSTED_FLAGGER', value: 'Not recorded' },
+        { section: 'Decisions on notices', item: 'Median time to decide (hours)', code: '', value: 3.4 },
+        { section: 'Complaints and appeals', item: 'Appeals opened', code: '', value: 1 },
+      ] });
+    }
     if (url.pathname === '/admin/safety/records') {
       if (!ROLE_PERMISSIONS[role].includes('view_audit')) return json(403, { error: 'permission_required', permission: 'view_audit' });
       const month = url.searchParams.get('month');
@@ -1352,7 +1384,7 @@ test.describe('staff dashboard', () => {
     await page.getByRole('link', { name: 'Account sign-in assistance' }).click();
     await expect(page).toHaveURL(/#case\/11111111-1111-4111-8111-111111111111$/);
     await expect(page.getByRole('region', { name: 'Case actions' })).toBeVisible();
-    await page.getByLabel('Case update reason').fill('Investigation started after verified contact.');
+    await page.getByLabel('Note for the audit log').fill('Investigation started after verified contact.');
     await page.getByLabel('Case status').selectOption('in_progress');
     await page.getByRole('button', { name: 'Update status' }).click();
     await expect(page.getByRole('list', { name: 'Case activity history' })).toContainText('Investigation started');
@@ -1369,7 +1401,7 @@ test.describe('staff dashboard', () => {
     await dialog.getByLabel('Internal description').fill('Account recovery investigation only');
     await dialog.getByRole('button', { name: 'Create internal case' }).click();
     await expect(page.locator('.page-title')).toHaveText('Rider cannot restore account access');
-    await page.getByLabel('Case update reason').fill('Confirmed account case opened by staff.');
+    await page.getByLabel('Note for the audit log').fill('Confirmed account case opened by staff.');
     await page.getByRole('button', { name: 'Add internal note' }).click();
     await expect(page.getByRole('list', { name: 'Case activity history' })).toContainText('Confirmed account case opened');
   });
@@ -1537,10 +1569,10 @@ test.describe('staff dashboard', () => {
     // No disclosure of definitions above the work; a page shows live context only.
     await expect(page.locator('.page-context')).toHaveCount(0);
     await expect(page.getByRole('group', { name: 'Action inbox sources' })).toBeVisible();
-    const intro = page.locator('details.inbox-intro');
-    await expect(intro).not.toHaveAttribute('open', '');
-    await intro.locator('summary').click();
-    await expect(intro).toContainText('Review and assign work in Moderation');
+    // How the queue works sits behind the ⓘ beside the title, like every page.
+    await expect(page.locator('details.inbox-intro')).toHaveCount(0);
+    await page.getByRole('button', { name: 'About Action inbox' }).click();
+    await expect(page.locator('.info-bubble')).toContainText('record a decision in Moderation');
     await expect(page.locator('.inbox-item')).toHaveCount(2);
   });
 
@@ -2165,7 +2197,7 @@ test.describe('staff dashboard', () => {
     await expect(rex.getByRole('button', { name: "Mark rex's email verified" })).toBeFocused();
     await rex.getByRole('button', { name: "Mark rex's email verified" }).click();
     const verify = page.getByRole('dialog', { name: /email verified/ });
-    await verify.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Known tester');
+    await verify.getByRole('textbox', { name: 'Note for the audit log' }).fill('Known tester');
     await verify.getByRole('button', { name: 'Mark verified' }).click();
     await expect.poll(() => state.posts.find((post) => post.path === '/moderation/riders/rider_rex/verify-email')?.body).toEqual({ note: 'Known tester' });
     await expect(page.locator('[data-rider-id="rider_rex"]:visible').getByRole('button', { name: /email verified/ })).toHaveCount(0);
@@ -2188,7 +2220,7 @@ test.describe('staff dashboard', () => {
     await expect(form.locator('.error-text')).toHaveText('Enter their handle or rider ID and a reason.');
     await form.getByLabel('Handle or rider ID').fill('nobody');
     await form.getByLabel('Role').selectOption('support');
-    await form.getByLabel('Reason for the audit log').fill('Help desk');
+    await form.getByLabel('Note for the audit log').fill('Help desk');
     await form.getByRole('button', { name: 'Add to staff' }).click();
     await expect(form.locator('.error-text')).toHaveText('No rider has that handle or rider ID.');
     await form.getByLabel('Handle or rider ID').fill('@sam_rides');
@@ -2201,7 +2233,7 @@ test.describe('staff dashboard', () => {
     const change = page.getByRole('dialog', { name: 'Change Maya to Analyst?' });
     await change.getByRole('button', { name: 'Change role' }).click();
     await expect(change.locator('.error-text')).toContainText('Write a reason first');
-    await change.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Covers reports now');
+    await change.getByRole('textbox', { name: 'Note for the audit log' }).fill('Covers reports now');
     await change.getByRole('button', { name: 'Change role' }).click();
     await expect.poll(() => state.posts.at(-1)).toEqual({ path: '/admin/staff', body: { rider: 'rider_maya', role: 'analyst', note: 'Covers reports now' } });
     const mayaUpdated = page.locator('[data-rider-id="rider_maya"]:visible');
@@ -2211,7 +2243,7 @@ test.describe('staff dashboard', () => {
     await mayaUpdated.getByRole('button', { name: 'More actions for Maya' }).click();
     await mayaUpdated.getByRole('button', { name: 'Remove from staff' }).click();
     const remove = page.getByRole('dialog', { name: 'Remove Maya from staff?' });
-    await remove.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Left the team');
+    await remove.getByRole('textbox', { name: 'Note for the audit log' }).fill('Left the team');
     await remove.getByRole('button', { name: 'Remove staff' }).click();
     await expect(page.locator('[data-rider-id="rider_maya"]:visible')).toHaveCount(0);
     expect(state.posts.at(-1)).toEqual({ path: '/admin/staff/rider_maya/remove', body: { note: 'Left the team' } });
@@ -2247,11 +2279,12 @@ test.describe('staff dashboard', () => {
     );
     await page.goto('/admin.html#audit');
     await expect(page.locator('.list-row')).toHaveCount(2);
-    await page.getByRole('button', { name: 'Accounts' }).click();
-    await expect(page.getByRole('button', { name: 'Accounts' })).toBeFocused();
+    // Six groups of actions: a captioned dropdown in the filter bar.
+    await page.getByRole('combobox', { name: 'Filter the audit log' }).selectOption('accounts');
+    await expect(page.getByRole('combobox', { name: 'Filter the audit log' })).toBeFocused();
     await expect(page.locator('.list-row')).toHaveCount(1);
     await expect(page.locator('.list-row .person-name')).toHaveText('Verified email: Maya');
-    await page.getByRole('button', { name: 'All actions' }).click();
+    await page.getByRole('combobox', { name: 'Filter the audit log' }).selectOption('all');
     await page.getByLabel('Show actions for one rider').fill('rider_badactor');
     await page.getByRole('button', { name: 'Filter' }).click();
     await expect(page.getByRole('searchbox', { name: 'Show actions for one rider' })).toBeFocused();
@@ -2291,7 +2324,7 @@ test.describe('staff dashboard', () => {
     // exposing moderation or the restricted privacy and incident queues.
     const visibleSections = await page.locator('#nav [data-view]:not([hidden])').evaluateAll((buttons) =>
       buttons.map((button) => button.textContent.replace(/\s+/g, ' ').trim()));
-    expect(visibleSections).toEqual(['Overview', 'Insights', 'Riders', 'Audit log', 'Company areas', 'Case desk', 'System']);
+    expect(visibleSections).toEqual(['Overview', 'Insights', 'Riders', 'Audit log', 'Safety report', 'Company areas', 'Case desk', 'System']);
     await expect(page.locator('#nav [data-view="moderation"]')).toBeHidden();
     if (await page.locator('#menuToggle').isVisible()) await page.keyboard.press('Escape');
     const rex = page.locator('[data-rider-id="rider_rex"]:visible');
@@ -2378,7 +2411,7 @@ test.describe('staff dashboard', () => {
     await maya.getByRole('button', { name: "Export maya's data" }).click();
     const dialog = page.getByRole('dialog', { name: 'Answer maya’s data access request' });
     await expect(dialog).toContainText('nothing to review');
-    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Access request, ticket 42');
+    await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Access request, ticket 42');
     const download = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Export', exact: true }).click();
     const file = await download;
@@ -2401,7 +2434,7 @@ test.describe('staff dashboard', () => {
     await expect(dialog.locator('.access-item')).toHaveCount(3);
     await expect(dialog.locator('.access-item').first()).toContainText('Report about them · Harassment');
     await expect(dialog.locator('.access-item').nth(2)).toContainText('Suspended rider');
-    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Request by email, ID checked');
+    await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Request by email, ID checked');
     const exportButton = dialog.getByRole('button', { name: 'Export', exact: true });
     // The reporter's words can't go out unseen.
     await exportButton.click();
@@ -2436,7 +2469,7 @@ test.describe('staff dashboard', () => {
     await actions.getByRole('button', { name: 'Delete account' }).click();
     const dialog = page.getByRole('dialog', { name: /Delete .* account\?/ });
     await dialog.getByRole('textbox', { name: 'Type maya to confirm' }).fill('mya');
-    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Suspended; asked by email to be deleted');
+    await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Suspended; asked by email to be deleted');
     await dialog.getByRole('button', { name: 'Delete account' }).click();
     await expect(page.getByText('Not deleted: the username didn’t match.')).toBeVisible();
     expect(state.posts.some((post) => post.path.endsWith('/delete'))).toBe(false);
@@ -2444,7 +2477,7 @@ test.describe('staff dashboard', () => {
     await actions.getByRole('button', { name: 'More actions' }).click();
     await actions.getByRole('button', { name: 'Delete account' }).click();
     await dialog.getByRole('textbox', { name: 'Type maya to confirm' }).fill('maya');
-    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Suspended; asked by email to be deleted');
+    await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Suspended; asked by email to be deleted');
     await dialog.getByRole('button', { name: 'Delete account' }).click();
     await expect(page).toHaveURL(/#riders$/);
     expect(state.posts.at(-1)).toEqual({ path: '/admin/riders/rider_maya/delete', body: { note: 'Suspended; asked by email to be deleted', confirmUsername: 'maya' } });
@@ -2467,7 +2500,7 @@ test.describe('staff dashboard', () => {
     await page.locator('.rider-actions').getByRole('button', { name: 'More actions' }).click();
     await page.locator('.rider-actions').getByRole('button', { name: 'Export data' }).click();
     const dialog = page.getByRole('dialog', { name: /data access request/ });
-    await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Request by email');
+    await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Request by email');
     await dialog.getByRole('button', { name: 'Export', exact: true }).click();
     await expect(page.getByText('Records about this rider changed while you were reviewing. Nothing was exported; start again.')).toBeVisible();
     await page.locator('.rider-actions').getByRole('button', { name: 'More actions' }).click();
@@ -2846,7 +2879,7 @@ test('date controls appear only where reporting changes, not on operational queu
   await page.goto('/admin.html#cases');
   const range = page.getByRole('combobox', { name: 'Reporting period' });
   await expect(range).toHaveValue('7');
-  await expect(page.locator('.reporting-range-caption')).toHaveText('Period');
+  await expect(page.locator('.page-header .reporting-range-caption')).toHaveText('Period');
   await range.selectOption('30');
   await expect(page.locator('.case-page-note')).toHaveText('All 4 cases shown were updated in the last 30 days. Most recently updated first.');
   await expect(page.locator('.case-item')).toHaveCount(4);
@@ -2900,7 +2933,7 @@ test('partners: an application is reviewed with notes, checklist and a final app
   await expect(page.getByRole('alert').filter({ hasText: 'Write a note' })).toBeVisible();
   expect(state.partnerCalls).toHaveLength(0);
 
-  const note = page.getByRole('textbox', { name: 'Decision note' });
+  const note = page.getByRole('textbox', { name: 'Note for the audit log' });
   await note.fill('Approving now');
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Tick every checklist item' })).toBeVisible();
@@ -2909,9 +2942,9 @@ test('partners: an application is reviewed with notes, checklist and a final app
   await page.getByRole('checkbox', { name: 'Agrees to the seller and advertising policies' }).check();
   await expect.poll(() => state.partnerCalls.at(-1)?.body).toEqual({ check: 'policies', done: true, note: 'Policies accepted by email', expectedVersion: 3 });
   // The page re-renders with the new version and an empty note.
-  await expect(page.getByRole('textbox', { name: 'Decision note' })).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: 'Note for the audit log' })).toHaveValue('');
   await expect(page.getByRole('checkbox', { name: 'Agrees to the seller and advertising policies' })).toBeChecked();
-  await page.getByRole('textbox', { name: 'Decision note' }).fill('All checks passed');
+  await page.getByRole('textbox', { name: 'Note for the audit log' }).fill('All checks passed');
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect.poll(() => state.partners[0].status).toBe('approved');
   await expect(page.locator('.case-detail-meta')).toContainText('Approved');
@@ -3099,8 +3132,8 @@ test('notifications: an admin previews, tests, then sends to riders with a note;
   await page.getByRole('button', { name: 'Send to 12 riders' }).click();
   const dialog = page.getByRole('dialog', { name: 'Send to 12 riders?' });
   await expect(dialog).toContainText('15 devices');
-  await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Seasonal safety');
-  await dialog.getByRole('button', { name: 'Send now' }).click();
+  await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Seasonal safety');
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.locator('.flash')).toHaveText('Sending to 12 riders.');
   expect(state.posts.at(-1)).toEqual({ path: '/admin/broadcasts', body: { title: 'Winter riding', body: 'Roads are icy this week.', route: '#friends', note: 'Seasonal safety' } });
   const sent = page.locator('.broadcast-row');
@@ -3122,7 +3155,7 @@ test('app switches: an admin pauses a feature with a note and sees who changed w
   await page.getByRole('switch', { name: 'New sign-ups' }).click();
   const dialog = page.getByRole('dialog', { name: 'Pause new sign-ups?' });
   await expect(dialog).toContainText('Riders who already have one still sign in.');
-  await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Bot sign-ups');
+  await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Bot sign-ups');
   await dialog.getByRole('button', { name: 'Pause' }).click();
   await expect(page.locator('.flash')).toHaveText('New sign-ups paused.');
   expect(state.posts.at(-1)).toEqual({ path: '/admin/switches/signups', body: { on: false, note: 'Bot sign-ups' } });
@@ -3151,7 +3184,7 @@ test('announcements: an admin writes one, sees the preview, publishes with a not
   await page.getByRole('button', { name: 'Publish' }).click();
   const dialog = page.getByRole('dialog', { name: 'Publish this announcement?' });
   await expect(dialog).toContainText('shows to every rider now');
-  await dialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Cold snap');
+  await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Cold snap');
   await dialog.getByRole('button', { name: 'Publish' }).click();
   await expect(page.locator('.flash')).toHaveText('Announcement published.');
   const posted = state.posts.at(-1);
@@ -3166,7 +3199,7 @@ test('announcements: an admin writes one, sees the preview, publishes with a not
 
   await live.getByRole('button', { name: 'End Winter riding' }).click();
   const end = page.getByRole('dialog', { name: 'End this announcement?' });
-  await end.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Thaw');
+  await end.getByRole('textbox', { name: 'Note for the audit log' }).fill('Thaw');
   await end.getByRole('button', { name: 'End now' }).click();
   await expect(page.locator('.flash')).toHaveText('Announcement ended.');
   expect(state.posts.at(-1)).toEqual({ path: '/admin/announcements/ann-2/end', body: { note: 'Thaw' } });
@@ -3204,7 +3237,7 @@ test('app settings: an admin changes hazard lifetimes and the oldest app version
   await page.getByRole('button', { name: 'Save versions' }).click();
   const versionDialog = page.getByRole('dialog', { name: 'Change oldest phone-app version allowed?' });
   await expect(versionDialog).toContainText('Riders on anything older than iPhone 1.2.0 are asked to update');
-  await versionDialog.getByRole('textbox', { name: 'Reason for the audit log' }).fill('Crash in 1.1');
+  await versionDialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Crash in 1.1');
   await versionDialog.getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('.flash')).toHaveText('Oldest phone-app version allowed saved.');
   expect(state.posts.at(-1)).toEqual({ path: '/admin/settings/minAppVersion', body: { value: { ios: '1.2.0', android: null }, note: 'Crash in 1.1' } });
@@ -3306,17 +3339,20 @@ test('map content: moderators reword a scenic route with a note', async ({ page 
   await expect(rows.first()).toContainText('Peak District curves.');
 });
 
-test('partners: the two filters share the row evenly, and take the full width on a phone', async ({ page }) => {
+test('partners: the filters sit in the shared filter bar, on one row on wide screens and full width on a phone', async ({ page }) => {
   await signIn(page);
   await mockModerationApi(page);
   await page.goto('/admin.html#partners');
-  const status = page.getByRole('combobox', { name: 'Status' });
-  const type = page.getByRole('combobox', { name: 'Type' });
+  const bar = page.getByRole('group', { name: 'Filter applications' });
+  await expect(bar).toHaveClass(/\bfilter-bar\b/);
+  const [status, type] = [bar.locator('.filter-field').nth(0), bar.locator('.filter-field').nth(1)];
   await expect(type).toBeVisible();
   const [a, b] = [await status.boundingBox(), await type.boundingBox()];
-  expect(Math.abs(a.width - b.width)).toBeLessThan(2);
-  if ((page.viewportSize()?.width ?? 0) <= 600) expect(b.x).toBeCloseTo(a.x, 0);
-  else expect(b.y).toBeCloseTo(a.y, 0);
+  if ((page.viewportSize()?.width ?? 0) <= 620) {
+    // Stacked at full width, so long values like "Sellers and advertisers" aren't cut off.
+    expect(b.x).toBeCloseTo(a.x, 0);
+    expect(Math.abs(a.width - b.width)).toBeLessThan(2);
+  } else expect(b.y).toBeCloseTo(a.y, 0);
 });
 
 test.describe('staff workspace tools', () => {
@@ -3803,14 +3839,14 @@ test.describe('official Social page', () => {
     await expect(bio).toHaveValue('Rides, routes and rider safety from the Rider Comms team.');
     await bio.fill('Rides and routes from the Rider Comms team.');
     const bioForm = page.locator('form', { has: bio });
-    await bioForm.getByRole('textbox', { name: 'Reason for change' }).fill('Shorter bio');
+    await bioForm.getByRole('textbox', { name: 'Note for the audit log' }).fill('Shorter bio');
     await bioForm.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Page biography saved.' })).toBeVisible();
     expect(state.posts.at(-1)).toEqual({ path: '/admin/social/brand/profile', body: { bio: 'Rides and routes from the Rider Comms team.', revision: 1, note: 'Shorter bio' } });
 
     const create = page.locator('form', { has: page.getByRole('button', { name: 'Create post' }) });
     await create.getByRole('textbox', { name: 'Post caption' }).fill('Winter riding: check the hazard map before you set off.');
-    await create.getByRole('textbox', { name: 'Reason for change' }).fill('Seasonal tip');
+    await create.getByRole('textbox', { name: 'Note for the audit log' }).fill('Seasonal tip');
     await create.getByRole('button', { name: 'Create post' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Post created.' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Draft post' })).toBeVisible();
@@ -4011,4 +4047,142 @@ test('figure pages load into a placeholder of their own shape', async ({ page })
   await expect(page.locator('.list-row .skeleton.avatar')).toHaveCount(0);
   hold.release();
   await expect(page.locator('.skeleton')).toHaveCount(0);
+});
+
+test('design standard: every write uses the same labelled note field, with a hint that stays while typing', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#moderation');
+  const card = page.locator('.report').first();
+  const note = card.getByRole('textbox', { name: /^Note for the audit log/ });
+  await expect(card.locator('.audit-note .field-name')).toContainText('Note for the audit log');
+  await expect(card.locator('.audit-note .field-required')).toHaveText('Required');
+  await expect(note).toHaveAttribute('required', '');
+  // The hint is the field's description, so it is read out and stays visible after typing.
+  const hintId = await note.getAttribute('aria-describedby');
+  await note.fill('Repeated harassment');
+  await expect(page.locator(`[id="${hintId}"]`)).toBeVisible();
+  await expect(note).toHaveAccessibleDescription(/Keep to facts/);
+  await expect(note).not.toHaveAttribute('placeholder', /.+/);
+  await note.fill('');
+  await page.goto('/admin.html#staff');
+  await page.locator('summary', { hasText: 'Add a staff member' }).click();
+  await expect(page.getByLabel('Handle or rider ID')).toHaveAttribute('spellcheck', 'false');
+  await expect(page.getByRole('combobox', { name: 'Role', exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Note for the audit log' })).toHaveAccessibleDescription('Why this person needs access.');
+});
+
+test('design standard: every page says what it is for behind the same ⓘ, and statuses use one pill', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  for (const [hash, title] of [['overview', 'Overview'], ['inbox', 'Action inbox'], ['riders', 'Riders'], ['moderation', 'Moderation'],
+    ['cases', 'Case desk'], ['partners', 'Partners'], ['staff', 'Staff and roles'], ['system', 'System'], ['switches', 'App switches']]) {
+    await page.goto(`/admin.html#${hash}`);
+    await expect(page.getByRole('button', { name: `About ${title}` })).toBeVisible();
+  }
+  await page.goto('/admin.html#cases');
+  await expect(page.locator('.case-item .badge').first()).toBeVisible();
+  await expect(page.locator('.case-chip')).toHaveCount(0);
+  // An urgent case carries the danger status pill; its kind would be a plain label.
+  await expect(page.locator('.case-item .badge[data-tone="danger"]', { hasText: 'Urgent' })).toBeVisible();
+});
+
+test('design standard: every list filters through one filter bar, with search boxes that have their own button', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  for (const hash of ['riders', 'audit', 'content', 'cases', 'partners', 'inbox', 'moderation']) {
+    await page.goto(`/admin.html#${hash}`);
+    await expect(page.locator('#page .filter-bar'), hash).toHaveCount(1);
+    for (const form of await page.locator('#page .filter-bar form[role="search"]').all()) {
+      await expect(form.locator('button[type="submit"]')).toBeVisible();
+    }
+  }
+  await page.goto('/admin.html#content');
+  await page.getByRole('group', { name: 'Content type' }).getByRole('button', { name: 'Scenic routes' }).click();
+  await expect(page.locator('.filter-bar form[role="search"] button[type="submit"]')).toHaveText('Search');
+});
+
+test('compact rows: staff can tighten tables and lists from the account menu, and it is remembered', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.goto('/admin.html#riders');
+  const row = page.locator('.only-desktop tbody tr').first();
+  const comfortable = (await row.boundingBox()).height;
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  const toggle = page.getByRole('button', { name: 'Compact rows' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+  expect((await row.boundingBox()).height).toBeLessThan(comfortable);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+});
+
+test('safety report: staff who read the audit log see the period in the DSA template’s shape and export it', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  await page.goto('/admin.html#safety');
+  await expect(page.locator('.page-title')).toHaveText('Safety report');
+  await expect(page.getByRole('heading', { name: 'Notices from riders (DSA Art. 16)' })).toBeVisible();
+  const notices = page.getByRole('region', { name: 'Notices from riders (DSA Art. 16)' });
+  await expect(notices.locator('tbody tr').first()).toContainText('Notices received');
+  await expect(notices.locator('tbody tr').first()).toContainText('SOURCE_ARTICLE_16');
+  await expect(notices.locator('.safety-not-recorded')).toHaveText('Not recorded');
+  // The current DSA half-year by default; months are also offered.
+  const period = page.getByRole('combobox', { name: 'Safety report period' });
+  await expect(period).toHaveValue(/^\d{4}-H[12]$/);
+  const month = await period.locator('option').nth(4).getAttribute('value');
+  await period.selectOption(month);
+  await expect(period).toBeFocused();
+  expect(state.reportPeriods.at(-1)).toBe(month);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(new RegExp(`^rider-comms-safety-report-${month}-\\d{4}-\\d{2}-\\d{2}\\.csv$`));
+});
+
+test('safety report: analysts and partnerships staff don’t see the page', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page, { role: 'analyst' });
+  await page.goto('/admin.html#safety');
+  await expect(page.locator('.page-title')).not.toHaveText('Safety report');
+  await expect(page.locator('#nav [data-view="safety"]')).toBeHidden();
+  expect(state.reportPeriods ?? []).toEqual([]);
+});
+
+test('approvals: a second admin approves or refuses a waiting request with a note, and withdraws their own', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page);
+  await page.goto('/admin.html#approvals');
+  await expect(page.locator('.page-title')).toHaveText('Approvals');
+  await expect(page.locator('.page-subtitle')).toHaveText('2 waiting for a second admin');
+  const waiting = page.getByRole('list', { name: 'Waiting for approval' });
+  const push = waiting.locator('[data-approval-id="11111111-1111-4111-8111-111111111111"]');
+  await expect(push).toContainText('Push to every rider: “Winter riding”');
+  await expect(push).toContainText('“Seasonal safety”');
+  await push.getByRole('button', { name: 'Approve' }).click();
+  const dialog = page.getByRole('dialog', { name: /^Approve: Push to every rider/ });
+  await expect(dialog).toContainText('It can’t be unsent.');
+  await dialog.getByRole('textbox', { name: 'Note for the audit log' }).fill('Wording checked');
+  await dialog.getByRole('button', { name: 'Approve and send' }).click();
+  await expect.poll(() => state.posts.find((post) => post.path.endsWith('/approve'))?.body).toEqual({ note: 'Wording checked' });
+  // Your own request can only be withdrawn: someone else approves it.
+  const own = page.locator('[data-approval-id="22222222-2222-4222-8222-222222222222"]');
+  await expect(own.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  await own.getByRole('button', { name: 'Withdraw' }).click();
+  await expect.poll(() => state.posts.some((post) => post.path.endsWith('/cancel'))).toBe(true);
+  const history = page.getByRole('list', { name: 'Decided requests' });
+  await expect(history).toContainText('Delete @old’s account');
+  await expect(history.locator('.badge', { hasText: 'Refused' }).first()).toBeVisible();
+  await expect(history).toContainText('“Identity not confirmed”');
+});
+
+test('approvals: only admins see the page', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page, { role: 'moderator' });
+  await page.goto('/admin.html#approvals');
+  await expect(page.locator('.page-title')).not.toHaveText('Approvals');
+  await expect(page.locator('#nav [data-view="approvals"]')).toBeHidden();
 });

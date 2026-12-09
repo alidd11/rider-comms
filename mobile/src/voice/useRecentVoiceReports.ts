@@ -12,7 +12,7 @@ type History = {
 };
 
 export function useRecentVoiceReports(
-  riderId: string, active: boolean, allowed: boolean,
+  riderId: string | null | undefined, active: boolean, allowed: boolean,
   connected: ReadonlySet<string>, names: ReadonlyMap<string, string>,
 ) {
   const [history, setHistory] = React.useState<History | null>(null);
@@ -40,7 +40,7 @@ export function useRecentVoiceReports(
     });
   }, [active, allowed, connected, names, riderId]);
 
-  const until = history?.riderId === riderId ? history.until : null;
+  const until = history && history.riderId === riderId ? history.until : null;
   React.useEffect(() => {
     if (!until) return undefined;
     const timer = setTimeout(() => {
@@ -49,7 +49,7 @@ export function useRecentVoiceReports(
     return () => clearTimeout(timer);
   }, [until]);
 
-  const current = allowed && history?.riderId === riderId && history.active === active ? history : null;
+  const current = allowed && history && history.riderId === riderId && history.active === active ? history : null;
   const peers = current && (active || (current.until !== null && current.until > Date.now())) ? current.peers : none;
   const mounted = React.useRef(false);
   React.useLayoutEffect(() => {
@@ -65,7 +65,7 @@ export function useRecentVoiceReports(
   }
   function forget(id: string): void {
     setHistory((old) => {
-      if (old?.riderId !== riderId || !old.peers.has(id)) return old;
+      if (!old || old.riderId !== riderId || !old.peers.has(id)) return old;
       const next = new Map(old.peers);
       next.delete(id);
       return { ...old, peers: next };

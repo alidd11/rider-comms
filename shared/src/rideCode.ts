@@ -217,6 +217,8 @@ export interface RideHistoryEntry {
   durationMs: number;
   riders: number;
   distanceMeters: number | null;
+  /** Only the rider’s own route summary; no location trail or peer IDs. */
+  kind?: 'guided' | 'guided_nearby';
 }
 
 /** How many finished rides "Recent rides" keeps. */
@@ -241,7 +243,10 @@ export function parseRideHistory(raw: string | null | undefined): RideHistoryEnt
       && Number.isFinite(entry.durationMs) && entry.durationMs >= 0
       && Number.isInteger(entry.riders) && entry.riders >= 1
       && (entry.distanceMeters === null || (Number.isFinite(entry.distanceMeters) && entry.distanceMeters >= 0)))
-    .map(({ endedAt, durationMs, riders, distanceMeters }) => ({ endedAt, durationMs, riders, distanceMeters }))
+    .map(({ endedAt, durationMs, riders, distanceMeters, kind }) => ({
+      endedAt, durationMs, riders, distanceMeters,
+      ...(kind === 'guided' || kind === 'guided_nearby' ? { kind } : {}),
+    }))
     .sort((a, b) => b.endedAt - a.endedAt)
     .slice(0, RIDE_HISTORY_MAX);
 }
@@ -250,7 +255,9 @@ export function parseRideHistory(raw: string | null | undefined): RideHistoryEnt
  * A ride under a minute is left out. */
 export function withRideHistoryEntry(history: readonly RideHistoryEntry[], entry: RideHistoryEntry): RideHistoryEntry[] {
   if (!(entry.durationMs >= RIDE_HISTORY_MIN_MS)) return [...history];
-  return [entry, ...history].slice(0, RIDE_HISTORY_MAX);
+  if (!entry.kind) return [entry, ...history].slice(0, RIDE_HISTORY_MAX);
+  return [entry, ...history.filter(current => current.endedAt !== entry.endedAt || current.kind !== entry.kind)]
+    .sort((a, b) => b.endedAt - a.endedAt).slice(0, RIDE_HISTORY_MAX);
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -265,5 +272,9 @@ export function rideHistoryLine(entry: RideHistoryEntry, unit: 'mi' | 'km', now:
   const day = daysAgo === 0 ? 'Today'
     : daysAgo === 1 ? 'Yesterday'
       : `${WEEKDAYS[ended.getDay()]} ${ended.getDate()} ${MONTHS[ended.getMonth()]}`;
-  return `${day} · ${rideSummary(entry.durationMs, entry.riders, entry.distanceMeters, unit)}`;
+  const summary = rideSummary(entry.durationMs, entry.riders, entry.distanceMeters, unit);
+  if (!entry.kind) return `${day} · ${summary}`;
+  const [duration, , ...distance] = summary.split(' · ');
+  const label = entry.kind === 'guided_nearby' ? 'Guided ride with Nearby Voice' : 'Guided ride';
+  return [day, duration, label, ...distance].join(' · ');
 }

@@ -45,11 +45,11 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
     <View style={[styles.page, { paddingTop: insets.top + spacing.sm }]}>
       <ScreenHeader title="Recent rides" backLabel="Back to menu" onBack={() => navigation.goBack()} style={styles.pageHeader} />
       <ScrollView contentContainerStyle={[menuChrome.insetContent, styles.pageContent, { paddingBottom: insets.bottom + spacing.lg }]}>
-        <Text style={styles.row}>Completed group rides saved on this phone.</Text>
+        <Text style={styles.row}>Group rides and guided rides saved on this phone.</Text>
         {history.length === 0 ? (
           <View style={styles.card}>
             <Text style={styles.title}>No recent rides yet</Text>
-            <Text style={styles.row}>Your completed group rides will appear here.</Text>
+            <Text style={styles.row}>Completed group rides and guided rides you save will appear here.</Text>
           </View>
         ) : (
           <View style={styles.card} testID="profile-ride-history">

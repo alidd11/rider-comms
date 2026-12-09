@@ -273,3 +273,18 @@ test('the speed badge can sit under the right side of the banner without keeping
   expect(StyleSheet.flatten(view.getByLabelText(/Current speed/).props.style)).toMatchObject({ top: 130, left: 'auto' });
   expect(StyleSheet.flatten(view.getByLabelText(/Current speed/).props.style).bottom).toBeUndefined();
 });
+
+test('Trip details opens the parked Nearby riders controls and hides the action when unavailable', async () => {
+  const openNearby = jest.fn();
+  const base = { bottomPadding: 0, arrivalLabel: '11:08', remainingSeconds: 1740,
+    remainingMeters: 7400, unitSystem: 'mi' as const, onHeight: jest.fn(), onEnd: jest.fn() };
+  const trip = { upcomingSteps: [], destinationLabel: 'Home', onAddStop: jest.fn(), onShareEta: jest.fn() };
+  const view = await render(<NavigationTripSummary {...base} tripDetails={{ ...trip, onOpenNearbyRiders: openNearby }} />);
+  await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Nearby riders' }));
+  expect(openNearby).toHaveBeenCalledTimes(1);
+  expect(view.queryByRole('button', { name: 'Nearby riders' })).toBeNull();
+  await view.rerender(<NavigationTripSummary {...base} tripDetails={trip} />);
+  await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
+  expect(view.queryByRole('button', { name: 'Nearby riders' })).toBeNull();
+});

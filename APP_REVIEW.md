@@ -26,7 +26,7 @@ Draft App Store Connect answers for Rider Comms. Verify them against the signed 
 | Support URL | https://btslabs.co.uk/support/ |
 | Marketing URL (optional) | https://btslabs.co.uk/apps/rider-comms/ |
 | Category | Navigation (primary), Social Networking (secondary) |
-| Price | Proposed free download. Premium and Premium+ are monthly auto-renewing subscriptions. Verify availability and localized prices in App Store Connect and against the prices shown by StoreKit for each intended storefront. See `SUBSCRIPTIONS.md`. |
+| Price | Proposed free download. Premium and Premium+ are auto-renewing subscriptions with monthly and annual iOS products. Verify the UK catalogue and localized StoreKit prices before submitting; do not advertise a product the store does not return. See `SUBSCRIPTIONS.md`. |
 | Sign-in required | Yes. Give the demo account in Review Notes. |
 | Encryption export | **Decide before the first upload** (see "Known judgement calls"). The build currently declares `ITSAppUsesNonExemptEncryption: false`. |
 | Content rights | The app shows riders' own content, plus Google and Apple maps under their terms. Route photos are licensed (`ROUTE_IMAGE_LICENSES.md`). |
@@ -39,7 +39,7 @@ Your answers decide the rating. These match the app as built:
 - **Messaging and chat:** yes.
 - **Location sharing:** yes, opt-in only.
 - Everything else (violence, sexual content, gambling, drugs, horror, mature themes): none.
-- **Web access:** no general web browser. Links open Safari for Instagram, TikTok and maps.
+- **Web access:** no general web browser. External support, legal and map-provider links open outside the app.
 
 The Terms set a minimum age of 16, so pick the rating band that covers that.
 
@@ -94,9 +94,10 @@ advertising it.
 > other on the map, and the roster shows who has joined.
 >
 > NEARBY
-> Turn on Nearby to talk to other riders close by, even if you aren't
-> friends yet. It's off until you switch it on. Other riders never see your
-> exact position, and you can mute, report or block anyone.
+> Start directions, then switch on Nearby Voice while safely parked to talk
+> to riders close by, even if you aren't friends yet. Nearby ends with your
+> route. Other riders don't see your exact position. While parked, open Trip
+> details → Nearby riders to mute, report or block.
 >
 > HAZARDS
 > Report crashes and road closures in a tap. Riders near you see them on
@@ -153,20 +154,31 @@ take them from a TestFlight build rather than the PWA.
 > - Reports enter a moderation queue. The published policy commits to review within 24 hours.
 >   Moderators can suspend accounts.
 >
+> **Optional Apple Music controls (iPhone):** While parked on an active route,
+> open Trip details → Apple Music. Allow access only if you choose to use the
+> controls; the app can display, pause, resume or skip the phone’s current
+> music. It does not collect music library data, change ride voice or require
+> access for navigation. Start a track in the Music app first.
+>
 > **Account deletion** is under Settings → Account and login → Delete
 > account. Follow the confirmation prompts. If you can’t sign in, request
 > deletion help through https://btslabs.co.uk/account-deletion/.
 >
 > **Subscriptions:** tap your avatar on the map → Your plan. Premium and Premium+
-> are auto-renewing monthly subscriptions in one subscription group; they
-> only widen the Nearby range (1 mi Free, 6 mi Premium, 20 mi Premium+).
-> The screen shows the price and period, the renewal terms, Restore
+> have monthly and annual auto-renewing products in one subscription group.
+> The plan sets the maximum Nearby range (1 mi Free, 6 mi Premium,
+> 20 mi Premium+). Riders can choose a shorter range in Voice & Sound;
+> two riders must be within each other's limits. The screen shows the
+> StoreKit price and period for each available product, the renewal terms, Restore
 > purchases, Manage subscription, and links to the Terms of Use and Privacy
 > Policy. Buy with a Sandbox account; the server verifies every purchase
 > with the App Store Server API, including sandbox purchases.
 >
-> Voice needs two devices to hear each other. To test Nearby, both accounts
-> must go live within a mile of each other.
+> Voice needs two devices to hear each other. To test Nearby on iPhone,
+> start directions on both phones, then tap Nearby and confirm Join while
+> stopped and within their mutual range. Trip details → Nearby riders is
+> available while parked during the session. Ending the route turns off
+> Nearby Voice. Private Group Ride voice does not require directions.
 
 ## Signed iPhone acceptance
 
@@ -183,6 +195,12 @@ sanitised evidence for failures.
 | Helmet routing | Pair each iPhone to a separate helmet intercom. Verify the headset microphone and output on both phones. Disconnect and reconnect one headset at a time and check the route and both directions again. |
 | Lock and background | Lock A, then B, then both. Speak in both directions at each step. Unlock and confirm the ride and voice controls reflect the connection. |
 | Reconnect and manual mute | Interrupt A’s data connection during voice setup and again during an established call. Restore data, verify automatic reconnect, and exercise Retry if offered. Repeat with A manually muted. B hears nothing from A until A explicitly unmutes, and A can still hear B. Swap roles. |
+| iPhone onboarding | On a new installation, complete the four steps without an unsolicited location prompt. Use Back and large text, then close and reopen to confirm the tour is remembered. |
+| Sign in with Apple | Exercise new and returning sign-in with Share My Email and Hide My Email on disposable accounts. Cancel once and verify email/password sign-in is still available. |
+| Re-centre after backgrounding | With no route running, leave the app in the background, move well away, reopen and immediately tap Centre on my location. It should move to a fresh position, or stay put and show an error if unavailable; it must not jump back. |
+| Route preview and guidance | Try an address, petrol search, a pin on the map and a route with multiple stops. Confirm alternatives when returned, full-route Overview, one Re-centre, rerouting and the displayed next turn on supported Live Activity surfaces. |
+| StoreKit purchase and Restore | In the private sandbox, verify which UK monthly and annual products the store returns. Restore a known purchase after reinstall; confirm restored, pending, no-purchase and verification-error states. Do not use a live charged purchase. |
+| Apple Music and voice | While parked with active guidance, test play/pause and skipping the phone's current music. Verify turn prompts and the helmet microphone still work with music and Nearby Voice, including screen lock. |
 | Nearby resume | With test riders eligible and Nearby enabled, lock and resume one phone. Verify that voice resumes only with current authorization. Withdraw consent during the interruption and verify that the old peer does not reconnect. |
 | Remote push | With permission granted and device notifications on, send a message and friend request. Verify foreground, background, lock-screen and cold-launch delivery and tap routing. Test notification actions if enabled. Turn device notifications off and send fresh events. Sign out A, sign in as another test rider on the same phone, and verify that a notification for A cannot open a conversation or perform an action in the new account. |
 | System permission and accessibility | Deny microphone and notification permission in separate runs. Verify the recovery copy and paths. Check Settings back and close with VoiceOver and larger text. |
@@ -250,19 +268,19 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
 - **2.1 completeness:**
   - Settings includes a device-level notification toggle. Verify delivery, routing and opt-out on the signed release candidate.
   - Offline maps were removed.
-  - The placeholder Apple, Google and Discord sign-in buttons were removed.
+  - Placeholder sign-in buttons were removed. The iPhone offers real Sign in with Apple when enabled by the backend.
   - Hideouts use a map picker instead of typed coordinates.
   - All "test build" and "coming soon" wording is gone.
 - **3.1.1 / 3.1.2 payments:**
   - Paid plans are sold only through StoreKit and Google Play Billing. The
     web app lists the plans but has no buy button or link to buy elsewhere.
-  - The plan screen shows the title, length (monthly) and price of each
+  - The plan screen shows the title, billing period, and price of each available
     subscription, how auto-renewal works and how to cancel, Restore
     purchases, Manage subscription, and Terms of Use (EULA) and Privacy
     Policy links. Add the same two links to the App Store description.
   - The server grants a plan only after the store confirms the purchase;
     the app can't set its own plan.
-- **4.8 sign in with Apple:** not required, because there is no third-party sign-in.
+- **4.8 Sign in with Apple:** native Sign in with Apple is offered on iPhone when configured; email/password remains available.
 - **5.1.1 data and permissions:**
   - Permission strings explain each use.
   - Purpose strings that SDK plugins add for APIs the app doesn't use (camera,

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { ApiError } from '../src/api/client.ts';
 
 // Exercise the actual callback/Promise handlers with deterministic provider
 // completions. No Google calls, React rendering, GPS, or clock delays.
@@ -33,16 +34,17 @@ function nativeHarness() {
     function getRouteThroughStops() { return new Promise((resolve, reject) => replies.push({ resolve, reject })); }
     function setNavigationNotice(notice) { notices.push(notice); }
     function applyInAppRoute(...args) { applied.push(args); }
+    ${slice(native, 'function routeErrorMessage(', '/** The ways there, shown before Start')}
     ${slice(native, '  const requestInAppReroute =', '  // Every few minutes,')}
     ({
-      reroute: (target) => requestInAppReroute(origin, target, () => setNavigationNotice('Reroute failed')),
+      reroute: (target) => requestInAppReroute(origin, target, (message) => setNavigationNotice(message ?? 'Reroute failed')),
       end: () => { ${finish.match(/\+\+navRouteUpdate\.current;\s+navRerouting\.current = false;/)?.[0] ?? 'throw Error("Missing End invalidation")'} },
       replace: () => { ${start.match(/\+\+navRouteUpdate\.current;\s+navRerouting\.current = false;/)?.[0] ?? 'throw Error("Missing Start invalidation")'} },
       busy: () => navRerouting.current,
       advanceManualStop: () => { navigationStopsRef.current = []; },
     })
   `;
-  const handlers = runInNewContext(stripTypeScriptTypes(source), { origin, applied, notices, replies });
+  const handlers = runInNewContext(stripTypeScriptTypes(source), { origin, applied, notices, replies, Error, ApiError });
   return { ...handlers, applied, notices, replies };
 }
 
@@ -94,6 +96,16 @@ test('native ignores a reroute calculated before a manual stop was reached', asy
   h.advanceManualStop();
   h.replies[0].resolve({ name: 'through the passed stop' });
   await pending;
+  assert.equal(h.applied.length, 0);
+  assert.equal(h.busy(), false);
+});
+
+test('a strict reroute failure says no motorway route was substituted', async () => {
+  const h = nativeHarness();
+  const pending = h.reroute(oldTarget);
+  h.replies[0].reject(new ApiError(422, { error: 'apple_no_motorway_free_route' }));
+  await pending;
+  assert.match(h.notices[0]!, /No motorway route was substituted/);
   assert.equal(h.applied.length, 0);
   assert.equal(h.busy(), false);
 });

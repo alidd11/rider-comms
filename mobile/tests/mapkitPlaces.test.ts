@@ -213,3 +213,48 @@ test('the iPhone bridge verifies the returned petrol category before applying it
   const bridge = await readFile(new URL('../modules/rider-mapkit/ios/RiderMapKitModule.swift', import.meta.url), 'utf8');
   assert.match(bridge, /response\.mapItems\.filter \{ \$0\.pointOfInterestCategory == \.gasStation \}[\s\S]*?places\.prefix\(20\)/);
 });
+
+test('strict motorway filtering rejects marked and unverified alternatives and every leg must qualify', async () => {
+  const native = fakeNative();
+  const [leg] = await native.drivingLeg([a.lat, a.lon], [b.lat, b.lon], true, false, true);
+  const direct = { ...leg!, name: 'Non-motorway', hasHighways: false };
+  const unsafe = { ...leg!, name: 'Motorway', hasHighways: true };
+  const calls: unknown[][] = [];
+  native.routeLeg = async (...args) => {
+    calls.push(args);
+    return { status: 'ok', legs: args[0][1] === stop.lon ? [unsafe] : [unsafe, direct, leg!] };
+  };
+  const api = createMapKitPlaces(native);
+  const avoids = { highways: true, tolls: false };
+  const result = await api.getDrivingRoute(a, b, avoids);
+  assert.equal(result.summary, 'Non-motorway');
+  assert.deepEqual(result.alternatives, []);
+  await assert.rejects(api.getDrivingRoute(a, b, avoids, stop), /apple_no_motorway_free_route/);
+  assert.deepEqual(calls.map((call) => call.slice(2)), [[true, false, true, 'drive'], [true, false, false, 'drive'], [true, false, false, 'drive']]);
+  native.routeLeg = async () => ({ status: 'ok', legs: [leg!] });
+  await assert.rejects(api.getDrivingRoute(a, b, avoids), /apple_motorway_verification_unavailable/);
+  native.routeLeg = async () => ({ status: 'motorwayVerificationUnavailable' });
+  await assert.rejects(api.getDrivingRoute(a, b, avoids), /apple_motorway_verification_unavailable/);
+  native.routeLeg = async () => ({ status: 'noMotorwayFreeRoute' });
+  await assert.rejects(api.getDrivingRoute(a, b, avoids), /apple_no_motorway_free_route/);
+  await assert.rejects(createMapKitPlaces(fakeNative()).getDrivingRoute(a, b, avoids), /apple_motorway_verification_unavailable/);
+});
+
+test('pedal bike uses cycling on every leg and never uses a driving or backend fallback', async () => {
+  const native = fakeNative();
+  const drivingLeg = native.drivingLeg;
+  native.drivingLeg = async () => { throw new Error('Must not drive'); };
+  const calls: Parameters<NonNullable<MapKitPlaceBridge['routeLeg']>>[] = [];
+  native.routeLeg = async (...args) => {
+    calls.push(args);
+    return { status: 'ok', legs: await drivingLeg(args[0], args[1], false, false, false) };
+  };
+  const fetcher: typeof fetch = async () => { throw new Error('Must not use a different provider'); };
+  const api = new RiderCommsClient('https://example.net', fetcher, undefined, undefined, createMapKitPlaces(native));
+  assert.equal((await api.getCyclingRoute(a, b, stop)).durationSeconds, 240);
+  assert.deepEqual(calls.map((call) => call.slice(2)), [[false, false, false, 'cycle'], [false, false, false, 'cycle']]);
+  native.routeLeg = async () => ({ status: 'noRoute' });
+  await assert.rejects(api.getCyclingRoute(a, b), /apple_no_cycling_route/);
+  await assert.rejects(createMapKitPlaces(fakeNative()).getCyclingRoute(a, b), /apple_cycling_unavailable/);
+  await assert.rejects(new RiderCommsClient('https://example.net', fetcher).getCyclingRoute(a, b), /apple_cycling_unavailable/);
+});

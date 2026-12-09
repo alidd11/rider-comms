@@ -24,6 +24,7 @@ interface Props {
   riderId: string;
   requestCurrentLocation: jest.Mock;
   setError: jest.Mock;
+  routeEligible?: boolean;
 }
 
 async function renderPresence(overrides: Partial<Props> = {}) {
@@ -55,6 +56,7 @@ async function renderPresence(overrides: Partial<Props> = {}) {
       p.riderId,
       p.requestCurrentLocation,
       p.setError,
+      p.routeEligible,
     ),
     { initialProps: props },
   ) };
@@ -419,4 +421,46 @@ test('if the rider starts moving during the account check, no microphone or loca
   expect(props.requestCurrentLocation).not.toHaveBeenCalled();
   expect(result.current.publicLive).toBe(false);
   expect(result.current.nearbyJoinStatus).toBeNull();
+});
+
+test('route-only Nearby does not ask for permissions or publish location before Start', async () => {
+  jest.mocked(preflightVoiceMicrophone).mockClear();
+  const { result, props, rerender } = await renderPresence({ routeEligible: false });
+  await act(async () => { await result.current.handleNearbyToggle(); });
+  expect(result.current.publicLive).toBe(false);
+  expect(props.client.getMe).not.toHaveBeenCalled();
+  expect(preflightVoiceMicrophone).not.toHaveBeenCalled();
+  expect(props.client.updatePresence).not.toHaveBeenCalled();
+  await rerender({ ...props, routeEligible: true });
+  // Starting directions is not consent to join.
+  expect(result.current.publicLive).toBe(false);
+  expect(props.client.updatePresence).not.toHaveBeenCalled();
+});
+
+test('route-only Nearby leaves and stops polling when guidance ends', async () => {
+  const { result, props, rerender } = await renderPresence({ routeEligible: true });
+  await act(async () => { await result.current.handleNearbyToggle(); });
+  expect(result.current.publicLive).toBe(true);
+  await rerender({ ...props, routeEligible: false });
+  expect(result.current.publicLive).toBe(false);
+  expect(props.setShareLocation).toHaveBeenLastCalledWith(false);
+  expect(props.client.leavePresence).toHaveBeenCalledTimes(2); // startup cleanup + one route-end leave
+  await act(async () => { jest.advanceTimersByTime(24_000); });
+  expect(props.client.updatePresence).toHaveBeenCalledTimes(1);
+  await rerender({ ...props, routeEligible: true });
+  expect(result.current.publicLive).toBe(false);
+});
+
+test('ending a route cancels a pending join even if another route starts before GPS replies', async () => {
+  let reply!: (value: typeof FIX) => void;
+  const requestCurrentLocation = jest.fn(() => new Promise<typeof FIX>(resolve => { reply = resolve; }));
+  const { result, props, rerender } = await renderPresence({ routeEligible: true, requestCurrentLocation });
+  let join!: Promise<void>;
+  await act(async () => { join = result.current.handleNearbyToggle(); });
+  await rerender({ ...props, routeEligible: false });
+  await rerender({ ...props, routeEligible: true });
+  await act(async () => { reply(FIX); await join; });
+  expect(result.current.publicLive).toBe(false);
+  expect(props.client.updateProfile).not.toHaveBeenCalled();
+  expect(props.client.updatePresence).not.toHaveBeenCalled();
 });

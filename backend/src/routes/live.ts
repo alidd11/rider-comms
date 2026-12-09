@@ -2,7 +2,7 @@ import { appSwitches } from '../appSwitches.ts';
 import { RIDE_VOICE_TOKEN_TTL_SECONDS, mintVoiceToken, proximityRoomName, rideRoomName } from '../liveKitToken.ts';
 import { PresenceStore, ImplausibleLocationJumpError, StaleLocationFixError } from '../presenceStore.ts';
 import { consumeRateLimit, isCoordinate, rateLimitSubject, readJsonBody, sendJson } from '../serverHttp.ts';
-import { TIER_RADIUS_MILES } from '@rider-comms/shared';
+import { effectiveNearbyRange } from '@rider-comms/shared';
 import type { Rider } from '@rider-comms/shared';
 import { MAX_NEARBY_VOICE_PEERS, MAX_PRESENCE_ACCURACY_METERS, MAX_PRESENCE_FIX_AGE_MS, MAX_PRESENCE_FUTURE_SKEW_MS, NOT_HANDLED, PROXIMITY_VOICE_AUTHORIZATION_LEASE_MS, PROXIMITY_VOICE_REFRESH_MS, PROXIMITY_VOICE_TOKEN_TTL_SECONDS, rideBody } from './context.ts';
 import type { RouteContext } from './context.ts';
@@ -72,7 +72,7 @@ export async function handleLiveRoutes(ctx: RouteContext): Promise<unknown> {
       return sendJson(res, 403, { error: 'location_sharing_disabled' });
     }
     // Native fixes can have sub-millisecond precision; PostgreSQL stores whole milliseconds.
-    const rider: Rider = { id: actorId, location: { lat: body.lat as number, lon: body.lon as number }, radiusMiles: TIER_RADIUS_MILES[profile.zoneTier], updatedAt: Math.trunc(recordedAt) };
+    const rider: Rider = { id: actorId, location: { lat: body.lat as number, lon: body.lon as number }, radiusMiles: effectiveNearbyRange(profile.zoneTier, profile.nearbyRangeMiles), radiusIsExplicit: profile.nearbyRangeMiles != null, updatedAt: Math.trunc(recordedAt) };
     let presenceResult: Awaited<ReturnType<PresenceStore['updatePresence']>>;
     try {
       presenceResult = await presenceStore.updatePresence({ ...rider, accuracyMeters: body.accuracyMeters });

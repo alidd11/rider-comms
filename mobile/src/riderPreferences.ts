@@ -13,11 +13,12 @@ export function parseSpokenDirections(value: string | null): boolean {
 }
 
 /** What the rider rides; curated routes are filtered to suit it. */
-export type RiderVehicle = VehicleCategory;
+export type IosRiderVehicle = 'car' | 'van' | 'motorhome' | 'motorcycle' | 'scooter' | 'moped' | 'pedal_bike';
+export type RiderVehicle = VehicleCategory | IosRiderVehicle;
 export const DEFAULT_RIDER_VEHICLE: RiderVehicle = 'motorcycle_large';
 export type RiderVehicleGroup = 'Motorcycles' | 'Cars and vans';
 /** Every choice with its group, in Settings order (PWA: RIDER_VEHICLE_OPTIONS). */
-export const RIDER_VEHICLE_OPTIONS: ReadonlyArray<readonly [RiderVehicle, string, RiderVehicleGroup]> = [
+export const RIDER_VEHICLE_OPTIONS: ReadonlyArray<readonly [VehicleCategory, string, RiderVehicleGroup]> = [
   ['motorcycle_large', 'Motorcycle', 'Motorcycles'],
   ['motorcycle_small', 'Small motorcycle (up to 125cc)', 'Motorcycles'],
   ['scooter', 'Scooter or moped', 'Motorcycles'],
@@ -25,28 +26,46 @@ export const RIDER_VEHICLE_OPTIONS: ReadonlyArray<readonly [RiderVehicle, string
   ['van', 'Van or motorhome', 'Cars and vans'],
 ];
 export const RIDER_VEHICLE_GROUPS: readonly RiderVehicleGroup[] = ['Motorcycles', 'Cars and vans'];
+export const IOS_RIDER_VEHICLE_GROUPS = [
+  { title: 'Cars, vans and motorhomes', options: [['car', 'Car'], ['van', 'Van'], ['motorhome', 'Motorhome']] },
+  { title: 'Two wheels', options: [['motorcycle', 'Motorcycle'], ['scooter', 'Scooter'], ['moped', 'Moped'], ['pedal_bike', 'Pedal bike']] },
+] as const satisfies ReadonlyArray<{ title: string; options: ReadonlyArray<readonly [IosRiderVehicle, string]> }>;
+
+export function riderVehicleIdentity(vehicle: RiderVehicle, platform?: string): RiderVehicle {
+  return platform === 'ios' && (vehicle === 'motorcycle_large' || vehicle === 'motorcycle_small') ? 'motorcycle' : vehicle;
+}
+
+/** Only routes reviewed for a legacy category; not a navigation mode. */
+export function riderVehicleRouteEligibility(vehicle: RiderVehicle): VehicleCategory | null {
+  switch (vehicle) {
+    case 'motorcycle': return 'motorcycle_small';
+    case 'moped': return 'scooter';
+    case 'motorhome': return 'van';
+    case 'pedal_bike': return null;
+    default: return vehicle;
+  }
+}
+
 export function riderVehicleLabel(vehicle: RiderVehicle, platform?: string): string {
-  // iOS presentation only. Stored IDs and route eligibility never depend on labels.
   if (platform === 'ios') {
-    if (vehicle === 'motorcycle_large') return 'Motorcycle, over 125 cc';
-    if (vehicle === 'motorcycle_small') return 'Motorcycle, 125 cc or less';
+    const identity = riderVehicleIdentity(vehicle, platform);
+    for (const group of IOS_RIDER_VEHICLE_GROUPS) {
+      const option = group.options.find(([id]) => id === identity);
+      if (option) return option[1];
+    }
+    return '';
   }
   return RIDER_VEHICLE_OPTIONS.find(([option]) => option === vehicle)?.[1] ?? '';
 }
-/** Compact iOS Settings summary; the picker still shows the full labels. */
 export function riderVehicleSummary(vehicle: RiderVehicle, platform?: string): string {
-  if (platform !== 'ios') return riderVehicleLabel(vehicle, platform);
-  switch (vehicle) {
-    case 'motorcycle_large': return 'Over 125 cc';
-    case 'motorcycle_small': return '125 cc or less';
-    case 'scooter': return 'Scooter / moped';
-    case 'van': return 'Van / motorhome';
-    default: return riderVehicleLabel(vehicle, platform);
-  }
+  return riderVehicleLabel(vehicle, platform);
 }
 export function riderVehicleStorageKey(riderId: string): string {
   return `@rider-comms/settings/vehicle/${riderId}`;
 }
-export function parseRiderVehicle(value: string | null): RiderVehicle {
-  return RIDER_VEHICLE_OPTIONS.some(([option]) => option === value) ? value as RiderVehicle : DEFAULT_RIDER_VEHICLE;
+export function parseRiderVehicle(value: string | null, platform?: string): RiderVehicle {
+  if (platform === 'ios' && IOS_RIDER_VEHICLE_GROUPS.some(({ options }) => options.some(([option]) => option === value))) {
+    return value as IosRiderVehicle;
+  }
+  return RIDER_VEHICLE_OPTIONS.find(([option]) => option === value)?.[0] ?? DEFAULT_RIDER_VEHICLE;
 }

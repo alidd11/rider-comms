@@ -25,7 +25,7 @@ import type { AccountSessionSummary } from '../api/client';
 import { NAVIGATION_PROVIDER_OPTIONS, navigationOptionsForPlatform, type NavigationProvider } from '../navigationPreference';
 import { TOLL_EXEMPTION_OPTIONS, TOLLS_EXEMPTIONS_RELEASED } from '../tollExemptionPreference';
 import { CategoryRow, CheckRow, InfoRow, PlainRow, SegmentedRow, SettingsGroup, SettingsHeader, SwitchRow, usesInsetSettings, useSettingsPalette } from './SettingsListUi';
-import { RIDER_VEHICLE_GROUPS, RIDER_VEHICLE_OPTIONS, riderVehicleLabel, riderVehicleSummary } from '../riderPreferences';
+import { IOS_RIDER_VEHICLE_GROUPS, RIDER_VEHICLE_GROUPS, RIDER_VEHICLE_OPTIONS, riderVehicleLabel, riderVehicleSummary } from '../riderPreferences';
 import { MotorbikeIcon } from '../components/MotorbikeIcon';
 import * as Location from 'expo-location';
 import { PlaceSearchBar } from './PlaceSearchBar';
@@ -34,6 +34,7 @@ import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
 import { disablePush } from '../notifications/pushNotifications';
 import { NotificationsPage } from './NotificationsPage';
+import { NearbyRangeSettings } from './NearbyRangeSettings';
 
 const UNIT_LABELS: Record<UnitSystem, { name: string; blurb: string }> = {
   mi: { name: 'Miles', blurb: 'Use miles and mph.' },
@@ -427,7 +428,7 @@ function MapNavigationPage(): React.JSX.Element {
       <SettingsGroup title="Route options" note={usesInsetSettings
         ? routeAvoidance.ferries
           ? 'Ferry avoidance isn’t supported on iPhone. Turn it off if ferries are acceptable on your route.'
-          : 'Ferry avoidance isn’t supported on iPhone.'
+          : 'Avoid motorways uses in-app driving directions and only shows routes we can verify. Ferry avoidance isn’t supported on iPhone.'
         : 'Route options apply to routes Rider Comms plans.'}>
         <SwitchRow first title="Avoid motorways" value={routeAvoidance.highways} onValueChange={(highways) => setRouteAvoidance({ ...routeAvoidance, highways })} />
         {!TOLLS_EXEMPTIONS_RELEASED ? <SwitchRow title="Avoid tolls" value={routeAvoidance.tolls} onValueChange={(tolls) => setRouteAvoidance({ ...routeAvoidance, tolls })} /> : null}
@@ -530,34 +531,47 @@ function SavedPlacesGroup(): React.JSX.Element {
 function VoiceSoundPage(): React.JSX.Element {
   const { spokenDirections, setSpokenDirections } = useSettings();
   return (
-    <SettingsGroup note="Each route starts with directions spoken or muted. You can still mute or unmute during a ride.">
-      <SwitchRow first title="Spoken directions" value={spokenDirections} onValueChange={setSpokenDirections} />
-    </SettingsGroup>
+    <>
+      <SettingsGroup note="Each route starts with directions spoken or muted. You can still mute or unmute during a ride.">
+        <SwitchRow first title="Spoken directions" value={spokenDirections} onValueChange={setSpokenDirections} />
+      </SettingsGroup>
+      <NearbyRangeSettings />
+    </>
   );
 }
 
 /** Vehicle details: what the rider rides; Routes shows roads that suit it. */
 function VehiclePage(): React.JSX.Element {
-  const ios = Platform.OS === 'ios';
   const { riderVehicle, setRiderVehicle } = useSettings();
+  if (Platform.OS === 'ios') {
+    return (
+      <>
+        <View style={styles.pageSection}>
+          <Text accessibilityRole="header" style={styles.pageSectionTitle}>Your vehicle</Text>
+          <Text style={styles.pageSectionNote}>Choose what you’re riding or driving. Suggested rides use this choice. Check directions suit your vehicle before setting off.</Text>
+        </View>
+        {IOS_RIDER_VEHICLE_GROUPS.map(({ title, options }) => (
+          <SettingsGroup key={title} title={title}>
+            {options.map(([vehicle, label], index) => (
+              <CheckRow key={vehicle} first={index === 0} title={label} selected={riderVehicle === vehicle} onPress={() => setRiderVehicle(vehicle)} />
+            ))}
+          </SettingsGroup>
+        ))}
+      </>
+    );
+  }
   return (
     <>
-      {ios ? (
-        <View style={styles.pageSection}>
-          <Text accessibilityRole="header" style={styles.pageSectionTitle}>Suggested rides</Text>
-          <Text style={styles.pageSectionNote}>Choose which vehicle to use for ride suggestions in Routes. This doesn’t change turn-by-turn directions.</Text>
-        </View>
-      ) : null}
       {RIDER_VEHICLE_GROUPS.map((group, groupIndex) => (
         <SettingsGroup
           key={group}
-          title={ios ? (group === 'Motorcycles' ? 'Motorcycles and scooters' : 'Cars, vans and motorhomes') : group}
-          note={!ios && groupIndex === RIDER_VEHICLE_GROUPS.length - 1
+          title={group}
+          note={groupIndex === RIDER_VEHICLE_GROUPS.length - 1
             ? 'Routes only shows roads we’ve checked suit what you drive or ride.'
             : undefined}
         >
           {RIDER_VEHICLE_OPTIONS.filter(([, , optionGroup]) => optionGroup === group).map(([vehicle], index) => (
-            <CheckRow key={vehicle} first={index === 0} title={riderVehicleLabel(vehicle, Platform.OS)} selected={riderVehicle === vehicle} onPress={() => setRiderVehicle(vehicle)} />
+            <CheckRow key={vehicle} first={index === 0} title={riderVehicleLabel(vehicle)} selected={riderVehicle === vehicle} onPress={() => setRiderVehicle(vehicle)} />
           ))}
         </SettingsGroup>
       ))}

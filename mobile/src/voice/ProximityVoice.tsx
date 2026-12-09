@@ -93,6 +93,8 @@ export function ProximityVoice({
   peerIds = [],
   presenceResumeVersion = 0,
   showHeaderDetails,
+  showTripPeople = false,
+  onCloseTripPeople,
   renderHeaderIssue,
   onHeaderIssueTone,
   summary,
@@ -103,6 +105,9 @@ export function ProximityVoice({
   presenceResumeVersion?: number;
   /** Only when the map also shows the rider avatar. */
   showHeaderDetails: boolean;
+  /** The map shows this sheet from Trip details only while confirmed parked. */
+  showTripPeople?: boolean;
+  onCloseTripPeople?: () => void;
   /** On the iPhone browse map, the shared header owns the warning slot. */
   renderHeaderIssue?: (issue: { message: string; warning: boolean; onRetry: () => void }) => React.ReactNode;
   onHeaderIssueTone?: (tone: 'warning' | 'error' | null) => void;
@@ -162,7 +167,8 @@ export function ProximityVoice({
   const connectedPeers = React.useMemo(() => prunePeerSet(roomConnectedPeers, eligiblePeerIds), [roomConnectedPeers, eligiblePeerIds]);
   const availablePeers = React.useMemo(() => prunePeerSet(remotePeers, connectedPeers), [remotePeers, connectedPeers]);
   const reportHistory = useRecentVoiceReports(riderId, active, Platform.OS === 'ios' && !activeRide, availablePeers, peerNames);
-  const reportAvailable = headerDetailsAvailable && movementState !== 'moving'
+  const tripPeopleAvailable = active && showTripPeople && !lockedForSafety && movementState !== 'moving';
+  const reportAvailable = (headerDetailsAvailable || tripPeopleAvailable) && movementState !== 'moving'
     && (active || movementState === 'stationary');
   const reportAllowed = React.useRef(reportAvailable);
   reportAllowed.current = reportAvailable;
@@ -238,7 +244,8 @@ export function ProximityVoice({
       setMutedPeers(new Set());
       setRecentPeers(new Map());
       setPeopleOpen(false);
-      setManuallyMuted(false);
+      // The shared mute is explicit rider intent. Leaving Nearby or entering
+      // a private ride must not turn the microphone back on.
       return;
     }
 
@@ -315,7 +322,6 @@ export function ProximityVoice({
     presenceResumeVersion,
     refreshVersion,
     resumeVersion,
-    setManuallyMuted,
     startRequest,
   ]);
 
@@ -554,8 +560,11 @@ export function ProximityVoice({
         {!showHeaderDetails ? speakerStatus : null}
       </View>
       <VoicePeopleSheet
-        visible={peopleOpen && headerDetailsAvailable}
-        onClose={() => setPeopleOpen(false)}
+        visible={(peopleOpen && headerDetailsAvailable) || tripPeopleAvailable}
+        onClose={() => {
+          if (showTripPeople) onCloseTripPeople?.();
+          setPeopleOpen(false);
+        }}
         nearbySummary={summary}
         voiceStatus={statusHasIssue && !useSharedIssue ? null : voiceStatus}
         speakerStatus={speakerStatus}

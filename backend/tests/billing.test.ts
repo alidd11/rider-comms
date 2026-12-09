@@ -104,6 +104,21 @@ describe('billing', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Post
     assert.equal((await presence.json() as { radiusMiles: number }).radiusMiles, 6);
   });
 
+  it('clamps an explicit range on expiry and keeps the lower choice on a later purchase', async () => {
+    const rider = 'billing-range';
+    apple.set('2001', {});
+    assert.equal((await postJson(ctx, rider, '/billing/verify', { platform: 'apple', transactionId: '2001' })).status, 200);
+    const choice = await ctx.profileStore.update(rider, { nearbyRangeMiles: 6 });
+    assert.equal(choice.ok, true);
+    await getPool().query('UPDATE rider_profiles SET zone_tier_expires_at = $2 WHERE rider_id = $1', [rider, Date.now() - 1]);
+    assert.equal((await ctx.profileStore.getOrCreate(rider)).nearbyRangeMiles, 1);
+    apple.set('2002', { productId: 'premium_plus_monthly', tier: 'premium_plus' });
+    assert.equal((await postJson(ctx, rider, '/billing/verify', { platform: 'apple', transactionId: '2002' })).status, 200);
+    const upgraded = await ctx.profileStore.getOrCreate(rider);
+    assert.equal(upgraded.zoneTier, 'premium_plus');
+    assert.equal(upgraded.nearbyRangeMiles, 1);
+  });
+
   it('uses the best active subscription across stores', async () => {
     apple.set('2000', {});
     google.set('google-token-1', { productId: 'premium_plus_monthly', tier: 'premium_plus' });

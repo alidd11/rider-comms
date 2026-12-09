@@ -24,6 +24,7 @@ import { styles } from './MapScreen.styles';
 import { ROUTE_UPDATED_NOTICE } from './useInAppNavigation';
 import { haptics } from '../haptics';
 import { RouteStopList } from './RouteStopList';
+import { NavigationMusicControls } from './NavigationMusicControls';
 import type { NavigationStop } from './useInAppNavigation';
 
 // The turn banner uses the guidance colour day and night, with white type;
@@ -255,6 +256,8 @@ export function NavigationTripSummary({
       onRemove: (index: number) => void;
     };
     onSkipStop?: () => void;
+    allowMusicControls?: boolean;
+    onOpenNearbyRiders?: () => void;
   };
 }): React.JSX.Element {
   const { night: isNight, palette } = useNavigationPalette();
@@ -313,6 +316,15 @@ export function NavigationTripSummary({
             ) : null}
           </View>
           <ScrollView style={styles.navigationTripTurns} nestedScrollEnabled>
+            {tripDetails.onOpenNearbyRiders && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Nearby riders"
+                onPress={() => { setExpanded(false); tripDetails.onOpenNearbyRiders?.(); }}
+                style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+                <Ionicons name="people-outline" size={20} color={palette.textPrimary} />
+                <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Nearby riders</Text>
+              </Pressable>
+            )}
+            {tripDetails.allowMusicControls && <NavigationMusicControls />}
             {tripDetails.stopEditor ? (
               <RouteStopList stops={tripDetails.stopEditor.stops} busy={tripDetails.stopEditor.busy}
                 onMove={tripDetails.stopEditor.onMove} onRemove={tripDetails.stopEditor.onRemove} />

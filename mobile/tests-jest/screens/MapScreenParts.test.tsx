@@ -130,7 +130,7 @@ test('the voice button while navigating: tap to mute, hold for Leave Nearby Voic
 
 test('place cards: arrival, and a destination with the host’s regroup action', async () => {
   const onDone = jest.fn();
-  const arrival = await render(<ArrivalCard bottom={0} arrival={{ label: 'Cafe', seconds: 1440, distanceMeters: 13_360 }} unitSystem="mi" onDone={onDone} />);
+  const arrival = await render(<ArrivalCard bottom={0} arrival={{ label: 'Cafe', seconds: 1440, distanceMeters: 13_360, endedAt: 123, recordedDistance: 13_360 }} unitSystem="mi" onDone={onDone} />);
   expect(arrival.getByText('24 min · 8.3 mi')).toBeTruthy();
   await fireEvent.press(arrival.getByRole('button', { name: 'Done' }));
   expect(onDone).toHaveBeenCalled();
@@ -439,7 +439,7 @@ test('the route preview bar: back, another destination, and Route options', asyn
 
   // Riding style and Avoid live behind the options button.
   const options = () => view.getByTestId('route-preview-options');
-  expect(options().props.accessibilityLabel).toBe('Route options, Fastest, avoiding tolls or ferries');
+  expect(options().props.accessibilityLabel).toBe('Route options, Fastest, avoiding tolls');
   expect(view.getByText('1')).toBeTruthy();
   expect(view.queryByTestId('route-preview-style-fastest')).toBeNull();
   await fireEvent.press(options());
@@ -459,7 +459,7 @@ test('the route preview bar: back, another destination, and Route options', asyn
 
   // A style other than Fastest counts too.
   await view.rerender(bar({ preview: { ...PREVIEW, style: 'no_motorways' } }));
-  expect(options().props.accessibilityLabel).toBe('Route options, No motorways, avoiding tolls or ferries');
+  expect(options().props.accessibilityLabel).toBe('Route options, No motorways, avoiding tolls');
   expect(view.getByText('2')).toBeTruthy();
 
   // Add a stop sits above Route options; once there's a stop, it goes.
@@ -532,4 +532,46 @@ test('the parked destination card says Directions, not Start, and does not imply
   await card.rerender(<DestinationCard {...props} loading />);
   const busy = card.getByRole('button', { name: 'Getting directions to Station' });
   expect(busy.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+});
+
+test('arrival saves a ride only on an explicit tap and allows retry after storage failure', async () => {
+  const onSaveRide = jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const onDone = jest.fn();
+  const arrival = { label: 'Cafe', seconds: 120, distanceMeters: 3000, recordedDistance: 3000, endedAt: 123 };
+  const view = await render(<ArrivalCard bottom={0} unitSystem="mi" arrival={arrival} onDone={onDone} onSaveRide={onSaveRide} />);
+  expect(onSaveRide).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByRole('button', { name: 'Save to Recent rides' }));
+  expect(await view.findByText('Couldn’t save this ride. Try again.')).toBeTruthy();
+  await fireEvent.press(view.getByRole('button', { name: 'Save to Recent rides' }));
+  const saved = await view.findByRole('button', { name: 'Ride saved' });
+  expect(saved.props.accessibilityState.disabled).toBe(true);
+  await fireEvent.press(saved);
+  expect(onSaveRide).toHaveBeenCalledTimes(2);
+  await fireEvent.press(view.getByRole('button', { name: 'Done' }));
+  expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+test('iPhone driving preview exposes motorway avoidance, but pedal bikes don’t show driving controls', async () => {
+  const change = jest.fn();
+  const view = await render(
+    <RoutePreviewTopBar
+      top={0} preview={PREVIEW} avoidance={{ highways: true, tolls: false, ferries: false }}
+      motorwayAvoidanceSupported ferryAvoidanceSupported={false}
+      onBack={jest.fn()} onChangeDestination={jest.fn()} onStyle={jest.fn()} onToggleAvoid={change}
+    />
+  );
+  await fireEvent.press(view.getByTestId('route-preview-options'));
+  const toggle = view.getByRole('switch', { name: 'Avoid motorways' });
+  expect(toggle.props.accessibilityState).toEqual({ checked: true, disabled: false });
+  await fireEvent.press(toggle);
+  expect(change).toHaveBeenCalledWith('highways');
+  await view.rerender(
+    <RoutePreviewTopBar
+      top={0} preview={{ ...PREVIEW, mode: 'cycle' }} avoidance={{ highways: true, tolls: false, ferries: false }}
+      motorwayAvoidanceSupported ferryAvoidanceSupported={false}
+      onBack={jest.fn()} onChangeDestination={jest.fn()} onStyle={jest.fn()} onToggleAvoid={change}
+    />
+  );
+  expect(view.queryByTestId('route-preview-options')).toBeNull();
+  expect(view.queryByRole('switch', { name: 'Avoid motorways' })).toBeNull();
 });

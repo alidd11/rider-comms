@@ -30,6 +30,7 @@ const mockMapClient = {
   getSessions: jest.fn(async () => ({ sessions: [] as unknown[] })),
   revokeSession: jest.fn(async (_id: string) => undefined),
   getMe: jest.fn(async () => ({ emailVerified: false })),
+  getProfile: jest.fn(async (_riderId: string) => ({ zoneTier: 'free', unitSystem: 'mi' })),
   resendVerification: jest.fn(async () => ({ sent: true })),
 };
 
@@ -42,6 +43,7 @@ let mockFerries = false;
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNav,
+  useIsFocused: () => true,
   useFocusEffect: (fn: () => void) => jest.requireActual('react').useEffect(fn, [fn]),
 }));
 jest.mock('../../src/settings/SettingsContext', () => ({
@@ -49,7 +51,7 @@ jest.mock('../../src/settings/SettingsContext', () => ({
     avatarId: 'ember', displayName: 'Ali', handle: '@ali', zoneTier: 'free',
     navigationProvider: 'in_app', setNavigationProvider: mockSetNavigation,
     unitSystem: 'mi', loaded: true, setUnitSystem: mockSetUnit,
-    riderVehicle: 'motorcycle_large', setRiderVehicle: mockSetVehicle,
+    riderVehicle: 'motorcycle', setRiderVehicle: mockSetVehicle,
     rideSafeEnabled: true, setRideSafeEnabled: mockRideSafe,
     shareLocation: true, setShareLocation: mockShare,
     spokenDirections: true, setSpokenDirections: mockSpoken,
@@ -190,7 +192,10 @@ test('nested preferences keep a route home and change units, voice and vehicle',
   await fireEvent.press(screen.getByRole('radio', { name: /Kilometres/ }));
   expect(mockSetUnit).toHaveBeenLastCalledWith('km');
   await distance.unmount();
+  mockMapClient.getProfile.mockClear();
   const voice = await openPage('voiceSound');
+  await waitFor(() => expect(mockMapClient.getProfile).toHaveBeenCalledWith('test-rider'));
+  expect(screen.queryByText('Nearby Voice range')).toBeNull();
   await setSwitch('Spoken directions', false);
   expect(mockSpoken).toHaveBeenCalledWith(false);
   await voice.unmount();
@@ -206,18 +211,20 @@ test('nested preferences keep a route home and change units, voice and vehicle',
 test('iPhone vehicle settings describe suggested rides before the choices and only update the saved vehicle', async () => {
   await openPage('vehicle');
   expect(screen.getAllByRole('header').map((node) => node.props.children)).toEqual([
-    'Vehicle details', 'Suggested rides', 'Motorcycles and scooters', 'Cars, vans and motorhomes',
+    'Vehicle details', 'Your vehicle', 'Cars, vans and motorhomes', 'Two wheels',
   ]);
-  expect(screen.getByText(/doesn’t change turn-by-turn directions/)).toBeTruthy();
+  expect(screen.getByText(/Suggested rides use this choice/)).toBeTruthy();
   const options = [
-    ['Motorcycle, over 125 cc', 'motorcycle_large'],
-    ['Motorcycle, 125 cc or less', 'motorcycle_small'],
-    ['Scooter or moped', 'scooter'],
     ['Car', 'car'],
-    ['Van or motorhome', 'van'],
+    ['Van', 'van'],
+    ['Motorhome', 'motorhome'],
+    ['Motorcycle', 'motorcycle'],
+    ['Scooter', 'scooter'],
+    ['Moped', 'moped'],
+    ['Pedal bike', 'pedal_bike'],
   ] as const;
   expect(screen.getAllByRole('radio').map((node) => node.props.accessibilityLabel)).toEqual(options.map(([label]) => label));
-  expect(screen.getByRole('radio', { name: 'Motorcycle, over 125 cc' })).toBeSelected();
+  expect(screen.getByRole('radio', { name: 'Motorcycle' })).toBeSelected();
   for (const [label, value] of options) {
     await fireEvent.press(screen.getByRole('radio', { name: label }));
     expect(mockSetVehicle).toHaveBeenLastCalledWith(value);

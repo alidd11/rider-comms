@@ -64,3 +64,18 @@ test('an open alert loses report permission when its owner screen unmounts', asy
   await view.unmount();
   expect(staleAlert('rider-2')).toBe(false);
 });
+
+test('never grants access to report peers without a loaded rider account', async () => {
+  const connected = new Set(['rider-2']);
+  const view = await renderHook(({ riderId }: { riderId?: string }) =>
+    useRecentVoiceReports(riderId, true, true, connected, names), { initialProps: { riderId: undefined } as { riderId?: string } });
+  expect(view.result.current.peers.size).toBe(0);
+  await act(() => view.result.current.forget('rider-2'));
+  expect(view.result.current.canReport('rider-2')).toBe(false);
+  await view.rerender({ riderId: 'me' });
+  expect(view.result.current.canReport('rider-2')).toBe(true);
+  const oldAlert = view.result.current.canReport;
+  await view.rerender({ riderId: undefined });
+  expect(oldAlert('rider-2')).toBe(false);
+  expect(view.result.current.peers.size).toBe(0);
+});

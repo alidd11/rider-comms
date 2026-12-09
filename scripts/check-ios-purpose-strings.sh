@@ -33,6 +33,7 @@ require CoreMotion NSMotionUsageDescription
 require Contacts NSContactsUsageDescription
 require Photos NSPhotoLibraryUsageDescription
 require Speech NSSpeechRecognitionUsageDescription
+require MediaPlayer NSAppleMusicUsageDescription
 require LocalAuthentication NSFaceIDUsageDescription
 require HealthKit NSHealthShareUsageDescription
 require HomeKit NSHomeKitUsageDescription

@@ -223,10 +223,12 @@ test('creates an account, seeds the profile name and asks the rider to verify th
   expect(mockClientImpl.signUp).not.toHaveBeenCalled();
 
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'new@example.com');
-  await fireEvent.changeText(screen.getByLabelText('Password'), 'abc123!');
-  await press('Create account');
-  expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 8 and 128 characters, including at least one special character (for example, ! or #).');
-  expect(mockClientImpl.signUp).not.toHaveBeenCalled();
+  for (const invalidPassword of ['abc123!', 'abcdefgh']) {
+    await fireEvent.changeText(screen.getByLabelText('Password'), invalidPassword);
+    await press('Create account');
+    expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 8 and 128 characters, including at least one special character (for example, ! or #).');
+    expect(mockClientImpl.signUp).not.toHaveBeenCalled();
+  }
 
   await fireEvent.changeText(screen.getByLabelText('Password'), '1234567!');
   await press('Create account');
@@ -285,13 +287,15 @@ test('recovers a password: request a code, then reset and return to login', asyn
   expect(mockClientImpl.resetPassword).not.toHaveBeenCalled();
 
   await fireEvent.changeText(screen.getByLabelText('Password reset code'), '  code-123  ');
-  await fireEvent.changeText(screen.getByLabelText('New password'), 'abcdefgh');
+  for (const invalidPassword of ['abc123!', 'abcdefgh']) {
+    await fireEvent.changeText(screen.getByLabelText('New password'), invalidPassword);
+    await press('Reset password');
+    expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 8 and 128 characters, including at least one special character (for example, ! or #).');
+    expect(mockClientImpl.resetPassword).not.toHaveBeenCalled();
+  }
+  await fireEvent.changeText(screen.getByLabelText('New password'), 'reset23!');
   await press('Reset password');
-  expect(screen.getByRole('alert')).toHaveTextContent('Use a password between 8 and 128 characters, including at least one special character (for example, ! or #).');
-  expect(mockClientImpl.resetPassword).not.toHaveBeenCalled();
-  await fireEvent.changeText(screen.getByLabelText('New password'), 'new-password-12');
-  await press('Reset password');
-  expect(mockClientImpl.resetPassword).toHaveBeenCalledWith('code-123', 'new-password-12');
+  expect(mockClientImpl.resetPassword).toHaveBeenCalledWith('code-123', 'reset23!');
   expect(await screen.findByText('Password updated. Sign in again on each device.')).toBeTruthy();
   expect(screen.getByText('Sign in')).toBeTruthy();
 });
@@ -349,6 +353,12 @@ async function waitForRecheck(): Promise<void> {
 }
 
 test('opens with the saved session when there is no signal at launch, then checks it again', async () => {
+  // The production retry jitter can place two checks inside a large fake-time
+  // advance. Fix the jitter here so each step observes one retry, not a race.
+  jest.spyOn(Math, 'random').mockReturnValue(0.5);
+  const advanceOneRetry = async () => {
+    await act(async () => { await jest.advanceTimersByTimeAsync(1_500); });
+  };
   mockGetItemAsync.mockResolvedValue(JSON.stringify({ riderId: 'rider_me', token: 'tok', emailVerified: false, termsAccepted: true }));
   mockClientImpl.getMe
     .mockRejectedValueOnce(new TypeError('Network request failed'))
@@ -358,9 +368,10 @@ test('opens with the saved session when there is no signal at launch, then check
   expect(await screen.findByText('Signed in content')).toBeTruthy();
   expect(screen.queryByText('We couldn’t check your saved session. Retry or sign in again.')).toBeNull();
 
-  await waitForRecheck();
+  expect(mockClientImpl.getMe).toHaveBeenCalledTimes(1);
+  await advanceOneRetry();
   expect(mockClientImpl.getMe).toHaveBeenCalledTimes(2);
-  await waitForRecheck();
+  await advanceOneRetry();
   expect(mockClientImpl.getMe).toHaveBeenCalledTimes(3);
   // The server's newer answer is saved for the next launch.
   expect(mockSetItemAsync).toHaveBeenLastCalledWith(KEY, expect.stringContaining('"emailVerified":true'));

@@ -334,7 +334,7 @@ test('ride history shows actual saved rides, distinguishes missing distance and 
       <RideHistoryScreen navigation={nav as never} route={{ key: 'RideHistory', name: 'RideHistory' } as never} />
     </SafeAreaProvider>);
     await act(async () => {});
-    expect(screen.getByText('Completed group rides saved on this phone.')).toBeTruthy();
+    expect(screen.getByText('Group rides and guided rides saved on this phone.')).toBeTruthy();
     expect(screen.getByText('Today')).toBeTruthy();
     expect(screen.getByText('Yesterday')).toBeTruthy();
     expect(screen.getByText(/Just you · 0 mi$/)).toBeTruthy();
@@ -354,5 +354,5 @@ test('history describes what will appear when no rides are saved', async () => {
     <RideHistoryScreen navigation={navigation() as never} route={{ key: 'RideHistory', name: 'RideHistory' } as never} />
   </SafeAreaProvider>);
   await act(async () => {});
-  expect(screen.getByText('Your completed group rides will appear here.')).toBeTruthy();
+  expect(screen.getByText('Completed group rides and guided rides you save will appear here.')).toBeTruthy();
 });

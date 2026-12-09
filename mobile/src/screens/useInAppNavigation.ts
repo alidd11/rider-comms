@@ -108,6 +108,8 @@ export interface NavigationArrival {
   label: string | null;
   seconds: number;
   distanceMeters: number;
+  endedAt: number;
+  recordedDistance: number | null;
 }
 
 /** Room under the trip for the route preview card, and above it for the
@@ -121,11 +123,24 @@ function withoutAlternatives(route: InAppNavigationRoute): InAppNavigationRoute 
   return rest;
 }
 
+type NavigationMode = 'drive' | 'cycle';
+type TripRouting = { mode: NavigationMode; avoidance: RouteAvoidance };
+
+function routeErrorMessage(error: unknown): string | undefined {
+  const code = error instanceof ApiError && error.body && typeof error.body === 'object'
+    ? (error.body as Record<string, unknown>).error : error instanceof Error ? error.message : null;
+  if (code === 'apple_no_motorway_free_route') return 'No route without motorways was found. No motorway route was substituted.';
+  if (code === 'apple_motorway_verification_unavailable') return 'We couldn’t verify a route without motorways. No motorway route was substituted.';
+  if (code === 'apple_no_cycling_route' || code === 'apple_cycling_unavailable') return 'No cycling route is available. We won’t switch to driving directions.';
+  return undefined;
+}
+
 /** The ways there, shown before Start (RoutePreviewSheet). */
 export interface RoutePreview {
   target: NavigationTarget;
   /** Fastest, Twisty or No motorways, for this trip (shared RouteStyle). */
   style: RouteStyle;
+  mode?: NavigationMode;
   routes: InAppNavigationRoute[];
   /** Shared routeChoices for routes: time, tag (Fastest, Twisty, +6 min). */
   choices: RouteChoice[];
@@ -235,6 +250,7 @@ export function useInAppNavigation(
   routeAvoidance: RouteAvoidance = DEFAULT_ROUTE_AVOIDANCE,
   spokenDirections = true,
   lockedForStopEditing = false,
+  mode: NavigationMode = 'drive',
 ): InAppNavigation {
   const stopEditingLocked = React.useRef(lockedForStopEditing);
   stopEditingLocked.current = lockedForStopEditing;
@@ -246,8 +262,13 @@ export function useInAppNavigation(
   // Read through a ref so a settings change doesn't rebuild the route callbacks.
   const routeAvoidanceRef = React.useRef(routeAvoidance);
   routeAvoidanceRef.current = routeAvoidance;
+  const modeRef = React.useRef(mode);
+  modeRef.current = mode;
+  const activeTripRouting = React.useRef<TripRouting | null>(null);
+  const previewReplanning = React.useRef(false);
+  const nextTripRouting = React.useCallback((): TripRouting => ({ mode: modeRef.current, avoidance: routeAvoidanceRef.current }), []);
   const [activeRoute, setActiveRoute] = React.useState<InAppNavigationRoute | null>(null);
-  const [routePreview, setRoutePreview] = React.useState<(RoutePreview & { origin: { lat: number; lon: number }; stop: NavigationStop | null }) | null>(null);
+  const [routePreview, setRoutePreview] = React.useState<(RoutePreview & { origin: { lat: number; lon: number }; stop: NavigationStop | null; routing: TripRouting }) | null>(null);
   const routePlanRequest = React.useRef(0);
   React.useEffect(() => () => { routePlanRequest.current += 1; }, []);
   const routePreviewRef = React.useRef(routePreview);
@@ -320,12 +341,14 @@ export function useInAppNavigation(
     target: NavigationTarget,
     via: NavigationStop | null,
     planned: readonly NavigationStop[],
-    avoidance = routeAvoidanceRef.current,
+    routing = activeTripRouting.current ?? nextTripRouting(),
   ): Promise<InAppNavigationRoute> => {
+    if (routing.mode === 'cycle') return client.getCyclingRoute(origin, target, via, planned);
+    const { avoidance } = routing;
     if (planned.length) return client.getDrivingRoute(origin, target, avoidance, via, planned);
     if (via) return client.getDrivingRoute(origin, target, avoidance, via);
     return client.getDrivingRoute(origin, target, avoidance);
-  }, [client]);
+  }, [client, nextTripRouting]);
   // Where the rider is and how long is left there, from the latest fix, for
   // the faster-route check.
   const latestRouteProgress = React.useRef<{ route: InAppNavigationRoute; here: { lat: number; lon: number }; remainingSeconds: number } | null>(null);
@@ -576,6 +599,7 @@ export function useInAppNavigation(
   const finishInAppNavigation = React.useCallback((arrived = false) => {
     const lastProgress = latestRouteProgress.current;
     latestRouteProgress.current = null;
+    activeTripRouting.current = null;
     const latestIosFixIsFresh = Date.now() - latestIosNavigationFixAt.current <= 15_000;
     const browseCentre = latestIosFixIsFresh && lastProgress ? lastProgress.here : browseLocation.current;
     setActiveRoute(null);
@@ -610,10 +634,12 @@ export function useInAppNavigation(
     arrivalStoppedSince.current = null;
     const trip = tripRef.current;
     tripRef.current = null;
+    const endedAt = Date.now();
     setNavigationArrival(arrived && trip ? {
-      label: trip.label,
-      seconds: navigationTripSeconds(trip.trip, Date.now()),
+      label: trip.label, endedAt,
+      seconds: navigationTripSeconds(trip.trip, endedAt),
       distanceMeters: trip.trip.distanceMeters,
+      recordedDistance: trip.trip.last ? trip.trip.distanceMeters : null,
     } : null);
     if (Platform.OS === 'ios') {
       // Reset the whole browsing camera at once. A partial orientation
@@ -661,7 +687,7 @@ export function useInAppNavigation(
   const requestInAppReroute = React.useCallback(async (
     origin: { lat: number; lon: number },
     target: NavigationTarget,
-    onFailure: () => void,
+    onFailure: (message?: string) => void,
   ) => {
     const update = beginNavRouteUpdate(true);
     try {
@@ -670,8 +696,8 @@ export function useInAppNavigation(
       const [via, pending] = routeStops();
       const nextRoute = await getRouteThroughStops(origin, target, via, pending);
       if (update === navRouteUpdate.current && stops === navigationStopsRef.current && checkpoints === curatedStopsRef.current) applyInAppRoute(nextRoute, origin, target, true);
-    } catch {
-      if (update === navRouteUpdate.current) onFailure();
+    } catch (error) {
+      if (update === navRouteUpdate.current) onFailure(routeErrorMessage(error));
     } finally {
       if (update === navRouteUpdate.current) navRerouting.current = false;
     }
@@ -682,7 +708,7 @@ export function useInAppNavigation(
   // saying so rather than asking for a tap the rider can't make.
   const navigatingTo = activeRoute ? navigationDestination : null;
   React.useEffect(() => {
-    if (!navigatingTo) return;
+    if (!navigatingTo || activeTripRouting.current?.mode === 'cycle') return;
     let checking = false;
     const timer = setInterval(() => {
       const progress = latestRouteProgress.current;
@@ -853,14 +879,17 @@ export function useInAppNavigation(
     { preview = true, origin: freshOrigin }: { preview?: boolean; origin?: { lat: number; lon: number } | null } = {},
   ): Promise<void> => {
     const request = ++routePlanRequest.current;
+    const routing = nextTripRouting();
+    previewReplanning.current = true;
     setNavigationLoading(true);
     setNavigationNotice(null);
     try {
       const fix = freshOrigin ?? currentLocation ?? await requestCurrentLocation(true);
       if (!fix || request !== routePlanRequest.current) return;
       const origin = { lat: fix.lat, lon: fix.lon };
-      const planned = await getRouteThroughStops(origin, target, null, []);
-      if (request !== routePlanRequest.current) return;
+      const planned = await getRouteThroughStops(origin, target, null, [], routing);
+      if (request !== routePlanRequest.current || routing.mode !== modeRef.current
+        || (routing.mode === 'drive' && routeAvoidanceRef.current.highways && !routing.avoidance.highways)) return;
       updateCuratedStops([]);
       setNavigationStop(null);
       const routes = [planned, ...(planned.alternatives ?? [])].map(withoutAlternatives);
@@ -868,9 +897,12 @@ export function useInAppNavigation(
       if (preview) {
         // The ways there first, with the whole trip in view between the
         // from/to bar and the card.
-        setRoutePreview({ origin, target, style: 'fastest', routes, choices: routeChoices(routes), index: fastest, stop: null });
+        const next = { origin, target, style: 'fastest' as const, routing, mode: routing.mode, routes, choices: routeChoices(routes), index: fastest, stop: null };
+        routePreviewRef.current = next;
+        setRoutePreview(next);
         if (Platform.OS !== 'ios') fitPreview(routes);
       } else {
+        activeTripRouting.current = routing;
         applyInAppRoute(routes[fastest]!, origin, target, false);
         clearPlaceCards();
       }
@@ -882,20 +914,25 @@ export function useInAppNavigation(
         && 'error' in (routeError.body as Record<string, unknown>)
         ? String((routeError.body as Record<string, unknown>).error)
         : routeError instanceof Error ? routeError.message : '';
-      const message = routeErrorCode === 'directions_not_configured'
+      const message = routeErrorMessage(routeError) ?? (routing.mode === 'cycle'
+        ? 'Couldn’t plan a cycling route. Try again.'
+        : routeErrorCode === 'directions_not_configured'
         ? (Platform.OS === 'ios'
           ? 'Navigation isn’t available right now. Try again or open the destination in Apple Maps.'
           : 'Rider Comms navigation isn’t available right now. Choose Google Maps, Waze or Apple Maps in Settings → Map & navigation.')
         : routeErrorCode === 'directions_no_route'
           ? 'No driving route was found for that destination.'
-          : 'Couldn’t plan that route. Try again or choose another navigation app.';
+          : 'Couldn’t plan that route. Try again or choose another navigation app.');
       Alert.alert('Couldn’t start navigation', routeErrorCode === 'apple_ferry_avoidance_unavailable'
         ? 'Apple Maps routing doesn’t support avoiding ferries. Your preference is unchanged. If a ferry is acceptable, turn off Avoid ferries in Settings → Map & navigation and try again.'
         : message);
     } finally {
-      if (request === routePlanRequest.current) setNavigationLoading(false);
+      if (request === routePlanRequest.current) {
+        previewReplanning.current = false;
+        setNavigationLoading(false);
+      }
     }
-  }, [applyInAppRoute, clearPlaceCards, currentLocation, fitPreview, getRouteThroughStops, requestCurrentLocation, setNavigationStop, updateCuratedStops]);
+  }, [applyInAppRoute, clearPlaceCards, currentLocation, fitPreview, getRouteThroughStops, nextTripRouting, requestCurrentLocation, setNavigationStop, updateCuratedStops]);
 
   const chooseRoutePreview = React.useCallback((index: number) => {
     const current = routePreviewRef.current;
@@ -908,6 +945,7 @@ export function useInAppNavigation(
 
   const closeRoutePreview = React.useCallback(() => {
     routePlanRequest.current += 1;
+    previewReplanning.current = false;
     routePreviewRef.current = null;
     setRoutePreview(null);
     setNavigationLoading(false);
@@ -923,17 +961,19 @@ export function useInAppNavigation(
     stops: readonly NavigationStop[] = routePreviewRef.current?.stops ?? [],
   ): Promise<boolean> => {
     const planning = routePreviewRef.current;
-    if (!planning) return false;
+    if (!planning || previewReplanning.current) return false;
     const request = ++routePlanRequest.current;
+    previewReplanning.current = true;
     setNavigationLoading(true);
     try {
       const asked = { ...avoidance, highways: routeStyleAvoidsMotorways(style, avoidance.highways) };
+      const routing = { mode: planning.routing.mode, avoidance: asked };
       const [via, ...ordered] = stops;
-      const planned = await getRouteThroughStops(planning.origin, planning.target, via ?? null, ordered, asked);
+      const planned = await getRouteThroughStops(planning.origin, planning.target, via ?? null, ordered, routing);
       if (request !== routePlanRequest.current || routePreviewRef.current !== planning
         || (Platform.OS === 'ios' && stopEditPending.current && stopEditingLocked.current)) return false;
       const routes = [planned, ...(planned.alternatives ?? [])].map(withoutAlternatives);
-      const preview = { ...planning, style, stop: via ?? null, stops, routes, choices: routeChoices(routes), index: routeIndexForStyle(routes, style) };
+      const preview = { ...planning, routing, style, stop: via ?? null, stops, routes, choices: routeChoices(routes), index: routeIndexForStyle(routes, style) };
       routePreviewRef.current = preview;
       setRoutePreview(preview);
       if (Platform.OS !== 'ios') fitPreview(routes);
@@ -941,7 +981,10 @@ export function useInAppNavigation(
     } catch {
       return false;
     } finally {
-      if (request === routePlanRequest.current) setNavigationLoading(false);
+      if (request === routePlanRequest.current) {
+        previewReplanning.current = false;
+        setNavigationLoading(false);
+      }
     }
   }, [fitPreview, getRouteThroughStops]);
   planRoutePreviewRef.current = planRoutePreview;
@@ -960,8 +1003,10 @@ export function useInAppNavigation(
 
   const startRoutePreview = React.useCallback(() => {
     const current = routePreviewRef.current;
-    if (!current) return;
+    if (!current || (previewReplanning.current && !stopEditPending.current) || current.routing.mode !== modeRef.current
+      || (current.routing.mode === 'drive' && routeAvoidanceRef.current.highways && !current.routing.avoidance.highways)) return;
     const { routes, index, origin, target, stop, stops } = current;
+    activeTripRouting.current = current.routing;
     closeRoutePreview();
     applyInAppRoute(routes[index]!, origin, target, false);
     // Reroutes keep going through the stop until the rider gets there.
@@ -983,7 +1028,12 @@ export function useInAppNavigation(
     setNavigationLoading(true);
     setNavigationNotice(null);
     try {
-      const calculated = await client.getDrivingRoute(origin, destination, routeAvoidanceRef.current, undefined, pending);
+      const routing = nextTripRouting();
+      const calculated = routing.mode === 'cycle'
+        ? await client.getCyclingRoute(origin, destination, undefined, pending)
+        : await client.getDrivingRoute(origin, destination, routing.avoidance, undefined, pending);
+      if (routing.mode !== modeRef.current || (routing.mode === 'drive' && routeAvoidanceRef.current.highways && !routing.avoidance.highways)) return;
+      activeTripRouting.current = routing;
       setNavigationStop(null);
       curatedFinishReplanAt.current = null;
       setCuratedOrder([route.start, ...route.waypoints]);
@@ -992,12 +1042,12 @@ export function useInAppNavigation(
       setSelectedPlace(null);
       setNavigationTarget(null);
       setSelectedHazardId(null);
-    } catch {
-      Alert.alert('Couldn’t plan the scenic route', 'Couldn’t calculate the full route through every planned stop. Check road conditions and try again.');
+    } catch (error) {
+      Alert.alert('Couldn’t plan the scenic route', routeErrorMessage(error) ?? 'Couldn’t calculate the full route through every planned stop. Check road conditions and try again.');
     } finally {
       setNavigationLoading(false);
     }
-  }, [applyInAppRoute, client, requestCurrentLocation, setNavigationStop, setNavigationTarget, setSelectedHazardId, setSelectedPlace, updateCuratedStops]);
+  }, [applyInAppRoute, client, nextTripRouting, requestCurrentLocation, setNavigationStop, setNavigationTarget, setSelectedHazardId, setSelectedPlace, updateCuratedStops]);
 
   React.useEffect(() => {
     if (!activeRoute || !currentNavigationStep || navigationMuted) return;
@@ -1323,8 +1373,9 @@ export function useInAppNavigation(
         navOffRouteSince.current = null;
         setNavigationNotice('Rerouting…');
         if (!navigationMutedRef.current) speakNavigationPrompt('Rerouting.');
-        void watchActions.current.requestInAppReroute(raw, navigationDestination, () => {
-          setNavigationNotice('Couldn’t reroute. Continue with caution.');
+        void watchActions.current.requestInAppReroute(raw, navigationDestination, (message) => {
+          if (message) setNavigationNotice(message);
+          else setNavigationNotice('Couldn’t reroute. Continue with caution.');
         });
       }
     ).then((value) => {
@@ -1410,7 +1461,7 @@ export function useInAppNavigation(
     }),
     stopFollowingRoute,
     resumeFollowingRoute,
-    routePreview: routePreview ? { target: routePreview.target, style: routePreview.style, routes: routePreview.routes, choices: routePreview.choices, index: routePreview.index, stop: routePreview.stop, stops: routePreview.stops } : null,
+    routePreview: routePreview ? { target: routePreview.target, style: routePreview.style, mode: routePreview.mode, routes: routePreview.routes, choices: routePreview.choices, index: routePreview.index, stop: routePreview.stop, stops: routePreview.stops } : null,
     chooseRoutePreview,
     startRoutePreview,
     closeRoutePreview,

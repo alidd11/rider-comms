@@ -3,6 +3,7 @@ import type { Rider, ZonePair, ZoneTransition } from '@rider-comms/shared';
 import type { PoolClient } from 'pg';
 import { ensureMigrated, getPool } from './db.ts';
 import { latLonBoundingBox } from './geoBoundingBox.ts';
+import { activeRadiusSql, voiceRadiusGuardSql } from './nearbyRadiusSql.ts';
 
 export interface PresenceUpdateResult {
   transitions: ZoneTransition[];
@@ -53,6 +54,7 @@ interface RiderPresenceRow {
   lat: number;
   lon: number;
   radius_miles: number;
+  explicit_radius?: boolean;
   accuracy_meters: number;
   updated_at: string | number;
 }
@@ -72,6 +74,7 @@ function rowToRider(row: RiderPresenceRow): Rider {
     id: row.rider_id,
     location: { lat: Number(row.lat), lon: Number(row.lon) },
     radiusMiles: Number(row.radius_miles),
+    ...(row.explicit_radius ? { radiusIsExplicit: true } : {}),
     updatedAt: Number(row.updated_at),
   };
 }
@@ -103,16 +106,20 @@ export class PresenceStore {
   }
 
   private async loadCandidates(client: PoolClient, rider: Rider, cutoff: number): Promise<Rider[]> {
-    const box = latLonBoundingBox(rider.location, MAX_ZONE_RADIUS_MILES * ZONE_EXIT_HYSTERESIS, 5);
+    const box = latLonBoundingBox(rider.location, MAX_ZONE_RADIUS_MILES * ZONE_EXIT_HYSTERESIS, 6);
     const { minLat, maxLat, longitudeClause } = box;
-    const values: unknown[] = [rider.id, cutoff, minLat, maxLat, ...box.longitudeParams];
+    const values: unknown[] = [rider.id, cutoff, minLat, maxLat, Date.now(), ...box.longitudeParams];
+    const currentRadius = activeRadiusSql('candidate', 'profile', '$5');
 
     const { rows } = await client.query<RiderPresenceRow>(
-      `SELECT rider_id, lat, lon, radius_miles, accuracy_meters, updated_at
-       FROM rider_presence
-       WHERE rider_id <> $1
-         AND updated_at >= $2
-         AND lat BETWEEN $3 AND $4
+      `SELECT candidate.rider_id, candidate.lat, candidate.lon, candidate.accuracy_meters, candidate.updated_at,
+              (${currentRadius}) AS radius_miles,
+              (profile.nearby_range_miles IS NOT NULL OR (${currentRadius}) < candidate.radius_miles) AS explicit_radius
+       FROM rider_presence candidate
+       LEFT JOIN rider_profiles profile ON profile.rider_id = candidate.rider_id
+       WHERE candidate.rider_id <> $1
+         AND candidate.updated_at >= $2
+         AND candidate.lat BETWEEN $3 AND $4
          ${longitudeClause}`,
       values
     );
@@ -317,15 +324,17 @@ export class PresenceStore {
     const { rows } = await getPool().query<{ peer_id: string }>(
       `SELECT CASE WHEN pair.rider_a = $1 THEN pair.rider_b ELSE pair.rider_a END AS peer_id
        FROM presence_zone_pairs pair
-       JOIN rider_presence actor ON actor.rider_id = $1 AND actor.updated_at >= $2
+       JOIN rider_presence origin ON origin.rider_id = $1 AND origin.updated_at >= $2
        JOIN rider_presence peer
          ON peer.rider_id = CASE WHEN pair.rider_a = $1 THEN pair.rider_b ELSE pair.rider_a END
         AND peer.updated_at >= $2
-       WHERE pair.rider_a = $1 OR pair.rider_b = $1
-       -- Closest first (an equirectangular estimate is plenty within a
-       -- zone), so a capped caller keeps the riders that matter most.
-       ORDER BY power(peer.lat - actor.lat, 2) + power((peer.lon - actor.lon) * cos(radians(actor.lat)), 2), peer_id`,
-      [riderId, cutoff]
+       LEFT JOIN rider_profiles peer_profile ON peer_profile.rider_id = peer.rider_id
+       LEFT JOIN rider_profiles origin_profile ON origin_profile.rider_id = origin.rider_id
+       WHERE (pair.rider_a = $1 OR pair.rider_b = $1)
+         AND ${voiceRadiusGuardSql('$3')}
+       -- Rank only after current entitlement and chosen-range checks.
+       ORDER BY power(peer.lat - origin.lat, 2) + power((peer.lon - origin.lon) * cos(radians(origin.lat)), 2), peer_id`,
+      [riderId, cutoff, now]
     );
     return rows.map((row) => row.peer_id);
   }
@@ -350,7 +359,10 @@ export class PresenceStore {
       JOIN rider_presence peer
         ON peer.rider_id = CASE WHEN pair.rider_a = origin.rider_id THEN pair.rider_b ELSE pair.rider_a END
        AND peer.updated_at >= $2
+      LEFT JOIN rider_profiles peer_profile ON peer_profile.rider_id = peer.rider_id
+      LEFT JOIN rider_profiles origin_profile ON origin_profile.rider_id = origin.rider_id
       WHERE (pair.rider_a = origin.rider_id OR pair.rider_b = origin.rider_id)
+        AND ${voiceRadiusGuardSql('$4')}
         AND NOT EXISTS (
           SELECT 1 FROM rider_blocks block
           WHERE (block.rider_id = origin.rider_id AND block.blocked_rider_id = peer.rider_id)
@@ -373,7 +385,7 @@ export class PresenceStore {
          WHERE reverse_choice.peer_id = $1
        )
        ORDER BY choice.distance, choice.peer_id`,
-      [riderId, cutoff, limit],
+      [riderId, cutoff, limit, now],
     );
     return rows.map((row) => row.peer_id);
   }

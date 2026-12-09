@@ -6,6 +6,7 @@ import {
   NAV_GPS_STALE_NOTICE,
   NAV_GPS_UNAVAILABLE_NOTICE,
   NavigationGpsTracker,
+  hasStoppedNavigationFix,
   isNavigationGpsNotice,
   navigationGpsNotice,
 } from '../src/navigationGpsHealth.ts';
@@ -56,4 +57,16 @@ describe('NavigationGpsTracker.reset', () => {
     assert.equal(tracker.recordFix(2_000), false);
     assert.equal(tracker.stateAt(2_000), 'healthy');
   });
+});
+
+
+it('Nearby join requires a valid stopped navigation fix even when Ride Safe is not locked', () => {
+  for (const speed of [null, Number.NaN, Number.POSITIVE_INFINITY, -1, 0.51, 12]) {
+    assert.equal(hasStoppedNavigationFix(speed, null), false);
+  }
+  for (const health of ['stale', 'unavailable', 'permission-denied'] as const) {
+    assert.equal(hasStoppedNavigationFix(0, navigationGpsNotice(health)), false);
+  }
+  assert.equal(hasStoppedNavigationFix(0, null), true);
+  assert.equal(hasStoppedNavigationFix(0.5, 'Rerouting…'), true);
 });

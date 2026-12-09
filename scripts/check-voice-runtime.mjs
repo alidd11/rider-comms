@@ -313,13 +313,23 @@ assert.match(
 );
 assert.match(
   mapScreenSource,
-  /const \[publicLive, setPublicLive\] = React\.useState\(false\)/,
+  /const \[requestedLive, setPublicLive\] = React\.useState\(false\)/,
   'Native Nearby must require a fresh opt-in for each mounted app session',
 );
 assert.match(
   mapScreenSource,
-  /if \(publicLive && \(!shareLocation \|\| activeRide\)\) setPublicLive\(false\)/,
+  /if \(!requestedLive\) return;[\s\S]*?else if \(!shareLocation \|\| activeRide\) \{\s*setPublicLive\(false\)/,
   'Native Nearby must stop public presence when consent is disabled or a private ride becomes active',
+);
+assert.match(
+  mapScreenSource,
+  /const publicLive = requestedLive && routeEligible/,
+  'iPhone Nearby Voice must drop immediately when its active route ends',
+);
+assert.match(
+  mapScreenSource,
+  /Platform\.OS !== 'ios' \|\| Boolean\(activeRoute\)/,
+  'The route requirement uses commenced iPhone navigation without changing Android or private rides',
 );
 assert.match(
   mapScreenSource,

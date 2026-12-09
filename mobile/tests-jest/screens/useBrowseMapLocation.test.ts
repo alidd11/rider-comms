@@ -49,3 +49,30 @@ test('takes only fresh local samples and releases the foreground watch when leav
   await act(async () => { receive(fix(stamp + 1, 51.8)); });
   expect(result.current).toBeNull();
 });
+
+test('clears the old dot on background and ignores watch samples predating the resume', async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(10_000);
+  let changeState!: (next: 'active' | 'background') => void;
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    changeState = listener;
+    return { remove: jest.fn() };
+  });
+  permission.mockResolvedValue({ granted: true } as Location.LocationPermissionResponse);
+  const { result } = await renderHook(() => useBrowseMapLocation(true));
+  const sample = (timestamp: number, latitude: number) => ({
+    coords: { latitude, longitude: -0.1, accuracy: 20, altitude: null, altitudeAccuracy: null, heading: null, speed: null },
+    timestamp,
+  });
+  const before = watch.mock.calls[0]![1];
+  await act(async () => { before(sample(10_000, 51.5)); });
+  expect(result.current?.lat).toBe(51.5);
+  await act(async () => { changeState('background'); });
+  expect(result.current).toBeNull();
+  jest.mocked(Date.now).mockReturnValue(12_000);
+  await act(async () => { changeState('active'); });
+  const after = watch.mock.calls[1]![1];
+  await act(async () => { after(sample(11_999, 51.5)); before(sample(12_000, 51.5)); });
+  expect(result.current).toBeNull();
+  await act(async () => { after(sample(12_000, 52.1)); });
+  expect(result.current?.lat).toBe(52.1);
+});

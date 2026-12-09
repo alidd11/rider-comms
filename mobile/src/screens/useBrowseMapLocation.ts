@@ -16,7 +16,7 @@ export function useBrowseMapLocation(enabled: boolean): BrowseMapFix | null {
       watch?.remove();
       watch = undefined;
     };
-    const start = async () => {
+    const start = async (notBefore = 0) => {
       stop();
       const run = generation;
       setFix(null);
@@ -29,7 +29,7 @@ export function useBrowseMapLocation(enabled: boolean): BrowseMapFix | null {
           const { latitude: lat, longitude: lon, accuracy } = sample.coords;
           if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180
             || accuracy === null || !Number.isFinite(accuracy) || accuracy < 0 || !Number.isFinite(sample.timestamp)
-            || Date.now() - sample.timestamp > 15_000) return;
+            || sample.timestamp < notBefore || Date.now() - sample.timestamp > 15_000) return;
           setFix((previous) => previous && previous.timestamp >= sample.timestamp
             ? previous
             : { lat, lon, accuracy, timestamp: sample.timestamp });
@@ -40,8 +40,8 @@ export function useBrowseMapLocation(enabled: boolean): BrowseMapFix | null {
     };
     if (AppState.currentState === 'active') void start();
     const state = AppState.addEventListener('change', (next) => {
-      if (next === 'active') void start();
-      else stop();
+      if (next === 'active') void start(Date.now());
+      else { stop(); setFix(null); }
     });
     return () => { stop(); state.remove(); };
   }, [enabled]);

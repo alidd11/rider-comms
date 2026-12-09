@@ -85,8 +85,8 @@ describe('BillingScreen', () => {
     expect(screen.getByTestId('billing-screen-title')).toHaveTextContent('Your plan');
     expect(await screen.findByText('£4.49 / month')).toBeTruthy();
     expect(screen.getByText('£8.99 / month')).toBeTruthy();
-    expect(screen.getByText('6 mi Nearby range')).toBeTruthy();
-    expect(screen.getByText('20 mi Nearby range')).toBeTruthy();
+    expect(screen.getByText('Up to 6 mi of Nearby Voice')).toBeTruthy();
+    expect(screen.getByText('Up to 20 mi of Nearby Voice')).toBeTruthy();
     expect(screen.getByText('Current')).toBeTruthy();
     expect(screen.getByText(/renews automatically at the same price each month/)).toBeTruthy();
     expect(screen.getByText('Restore purchases')).toBeTruthy();

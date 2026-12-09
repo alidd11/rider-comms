@@ -5,18 +5,22 @@ import type { PlaceSummary, RiderCommsClient } from './client.ts';
 import { distanceToPathMeters, lookAheadCoordinateOnPath, remainingDistanceOnPathMeters } from './directions.ts';
 import type { InAppNavigationRoute, NavigationRouteStep, RouteCoordinate } from './directions';
 
-export type NativeMapsProvider = PlacesClient & Pick<RiderCommsClient, 'getDrivingRoute' | 'searchAlongRoute'>;
+export type NativeMapsProvider = PlacesClient & Pick<RiderCommsClient, 'getDrivingRoute' | 'getCyclingRoute' | 'searchAlongRoute'>;
 type AppleRouteLeg = {
   name: string;
   coordinates: RouteCoordinate[];
   distance: number;
   expectedTravelTime: number;
+  hasHighways?: boolean;
   steps: Omit<NavigationRouteStep, 'durationSeconds'>[];
 };
 type MapKitResult = Omit<PlaceSummary, 'id'>;
 export interface MapKitPlaceBridge {
   savedPlace(identifier: string): Promise<MapKitResult>;
   drivingLeg(origin: [number, number], destination: [number, number], highways: boolean, tolls: boolean, alternatives: boolean): Promise<AppleRouteLeg[]>;
+  routeLeg?(origin: [number, number], destination: [number, number], highways: boolean, tolls: boolean, alternatives: boolean, mode: 'drive' | 'cycle'): Promise<
+    { status: 'ok'; legs: AppleRouteLeg[] } | { status: 'noMotorwayFreeRoute' | 'motorwayVerificationUnavailable' | 'noRoute' }
+  >;
   searchRouteProbe?(query: string, latitude: number, longitude: number, radius: number): Promise<
     { status: 'ok'; places: MapKitResult[] } | { status: 'retryable' }
   >;
@@ -59,31 +63,56 @@ function withMapKitPlaceIds(places: MapKitResult[]): PlaceSummary[] {
 export function createMapKitPlaces(bridge: MapKitPlaceBridge | null): NativeMapsProvider {
   let latestRequest = 0;
   let selection: { token: string; results: Map<string, PlaceSummary>; expiresAt: number } | undefined;
-  return {
-    async getDrivingRoute(origin, destination, avoid, via, waypoints) {
-      if (!bridge) throw new ApiError(503, { error: 'apple_maps_unavailable' });
-      // MapKit does not expose a ferry avoidance control. Never promise that
-      // this route meets a rider's avoid-ferries choice or fall back to Google.
-      if (avoid?.ferries) throw new ApiError(422, { error: 'apple_ferry_avoidance_unavailable' });
-      const stops = [...(via ? [via] : []), ...(waypoints ?? []), destination];
-      const legs: InAppNavigationRoute[] = [];
-      let cursor = origin;
-      const tuple = ({ lat, lon }: RouteCoordinate): [number, number] => [lat, lon];
-      for (const stop of stops) {
-        const [first, ...rest] = await bridge.drivingLeg(tuple(cursor), tuple(stop), !!avoid?.highways, !!avoid?.tolls, stops.length === 1);
-        if (!first) throw new ApiError(503, { error: 'apple_route_unavailable' });
-        const route = appleRoute(first);
-        if (stops.length === 1) return { ...route, alternatives: rest.map(appleRoute) };
-        legs.push(route);
-        cursor = stop;
+  const calculateRoute = async (
+    mode: 'drive' | 'cycle', origin: RouteCoordinate, destination: RouteCoordinate,
+    avoid?: { highways: boolean; tolls: boolean; ferries?: boolean }, via?: RouteCoordinate | null,
+    waypoints?: readonly RouteCoordinate[],
+  ): Promise<InAppNavigationRoute> => {
+    if (!bridge) throw new ApiError(503, { error: 'apple_maps_unavailable' });
+    // MapKit does not expose a ferry avoidance control. Never promise that
+    // this route meets a rider's avoid-ferries choice or fall back to Google.
+    if (avoid?.ferries) throw new ApiError(422, { error: 'apple_ferry_avoidance_unavailable' });
+    if (!bridge.routeLeg && mode === 'cycle') throw new ApiError(503, { error: 'apple_cycling_unavailable' });
+    if (!bridge.routeLeg && avoid?.highways) throw new ApiError(422, { error: 'apple_motorway_verification_unavailable' });
+    const stops = [...(via ? [via] : []), ...(waypoints ?? []), destination];
+    const legs: InAppNavigationRoute[] = [];
+    let cursor = origin;
+    const tuple = ({ lat, lon }: RouteCoordinate): [number, number] => [lat, lon];
+    for (const stop of stops) {
+      let choices: AppleRouteLeg[];
+      if (bridge.routeLeg) {
+        const result = await bridge.routeLeg(tuple(cursor), tuple(stop), !!avoid?.highways, !!avoid?.tolls, stops.length === 1, mode);
+        if (result.status === 'motorwayVerificationUnavailable') throw new ApiError(422, { error: 'apple_motorway_verification_unavailable' });
+        if (result.status === 'noMotorwayFreeRoute') throw new ApiError(422, { error: 'apple_no_motorway_free_route' });
+        choices = result.status === 'ok' ? result.legs : [];
+        if (mode === 'drive' && avoid?.highways && choices.length) {
+          const verified = choices.filter((leg) => leg.hasHighways === false);
+          if (!verified.length && choices.some((leg) => typeof leg.hasHighways !== 'boolean')) {
+            throw new ApiError(422, { error: 'apple_motorway_verification_unavailable' });
+          }
+          choices = verified;
+        }
+      } else {
+        choices = await bridge.drivingLeg(tuple(cursor), tuple(stop), false, !!avoid?.tolls, stops.length === 1);
       }
-      return {
-        coordinates: legs.flatMap((leg) => leg.coordinates),
-        steps: legs.flatMap((leg) => leg.steps),
-        distanceMeters: legs.reduce((sum, leg) => sum + leg.distanceMeters, 0),
-        durationSeconds: legs.reduce((sum, leg) => sum + leg.durationSeconds, 0),
-      };
-    },
+      const [first, ...rest] = choices;
+      if (!first) throw new ApiError(503, { error: mode === 'cycle' ? 'apple_no_cycling_route'
+        : avoid?.highways ? 'apple_no_motorway_free_route' : 'apple_route_unavailable' });
+      const route = appleRoute(first);
+      if (stops.length === 1) return { ...route, alternatives: rest.map(appleRoute) };
+      legs.push(route);
+      cursor = stop;
+    }
+    return {
+      coordinates: legs.flatMap((leg) => leg.coordinates),
+      steps: legs.flatMap((leg) => leg.steps),
+      distanceMeters: legs.reduce((sum, leg) => sum + leg.distanceMeters, 0),
+      durationSeconds: legs.reduce((sum, leg) => sum + leg.durationSeconds, 0),
+    };
+  };
+  return {
+    getDrivingRoute: (origin, destination, avoid, via, waypoints) => calculateRoute('drive', origin, destination, avoid, via, waypoints),
+    getCyclingRoute: (origin, destination, via, waypoints) => calculateRoute('cycle', origin, destination, undefined, via, waypoints),
     async searchAlongRoute(query, path) {
       const start = path[0];
       if (!start || path.length < 2) return { places: [] };

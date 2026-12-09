@@ -11,7 +11,7 @@ const mockFit = jest.fn();
 let mockVehicle: string | null = null;
 const mockAvoidance = { highways: false, tolls: false, ferries: false };
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient }) }));
-jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ riderVehicle: mockVehicle, routeAvoidance: mockAvoidance }) }));
+jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ riderVehicleEligibility: mockVehicle ?? 'motorcycle_large', routeAvoidance: mockAvoidance }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 jest.mock('react-native-maps', () => {
   const R = jest.requireActual<typeof React>('react');

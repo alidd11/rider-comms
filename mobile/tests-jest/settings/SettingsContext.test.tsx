@@ -368,8 +368,8 @@ test('a toll toggle before its saved list loads cannot overwrite stored exemptio
   AsyncStorage.getItem = jest.fn((storageKey: string) => storageKey === key
     ? new Promise<string | null>(resolve => { finishRead = resolve; })
     : originalGet(storageKey));
-  const writeSpy = jest.spyOn(AsyncStorage, 'setItem');
-  // The storage mock is already a jest.fn, so drop the seeding write above.
+  const writeSpy = jest.mocked(AsyncStorage.setItem);
+  // Keep the built-in storage mock installed; only clear its recorded calls.
   writeSpy.mockClear();
   try {
     const { result } = await renderSettings({ getProfile: jest.fn(async () => fakeProfile()) });
@@ -383,7 +383,42 @@ test('a toll toggle before its saved list loads cannot overwrite stored exemptio
     await act(() => { result.current.setTollExemptions(['london_congestion']); });
     await waitFor(() => expect(writeSpy).toHaveBeenCalledWith(key, JSON.stringify(['london_congestion'])));
   } finally {
-    writeSpy.mockRestore();
+    AsyncStorage.getItem = originalGet;
+  }
+});
+
+test('iPhone keeps a saved small motorcycle restriction and reloads a newly chosen pedal bike', async () => {
+  const key = `@rider-comms/settings/vehicle/${RIDER_ID}`;
+  await AsyncStorage.setItem(key, 'motorcycle_small');
+  const client = { getProfile: jest.fn(async () => fakeProfile()), updateProfile: jest.fn() };
+  const initial = await renderSettings(client);
+  await waitFor(() => expect(initial.result.current.riderVehicleEligibility).toBe('motorcycle_small'));
+  expect(initial.result.current.riderVehicle).toBe('motorcycle');
+  await act(() => initial.result.current.setRiderVehicle('motorcycle'));
+  expect(await AsyncStorage.getItem(key)).toBe('motorcycle_small');
+  await act(() => initial.result.current.setRiderVehicle('pedal_bike'));
+  expect(initial.result.current.riderVehicle).toBe('pedal_bike');
+  expect(initial.result.current.riderVehicleEligibility).toBeNull();
+  expect(await AsyncStorage.getItem(key)).toBe('pedal_bike');
+  expect(client.updateProfile).not.toHaveBeenCalled();
+  await initial.unmount();
+  const reloaded = await renderSettings(client);
+  await waitFor(() => expect(reloaded.result.current.riderVehicle).toBe('pedal_bike'));
+});
+
+test('an older vehicle preference read cannot overwrite a new rider selection', async () => {
+  const key = `@rider-comms/settings/vehicle/${RIDER_ID}`;
+  const originalGet = AsyncStorage.getItem;
+  let finish!: (value: string) => void;
+  AsyncStorage.getItem = jest.fn((storageKey: string) => storageKey === key
+    ? new Promise<string>((resolve) => { finish = resolve; }) : originalGet(storageKey));
+  try {
+    const { result } = await renderSettings({ getProfile: async () => fakeProfile() });
+    await act(() => result.current.setRiderVehicle('moped'));
+    await act(async () => { finish('motorcycle_small'); });
+    expect(result.current.riderVehicle).toBe('moped');
+    expect(result.current.riderVehicleEligibility).toBe('scooter');
+  } finally {
     AsyncStorage.getItem = originalGet;
   }
 });

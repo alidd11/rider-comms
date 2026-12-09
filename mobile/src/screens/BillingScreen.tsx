@@ -53,7 +53,7 @@ function PlanCard({
         <View style={styles.planCopy}>
           <Text style={styles.planName}>{option.info.name}</Text>
           {/* "Free" is already the plan's name; only paid plans show a price. */}
-          <Text style={styles.planRange}>{TIER_RADIUS_MILES[option.tier]} mi Nearby range</Text>
+          <Text style={styles.planRange}>Up to {TIER_RADIUS_MILES[option.tier]} mi of Nearby Voice</Text>
           {isPaidTier(option.tier) && showPrice ? (
             <Text style={styles.planPrice}>{terms}</Text>
           ) : null}

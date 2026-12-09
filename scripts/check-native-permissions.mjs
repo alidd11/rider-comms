@@ -55,7 +55,12 @@ assert.equal(expo.ios?.supportsTablet, false, 'The iPad layout would allow rotat
 assert.ok(String(expo.ios?.infoPlist?.NSPhotoLibraryUsageDescription ?? '').startsWith('Rider Comms'), 'NSPhotoLibraryUsageDescription must say Rider Comms does not use photos');
 // An upgraded native SDK links Contacts.framework (check-ios-purpose-strings.sh); Rider Comms never reads contacts.
 assert.ok(String(expo.ios?.infoPlist?.NSContactsUsageDescription ?? '').startsWith('Rider Comms'), 'NSContactsUsageDescription must say Rider Comms does not use contacts');
-assert.equal(expo.ios?.infoPlist?.NSAppleMusicUsageDescription, undefined, 'Rider Comms no longer reads the Music app: drop NSAppleMusicUsageDescription');
+// The optional iOS trip controls only read Apple's current playback locally.
+const musicUse = String(expo.ios?.infoPlist?.NSAppleMusicUsageDescription ?? '');
+assert.match(musicUse, /^Rider Comms.*playing.*pause or skip tracks.*while parked/i,
+  'The Apple Music prompt must explain playback access and the parked-only entry point');
+const musicModule = JSON.parse(await readFile(new URL('../mobile/modules/rider-music/expo-module.config.json', import.meta.url), 'utf8'));
+assert.deepEqual(musicModule.platforms, ['apple'], 'The playback bridge must not request permissions on Android');
 const localNetwork = String(expo.ios?.infoPlist?.NSLocalNetworkUsageDescription ?? '');
 assert.match(localNetwork, /^Rider Comms voice chat.*local network/i, 'The local network prompt must explain the voice connection without making an unverified promise');
 // Android 13+ hides foreground-service notifications without it, and the

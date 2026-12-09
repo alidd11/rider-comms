@@ -18,12 +18,23 @@ import { routeHazardStrip, routeHazards, routeHazardsSummary, type RouteHazardMa
 import { HazardNavigationIcon } from '../components/HazardIcon';
 import { RouteStopList } from './RouteStopList';
 
-export function ArrivalCard({ bottom, arrival, unitSystem, onDone }: {
+export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }: {
   bottom: number;
   arrival: NavigationArrival;
   unitSystem: UnitSystem;
   onDone: () => void;
+  onSaveRide?: () => Promise<boolean>;
 }): React.JSX.Element {
+  const [saveState, setSaveState] = React.useState<'ready' | 'saving' | 'saved' | 'error'>('ready');
+  const saving = React.useRef(false);
+  async function saveRide() {
+    if (!onSaveRide || saving.current || saveState === 'saved') return;
+    saving.current = true;
+    setSaveState('saving');
+    const saved = await onSaveRide().catch(() => false);
+    saving.current = false;
+    setSaveState(saved ? 'saved' : 'error');
+  }
   return (
     <View testID="navigation-arrival" style={[styles.destinationCard, { bottom }]} accessibilityLiveRegion="polite">
       <View style={styles.destinationCardHead}>
@@ -40,6 +51,20 @@ export function ArrivalCard({ bottom, arrival, unitSystem, onDone }: {
       <Text style={styles.arrivalStats}>
         {`${formatNavigationDuration(arrival.seconds)} · ${formatNavigationDistance(arrival.distanceMeters, unitSystem)}`}
       </Text>
+      {onSaveRide && (
+        <>
+          <Pressable accessibilityRole="button"
+            accessibilityState={{ busy: saveState === 'saving', disabled: saveState === 'saving' || saveState === 'saved' }}
+            disabled={saveState === 'saving' || saveState === 'saved'}
+            style={({ pressed }) => [styles.destinationSecondaryAction, pressed && pressedFeedback]}
+            onPress={() => void saveRide()}>
+            <Text style={styles.destinationSecondaryTitle}>{saveState === 'saved' ? 'Ride saved' : saveState === 'saving' ? 'Saving…' : 'Save to Recent rides'}</Text>
+          </Pressable>
+          <Text style={styles.destinationCardCoords} accessibilityLiveRegion="polite">
+            {saveState === 'error' ? 'Couldn’t save this ride. Try again.' : 'Saves your ride summary on this phone, not your route or other riders.'}
+          </Text>
+        </>
+      )}
       <Pressable
         style={({ pressed }) => [styles.destinationPrimaryAction, pressed && pressedFeedback]}
         accessibilityRole="button"
@@ -168,7 +193,7 @@ const STYLE_CHIPS: ReadonlyArray<{ style: RouteStyle; label: string; icon: React
   { style: 'no_motorways', label: 'No motorways', icon: 'cancel' },
 ];
 
-const AVOID_CHIPS: ReadonlyArray<{ key: 'tolls' | 'ferries'; label: string }> = [
+const AVOID_CHIPS: ReadonlyArray<{ key: keyof RouteAvoidance; label: string }> = [
   { key: 'tolls', label: 'Tolls' },
   { key: 'ferries', label: 'Ferries' },
 ];
@@ -178,25 +203,31 @@ const AVOID_CHIPS: ReadonlyArray<{ key: 'tolls' | 'ferries'; label: string }> = 
  * Back, route style (Fastest, Twisty, No motorways) and Avoid (tolls,
  * ferries). Tapping the destination goes back to search for another.
  */
-export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupported = true, replanning = false, onBack, onChangeDestination, onStyle, onToggleAvoid, onAddStop, allowsMultipleStops = false }: {
+export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupported = true, motorwayAvoidanceSupported = false, replanning = false, onBack, onChangeDestination, onStyle, onToggleAvoid, onAddStop, allowsMultipleStops = false }: {
   top: number;
   preview: RoutePreview;
   /** Settings → Map & navigation's avoid choices, changeable here too. */
   avoidance: RouteAvoidance;
   ferryAvoidanceSupported?: boolean;
+  motorwayAvoidanceSupported?: boolean;
   /** A route update is in progress: the options wait. */
   replanning?: boolean;
   onBack: () => void;
   onChangeDestination: () => void;
   onStyle: (style: RouteStyle) => void;
-  onToggleAvoid: (key: 'tolls' | 'ferries') => void;
+  onToggleAvoid: (key: keyof RouteAvoidance) => void;
   /** Petrol, a café or food on the way (StopsOnTheWaySheet); one stop. */
   onAddStop?: () => void;
   allowsMultipleStops?: boolean;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
-  const avoidChips = ferryAvoidanceSupported ? AVOID_CHIPS : AVOID_CHIPS.filter(({ key }) => key !== 'ferries');
-  const avoiding = avoidChips.filter(({ key }) => avoidance[key]).length;
+  const cycling = preview.mode === 'cycle';
+  const avoidChips = [
+    ...(motorwayAvoidanceSupported ? [{ key: 'highways' as const, label: 'Motorways' }] : []),
+    ...AVOID_CHIPS.filter(({ key }) => ferryAvoidanceSupported || key !== 'ferries'),
+  ];
+  const avoided = avoidChips.filter(({ key }) => avoidance[key]);
+  const avoiding = avoided.length;
   // The button counts what's changed from the plain fastest way.
   const changed = avoiding + (preview.style === 'fastest' ? 0 : 1);
   const styleName = STYLE_CHIPS.find(({ style }) => style === preview.style)?.label ?? 'Fastest';
@@ -233,20 +264,20 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
               <Ionicons name="add" size={24} color={colors.textPrimary} />
             </Pressable>
           ) : null}
-          <Pressable
+          {cycling ? <Ionicons name="bicycle-outline" size={20} color={colors.textPrimary} accessibilityLabel="Cycling route" /> : <Pressable
             testID="route-preview-options"
             accessibilityRole="button"
-            accessibilityLabel={`Route options, ${styleName}${avoiding ? ferryAvoidanceSupported ? ', avoiding tolls or ferries' : ', avoiding tolls' : ''}`}
+            accessibilityLabel={`Route options, ${styleName}${avoiding ? `, avoiding ${avoided.map(({ label }) => label.toLowerCase()).join(', ')}` : ''}`}
             accessibilityState={{ expanded: open }}
             onPress={() => { haptics.select(); setOpen((value) => !value); }}
             style={({ pressed }) => [styles.routePreviewAvoidButton, open && styles.routePreviewAvoidButtonOpen, pressed && pressedFeedback]}
           >
             <Ionicons name="options-outline" size={21} color={colors.textPrimary} />
             {changed ? <Text style={styles.routePreviewAvoidCount}>{changed}</Text> : null}
-          </Pressable>
+          </Pressable>}
         </View>
       </View>
-      {open ? (
+      {open && !cycling ? (
         <View testID="route-preview-options-menu" style={[styles.routePreviewOptions, replanning && styles.routePreviewBusy]} accessibilityLabel="Route options">
           <Text style={styles.routePreviewOptionsTitle}>How to get there</Text>
           <View accessibilityRole="radiogroup" accessibilityLabel="How to get there" style={styles.routePreviewOptionsList}>
@@ -426,7 +457,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
       if (Math.abs(gesture.dy) >= 40) step(gesture.dy > 0 ? -1 : 1);
     },
   }), [step]);
-  const meta = [`Arrive ${arrivalClock(route.durationSeconds)}`, route.summary ? `via ${route.summary}` : ''].filter(Boolean).join(' · ');
+  const meta = [preview.mode === 'cycle' ? 'Cycling' : '', `Arrive ${arrivalClock(route.durationSeconds)}`, route.summary ? `via ${route.summary}` : ''].filter(Boolean).join(' · ');
   const small = size === 'min';
   const routesOpen = size === 'list' && others > 0;
   const nativeRouteChoices = stopEditor ? (

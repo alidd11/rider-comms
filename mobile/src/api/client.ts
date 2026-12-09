@@ -186,6 +186,16 @@ export class RiderCommsClient {
       ...(waypoints?.length ? { waypoints: [...(via ? [via] : []), ...waypoints].map((point) => ({ lat: point.lat, lon: point.lon })) } : via ? { via: { lat: via.lat, lon: via.lon } } : {}),
     }, 12_000);
   }
+  /** Cycling must never fall back to the driving endpoint. */
+  async getCyclingRoute(
+    origin: RouteCoordinate,
+    destination: RouteCoordinate,
+    via?: RouteCoordinate | null,
+    waypoints?: readonly RouteCoordinate[],
+  ): Promise<InAppNavigationRoute> {
+    if (!this.placesProvider) throw new ApiError(503, { error: 'apple_cycling_unavailable' });
+    return this.placesProvider.getCyclingRoute(origin, destination, via, waypoints);
+  }
   /** Petrol (or a café) along the rest of the route, with the time via each. */
   searchAlongRoute(query: string, path: readonly RouteCoordinate[]): Promise<{ places: PlaceAlongRoute[] }> {
     if (this.placesProvider) return this.placesProvider.searchAlongRoute(query, path);
