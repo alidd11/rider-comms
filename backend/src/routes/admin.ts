@@ -1,3 +1,4 @@
+import { moderationDecisionForm } from '../decisionNoticeStore.ts';
 import { providerHealthSnapshot } from '../providerHealth.ts';
 import { buildActionInbox, INBOX_FILTERS, INBOX_SAMPLE_SIZE, MAX_INBOX_PAGE_SIZE } from '../actionInbox.ts';
 import type { InboxFilter } from '../actionInbox.ts';
@@ -27,6 +28,7 @@ import { BROADCAST_COOLDOWN_MS, broadcastStore, parseBroadcast } from '../staffB
 import { CONTENT_KINDS, ROUTE_DESCRIPTION_MAX, ROUTE_NAME_MAX, staffContentStore } from '../staffContentStore.ts';
 import { appSwitches, isAppSwitch } from '../appSwitches.ts';
 import { announcementStore, parseAnnouncement } from '../announcements.ts';
+import { handleStaffMemberInbox } from './memberInbox.ts';
 import { appSettings, isAppSettingKey, parseAppSetting } from '../appSettings.ts';
 import type { ContentKind } from '../staffContentStore.ts';
 import { handleCompanyCaseRoutes } from './adminCases.ts';
@@ -142,12 +144,18 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
   }
   if (await refuseWithoutStaffCode(ctx)) return;
 
+  if (s[1] === 'member-inbox') {
+    if (lacks('send_notifications')) return refuse('send_notifications');
+    return handleStaffMemberInbox(ctx);
+  }
+
   if (s[1] === 'cases') return handleCompanyCaseRoutes(ctx, role);
   if (s[1] === 'partners') return handlePartnerRoutes(ctx, role);
   if (s[1] === 'social' && s[2] === 'brand') return handleBrandAdminRoutes(ctx, role);
 
   if (req.method === 'GET' && url.pathname === '/admin/me') {
-    return sendJson(res, 200, { riderId: actorId, role, permissions: permissionsFor(role) });
+    const decisionForm = roleCan(role, 'moderate') ? moderationDecisionForm() : null;
+    return sendJson(res, 200, { riderId: actorId, role, permissions: permissionsFor(role), ...(decisionForm ? { decisionForm } : {}) });
   }
   // Map content riders post for everyone (hazards, scenic routes). Moderators
   // can list it and remove an item with a note, recorded in the audit log.

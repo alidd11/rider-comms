@@ -217,6 +217,8 @@ export const styles = StyleSheet.create({
   faqQuestion: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 },
   faqQuestionText: { flex: 1 },
   faqAnswer: { ...type.caption, color: colors.textSecondary, lineHeight: 19, paddingHorizontal: 12, paddingBottom: 12 },
+  faqShortcut: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', paddingHorizontal: 12 },
+  faqShortcutText: { ...type.caption, fontWeight: '700', color: colors.accentInk },
   helpContact: { flexDirection: 'row', gap: spacing.sm },
   pageSection: { gap: spacing.sm },
   // Sentence-case grey heading, as on the Settings root and category pages.

@@ -151,11 +151,14 @@ take them from a TestFlight build rather than the PWA.
 >   server.
 > - Riders can report and block from profiles, chats, the ride roster, friend
 >   requests and the Nearby Voice rider list, and can mute a nearby rider.
+> - Nearby Voice can connect eligible signed-in riders who are not friends,
+>   after they opt in while parked on an active route. Live voice is not
+>   automatically filtered; mute, block and report are available for it.
 > - Reports enter a moderation queue. The published policy commits to review within 24 hours.
 >   Moderators can suspend accounts.
 >
-> **Optional Apple Music controls (iPhone):** While parked on an active route,
-> open Trip details → Apple Music. Allow access only if you choose to use the
+> **Optional Apple Music controls (iPhone):** While parked, tap the Apple Music
+> button on the map. Allow access only if you choose to use the
 > controls; the app can display, pause, resume or skip the phone’s current
 > music. It does not collect music library data, change ride voice or require
 > access for navigation. Start a track in the Music app first.
@@ -322,21 +325,26 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
 
 - **Encryption export compliance.** Voice uses WebRTC, which encrypts audio
   with standard algorithms (DTLS-SRTP) from its own bundled library, not
-  only with iOS's built-in encryption. Apple's questionnaire treats that as
-  "standard encryption algorithms instead of, or in addition to, using or
-  accessing the encryption within Apple's operating system." The build
-  currently says `false` (exempt), which is accurate only if the app
-  qualifies for an exemption. Many voice apps answer instead: uses
-  encryption, standard algorithms. That answer also asks whether the app is
-  offered in France, which needs a declaration to ANSSI. Ask your lawyer or
-  export adviser. If the answer is "uses standard encryption", set
-  `ITSAppUsesNonExemptEncryption` to `true` in `mobile/app.json` and answer
-  the questions in App Store Connect.
+  only with iOS's built-in encryption. The build currently declares
+  `ITSAppUsesNonExemptEncryption: false`. Treat that declaration as
+  unverified: using standard algorithms does not by itself establish
+  whether the encryption is exempt. Before the next upload, inventory
+  bundled cryptography for the exact signed configuration, determine the
+  export classification for the planned storefronts, and make the build
+  flag and App Store Connect answers match that determination. Confirm
+  uncertain classifications with a qualified export adviser; do not
+  change the flag just to clear the upload prompt.
+  [Apple's export compliance guidance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/).
 
 - **Sign-in is required for the whole app.** Apple can ask for
   account-free browsing (5.1.1(v)) when core features don't need an account.
   Rider Comms is built around riders finding and talking to each other, so
   requiring an account is defensible. If App Review pushes back, the fix is
   to let the map and routes open signed-out.
-- **Nearby Voice connects riders who aren't friends.** That's the product. The
-  rider list with mute, report and block, plus filtering and moderation, addresses guideline 1.2. Confirm the moderation coverage before submission.
+- **Nearby Voice connects riders who aren't friends.** Guideline 1.2 requires
+  abuse safeguards and calls out services used primarily for random or
+  anonymous chat. Do not infer approval from having moderation controls.
+  Verify that the actual rider journey is account-based, opt-in and tied to
+  a navigation use case. Demonstrate filtering, report, block, published
+  support contact and a staffed moderation response in the reviewer notes.
+  [UK App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/uk/#user-generated-content).

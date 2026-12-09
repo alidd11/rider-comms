@@ -264,7 +264,7 @@ appId: com.ridercomms.app
       platform: iOS
     commands:
       - assertVisible:
-          id: nearby-edit-search
+          id: ^browse-edit-search$
       - assertNotVisible: "Search for a place"
 - waitForAnimationToEnd
 - takeScreenshot: authenticated-petrol
@@ -417,13 +417,18 @@ appId: com.ridercomms.app
           id: close-menu
           optional: true
       - waitForAnimationToEnd
-# The menu opens the read-only profile; editing lives under Account and login.
+# iPhone opens Recent rides first; Android goes straight to Profile. Check
+# both screens on iPhone, and keep Edit profile under Account and login.
 - retry:
     maxRetries: 3
     commands:
-      - tapOn:
-          id: open-menu
-          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: open-menu
+          commands:
+            - tapOn:
+                id: open-menu
       - waitForAnimationToEnd
       - runFlow:
           when:
@@ -432,17 +437,59 @@ appId: com.ridercomms.app
           commands:
             - tapOn:
                 id: menu-profile-card
-      - extendedWaitUntil:
-          visible: "^Profile$"
-          timeout: 10000
-- assertNotVisible: "^Edit profile$"
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: profile-ride-history-screen
+                timeout: 10000
+      - runFlow:
+          when:
+            platform: Android
+          commands:
+            - extendedWaitUntil:
+                visible: "^Profile(,.*)?$"
+                timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "^Recent rides(,.*)?$"
+      - takeScreenshot: authenticated-recent-rides
+      - retry:
+          maxRetries: 3
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: ride-history-view-profile
+                commands:
+                  - tapOn:
+                      id: ride-history-view-profile
+            - extendedWaitUntil:
+                visible: "^Profile(,.*)?$"
+                timeout: 10000
+- assertNotVisible: "^Edit profile(,.*)?$"
 - takeScreenshot: authenticated-profile
 - retry:
     maxRetries: 3
     commands:
-      - tapOn:
-          text: "Go back"
-          optional: true
+      - runFlow:
+          when:
+            visible: "^Profile(,.*)?$"
+          commands:
+            - tapOn: "^Go back(,.*)?$"
+            - waitForAnimationToEnd
+      - runFlow:
+          when:
+            platform: iOS
+            visible:
+              id: profile-ride-history-screen
+          commands:
+            - tapOn: "^Back to menu(,.*)?$"
+            - waitForAnimationToEnd
       - extendedWaitUntil:
           visible:
             id: close-menu

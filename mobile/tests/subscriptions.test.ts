@@ -118,6 +118,9 @@ describe('purchase verification', () => {
     const unavailable = await verifyAndFinish(store, fakeApi(() => apiError(503, 'billing_unavailable')), purchase());
     assert.equal(unavailable.kind, 'failed');
     assert.match(unavailable.kind === 'failed' ? unavailable.message : '', /couldn’t verify your purchase yet.*Restore purchases/);
+    const upstream = await verifyAndFinish(store, fakeApi(() => apiError(502, 'store_unavailable')), purchase());
+    assert.equal(upstream.kind, 'failed');
+    assert.match(upstream.kind === 'failed' ? upstream.message : '', /Restore purchases.*without buying again/);
     assert.equal(store.finished.length, 0);
     assert.equal((await verifyAndFinish(store, fakeApi(() => PREMIUM), purchase({ transactionId: null }))).kind, 'failed');
   });
@@ -169,17 +172,36 @@ describe('restore purchases', () => {
     assert.match(restoreMessage(result) ?? '', /no active subscription to restore/);
   });
 
-  it('syncs before reading transactions and stays quiet on cancellation', async () => {
+  it('only prompts the store to sync when there is no eligible current receipt', async () => {
     const actions: string[] = [];
     const store = fakeStore();
     const api = fakeApi(() => PREMIUM);
-    const base: StoreAdapter = { ...store, availablePurchases: async () => { actions.push('lookup'); return [purchase()]; } };
+    const base: StoreAdapter = {
+      ...store,
+      availablePurchases: async () => {
+        actions.push('lookup');
+        return actions.includes('sync') ? [purchase()] : [purchase({ productId: 'coins' })];
+      },
+    };
     const ok = await restorePurchases({ ...base, syncForRestore: async () => { actions.push('sync'); return 'synced'; } }, api);
-    assert.deepEqual(actions, ['sync', 'lookup']);
+    assert.deepEqual(actions, ['lookup', 'sync', 'lookup']);
     assert.equal(ok.restored, 1);
-    const cancelled = await restorePurchases({ ...base, syncForRestore: async () => 'cancelled' }, api);
+    actions.length = 0;
+    const cancelled = await restorePurchases({ ...base, syncForRestore: async () => { actions.push('cancel'); return 'cancelled'; } }, api);
     assert.equal(restoreMessage(cancelled), null);
-    assert.deepEqual(actions, ['sync', 'lookup']);
+    assert.deepEqual(actions, ['lookup', 'cancel']);
+  });
+
+  it('verifies an available Apple receipt without asking StoreKit to sync', async () => {
+    let synced = false;
+    const store = fakeStore([purchase()]);
+    const result = await restorePurchases({
+      ...store,
+      syncForRestore: async () => { synced = true; throw new Error('sync unavailable'); },
+    }, fakeApi(() => PREMIUM));
+    assert.equal(synced, false);
+    assert.equal(result.restored, 1);
+    assert.equal(store.finished.length, 1);
   });
 
   it('distinguishes store lookup from Rider Comms account refresh failure', async () => {
@@ -191,10 +213,19 @@ describe('restore purchases', () => {
     assert.match(restoreMessage(account) ?? '', /couldn’t refresh your Rider Comms plan/);
   });
 
+  it('does not imply an active plan is missing when this store account has no receipt', async () => {
+    const api = { ...fakeApi(() => PREMIUM), getBilling: async () => PREMIUM };
+    const result = await restorePurchases(fakeStore(), api);
+    assert.equal(result.status, PREMIUM);
+    assert.equal(result.restored, 0);
+    assert.deepEqual(api.requests, []);
+    assert.match(restoreMessage(result) ?? '', /already active.*No additional subscription/);
+  });
+
   it('explains when nothing was restored', async () => {
     const none = await restorePurchases(fakeStore(), fakeApi(() => PREMIUM));
     assert.deepEqual(none, { status: FREE, restored: 0, linkedElsewhere: 0, failed: 0 });
-    assert.match(restoreMessage(none) ?? '', /No subscription was found/);
+    assert.equal(restoreMessage(none), 'No subscription was found for this store account.');
     const elsewhere = await restorePurchases(fakeStore([purchase()]), fakeApi(() => apiError(409, 'subscription_linked_to_another_account')));
     assert.equal(elsewhere.linkedElsewhere, 1);
     assert.match(restoreMessage(elsewhere) ?? '', /belongs to another Rider Comms account/);

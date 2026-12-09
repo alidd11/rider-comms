@@ -29,6 +29,7 @@ The source-of-truth for each image is its Wikimedia Commons file page. For Geogr
 | North Coast A838 | A838 towards Durness | Steven Brown | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:A838_towards_Durness_-_geograph.org.uk_-_8260507.jpg) |
 | Causeway Coast | Causeway Coastal Route at Dunseverick | David Dixon | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Causeway_Coastal_Route,_Dunseverick_-_geograph.org.uk_-_5572416.jpg) |
 | Mourne Coast | Annalong Road on the Mourne coastal corridor | Eric Jones | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:The_cliff_top_Annalong_Road_on_the_north-eastern_outskirts_of_Ballymartin_-_geograph.org.uk_-_5927104.jpg) |
+| A7 Borders Drive | A7 north of Hawick | Steven Brown | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:A7_north_of_Hawick_-_geograph.org.uk_-_7486209.jpg) |
 
 ## Verification rule
 

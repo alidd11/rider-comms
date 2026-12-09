@@ -31,6 +31,7 @@ interface FriendsContextValue {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
+  setPresenceScreenVisible: (visible: boolean) => void;
   refreshMessages: () => Promise<void>;
   sendRequest: (toRiderId: string) => Promise<void>;
   accept: (requestId: string) => Promise<void>;
@@ -118,16 +119,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
 
-  const refreshActivity = React.useCallback(async () => {
-    try {
-      const activityRes = await client.getFriendActivity();
-      setActivityByRider(Object.fromEntries(activityRes.activity.map((item) => [item.riderId, item])));
-    } catch {
-      // Keep the last authoritative state on a transient failure. Treating a
-      // network error as an empty activity list falsely marks every friend
-      // offline until the next successful request.
-    }
-  }, [client]);
+  const [presenceScreenVisible, setPresenceScreenVisible] = React.useState(false);
 
   const refreshNetwork = React.useCallback(async () => {
     const [friendsRes, requestsRes] = await Promise.all([
@@ -138,8 +130,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
     setIncomingRequests(requestsRes.incoming);
     setOutgoingRequests(requestsRes.outgoing);
     setRequestProfiles(requestsRes.profiles);
-    await refreshActivity();
-  }, [ME, client, refreshActivity]);
+  }, [ME, client]);
 
   const refreshMessages = React.useCallback(async () => {
     const [conversationRes, unreadRes] = await Promise.all([
@@ -166,17 +157,36 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
     }
   }, [refreshAuthoritative]);
 
-  // Friends' activity and the live feed only feed what is on screen: they
-  // pause while the app is in the background (Android keeps it running
-  // during Nearby Voice) and catch up when it returns.
   const foreground = useAppInForeground();
 
+  // Presence dots are only rendered in the Friends list. Do not couple this
+  // snapshot to network, message, or invite refreshes elsewhere in the app.
   React.useEffect(() => {
-    if (!foreground) return undefined;
+    if (!foreground || !presenceScreenVisible) return undefined;
+    let active = true;
+    let pending = false;
+    const refreshActivity = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const response = await client.getFriendActivity();
+        if (active) setActivityByRider(Object.fromEntries(response.activity.map((item) => [item.riderId, item])));
+      } catch {
+        // Keep the last known activity rather than showing everyone offline.
+      } finally {
+        pending = false;
+      }
+    };
+    void refreshActivity();
     const interval = setInterval(() => { void refreshActivity(); }, SOCIAL_ACTIVITY_POLL_MS);
-    return () => clearInterval(interval);
-  }, [foreground, refreshActivity]);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [client, foreground, presenceScreenVisible]);
 
+  // The social event feed powers chat, unread counts and invites even when
+  // Friends is not focused. Only backgrounding pauses it.
   React.useEffect(() => {
     if (!foreground) return undefined;
     let stopped = false;
@@ -344,6 +354,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
       loading,
       error,
       refresh,
+      setPresenceScreenVisible,
       refreshMessages,
       sendRequest,
       accept,
@@ -365,6 +376,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
       loading,
       error,
       refresh,
+      setPresenceScreenVisible,
       refreshMessages,
       sendRequest,
       accept,

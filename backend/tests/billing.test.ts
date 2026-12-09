@@ -67,10 +67,11 @@ describe('billing', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Post
     await resetDbForTests();
   });
 
-  async function status(riderId: string): Promise<BillingStatus> {
+  async function status(riderId: string): Promise<BillingStatus & { purchasesEnabledByPlatform: { apple: boolean; google: boolean } }> {
     const res = await authenticatedFetch(ctx, riderId, '/billing');
     assert.equal(res.status, 200);
-    return res.json() as Promise<BillingStatus>;
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+    return res.json();
   }
 
   async function profileTier(riderId: string): Promise<string> {
@@ -84,6 +85,7 @@ describe('billing', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Post
     assert.equal(result.expiresAt, null);
     assert.deepEqual(result.subscriptions, []);
     assert.equal(result.purchasesEnabled, true);
+    assert.deepEqual(result.purchasesEnabledByPlatform, { apple: true, google: true });
     assert.match(result.appAccountToken, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(result.appAccountToken, appAccountTokenFor('billing-new'));
     assert.notEqual(appAccountTokenFor('billing-new'), appAccountTokenFor('billing-other'));
@@ -102,6 +104,29 @@ describe('billing', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Post
     await ctx.profileStore.update('billing-apple', { shareLocation: true });
     const presence = await postJson(ctx, 'billing-apple', '/presence', { lat: 51.5, lon: -0.1, accuracyMeters: 8, recordedAt: Date.now() });
     assert.equal((await presence.json() as { radiusMiles: number }).radiusMiles, 6);
+  });
+
+  it('retries the same App Store receipt after a verifier outage without a second purchase', async () => {
+    const rider = 'billing-restore-outage';
+    const id = '5612001';
+    const request = { platform: 'apple', transactionId: id };
+    apple.states.set(id, new StoreVerificationError('store_unavailable', 502));
+    const failed = await postJson(ctx, rider, '/billing/verify', request);
+    assert.equal(failed.status, 502);
+    assert.deepEqual(await failed.json(), { error: 'store_unavailable' });
+    assert.deepEqual((await status(rider)).subscriptions, []);
+
+    const expiresAt = Date.now() + 30 * DAY;
+    apple.set(id, { accountToken: appAccountTokenFor(rider), environment: 'sandbox', expiresAt });
+    const restored = await postJson(ctx, rider, '/billing/verify', request);
+    assert.equal(restored.status, 200);
+    const result = await restored.json() as BillingStatus;
+    assert.equal(result.tier, 'premium');
+    assert.equal(result.expiresAt, expiresAt);
+    assert.equal(result.subscriptions.length, 1);
+    const repeated = await postJson(ctx, rider, '/billing/verify', request);
+    assert.equal(repeated.status, 200);
+    assert.equal((await status(rider)).subscriptions.length, 1);
   });
 
   it('clamps an explicit range on expiry and keeps the lower choice on a later purchase', async () => {
@@ -173,9 +198,29 @@ describe('billing', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Post
   it('answers 503 when the store has no credentials configured', async () => {
     const unconfigured = new BillingStore({}, new ProfileStore());
     assert.equal(unconfigured.purchasesEnabled, false);
+    assert.deepEqual(unconfigured.purchasesEnabledByPlatform, { apple: false, google: false });
     await assert.rejects(unconfigured.verifyPurchase('billing-x', 'apple', '1'), { message: 'billing_unavailable' });
     assert.deepEqual(await unconfigured.sweep(), { checked: 0, failed: 0 });
     await unconfigured.refresh('apple', '1');
+  });
+
+  it('reports store readiness separately without changing the older aggregate or bypassing verification', async () => {
+    const googleOnly = new BillingStore({ google }, new ProfileStore());
+    assert.deepEqual(googleOnly.purchasesEnabledByPlatform, { apple: false, google: true });
+    const separate = startTestServer({ billingStore: googleOnly });
+    await separate.ready;
+    try {
+      const res = await authenticatedFetch(separate, 'billing-one-store', '/billing');
+      assert.equal(res.status, 200);
+      const result = await res.json();
+      assert.equal(result.purchasesEnabled, true);
+      assert.deepEqual(result.purchasesEnabledByPlatform, { apple: false, google: true });
+      const unavailable = await postJson(separate, 'billing-one-store', '/billing/verify', { platform: 'apple', transactionId: '7001' });
+      assert.equal(unavailable.status, 503);
+      assert.deepEqual(await unavailable.json(), { error: 'billing_unavailable' });
+    } finally {
+      await separate.close();
+    }
   });
 
   it('never lets the app set its own tier', async () => {

@@ -8,10 +8,23 @@
 // EAS environment variable; LAUNCH_CHECKLIST.md has the steps.
 //
 // EAS_PROJECT_ID: the app's Expo project id (from `eas init`). Push
-// notifications need it to get this phone's Expo push token; without it the
-// Notifications switch says the build isn't set up for notifications yet.
+// notifications need it to get this phone's Expo push token. On the iOS
+// production builder, verify it against the project Expo is actually building.
 module.exports = ({ config }) => {
-  const easProjectId = process.env.EAS_PROJECT_ID?.trim() || config.extra?.eas?.projectId;
+  const isIosProductionBuild =
+    process.env.EAS_BUILD_PLATFORM === 'ios' && process.env.EAS_BUILD_PROFILE === 'production';
+  const builderProjectId = process.env.EAS_BUILD_PROJECT_ID?.trim();
+  const configuredProjectId = process.env.EAS_PROJECT_ID?.trim() || config.extra?.eas?.projectId;
+  const easProjectId = configuredProjectId || (isIosProductionBuild ? builderProjectId : undefined);
+  if (isIosProductionBuild) {
+    const projectIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    if (typeof easProjectId !== 'string' || !projectIdPattern.test(easProjectId)) {
+      throw new Error('Production iOS builds need a valid Expo project ID for push registration.');
+    }
+    if (builderProjectId && easProjectId.toLowerCase() !== builderProjectId.toLowerCase()) {
+      throw new Error('The iOS push project ID does not match the Expo build project.');
+    }
+  }
   const androidGoogleMapsApiKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY?.trim() || undefined;
   if (
     !androidGoogleMapsApiKey &&
@@ -24,9 +37,13 @@ module.exports = ({ config }) => {
     ...config,
     extra: { ...config.extra, ...(easProjectId ? { eas: { ...config.extra?.eas, projectId: easProjectId } } : {}) },
     plugins: [
-      ...config.plugins.map((plugin) =>
-        plugin === 'react-native-maps' ? ['react-native-maps', { androidGoogleMapsApiKey }] : plugin,
-      ),
+      ...config.plugins.map((plugin) => {
+        if (plugin === 'react-native-maps') return ['react-native-maps', { androidGoogleMapsApiKey }];
+        if (isIosProductionBuild && Array.isArray(plugin) && plugin[0] === 'expo-notifications') {
+          return [plugin[0], { ...plugin[1], mode: 'production' }];
+        }
+        return plugin;
+      }),
       './plugins/withCompactNavigationIsland.cjs',
       './plugins/withIosPlaceSelection.cjs',
     ],

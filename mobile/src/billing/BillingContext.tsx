@@ -1,12 +1,14 @@
 import * as React from 'react';
 import { AppState } from 'react-native';
-import type { BillingStatus, PaidZoneTier, SubscriptionPeriod } from '@rider-comms/shared';
+import type { PaidZoneTier, SubscriptionPeriod } from '@rider-comms/shared';
 import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, compareTiers } from '@rider-comms/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useSettings } from '../settings/SettingsContext';
+import type { NativeBillingStatus } from '../api/client';
 import { createStoreAdapter } from './storeAdapter';
 import {
   linkedElsewhereMessage,
+  canStartStorePurchase,
   confirmedAnnualProduct,
   productIdsFor,
   purchaseToReplace,
@@ -20,7 +22,7 @@ import {
 } from './subscriptionFlow';
 
 interface BillingContextValue {
-  status: BillingStatus | null;
+  status: NativeBillingStatus | null;
   /** Localised prices by product ID, once the store has answered. */
   prices: Record<string, string>;
   platform: StoreAdapter['platform'];
@@ -57,14 +59,15 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     currentVerifier.current = verify;
     return () => { currentVerifier.current = null; };
   }, [verify]);
-  const [status, setStatus] = React.useState<BillingStatus | null>(null);
+  const [status, setStatus] = React.useState<NativeBillingStatus | null>(null);
   const [products, setProducts] = React.useState<StoreProduct[]>([]);
   const [connected, setConnected] = React.useState(false);
   const restoreInFlight = React.useRef(false);
+  const startingPurchase = React.useRef<object | null>(null);
   const [busy, setBusy] = React.useState<BillingContextValue['busy']>(null);
   const [message, setMessage] = React.useState<string | null>(null);
 
-  const applyStatus = React.useCallback((next: BillingStatus) => {
+  const applyStatus = React.useCallback((next: NativeBillingStatus) => {
     setStatus(next);
     void refreshProfile().catch(() => undefined);
   }, [refreshProfile]);
@@ -120,12 +123,14 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
         // An unavailable store can be queried again on the next foreground.
       }
     };
-    const foreground = store.platform === 'apple' ? AppState.addEventListener('change', (state) => {
+    const foreground = AppState.addEventListener('change', (state) => {
       if (state !== 'active' || !connectedToStore) return;
+      void refresh();
+      if (store.platform !== 'apple') return;
       // Storefront and introductory eligibility may have changed in Settings.
       setProducts([]);
       void load();
-    }) : undefined;
+    });
     if (store.platform === 'apple') setProducts([]);
     void store.connect().then((ok) => {
       if (cancelled) return;
@@ -138,13 +143,17 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       removePurchase();
       removeError();
       foreground?.remove();
+      startingPurchase.current = null;
       void store.disconnect();
     };
   }, [store, riderId, refresh]);
 
   const subscribe = React.useCallback(async (tier: PaidZoneTier, period: SubscriptionPeriod = 'month') => {
+    if (startingPurchase.current || restoreInFlight.current || busy !== null) return;
+    if (!connected || (period === 'year' && store.platform !== 'apple')) return;
+    const attempt = {};
+    startingPurchase.current = attempt;
     setMessage(null);
-    if (period === 'year' && store.platform !== 'apple') return;
     const productId = (period === 'year' ? APPLE_ANNUAL_PRODUCT_IDS : SUBSCRIPTION_PRODUCT_IDS)[tier];
     setBusy('purchase');
     try {
@@ -160,8 +169,13 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
         Object.fromEntries(loaded.map((candidate) => [candidate.id, candidate.displayPrice])),
         Object.fromEntries(loaded.map((candidate) => [candidate.id, candidate.appleTerms])),
       )) throw new Error('annual product unavailable');
-      const current = status ?? await api.getBilling();
       const replacing = store.platform === 'google' ? purchaseToReplace(await store.availablePurchases(), tier) : null;
+      // The cached status can be stale if server credentials changed while
+      // the Plans page was open. Check again directly before opening the store.
+      const current = await api.getBilling();
+      if (currentVerifier.current !== verify) return;
+      setStatus(current);
+      if (!canStartStorePurchase(current, store.platform)) throw new Error('Store verification unavailable');
       await store.purchase(product, {
         appAccountToken: current.appAccountToken,
         replacing,
@@ -169,13 +183,16 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       });
       // The result arrives through onPurchase / onError.
     } catch {
+      if (currentVerifier.current !== verify) return;
       setBusy(null);
       setMessage('The store isn’t available right now. Try again in a moment.');
+    } finally {
+      if (startingPurchase.current === attempt) startingPurchase.current = null;
     }
-  }, [api, products, status, store]);
+  }, [api, busy, connected, products, store, verify]);
 
   const restore = React.useCallback(async () => {
-    if (restoreInFlight.current) return;
+    if (restoreInFlight.current || startingPurchase.current || busy !== null) return;
     restoreInFlight.current = true;
     setMessage(null);
     setBusy('restore');
@@ -187,7 +204,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       restoreInFlight.current = false;
       setBusy(null);
     }
-  }, [api, applyStatus, store, verify]);
+  }, [api, applyStatus, busy, store, verify]);
 
   const manage = React.useCallback(async () => {
     const active = status?.subscriptions.find((subscription) => subscription.active);
@@ -207,7 +224,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     prices,
     platform: store.platform,
     appleTerms,
-    storeAvailable: connected && status?.purchasesEnabled !== false,
+    storeAvailable: connected && canStartStorePurchase(status, store.platform),
     busy,
     message,
     clearMessage: () => setMessage(null),

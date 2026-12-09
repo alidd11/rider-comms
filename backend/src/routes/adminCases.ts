@@ -1,3 +1,4 @@
+import { decideAppeal, riderDecisionsEnabled, staffAppealContext } from '../decisionNoticeStore.ts';
 import { readJsonBody, sendJson } from '../serverHttp.ts';
 import { refuseWithoutRecentReauth } from './context.ts';
 import type { RouteContext } from './context.ts';
@@ -88,10 +89,12 @@ export async function handleCompanyCaseRoutes(ctx: RouteContext, role: StaffRole
   if (req.method === 'GET' && s.length === 3) {
     const detail = await store.detail(id);
     if (!detail || !canAccessCaseKind(role, detail.item.kind)) return sendJson(res, 404, { error: 'not_found' });
-    return sendJson(res, 200, detail);
+    const appeal = detail.item.kind === 'appeal' && (role === 'admin' || role === 'moderator')
+      ? await staffAppealContext(id, actorId) : null;
+    return sendJson(res, 200, { ...detail, ...(appeal ? { decisionAppeal: appeal } : {}) });
   }
   if (req.method !== 'POST' || s.length !== 4 ||
-    !['notes', 'status', 'priority', 'assign', 'target'].includes(s[3]!)) {
+    !['notes', 'status', 'priority', 'assign', 'target', 'decision'].includes(s[3]!)) {
     return sendJson(res, 404, { error: 'not_found' });
   }
   if (await refuseWithoutRecentReauth(ctx)) return;
@@ -101,6 +104,20 @@ export async function handleCompanyCaseRoutes(ctx: RouteContext, role: StaffRole
     return sendJson(res, 400, { error: 'expected_version_required' });
   }
   if (!validNote(body.note)) return sendJson(res, 400, { error: 'note_required' });
+  if (s[3] === 'decision') {
+    if (!riderDecisionsEnabled()) return sendJson(res, 404, { error: 'not_found' });
+    if (role !== 'admin' && role !== 'moderator') return lacks('moderate');
+    const { outcome, riderMessage, shortenedUntil } = body;
+    if ((outcome !== 'upheld' && outcome !== 'reversed' && outcome !== 'partly_reversed') ||
+      typeof riderMessage !== 'string' || (shortenedUntil !== undefined && typeof shortenedUntil !== 'number')) {
+      return sendJson(res, 400, { error: 'invalid_outcome' });
+    }
+    const result = await decideAppeal({ caseId: id, actorId, actorRole: role, expectedVersion,
+      outcome, riderMessage, auditNote: (body.note as string).trim(), shortenedUntil, now: Date.now() });
+    if (result.ok) return sendJson(res, 200, result);
+    return sendJson(res, ({ not_found: 404, stale_case: 409, original_reviewer: 403,
+      invalid_outcome: 400, assigned_to_other: 409 })[result.error], result);
+  }
   const action = s[3] === 'notes' ? 'note' : s[3] === 'assign' ? 'assign' : s[3]!;
   let value: string | null | undefined;
   if (action === 'status') {

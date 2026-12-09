@@ -3,7 +3,7 @@ import { listSignature, useListLayoutAnimation } from '../components/useListLayo
 import { View, Text, TextInput, Pressable, ScrollView, Alert, ActivityIndicator, Modal, Linking, RefreshControl, Share, Animated, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
-import { CommonActions, useNavigation, useRoute } from '@react-navigation/native';
+import { CommonActions, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -552,7 +552,11 @@ export function FriendsScreen(): React.JSX.Element {
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<TabParamList, 'Friends'>>();
   const openedFromMenu = route.params?.fromMenu === true;
-  const { friends, incomingRequests, outgoingRequests, requestProfiles, activityByRider, conversations, friendProfileRevision, loading, error, refresh } = useFriends();
+  const { friends, incomingRequests, outgoingRequests, requestProfiles, activityByRider, conversations, friendProfileRevision, loading, error, refresh, setPresenceScreenVisible } = useFriends();
+  useFocusEffect(React.useCallback(() => {
+    setPresenceScreenVisible(true);
+    return () => setPresenceScreenVisible(false);
+  }, [setPresenceScreenVisible]));
   const insets = useSafeAreaInsets();
   const { roster, rideLocations, shareRideLocation, setRideLocationSharing } = useRide();
   const [query, setQuery] = React.useState('');

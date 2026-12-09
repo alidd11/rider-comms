@@ -516,6 +516,43 @@ test('a member whose ride ends hears it, without a distance when they never shar
   expect(Alert.alert).toHaveBeenCalledWith('Your ride has ended', expect.stringMatching(/ · 2 riders$/));
 });
 
+test('keeps group membership through a network failure and records one recap on confirmed end', async () => {
+  const key = rideHistoryStorageKey(RIDER_ID);
+  await AsyncStorage.removeItem(key);
+  const memberIds = [RIDER_ID, 'host'];
+  const ride = fakeRide({ createdBy: 'host', memberIds, createdAt: Date.now() - 10 * 60_000 });
+  let confirmEnd!: (reason: Error) => void;
+  let releaseDelayedRoster!: (value: RideResponse) => void;
+  const getRide = jest.fn<Promise<RideResponse>, [string]>()
+    .mockRejectedValueOnce(new Error('connection dropped'))
+    .mockResolvedValueOnce(ride)
+    .mockImplementationOnce(() => new Promise(resolve => { releaseDelayedRoster = resolve; }))
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { confirmEnd = reject; }));
+  const { result } = await renderRide({ getRide, getCurrentRide: async () => ({ ride }) });
+  await waitFor(() => expect(getRide).toHaveBeenCalledTimes(1));
+  expect(result.current.activeRide?.rideId).toBe(ride.rideId);
+  expect(result.current.roster).toEqual(memberIds);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  expect(getRide).toHaveBeenCalledTimes(2);
+  expect(result.current.roster).toEqual(memberIds);
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  expect(getRide).toHaveBeenCalledTimes(3);
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  expect(getRide).toHaveBeenCalledTimes(4);
+  await act(async () => {
+    // Both network replies settle before React commits the end of the ride.
+    confirmEnd(new ApiError(404, { error: 'not_found' }));
+    releaseDelayedRoster(ride);
+  });
+  expect(result.current.activeRide).toBeNull();
+  expect(result.current.roster).toEqual([]);
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  await waitFor(async () => expect(parseRideHistory(await AsyncStorage.getItem(key))).toEqual([
+    expect.objectContaining({ riders: 2, distanceMeters: null }),
+  ]));
+});
+
 test('guest voice opt-in survives roster refresh but never carries to a new or restored membership', async () => {
   const client = {
     getCurrentRide: jest.fn(async () => ({ ride: fakeRide({ createdBy: 'host' }) })),

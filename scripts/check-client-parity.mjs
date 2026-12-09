@@ -246,10 +246,14 @@ if (/<h2 class="group-title">(?:Account|Preferences|Privacy and safety)<\/h2>/.t
 if (!/patchProfile\(\{ unitSystem: next \}\)/.test(pwaMapSource) || !nativeSettingsSource.includes("setUnitSystem(unit)")) {
   throw new Error('Distance units must persist through the rider profile on both clients');
 }
-// Neither client offers settings for features that don't work yet: there is
-// no push delivery and no offline map download (App Review guideline 2.1).
-if (/data-settings-target="notifications"|setActiveSheet\('notifications'\)|page: 'notifications'/.test(pwaMapSource + nativeSettingsSource)) {
-  throw new Error('Notification settings must stay hidden on both clients until push delivery exists');
+// The retired rider web surface must not expose notification settings. The
+// native app already offers registration; that is not proof of delivery.
+if (/data-settings-target="notifications"|setActiveSheet\('notifications'\)/.test(pwaMapSource)) {
+  throw new Error('The retired web app must not expose notification settings');
+}
+if (!nativeSettingsRoot.includes("openPage('notifications')")
+  || !nativeNotificationSettingsSource.includes('Delivery hasn’t been verified.')) {
+  throw new Error('Native notification settings must remain reachable without claiming delivery');
 }
 if (!pwaMapSource.includes('Reset Rider Comms settings to their defaults?') || !nativeSettingsSource.includes('Reset Rider Comms settings?')) {
   throw new Error('Settings reset behavior must exist on both clients');

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { RiderCommsClient } from '../src/api/client.ts';
 import { appleInstructionManeuver, createMapKitPlaces } from '../src/api/mapkitPlaces.ts';
 import type { MapKitPlaceBridge } from '../src/api/mapkitPlaces.ts';
-import { IOS_PETROL_SEARCH_RADIUS_METERS, searchNearbyPlaces } from '../src/api/places.ts';
+import { IOS_PETROL_SEARCH_RADIUS_METERS, placeDetails, searchNearbyPlaces } from '../src/api/places.ts';
 import { navigationOptionsForPlatform, navigationProviderForPlatform } from '../src/navigationPreference.ts';
 
 const a = { lat: 51.5, lon: -0.1 };
@@ -257,4 +257,22 @@ test('pedal bike uses cycling on every leg and never uses a driving or backend f
   await assert.rejects(api.getCyclingRoute(a, b), /apple_no_cycling_route/);
   await assert.rejects(createMapKitPlaces(fakeNative()).getCyclingRoute(a, b), /apple_cycling_unavailable/);
   await assert.rejects(new RiderCommsClient('https://example.net', fetcher).getCyclingRoute(a, b), /apple_cycling_unavailable/);
+});
+
+test('iOS business contact details travel through the existing native search result without a second lookup', async () => {
+  const native = fakeNative();
+  let calls = 0;
+  native.search = async () => {
+    calls++;
+    return [{ ...sample, phone: '+44 20 0000 0011', website: 'https://riverside.example/' }];
+  };
+  const api = createMapKitPlaces(native);
+  const token = 'business-card';
+  const { suggestions: [suggestion] } = await api.suggestPlaces('London', a, token);
+  const result = await placeDetails(suggestion!.id, token, a, api);
+  assert.equal(result.status, 'ok');
+  if (result.status !== 'ok') return;
+  assert.equal(result.place.phone, '+44 20 0000 0011');
+  assert.equal(result.place.website, 'https://riverside.example/');
+  assert.equal(calls, 1);
 });

@@ -668,11 +668,23 @@ function AccountPage(): React.JSX.Element {
   }
 
   function confirmDeleteAccount() {
+    const ios = Platform.OS === 'ios';
+    const billingNote = ios
+      ? 'Deleting your account doesn’t cancel App Store billing. If you have an active subscription, cancel it in the App Store to avoid future charges. You can still delete your account now.'
+      : 'Deleting your account doesn’t cancel store billing. If you have an active subscription, cancel it in your subscription settings to avoid future charges. You can still delete your account now.';
     Alert.alert(
       'Delete account?',
-      'This permanently deletes your Rider Comms account and associated data, except safety reports and moderation decisions, which are kept for 2 years. This can’t be undone.\n\nIt doesn’t cancel a Premium subscription: cancel that in your App Store or Google Play subscription settings.',
+      `This permanently deletes your Rider Comms account. Safety reports are kept until closed, then for two years. Moderation decisions are kept for two years. See the Privacy Policy for details.\n\n${billingNote}`,
       [
         { text: 'Cancel', style: 'cancel' },
+        ...(ios ? [{
+          text: 'Manage App Store subscriptions',
+          onPress: () => {
+            void Linking.openURL('https://apps.apple.com/account/subscriptions/').catch(() => {
+              Alert.alert('Couldn’t open App Store subscriptions', 'Open Settings, tap your name, then Subscriptions. To delete your Rider Comms account now, return to Delete account.');
+            });
+          },
+        }] : []),
         { text: 'Continue', style: 'destructive', onPress: () => {
           startSensitiveAction('delete');
         } },
@@ -1054,11 +1066,19 @@ export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
   ['I can’t see my location on the map', 'Check that location access is allowed for Rider Comms in your device settings. Then tap Re-centre on the map. If the position is still missing or inaccurate, try again somewhere with a clearer view of the sky.'],
   ['Other riders can’t see my location', 'Location sharing is off until you turn it on. Tap Go live for Nearby, or use the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
-  ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports and moderation decisions are kept for 2 years after they’re closed. Encrypted backups expire within 30 days.'],
+  ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports are kept until closed, then for two years. Moderation decisions are kept for two years. Encrypted backups expire within 30 days.'],
 ];
 
-function FaqItem({ question, answer, last }: { question: string; answer: string; last: boolean }): React.JSX.Element {
+const helpSettingShortcuts: Partial<Record<string, { label: string; page: SettingsPageKey }>> = {
+  'I didn’t get the verification email': { label: 'Open email settings', page: 'email' },
+  'I’m not getting notifications': { label: 'Open notification settings', page: 'notifications' },
+};
+
+function FaqItem({ question, answer, last, onOpenSetting }: {
+  question: string; answer: string; last: boolean; onOpenSetting: (page: SettingsPageKey) => void;
+}): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  const shortcut = helpSettingShortcuts[question];
   return (
     <View style={[styles.faqItem, last && styles.settingRowLast]}>
       <Pressable
@@ -1071,12 +1091,24 @@ function FaqItem({ question, answer, last }: { question: string; answer: string;
         <Text style={[styles.settingRowTitle, styles.faqQuestionText]}>{question}</Text>
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
       </Pressable>
-      {open ? <Text style={styles.faqAnswer}>{answer}</Text> : null}
+      {open ? <>
+        <Text style={styles.faqAnswer}>{answer}</Text>
+        {shortcut ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => onOpenSetting(shortcut.page)}
+            style={({ pressed }) => [styles.faqShortcut, pressed && styles.settingRowPressed]}
+          >
+            <Text style={styles.faqShortcutText}>{shortcut.label}</Text>
+          </Pressable>
+        ) : null}
+      </> : null}
     </View>
   );
 }
 
 function HelpPage(): React.JSX.Element {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   return (
     <>
       <View style={styles.pageSection}>
@@ -1085,7 +1117,7 @@ function HelpPage(): React.JSX.Element {
         <Text style={styles.pageSectionNote}>For account help, use the contact details on the BTS Labs support page. Safety reports made in the app are reviewed within 24 hours.</Text>
       </View>
       <SettingsSection title="Common questions">
-        {HELP_FAQ.map(([question, answer], index) => <FaqItem key={question} question={question} answer={answer} last={index === HELP_FAQ.length - 1} />)}
+        {HELP_FAQ.map(([question, answer], index) => <FaqItem key={question} question={question} answer={answer} last={index === HELP_FAQ.length - 1} onOpenSetting={(page) => navigation.push('SettingsPage', { page })} />)}
       </SettingsSection>
       <PageSection title="Riding safely">
         <View style={styles.safetyRow}><Ionicons name="speedometer-outline" size={21} color={colors.accent} /><View style={styles.safetyCopyWrap}><Text style={styles.safetyTitle}>Set up while stationary</Text><Text style={styles.safetyCopy}>Complete profile, route and group controls before moving.</Text></View></View>

@@ -1,3 +1,4 @@
+import { parseRiderDecision, riderDecisionsEnabled } from '../decisionNoticeStore.ts';
 import { changeDiscoveryPrivacy, discoveryPrivacy, DISCOVERY_NOTICE_VERSION, findSocialRiders, joinDiscovery } from '../socialDiscovery.ts';
 import { changeFollow, listFollows, SOCIAL_FOLLOW_ID } from '../socialFollowStore.ts';
 import { appSwitches } from '../appSwitches.ts';
@@ -323,7 +324,11 @@ export async function handleSocialModerationRoutes(ctx: SocialPostContext): Prom
     if (!note || note.length > MAX_MODERATION_NOTE_LENGTH) {
       return sendJson(res, 400, { error: `note must be 1 to ${MAX_MODERATION_NOTE_LENGTH} characters` });
     }
-    return (await socialPostStore.moderate(s[2], s[3], actorId, note)) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'not_found' });
+    const riderDecision = s[3] === 'remove' ? parseRiderDecision(body.riderDecision) : null;
+    if (s[3] === 'remove' && riderDecisionsEnabled() && !riderDecision) {
+      return sendJson(res, 400, { error: 'rider_decision_required' });
+    }
+    return (await socialPostStore.moderate(s[2], s[3], actorId, note, Date.now(), riderDecision ?? undefined)) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'not_found' });
   }
   return sendJson(res, 404, { error: 'not_found' });
 }

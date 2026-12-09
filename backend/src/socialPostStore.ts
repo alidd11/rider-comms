@@ -1,3 +1,5 @@
+import { recordReporterOutcomes, recordRestrictionNotice, type RiderDecisionDetails } from './decisionNoticeStore.ts';
+import { REASON_CATEGORY } from './moderationCategories.ts';
 import { lockRiderPair } from './moderationStore.ts';
 import { randomUUID } from 'node:crypto';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
@@ -391,17 +393,17 @@ export class SocialPostStore {
    * (its files are queued for deletion). Recorded in the moderation audit
    * log against the post's author, with the moderator's note.
    */
-  async moderate(postId: string, action: 'restore' | 'remove', moderatorId: string, note: string, now = Date.now()): Promise<boolean> {
+  async moderate(postId: string, action: 'restore' | 'remove', moderatorId: string, note: string, now = Date.now(), details?: RiderDecisionDetails): Promise<boolean> {
     await ensureMigrated();
     return withTransaction(async (client) => {
-      const post = await client.query('SELECT author_id FROM social_posts WHERE id = $1 FOR UPDATE', [postId]);
+      const post = await client.query('SELECT author_id, hidden_at FROM social_posts WHERE id = $1 FOR UPDATE', [postId]);
       if (!post.rows[0]) return false;
       // One audited post decision resolves its linked open safety cases
       // atomically; unrelated rider reports and past decisions are untouched.
-      await client.query(
+      const resolved = await client.query<{ id: string; reason: string }>(
         `UPDATE safety_reports SET status = $2, resolved_at = $3, resolved_by = $4,
                 claimed_by = NULL, claimed_at = NULL
-          WHERE source_post_id = $1 AND status = 'open'`,
+          WHERE source_post_id = $1 AND status = 'open' RETURNING id, reason`,
         [postId, action === 'restore' ? 'dismissed' : 'actioned', now, moderatorId],
       );
       if (action === 'restore') {
@@ -412,11 +414,22 @@ export class SocialPostStore {
         await enqueueMediaRows(client, media.rows);
         await client.query('DELETE FROM social_posts WHERE id = $1', [postId]);
       }
+      const actionId = randomUUID();
+      const riderId = String(post.rows[0].author_id);
       await client.query(
         `INSERT INTO moderation_actions (id, moderator_id, target_rider_id, report_id, action, note, created_at)
          VALUES ($1, $2, $3, NULL, $4, $5, $6)`,
-        [randomUUID(), moderatorId, String(post.rows[0].author_id), `social_post_${action}`, `Rider Social post ${postId}: ${note}`, now],
+        [actionId, moderatorId, riderId, `social_post_${action}`, `Rider Social post ${postId}: ${note}`, now],
       );
+      if (action === 'remove') {
+        const categories = new Set(resolved.rows.map(({ reason }) => REASON_CATEGORY[reason]));
+        await recordRestrictionNotice(client, { riderId, actionId, kind: 'post_removed', scope: 'post',
+          postId, category: categories.size === 1 ? [...categories][0] : 'OTHER_VIOLATION_TC',
+          source: resolved.rows.length > 0 ? 'report' : 'staff',
+          automatedDetection: post.rows[0].hidden_at !== null, details, now });
+      }
+      await recordReporterOutcomes(client, resolved.rows.map((row) => row.id), actionId,
+        action === 'remove' ? 'action_taken' : 'no_action', now);
       return true;
     });
   }

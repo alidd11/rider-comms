@@ -24,3 +24,14 @@ test('bad or blank native tap events do not open a card', () => {
       name: 'X', coordinate: { latitude, longitude },
     }))]) assert.equal(mapFeaturePlace(e), null);
 });
+
+test('map-feature taps only retain usable provider contact details', () => {
+  const e = { name: 'Riverside Cafe', coordinate: { latitude: 51.5, longitude: -0.1 } };
+  assert.equal(mapFeaturePlace({ ...e, website: ' https://cafe.example/menu?a=1 ' })?.website, 'https://cafe.example/menu?a=1');
+  for (const website of [null, 'x'.repeat(2049), 'sms:123', 'https://user@cafe.example', 'https://.example', 'https://cafe.example\\fake', 'https://cafe.example:99999']) {
+    const place = mapFeaturePlace({ ...e, website, phone: '+44 20 0000 0011,123' });
+    assert.equal(place?.website, undefined);
+    assert.equal(place?.phone, undefined);
+  }
+  assert.equal(mapFeaturePlace({ ...e, phone: '()' })?.phone, undefined);
+});

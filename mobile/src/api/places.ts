@@ -9,6 +9,7 @@
 // - Category chips: `/places/nearby`, which returns full places.
 import { haversineMeters } from '@rider-comms/shared';
 import { ApiError } from './client.ts';
+import { placeContact } from '../search/placeContact.ts';
 import type { PlaceSuggestionSummary, PlaceSummary, RiderCommsClient } from './client.ts';
 
 const MAX_QUERY_LENGTH = 200;
@@ -31,6 +32,7 @@ export interface PlaceResult {
   distanceMeters: number;
   appleIdentifier?: string;
   phone?: string;
+  website?: string;
 }
 
 export type PlaceSearchFailure = 'unavailable' | 'rate-limited' | 'network-error' | 'provider-error';
@@ -135,6 +137,7 @@ function mapPlaces(places: unknown[], near: { lat: number; lon: number }): Place
   return places
     .filter(isPlaceSummary)
     .map((place) => ({
+      ...placeContact(place),
       ...(typeof place.appleIdentifier === 'string' ? { appleIdentifier: place.appleIdentifier } : {}),
       id: place.id,
       name: place.name,
@@ -232,6 +235,7 @@ export async function placeDetails(
   return {
     status: 'ok',
     place: {
+      ...placeContact(place),
       ...(typeof place.appleIdentifier === 'string' ? { appleIdentifier: place.appleIdentifier } : {}),
       id: place.id,
       name: place.name,

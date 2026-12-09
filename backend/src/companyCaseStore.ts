@@ -204,6 +204,11 @@ export class CompanyCaseStore {
       let event: string;
       if (input.action === 'status') {
         const value = input.value;
+        if (row.kind === 'appeal' && (value === 'resolved' || value === 'closed' ||
+          row.status === 'resolved' || row.status === 'closed')) {
+          const linked = await client.query('SELECT 1 FROM decision_appeals WHERE case_id = $1', [input.id]);
+          if (linked.rowCount) return { ok: false, error: 'invalid_transition' };
+        }
         if (!isCaseStatus(value)) return { ok: false, error: 'invalid_transition' };
         const nextByStatus: Record<CaseStatus, readonly CaseStatus[]> = {
           open: ['in_progress', 'waiting', 'resolved'],

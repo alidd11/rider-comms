@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Platform, View } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 import { AVATAR_PRESETS, type HazardReport } from '@rider-comms/shared';
+import { makeNavigationPuckGlide } from '../../src/navigationPuckGlide';
 import {
   HazardMarker,
   NavigationPuckMarker,
@@ -96,6 +97,29 @@ test('iOS immediately retargets the puck on a new fix without a queued native gl
   await act(async () => { jest.advanceTimersByTime(1500); });
   expect(coordinate()).toEqual({ latitude: later.lat, longitude: later.lon });
   expect(mockAnimateMarkerToCoordinate).not.toHaveBeenCalled();
+});
+
+test('iPhone draws on an L-shaped route at the midpoint, rather than across the corner', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const end = { lat: AHEAD.lat, lon: AHEAD.lon + 0.0003 };
+  const routeGlide = makeNavigationPuckGlide({
+    points: [HERE, AHEAD, end], cumulative: [0, 20, 40], totalMeters: 40,
+  }, 0, 40);
+  const view = await render(<NavigationPuckMarker now={HERE} target={end} glideMs={1000} routeGlide={routeGlide}
+    coneDegrees={null} avatarId="ember" displayName="Sam" description="Your location" />);
+  await act(async () => { jest.advanceTimersByTime(500); });
+  expect(view.getByTestId('marker').props.coordinate).toEqual({ latitude: AHEAD.lat, longitude: AHEAD.lon });
+  await act(async () => { jest.advanceTimersByTime(500); });
+  expect(view.getByTestId('marker').props.coordinate).toEqual({ latitude: end.lat, longitude: end.lon });
+});
+
+test('the iPhone puck keeps a compact high contrast location ring centred without a heading', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const view = await render(puck(null));
+  const ring = view.getByTestId('navigation-puck-location-ring', { includeHiddenElements: true });
+  expect(ring).toHaveStyle({ width: 42, height: 42, borderColor: '#F2FBFF' });
+  expect(view.getByTestId('marker').props.anchor).toEqual({ x: 0.5, y: 0.5 });
+  expect(drawing(view)).not.toContain('navigation-puck-cone');
 });
 
 test('the navigation puck hides its cone when the direction is unknown', async () => {

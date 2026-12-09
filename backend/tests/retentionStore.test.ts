@@ -53,8 +53,9 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
 
   beforeEach(async () => {
     await getPool().query(
-      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, decision_reviews, data_access_decisions, moderation_actions, company_case_events, company_cases, retention_sweep_status',
+      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, decision_reviews, data_access_decisions, retention_sweep_status',
     );
+    await getPool().query('DELETE FROM moderation_actions; DELETE FROM company_cases');
     await getPool().query("DELETE FROM security_events WHERE rider_id = 'rider_retention'");
   });
 
@@ -174,6 +175,7 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
       presence: 0, movementAnchors: 0, rideLocations: 0, rideCodes: 0, rides: 0, idleRides: 0, hazardReports: 0, clientErrorGroups: 0,
       directMessages: 0, messageReadMarkers: 0, securityEvents: 0, pushSubscriptions: 0, safetyReports: 0, moderationActions: 0,
       supportCases: 0,
+      memberInboxItems: 0,
     });
     assert.equal(await count('rider_presence'), 1);
   });

@@ -27,6 +27,8 @@ import { LEGAL_LINKS } from '../legalLinks';
 import { AUTH_ACCENT, AUTH_BUTTON_INK, AUTH_MUTED, styles } from './AuthContext.styles';
 import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
+import { SuspendedSignIn } from '../api/suspensionAppeal';
+import { SuspensionAppealScreen } from './SuspensionAppealScreen';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
 import type { LoginSession } from '../api/client';
 import { getNativeMapKitPlaces } from '../api/nativeMapKitPlaces';
@@ -151,6 +153,14 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const [notice, setNotice] = React.useState<string | null>(signedOutNotice);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [appeal, setAppeal] = React.useState<SuspendedSignIn | null>(null);
+  const closeAppeal = React.useCallback(() => setAppeal(null), []);
+  const openAppeal = React.useCallback((proof: SuspendedSignIn) => {
+    Keyboard.dismiss();
+    setPassword('');
+    setPasswordVisible(false);
+    setAppeal(proof);
+  }, []);
   const [passwordVisible, setPasswordVisible] = React.useState(false);
   // XCTest does not reliably expose focused on React Native text fields.
   // Keep the normal selector as the prefix and expose actual native focus
@@ -283,7 +293,8 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
         await onAuthenticated(await publicClient.logIn(normalizedUsername, password), rememberMe);
       }
     } catch (submitError) {
-      setError(authErrorMessage(submitError));
+      if (mode === 'login' && submitError instanceof SuspendedSignIn) openAppeal(submitError);
+      else setError(authErrorMessage(submitError));
     } finally {
       setBusy(false);
     }
@@ -303,13 +314,21 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       return;
     }
     const client = new RiderCommsClient(API_BASE_URL);
+    const denied: { appeal?: SuspendedSignIn } = {};
     const flow = createAppleAuthorizationFlow<StoredSession>({
       available: nativeAppleAuthorization.available,
       authorize: nativeAppleAuthorization.authorize,
       issue: (purpose, signal) => client.issueAppleChallenge(purpose, signal),
-      redeem: (proof, signal) => client.completeAppleSignIn(proof, isSignup
-        ? { username: normalizedUsername, acceptTerms: true, ageConfirmed: true }
-        : null, signal),
+      redeem: async (proof, signal) => {
+        try {
+          return await client.completeAppleSignIn(proof, isSignup
+            ? { username: normalizedUsername, acceptTerms: true, ageConfirmed: true }
+            : null, signal);
+        } catch (error) {
+          if (error instanceof SuspendedSignIn) denied.appeal = error;
+          throw error;
+        }
+      },
     });
     appleActive.current = flow;
     setBusy(true);
@@ -317,6 +336,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       const result = await flow.run(isSignup ? 'signup' : 'login');
       if (appleActive.current !== flow) return;
       if (result.status === 'authenticated') await onAuthenticated(result.session, isSignup || rememberMe);
+      else if (result.status === 'failed' && denied.appeal) openAppeal(denied.appeal);
       else if (result.status !== 'cancelled') setError('Couldn’t sign in with Apple. Try again or use your Rider Comms login.');
     } finally {
       if (appleActive.current === flow) {
@@ -338,6 +358,8 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
     setPassword('');
     setPasswordVisible(false);
   }
+
+  if (appeal) return <SuspensionAppealScreen appeal={appeal} onBack={closeAppeal} />;
 
   return (
     <ImageBackground

@@ -9,8 +9,11 @@ import {
   NAV_GPS_PERMISSION_NOTICE,
   NAV_GPS_STALE_AFTER_MS,
   NAV_GPS_STALE_NOTICE,
+  NAV_GPS_WEAK_NOTICE,
 } from '../../src/navigationGpsHealth';
-import { FASTER_ROUTE_CHECK_MS } from '@rider-comms/shared';
+import { FASTER_ROUTE_CHECK_MS, parseRideHistory, rideHistoryStorageKey } from '@rider-comms/shared';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { saveGuidedRideHistory } from '../../src/ride/rideHistory';
 import { FOREGROUND_ONLY_NAVIGATION_NOTICE, NAVIGATION_KEEP_AWAKE_TAG, useInAppNavigation } from '../../src/screens/useInAppNavigation';
 import { CURATED_ROUTES } from '../../src/routes/curatedRoutes';
 
@@ -627,6 +630,33 @@ test('finds stops along the rest of the route and routes through one until the r
   expect(result.current.navigationNotice).toBe('Couldn’t add that stop. Try again.');
 });
 
+test('does not offer or add the destination as a stop in preview or guidance', async () => {
+  const destination = { ...DESTINATION, label: 'Esso' };
+  const exact = { ...destination, id: 'exact', name: 'Esso station', address: '', travelSeconds: 100 };
+  const near = { ...exact, id: 'near', name: ' ESSO ', lat: destination.lat - 0.0001 };
+  const otherBranch = { ...exact, id: 'other', name: 'Esso', lat: 51.502, lon: -0.099 };
+  const client = {
+    getDrivingRoute: jest.fn().mockResolvedValue(ROUTE),
+    searchAlongRoute: jest.fn(async () => ({ places: [exact, near, otherBranch] })),
+  };
+  const { result } = await renderNavigation({ client });
+  await act(async () => { await result.current.startInAppNavigation(destination); });
+  expect(result.current.routePreview).not.toBeNull();
+
+  for (const phase of ['preview', 'guidance']) {
+    if (phase === 'guidance') await act(async () => { result.current.startRoutePreview(); });
+    await act(async () => {
+      const stops = await result.current.findStopsOnTheWay('petrol station');
+      expect(stops.map((stop) => stop.place.id)).toEqual(['other']);
+      expect(await result.current.addNavigationStop(exact)).toBe(false);
+      expect(await result.current.addNavigationStop(near)).toBe(false);
+    });
+  }
+  expect(result.current.activeRoute).not.toBeNull();
+  expect(client.getDrivingRoute).toHaveBeenCalledTimes(1);
+  expect(result.current.navigationStops).toEqual([]);
+});
+
 test('adds a stop before Start: searched along the way shown, kept through styles, and into navigation', async () => {
   const quick: InAppNavigationRoute = { ...ROUTE, durationSeconds: 600 };
   const viaShell: InAppNavigationRoute = { ...ROUTE, durationSeconds: 700 };
@@ -860,6 +890,36 @@ test('flags a stale GPS signal and clears the notice when fixes resume', async (
 
   await sendFix(51.5005, -0.1);
   expect(result.current.navigationNotice).toBeNull();
+});
+
+test('a route to a shared meeting pin survives a lost GPS fix and saves one arrival recap', async () => {
+  const rider = 'meeting-pin-fixture';
+  const key = rideHistoryStorageKey(rider);
+  await AsyncStorage.removeItem(key);
+  const destination = { ...DESTINATION, label: 'Meeting point' };
+  const { result, props } = await renderNavigation();
+  await act(async () => { await result.current.startInAppNavigation(destination, { preview: false }); });
+  await sendFix(51.5005, -0.1);
+  await act(async () => { jest.advanceTimersByTime(60_000 + NAV_GPS_STALE_AFTER_MS); });
+  expect(result.current.navigationNotice).toBe(NAV_GPS_STALE_NOTICE);
+  expect(result.current.navigationDestination).toEqual(destination);
+  expect(result.current.activeRoute).toBe(ROUTE);
+  expect(props.client.getDrivingRoute).toHaveBeenCalledTimes(1);
+  await sendFix(51.5018, -0.1);
+  expect(result.current.navigationNotice).toBeNull();
+  await sendFix(51.502, -0.1);
+  await sendFix(51.502, -0.097);
+  await sendFix(51.5039, -0.097);
+  const recap = result.current.navigationArrival;
+  expect(recap?.label).toBe('Meeting point');
+  expect(result.current.activeRoute).toBeNull();
+  if (!recap) throw new Error('No arrival recap');
+  await expect(saveGuidedRideHistory(rider, recap, false)).resolves.toBe(true);
+  await expect(saveGuidedRideHistory(rider, recap, false)).resolves.toBe(true);
+  const history = parseRideHistory(await AsyncStorage.getItem(key));
+  expect(history).toEqual([expect.objectContaining({ kind: 'guided', riders: 1, distanceMeters: expect.any(Number) })]);
+  await act(async () => result.current.dismissNavigationArrival());
+  expect(result.current.navigationArrival).toBeNull();
 });
 
 test('warns about the iOS foreground fallback, keeps GPS-loss priority and clears on arrival', async () => {
@@ -1157,6 +1217,29 @@ test('places the navigation puck on the route and ahead of a late fix', async ()
 });
 
 
+test.each([0, -1])('iPhone uses the actual fix without an assumed route heading at speed %s', async (speed) => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await startNavigation();
+  // Eight metres east: a reliable fix on a pavement or drive could be here
+  // even though the planned road is within the route matching tolerance.
+  const raw = { lat: 51.501, lon: -0.09988 };
+  await sendFix(raw.lat, raw.lon, speed, 90, 5);
+  expect(result.current.navigationPuck).toEqual({ now: raw, target: raw, glideMs: 0, coneDegrees: null });
+  expect(props.mapRef.current!.animateCamera).toHaveBeenLastCalledWith(
+    expect.objectContaining({ pitch: expect.any(Number) }), expect.anything(),
+  );
+  const camera = jest.mocked(props.mapRef.current!.animateCamera).mock.lastCall?.[0];
+  expect(camera?.pitch).toBeLessThanOrEqual(38);
+
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  await sendFix(raw.lat + 0.0001, raw.lon, 6, 0, 5);
+  const moving = result.current.navigationPuck!;
+  expect(moving.now.lon).toBeCloseTo(-0.1, 6);
+  expect(moving.glideMs).toBe(1000);
+  expect(moving.routeGlide?.(0)).toEqual(moving.now);
+  expect(moving.routeGlide?.(1)).toEqual(moving.target);
+});
+
 /** A short scenic itinerary that follows the same synthetic road as ROUTE. */
 const SCENIC_ROUTE = {
   ...CURATED_ROUTES[0]!,
@@ -1430,6 +1513,40 @@ test('iOS stale background fixes cannot clear the GPS warning or restore an old 
   await sendFix(51.5005, -0.1, 6);
   expect(result.current.navigationNotice).toBeNull();
   expect(result.current.navigationSpeedMps).toBe(6);
+});
+
+test.each([null, -1, Number.NaN, 51])('iOS does not recover navigation from an inaccurate or unusable fix (%s m)', async (accuracy) => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await startNavigation();
+  await sendFix(51.501, -0.1, 9, 0, 5);
+  const lastPuck = result.current.navigationPuck;
+  expect(lastPuck).not.toBeNull();
+
+  await act(async () => { jest.advanceTimersByTime(NAV_GPS_STALE_AFTER_MS + 2_000); });
+  expect(result.current.navigationNotice).toBe(NAV_GPS_STALE_NOTICE);
+  const lastCamera = jest.mocked(props.mapRef.current!.animateCamera).mock.calls.length;
+  const lastLocation = jest.mocked(props.setCurrentLocation).mock.calls.length;
+
+  const staleTime = Date.now() - NAV_GPS_STALE_AFTER_MS - 1;
+  await sendFix(51.503, -0.097, 12, 90, 5, staleTime);
+  expect(result.current.navigationPuck).toBe(lastPuck);
+  expect(result.current.navigationSpeedMps).toBeNull();
+  expect(result.current.navigationNotice).toBe(NAV_GPS_STALE_NOTICE);
+
+  await sendFix(51.503, -0.097, 0, 90, accuracy);
+  expect(result.current.navigationPuck).toBe(lastPuck);
+  expect(result.current.navigationSpeedMps).toBeNull();
+  expect(result.current.navigationNotice).toBe(NAV_GPS_WEAK_NOTICE);
+  expect(result.current.activeRoute).toBe(ROUTE);
+  expect(result.current.navigationStepIndex).toBe(0);
+  expect(props.mapRef.current!.animateCamera).toHaveBeenCalledTimes(lastCamera);
+  expect(props.setCurrentLocation).toHaveBeenCalledTimes(lastLocation);
+
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  await sendFix(51.5012, -0.1, 6, 0, 50);
+  expect(result.current.navigationPuck).not.toBe(lastPuck);
+  expect(result.current.navigationSpeedMps).toBe(6);
+  expect(result.current.navigationNotice).toBeNull();
 });
 
 test('iOS does not arrive from an inaccurate fix at the destination', async () => {

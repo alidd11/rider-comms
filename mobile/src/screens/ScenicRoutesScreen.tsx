@@ -9,7 +9,8 @@ import { colors, radii, spacing, type } from '../theme';
 import { CuratedRouteBrowser } from '../routes/CuratedRouteBrowser';
 import { ScreenHeader, ScreenHeaderAction } from '../components/ScreenHeader';
 import { RIDE_WINDOWS, type RideWindow, type RiderCoordinate } from '../routes/routeDiscovery';
-import { ROUTE_CATEGORIES, type CuratedRoute, type RouteCategory } from '../routes/curatedRoutes';
+import { useSettings } from '../settings/SettingsContext';
+import { ROUTE_CATEGORIES, routeMatchesVehicle, type CuratedRoute, type RouteCategory } from '../routes/curatedRoutes';
 import type { RootStackParamList } from '../navigation';
 
 export type { RouteCategory };
@@ -32,6 +33,7 @@ function FilterChip({ label, active, busy = false, onPress }: { label: string; a
 
 export function ScenicRoutesScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { riderVehicleEligibility } = useSettings();
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const [rideWindow, setRideWindow] = React.useState<RideWindow>('all');
   const [riderLocation, setRiderLocation] = React.useState<RiderCoordinate | null>(null);
@@ -95,15 +97,23 @@ export function ScenicRoutesScreen(): React.JSX.Element {
     }
   }, [riderLocation]);
 
+  const canOpenRoute = React.useCallback((route: CuratedRoute) => {
+    if (riderVehicleEligibility !== null && routeMatchesVehicle(route, riderVehicleEligibility)) return true;
+    Alert.alert('Route unavailable for this vehicle', 'Choose a reviewed route for the vehicle selected in Settings.');
+    return false;
+  }, [riderVehicleEligibility]);
+
   const navigateFullRoute = React.useCallback((route: CuratedRoute) => {
+    if (!canOpenRoute(route)) return;
     navigation.navigate('Tabs', {
       screen: 'Map',
       params: { segment: 'public', at: Date.now(), curatedRouteId: route.id },
     });
-  }, [navigation]);
+  }, [canOpenRoute, navigation]);
 
   const guideToStart = React.useCallback((route: CuratedRoute) => {
     // Routes is a stack screen opened from the menu; the map lives in Tabs.
+    if (!canOpenRoute(route)) return;
     navigation.navigate('Tabs', {
       screen: 'Map',
       params: {
@@ -115,7 +125,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
         curatedRouteId: undefined,
       },
     });
-  }, [navigation]);
+  }, [canOpenRoute, navigation]);
 
   return (
     <View style={styles.container}>

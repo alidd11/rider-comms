@@ -10,6 +10,7 @@ import { HAZARD_TYPE_META } from './HazardReportSheet';
 // Navigation updates GPS frequently; keep the hazard network refresh on a
 // one-minute cadence while recomputing route-relative distance locally.
 const HAZARD_REFRESH_INTERVAL_MS = 60_000;
+const HAZARD_CONFIRMATION_MS = 5_000;
 // A report made with no signal is kept and retried, because riders lose
 // signal on exactly the roads worth reporting. After half an hour the
 // hazard may be gone, so an unsent report is dropped.
@@ -99,6 +100,11 @@ export function useHazardReports(
   const pendingHazardReportLocation = React.useRef<{ lat: number; lon: number } | null>(null);
   const [reportSheetOpen, setReportSheetOpen] = React.useState(false);
   const [reportNotice, setReportNotice] = React.useState<{ hazardId: string; text: string } | null>(null);
+  React.useEffect(() => {
+    if (!reportNotice) return;
+    const timer = setTimeout(() => setReportNotice(null), HAZARD_CONFIRMATION_MS);
+    return () => clearTimeout(timer);
+  }, [reportNotice]);
   const hazardsRef = React.useRef(hazards);
   hazardsRef.current = hazards;
   // A refresh that started before a successful report (or a fresher refresh)
@@ -261,13 +267,9 @@ export function useHazardReports(
       if (direction === 'confirm') await client.confirmHazard(hazardId);
       else await client.denyHazard(hazardId);
       appliedHazardVersion.current = ++hazardVersion.current;
-      setHazards((current) =>
-        current.map((h) =>
-          h.id === hazardId
-            ? { ...h, confirmations: h.confirmations + (direction === 'confirm' ? 1 : 0), denials: h.denials + (direction === 'deny' ? 1 : 0) }
-            : h
-        )
-      );
+      // The response acknowledges the request, not a count change: votes
+      // from the reporter or repeated votes can be no-ops. Keep server counts
+      // until the already-scheduled refresh rather than inventing a vote.
     } catch (error) {
       const code = apiErrorCode(error);
       Alert.alert(

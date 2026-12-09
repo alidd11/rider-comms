@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Platform, StyleSheet } from 'react-native';
+import { Linking, Platform, StyleSheet } from 'react-native';
 import type { HazardType } from '@rider-comms/shared';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { RidingHud } from '../../src/screens/RidingHud';
@@ -142,7 +142,7 @@ test('place cards: arrival, and a destination with the host’s regroup action',
     loading: false, isHost: true, regroupSaving: false, regroupError: true, ...handlers,
   };
   const card = await render(<DestinationCard {...props} />);
-  expect(card.getByText('2.0 mi · 7 min')).toBeTruthy();
+  expect(card.getByText('2.0 mi by road · 7 min')).toBeTruthy();
   expect(card.getByText('Couldn’t reach Rider Comms. Check your connection and try again.')).toBeTruthy();
   await fireEvent.press(card.getByRole('button', { name: 'Start route to Esso' }));
   await fireEvent.press(card.getByRole('button', { name: 'Ask the group to regroup at Esso' }));
@@ -463,15 +463,16 @@ test('the route preview bar: back, another destination, and Route options', asyn
   expect(view.getByText('2')).toBeTruthy();
 
   // Add a stop sits above Route options; once there's a stop, it goes.
-  expect(view.queryByRole('button', { name: 'Add a stop' })).toBeNull();
+  expect(view.queryByRole('button', { name: 'Add stop' })).toBeNull();
   const onAddStop = jest.fn();
   await view.rerender(bar({ onAddStop }));
-  await fireEvent.press(view.getByRole('button', { name: 'Add a stop' }));
+  expect(view.getByText('Add stop')).toBeTruthy();
+  await fireEvent.press(view.getByRole('button', { name: 'Add stop' }));
   expect(onAddStop).toHaveBeenCalledTimes(1);
   await view.rerender(bar({ onAddStop, replanning: true }));
   expect(view.getByTestId('route-preview-add-stop').props.accessibilityState).toEqual({ disabled: true });
   await view.rerender(bar({ onAddStop, preview: { ...PREVIEW, stop: { lat: 51.5, lon: -0.1, label: 'Shell' } } }));
-  expect(view.queryByRole('button', { name: 'Add a stop' })).toBeNull();
+  expect(view.queryByRole('button', { name: 'Add stop' })).toBeNull();
 
   // While Google is asked again, the options wait; nothing changed reads plainly.
   await view.rerender(bar({ replanning: true, avoidance: { highways: false, tolls: false, ferries: false }, preview: { ...PREVIEW, target: { lat: 0, lon: 0 } } }));
@@ -524,12 +525,23 @@ test('the parked destination card says Directions, not Start, and does not imply
   expect(card.getByText('Route estimate unavailable')).toBeTruthy();
   expect(card.queryByText('Calculating route…')).toBeNull();
   expect(card.queryByText('+44 20 0000 0011')).toBeNull();
-  await card.rerender(<DestinationCard {...props} phone="+44 20 0000 0011" />);
+  const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Unavailable'));
+  await card.rerender(<DestinationCard {...props} phone="+44 20 0000 0011" website="https://cafe.example/menu" />);
+  expect(openUrl).not.toHaveBeenCalled();
+  await fireEvent.press(card.getByRole('button', { name: 'Call Station' }));
+  expect(openUrl).toHaveBeenNthCalledWith(1, 'tel:+442000000011');
+  await fireEvent.press(card.getByRole('link', { name: 'Open website for Station' }));
+  expect(openUrl).toHaveBeenNthCalledWith(2, 'https://cafe.example/menu');
+  expect(await card.findByText('Couldn’t open the website.')).toBeTruthy();
+  openUrl.mockRestore();
   expect(card.getByText('+44 20 0000 0011')).toBeTruthy();
   await fireEvent.press(card.getByRole('button', { name: 'Directions to Station' }));
   expect(onStartRoute).toHaveBeenCalledTimes(1);
 
-  await card.rerender(<DestinationCard {...props} loading />);
+  await card.rerender(<DestinationCard {...props} loading phone="+44;0000" website="sms:000" />);
+  expect(card.queryByRole('button', { name: 'Call Station' })).toBeNull();
+  expect(card.queryByRole('link', { name: 'Open website for Station' })).toBeNull();
+  expect(card.queryByText('Couldn’t open the website.')).toBeNull();
   const busy = card.getByRole('button', { name: 'Getting directions to Station' });
   expect(busy.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
 });

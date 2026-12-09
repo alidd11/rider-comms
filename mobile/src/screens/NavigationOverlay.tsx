@@ -455,9 +455,11 @@ export function NavigationControls({
           style={({ pressed }) => [styles.navigationActionButton, pressed && styles.navigationActionButtonPressed]}
           onPress={onFindStops}
           accessibilityRole="button"
-          accessibilityLabel="Find petrol and stops on the way"
+          accessibilityLabel="Add stop"
+          accessibilityHint="Search for a place or browse nearby stops"
         >
-          <MaterialCommunityIcons name="gas-station" size={24} color={colors.textPrimary} />
+          <Ionicons name="add" size={18} color={colors.textPrimary} />
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={styles.addStopControlLabel}>Add stop</Text>
         </Pressable>
       )}
       {canReport && (

@@ -119,16 +119,17 @@ test('the trip card says when traffic adds time', async () => {
   expect(view.queryByTestId('navigation-traffic')).toBeNull();
 });
 
-test('the petrol-on-the-way button shows only where reporting is allowed', async () => {
+test('the visible Add stop control shows only where reporting is allowed', async () => {
   const onFindStops = jest.fn();
   const controls = (canReport: boolean) => (
     <NavigationControls bottom={0} canReport={canReport} muted={false} following onReport={() => {}} onToggleMute={() => {}} onOverviewOrFollow={() => {}} onFindStops={onFindStops} />
   );
   const view = await render(controls(true));
-  await fireEvent.press(view.getByLabelText('Find petrol and stops on the way'));
+  expect(view.getByText('Add stop')).toBeTruthy();
+  await fireEvent.press(view.getByRole('button', { name: 'Add stop' }));
   expect(onFindStops).toHaveBeenCalled();
   await view.rerender(controls(false));
-  expect(view.queryByLabelText('Find petrol and stops on the way')).toBeNull();
+  expect(view.queryByRole('button', { name: 'Add stop' })).toBeNull();
 });
 
 test('the trip card opens while parked with the turns left, Add stop, Share ETA and End', async () => {

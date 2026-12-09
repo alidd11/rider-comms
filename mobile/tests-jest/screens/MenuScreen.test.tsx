@@ -12,13 +12,14 @@ const initialPlatform = Platform.OS;
 afterEach(() => { Platform.OS = initialPlatform; });
 
 const mockSocialBootstrap = jest.fn<Promise<{ entitlement: string }>, []>();
+let mockRiderId = 'rider_menu';
 let mockActiveRide: object | null = null;
 let mockIncoming: unknown[] = [];
 let mockUnread = 0;
 let mockClient = { getSocialBootstrap: () => mockSocialBootstrap() };
 
 jest.mock('../../src/auth/AuthContext', () => ({
-  useAuth: () => ({ client: mockClient, riderId: 'rider_menu' }),
+  useAuth: () => ({ client: mockClient, riderId: mockRiderId }),
 }));
 jest.mock('../../src/settings/SettingsContext', () => ({
   useSettings: () => ({ avatarId: 'helmet-teal', displayName: 'Ali', handle: '@ali', zoneTier: 'free', unitSystem: 'mi' }),
@@ -46,6 +47,7 @@ async function renderMenu(nav = navigation()) {
 
 beforeEach(() => {
   Platform.OS = 'android';
+  mockRiderId = 'rider_menu';
   mockSocialBootstrap.mockReset();
   mockClient = { getSocialBootstrap: () => mockSocialBootstrap() };
   mockActiveRide = null;
@@ -181,9 +183,23 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
 test('keeps the menu scannable without repeating the version or widening Social access', async () => {
   mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
   await renderMenu();
-  expect(screen.getAllByTestId('menu-row-divider')).toHaveLength(4);
+  expect(screen.getAllByTestId('menu-row-divider')).toHaveLength(5);
   expect(screen.queryByText(/^Rider Comms v/)).toBeNull();
   expect(screen.queryByLabelText(/Social\./)).toBeNull();
+});
+
+test('the signed-in menu opens the in-app inbox directly', async () => {
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  const nav = await renderMenu();
+  await fireEvent.press(screen.getByRole('button', { name: 'Inbox' }));
+  expect(nav.navigate).toHaveBeenCalledWith('MemberInbox');
+});
+
+test('the menu does not offer the Inbox when there is no signed-in rider', async () => {
+  mockRiderId = '';
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  await renderMenu();
+  expect(screen.queryByRole('button', { name: 'Inbox' })).toBeNull();
 });
 
 test('totals the rides kept on this device once there are some', async () => {
@@ -334,6 +350,8 @@ test('ride history shows actual saved rides, distinguishes missing distance and 
       <RideHistoryScreen navigation={nav as never} route={{ key: 'RideHistory', name: 'RideHistory' } as never} />
     </SafeAreaProvider>);
     await act(async () => {});
+    expect(screen.getByTestId('profile-ride-history-screen')).toBeTruthy();
+    expect(screen.getByTestId('ride-history-view-profile')).toBeTruthy();
     expect(screen.getByText('Group rides and guided rides saved on this phone.')).toBeTruthy();
     expect(screen.getByText('Today')).toBeTruthy();
     expect(screen.getByText('Yesterday')).toBeTruthy();

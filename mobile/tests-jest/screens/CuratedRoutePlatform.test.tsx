@@ -8,10 +8,11 @@ import { routeHeroImageUri } from '../../src/routes/routeImages';
 const mockGetDrivingRoute = jest.fn().mockResolvedValue(null);
 const mockClient = { getDrivingRoute: mockGetDrivingRoute };
 const mockFit = jest.fn();
-let mockVehicle: string | null = null;
+let mockVehicle: string | null = 'motorcycle_large';
+let mockRiderVehicle: string = 'motorcycle_large';
 const mockAvoidance = { highways: false, tolls: false, ferries: false };
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient }) }));
-jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ riderVehicleEligibility: mockVehicle ?? 'motorcycle_large', routeAvoidance: mockAvoidance }) }));
+jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ riderVehicleEligibility: mockVehicle, riderVehicle: mockRiderVehicle, routeAvoidance: mockAvoidance }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 jest.mock('react-native-maps', () => {
   const R = jest.requireActual<typeof React>('react');
@@ -27,7 +28,8 @@ const initialPlatform = Platform.OS;
 const route = CURATED_ROUTES[0]!;
 let openUrl: jest.SpyInstance;
 beforeEach(() => {
-  mockVehicle = null;
+  mockVehicle = 'motorcycle_large';
+  mockRiderVehicle = 'motorcycle_large';
   mockFit.mockClear();
   mockGetDrivingRoute.mockReset().mockResolvedValue({ coordinates: [] });
   jest.spyOn(Image, 'prefetch').mockResolvedValue(true);
@@ -72,7 +74,8 @@ test('keeps the road preview, map fitting and directions to the starting point',
   expect(screen.getByText('Drive estimate')).toBeTruthy();
   expect(screen.getByText('37 mi')).toBeTruthy();
   expect(screen.getByText('50 min')).toBeTruthy();
-  expect(screen.getByText(/planned stop[s]? · guide estimate/)).toBeTruthy();
+  expect(screen.getByText(new RegExp('^' + route.waypoints.length + ' planned stops?$'))).toBeTruthy();
+  expect(screen.queryByText(/guide estimate/)).toBeNull();
   await fireEvent(screen.getByTestId('scenic-native-map'), 'layout');
   expect(mockFit).toHaveBeenCalledWith([
     { latitude: 51.3, longitude: -0.6 }, { latitude: 51.25, longitude: -0.55 },
@@ -80,6 +83,14 @@ test('keeps the road preview, map fitting and directions to the starting point',
   ], expect.objectContaining({ animated: false }));
   await fireEvent.press(screen.getByRole('button', { name: `Navigate only to the start of ${route.name}` }));
   expect(guide).toHaveBeenCalledWith(route);
+});
+
+test('dismisses the overview from its close control without starting guidance', async () => {
+  const { navigate, guide } = await openOverview();
+  await fireEvent.press(screen.getByRole('button', { name: 'Close route overview' }));
+  expect(screen.queryByRole('button', { name: 'Close route overview' })).toBeNull();
+  expect(navigate).not.toHaveBeenCalled();
+  expect(guide).not.toHaveBeenCalled();
 });
 
 test('keeps source links and accessible fallback if a link or preview fails', async () => {
@@ -104,6 +115,12 @@ test('preserves helpful empty states for search and unsupported vehicles', async
   const view = await render(<CuratedRouteBrowser {...props} />);
   expect(screen.getByText('No curated rides match')).toBeTruthy();
   mockVehicle = 'van';
+  await view.rerender(<CuratedRouteBrowser {...props} query="" />);
+  expect(screen.getByText('A7 Borders Drive')).toBeTruthy();
+  expect(screen.queryByText(route.name)).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: /A7 Borders Drive/ }));
+  expect(screen.getByText(/not height, width, weight or towing-aware routing/)).toBeTruthy();
+  mockVehicle = null;
   await view.rerender(<CuratedRouteBrowser {...props} query="" />);
   expect(screen.getByText('No reviewed routes for your vehicle yet')).toBeTruthy();
 });
@@ -175,4 +192,39 @@ test('the iPhone detail maps each curated stop in the same order as its named it
     expect(pin.props.title).toBe(`Stop ${index + 1}: ${stop.label}`);
     expect(within(screen.getByTestId('curated-route-itinerary')).getByText(stop.label)).toBeTruthy();
   }
+});
+
+
+test.each([
+  ['pedal_bike', 'Bristol and Bath Railway Path', 'https://www.walkwheelcycletrust.org.uk/bbrp/'],
+  ['moped', 'A7: Selkirk to Hawick', 'https://www.visitscotland.com/planning/travel-in-scotland/driving-road-trips/borders-historic-route'],
+])('offers %s a guide without a driving request or navigation button', async (vehicle, title, source) => {
+  Platform.OS = 'ios';
+  mockVehicle = null;
+  mockRiderVehicle = vehicle;
+  const props = { rideWindow: 'all', category: 'all', query: '', riderLocation: null, onGuideToStart: jest.fn(), onNavigateFullRoute: jest.fn() } as const;
+  const view = await render(<CuratedRouteBrowser {...props} />);
+  expect(screen.getByRole('header', { name: title })).toBeTruthy();
+  expect(screen.getByText('Turn-by-turn directions aren’t available for this guide.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /navigate|overview/i })).toBeNull();
+  await fireEvent.press(screen.getByRole('link', { name: 'Read official route guide' }));
+  await fireEvent.press(screen.getByRole('link', { name: 'Check route conditions' }));
+  expect(openUrl.mock.calls[0]).toEqual([source]);
+  expect(openUrl.mock.calls[1]?.[0]).toMatch(/^https:\/\//);
+  expect(mockGetDrivingRoute).not.toHaveBeenCalled();
+  expect(props.onNavigateFullRoute).not.toHaveBeenCalled();
+  expect(props.onGuideToStart).not.toHaveBeenCalled();
+  await view.rerender(<CuratedRouteBrowser {...props} query="no such guide" />);
+  expect(screen.queryByRole('header', { name: title })).toBeNull();
+  expect(screen.getByText('No curated rides match')).toBeTruthy();
+});
+
+test('keeps Nearby sorting but only displays mileage for the route itself', async () => {
+  await render(<CuratedRouteBrowser rideWindow="all" category="near" query={route.name}
+    riderLocation={{ lat: 54.8, lon: -1.5 }} onGuideToStart={jest.fn()} onNavigateFullRoute={jest.fn()} />);
+  expect(screen.getByText(`${route.distanceMiles} mi`)).toBeTruthy();
+  expect(screen.queryByText(/straight line|mi to start/i)).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: `View ${route.name} route overview` }));
+  expect(screen.getByText('Guide distance')).toBeTruthy();
+  expect(screen.queryByText(/straight line to start/i)).toBeNull();
 });

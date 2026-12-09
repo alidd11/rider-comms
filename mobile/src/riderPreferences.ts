@@ -39,8 +39,9 @@ export function riderVehicleIdentity(vehicle: RiderVehicle, platform?: string): 
 export function riderVehicleRouteEligibility(vehicle: RiderVehicle): VehicleCategory | null {
   switch (vehicle) {
     case 'motorcycle': return 'motorcycle_small';
-    case 'moped': return 'scooter';
     case 'motorhome': return 'van';
+    // Scooter suitability does not establish legal access for a moped.
+    case 'moped':
     case 'pedal_bike': return null;
     default: return vehicle;
   }

@@ -48,8 +48,7 @@ test('routes suit only the vehicles they were reviewed for', () => {
   assert.equal(count('car'), CURATED_ROUTES.length);
   assert.ok(count('scooter') > 0);
   assert.ok(count('scooter') < CURATED_ROUTES.length);
-  // No route has been checked for vans or motorhomes yet; Routes says so.
-  assert.equal(count('van'), 0);
+  assert.deepEqual(CURATED_ROUTES.filter((route) => routeMatchesVehicle(route, 'van')).map((route) => route.id), ['a7-selkirk-hawick']);
 });
 
 test('iOS accepts the seven saved identities without changing Android labels', () => {
@@ -74,7 +73,7 @@ test('saved identity and reviewed route eligibility are deliberately separate', 
   assert.equal(riderVehicleRouteEligibility('motorcycle_small'), 'motorcycle_small');
   assert.equal(riderVehicleRouteEligibility('motorcycle_large'), 'motorcycle_large');
   assert.equal(riderVehicleRouteEligibility('motorcycle'), 'motorcycle_small');
-  assert.equal(riderVehicleRouteEligibility('moped'), 'scooter');
+  assert.equal(riderVehicleRouteEligibility('moped'), null);
   assert.equal(riderVehicleRouteEligibility('scooter'), 'scooter');
   assert.equal(riderVehicleRouteEligibility('motorhome'), 'van');
   assert.equal(riderVehicleRouteEligibility('pedal_bike'), null);

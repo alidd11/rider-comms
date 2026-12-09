@@ -12,6 +12,7 @@ import {
   SECURITY_EVENT_RETENTION_MS,
 } from './retentionStore.ts';
 import { SOCIAL_EVENT_RETENTION_MS } from './socialEventStore.ts';
+import { MEMBER_INBOX_RETENTION_MS } from './memberInbox.ts';
 
 // What Rider Comms keeps, and for how long, in one list. The limits come
 // from the constants the clean-up jobs use, so the Staff Hub's Data &
@@ -83,6 +84,9 @@ export const RETENTION_RULES: readonly RetentionRule[] = [
   { key: 'supportCases', data: 'Support, appeal, privacy and incident cases, with their notes', keptFor: 'While open, then 2 years after closing (kept after account deletion)',
     deletedBy: '15-minute retention sweep', limitMs: MODERATION_RECORD_RETENTION_MS,
     measure: { table: 'company_cases', at: 'updated_at', kind: 'age', where: "status IN ('resolved', 'closed')" } },
+  { key: 'memberInboxItems', data: 'Member inbox publications and their read receipts', keptFor: '30 days after effective end; your receipts are deleted when you delete your account',
+    deletedBy: '15-minute retention sweep', limitMs: MEMBER_INBOX_RETENTION_MS,
+    measure: { table: 'member_inbox_items', at: 'LEAST(ended_at, ends_at)', kind: 'age' } },
   { key: 'accessRequestDecisions', data: 'What was removed from a data access request copy, and the exemption used', keptFor: 'As long as the export\'s audit-log entry (2 years)',
     deletedBy: 'With the audit-log entry, by the 15-minute retention sweep', limitMs: null },
   { key: 'staffNotes', data: 'Internal staff notes about a rider (in a formal access-request copy)', keptFor: 'Until the rider deletes their account',

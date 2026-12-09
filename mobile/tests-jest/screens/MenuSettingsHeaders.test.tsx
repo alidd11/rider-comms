@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Linking } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -165,6 +165,20 @@ afterEach(() => {
   jest.mocked(Linking.openURL).mockRestore();
 });
 
+test.each([
+  ['I’m not getting notifications', 'Open notification settings', 'notifications'],
+  ['I didn’t get the verification email', 'Open email settings', 'email'],
+] as const)('Help opens the right settings page from %s', async (question, shortcut, page) => {
+  await openPage('help');
+  expect(screen.queryByRole('button', { name: shortcut })).toBeNull();
+  await tap(question);
+  expect(screen.getByRole('button', { name: question, expanded: true })).toBeTruthy();
+  await tap(shortcut);
+  expect(mockPush).toHaveBeenCalledWith('SettingsPage', { page });
+  await tap(question);
+  expect(screen.queryByRole('button', { name: shortcut })).toBeNull();
+});
+
 test('Settings routes each visible category and subscription row to the right screen', async () => {
   await openPage();
   for (const [label, page] of [
@@ -271,6 +285,52 @@ test('account rows navigate, confirm sensitive actions and unregister push at si
   await acceptAlert('Sign out?', 'Sign out');
   expect(mockDisablePush).toHaveBeenCalledTimes(1);
   expect(mockLogOut).toHaveBeenCalledTimes(1);
+});
+
+test('iPhone deletion offers Apple subscription management without making it a prerequisite', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    await openPage('account');
+    await tap('Delete account');
+    expect(Alert.alert).toHaveBeenLastCalledWith('Delete account?',
+      expect.stringContaining('Safety reports are kept until closed, then for two years.'), expect.any(Array));
+    expect(Alert.alert).toHaveBeenLastCalledWith('Delete account?',
+      expect.stringContaining('Deleting your account doesn’t cancel App Store billing.'), expect.any(Array));
+    await acceptAlert('Delete account?', 'Continue');
+    expect(mockSensitive).toHaveBeenCalledWith('delete');
+    expect(Linking.openURL).not.toHaveBeenCalled();
+    mockSensitive.mockClear();
+
+    await tap('Delete account');
+    await acceptAlert('Delete account?', 'Manage App Store subscriptions');
+    expect(Linking.openURL).toHaveBeenLastCalledWith('https://apps.apple.com/account/subscriptions/');
+    expect(mockSensitive).not.toHaveBeenCalled();
+
+    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('Cannot open store link'));
+    await tap('Delete account');
+    await acceptAlert('Delete account?', 'Manage App Store subscriptions');
+    expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t open App Store subscriptions', expect.stringContaining('tap your name, then Subscriptions'));
+    await tap('Delete account');
+    await acceptAlert('Delete account?', 'Continue');
+    expect(mockSensitive).toHaveBeenCalledWith('delete');
+  } finally {
+    platform.restore();
+  }
+});
+
+test('Android deletion keeps the store billing warning but no Apple action', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    await openPage('account');
+    await tap('Delete account');
+    const alert = jest.mocked(Alert.alert).mock.calls.at(-1);
+    expect(alert?.[1]).toContain('Deleting your account doesn’t cancel store billing.');
+    expect(alert?.[2]?.map(action => action.text)).toEqual(['Cancel', 'Continue']);
+    await acceptAlert('Delete account?', 'Continue');
+    expect(mockSensitive).toHaveBeenCalledWith('delete');
+  } finally {
+    platform.restore();
+  }
 });
 
 test('email settings handles sent, failed and already-verified recovery', async () => {

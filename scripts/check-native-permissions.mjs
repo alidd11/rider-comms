@@ -5,7 +5,18 @@
 // declare permissions the app never requests. Keep every key accurate and
 // strip the unused Android permissions.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+
+// This app uses Expo Prebuild. An accidentally tracked native file can turn
+// a managed EAS build into an incomplete native project.
+const repo = new URL('..', import.meta.url);
+const trackedNative = execFileSync('git', ['ls-files', '--', 'mobile/ios', 'mobile/android'], { cwd: repo, encoding: 'utf8' }).trim();
+assert.equal(trackedNative, '', 'Keep generated mobile/ios and mobile/android files out of Git');
+for (const path of ['mobile/ios/Generated.entitlements', 'mobile/android/app/build.gradle']) {
+  assert.ok(execFileSync('git', ['check-ignore', '--no-index', '--', path], { cwd: repo, encoding: 'utf8' }).trim(),
+    `Generated path must be ignored: ${path}`);
+}
 
 const { expo } = JSON.parse(await readFile(new URL('../mobile/app.json', import.meta.url), 'utf8'));
 const pluginOptions = new Map((expo.plugins ?? []).map((plugin) => (Array.isArray(plugin) ? plugin : [plugin, {}])));

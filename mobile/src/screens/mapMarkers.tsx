@@ -18,6 +18,7 @@ import { RiderAvatar } from '../components/RiderAvatar';
 import type { RiderAvatarStatus } from '../components/RiderAvatar';
 import { HazardMarkerIcon } from '../components/HazardIcon';
 import { HAZARD_TYPE_META } from './HazardReportSheet';
+import type { NavigationPuckGlide } from '../navigationPuckGlide';
 
 export function bearingDegrees(from: { lat: number; lon: number }, to: { lat: number; lon: number }): number {
   const toRad = (value: number) => (value * Math.PI) / 180;
@@ -150,6 +151,7 @@ export function NavigationPuckMarker({
   now,
   target,
   glideMs,
+  routeGlide,
   coneDegrees,
   avatarId,
   displayName,
@@ -160,6 +162,7 @@ export function NavigationPuckMarker({
   now: { lat: number; lon: number };
   target: { lat: number; lon: number };
   glideMs: number;
+  routeGlide?: NavigationPuckGlide;
   coneDegrees: number | null;
   avatarId: string;
   displayName: string;
@@ -173,7 +176,7 @@ export function NavigationPuckMarker({
   const { lat: fromLat, lon: fromLon } = now;
   const { lat: toLat, lon: toLon } = target;
   const sample = `${fromLat}/${fromLon}/${toLat}/${toLon}/${glideMs}`;
-  const [glideFrame, setGlideFrame] = React.useState<{ sample: string; latitude: number; longitude: number } | null>(null);
+  const [glideFrame, setGlideFrame] = React.useState<{ sample: string; routeGlide?: NavigationPuckGlide; latitude: number; longitude: number } | null>(null);
   // Markers are drawn once as a bitmap; redraw briefly when the cone turns
   // or the map settles at a different scale.
   const [redrawing, setRedrawing] = React.useState(true);
@@ -192,7 +195,7 @@ export function NavigationPuckMarker({
   }, [glideMs, isAppleMap, target.lat, target.lon]);
 
   React.useEffect(() => {
-    if (!isAppleMap || reduceMotion || glideMs <= 0 || (fromLat === toLat && fromLon === toLon)) return;
+    if (!isAppleMap || reduceMotion || glideMs <= 0 || (!routeGlide && fromLat === toLat && fromLon === toLon)) return;
     // The iOS native marker animation refuses additional commands until its
     // current animation finishes. Use a bounded coordinate glide that always
     // gives the newest matched fix priority, without redrawing the avatar.
@@ -200,23 +203,26 @@ export function NavigationPuckMarker({
     const deltaLongitude = ((toLon - fromLon + 540) % 360) - 180;
     const timer = setInterval(() => {
       const progress = Math.min(1, Math.max(0, (performance.now() - start) / glideMs));
+      const point = routeGlide?.(progress);
       setGlideFrame({
         sample,
-        latitude: fromLat + (toLat - fromLat) * progress,
-        longitude: ((fromLon + deltaLongitude * progress + 540) % 360) - 180,
+        routeGlide,
+        latitude: point?.lat ?? fromLat + (toLat - fromLat) * progress,
+        longitude: point?.lon ?? ((fromLon + deltaLongitude * progress + 540) % 360) - 180,
       });
       if (progress === 1) clearInterval(timer);
     }, 50);
     return () => clearInterval(timer);
-  }, [fromLat, fromLon, glideMs, isAppleMap, reduceMotion, sample, toLat, toLon]);
+  }, [fromLat, fromLon, glideMs, isAppleMap, reduceMotion, routeGlide, sample, toLat, toLon]);
 
   const coordinate = isAppleMap
-    ? (!reduceMotion && glideFrame?.sample === sample
+    ? (!reduceMotion && glideFrame?.sample === sample && glideFrame.routeGlide === routeGlide
       ? { latitude: glideFrame.latitude, longitude: glideFrame.longitude }
       : { latitude: now.lat, longitude: now.lon })
     : initialCoordinate;
 
   const box = Math.round(PUCK_BOX_SIZE * scale);
+  const avatarSize = Math.round(36 * scale);
   return (
     <Marker
       ref={markerRef}
@@ -247,7 +253,13 @@ export function NavigationPuckMarker({
             </G>
           </Svg>
         )}
-        <RiderAvatar avatarId={avatarId} size={Math.round(PUCK_AVATAR_SIZE * scale)} mapMarker={false} selected status="none" />
+        {isAppleMap ? (
+          <View testID="navigation-puck-location-ring" style={[styles.navigationLocationRing, { width: avatarSize + 6, height: avatarSize + 6 }]}>
+            <RiderAvatar avatarId={avatarId} size={avatarSize} mapMarker={false} selected status="none" />
+          </View>
+        ) : (
+          <RiderAvatar avatarId={avatarId} size={Math.round(PUCK_AVATAR_SIZE * scale)} mapMarker={false} selected status="none" />
+        )}
       </View>
     </Marker>
   );
@@ -323,6 +335,11 @@ const styles = StyleSheet.create({
   navigationPuck: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  navigationLocationRing: {
+    alignItems: 'center', justifyContent: 'center', borderRadius: 999,
+    borderWidth: 2, borderColor: '#F2FBFF', backgroundColor: '#101D26',
+    shadowColor: '#062233', shadowOpacity: 0.7, shadowRadius: 2, shadowOffset: { width: 0, height: 1 },
   },
   memberMarker: { alignItems: 'center' },
   memberLabel: {

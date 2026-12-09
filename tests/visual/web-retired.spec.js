@@ -95,7 +95,8 @@ test('a shared ride invite hands over to the app and keeps the code visible', as
   // The page immediately tries ridercomms://, which never finishes loading
   // in a browser without the app, so don't wait for the load event.
   await page.goto('/#ride/join/ABC234', { waitUntil: 'commit' });
-  await expect(page.locator('#entryHandoff')).toBeVisible();
+  // Commit happens before WebKit loads and runs the deferred startup scripts.
+  await expect(page.locator('#entryHandoff')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#entryHandoffCode')).toHaveText('Ride code: ABC234');
   await expect(page.locator('#entryHandoffOpen')).toHaveAttribute('href', 'ridercomms://join?code=ABC234');
   // Without the app installed nothing takes over, so the screen says what to do.

@@ -43,7 +43,11 @@ export function parseRecentPlaces(raw: string | null): PlaceResult[] {
 }
 
 export function addRecentPlace(current: PlaceResult[], place: PlaceResult): PlaceResult[] {
-  return [place, ...current.filter((item) => item.id !== place.id)].slice(0, RECENT_PLACES_MAX);
+  // Keep existing lightweight history, but do not retain provider contact details.
+  const recent = { ...place };
+  delete recent.phone;
+  delete recent.website;
+  return [recent, ...current.filter((item) => item.id !== recent.id)].slice(0, RECENT_PLACES_MAX);
 }
 
 export function recentSearchQueriesStorageKey(riderId: string): string {

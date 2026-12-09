@@ -70,6 +70,7 @@ const changes = {
                             @"name": name,
                             @"address": item.placemark.title ?: @"",
                             @"phone": item.phoneNumber ?: @"",
+                            @"website": item.url.absoluteString ?: @"",
                             @"coordinate": @{@"latitude": @(coordinate.latitude), @"longitude": @(coordinate.longitude)},
                             @"position": @{@"x": @0, @"y": @0}
                         });

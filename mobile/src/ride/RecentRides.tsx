@@ -42,7 +42,7 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
   const history = useRideHistory(riderId);
   const now = Date.now();
   return (
-    <View style={[styles.page, { paddingTop: insets.top + spacing.sm }]}>
+    <View testID="profile-ride-history-screen" style={[styles.page, { paddingTop: insets.top + spacing.sm }]}>
       <ScreenHeader title="Recent rides" backLabel="Back to menu" onBack={() => navigation.goBack()} style={styles.pageHeader} />
       <ScrollView contentContainerStyle={[menuChrome.insetContent, styles.pageContent, { paddingBottom: insets.bottom + spacing.lg }]}>
         <Text style={styles.row}>Group rides and guided rides saved on this phone.</Text>
@@ -66,7 +66,7 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
             })}
           </View>
         )}
-        <Pressable accessibilityRole="button" onPress={() => navigation.navigate('SettingsPage', { page: 'myProfile' })}
+        <Pressable testID="ride-history-view-profile" accessibilityRole="button" onPress={() => navigation.navigate('SettingsPage', { page: 'myProfile' })}
           style={({ pressed }) => [styles.profileLink, pressed && pressedFeedback]}>
           <Text style={styles.linkText}>View profile</Text>
         </Pressable>

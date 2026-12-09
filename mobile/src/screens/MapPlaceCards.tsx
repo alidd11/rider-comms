@@ -2,7 +2,7 @@
 // a chosen place with its route, the ways there before Start, and
 // "You’ve arrived" after a route.
 import * as React from 'react';
-import { PanResponder, Pressable, ScrollView, Text, View } from 'react-native';
+import { Linking, PanResponder, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { NavigationTarget } from '../navigationLinks';
 import { formatNavigationDistance, formatNavigationDuration } from '../navigationGuidance';
@@ -16,6 +16,7 @@ import type { RouteAvoidance } from '../routeOptionsPreference';
 import type { HazardReport } from '@rider-comms/shared';
 import { routeHazardStrip, routeHazards, routeHazardsSummary, type RouteHazardMarker } from '../navigationRoadEvents';
 import { HazardNavigationIcon } from '../components/HazardIcon';
+import { placeContact } from '../search/placeContact';
 import { RouteStopList } from './RouteStopList';
 
 export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }: {
@@ -81,6 +82,7 @@ export function DestinationCard({
   destination,
   subtitle,
   phone,
+  website,
   isRegroup,
   eta,
   etaUnavailable = false,
@@ -99,6 +101,7 @@ export function DestinationCard({
   destination: NavigationTarget;
   subtitle: string;
   phone?: string;
+  website?: string;
   isRegroup: boolean;
   eta: { distanceMeters: number; durationSeconds: number } | null;
   etaUnavailable?: boolean;
@@ -115,6 +118,7 @@ export function DestinationCard({
   onToggleRegroup: () => void;
 }): React.JSX.Element {
   const name = destination.label ?? 'Selected place';
+  const contact = placeContact({ phone, website });
   const directions = routeAction === 'directions';
   const actionText = loading ? (directions ? 'Getting directions…' : 'Starting…') : (directions ? 'Directions' : 'Start route');
   const actionLabel = loading ? (directions ? 'Getting directions to' : 'Starting route to') : (directions ? 'Directions to' : 'Start route to');
@@ -127,7 +131,7 @@ export function DestinationCard({
         <View style={styles.destinationCardCopy}>
           <Text numberOfLines={2} style={styles.destinationCardTitle}>{name}</Text>
           <Text numberOfLines={2} style={styles.destinationCardCoords}>{subtitle}</Text>
-          {phone ? <Text style={styles.destinationCardCoords}>{phone}</Text> : null}
+          {contact.phone ? <Text style={styles.destinationCardCoords}>{contact.phone}</Text> : null}
         </View>
         <Pressable
           accessibilityRole="button"
@@ -142,7 +146,7 @@ export function DestinationCard({
         <Ionicons name="map-outline" size={15} color={colors.accent} />
         <Text style={styles.destinationCardEtaText}>
           {eta
-            ? `${formatNavigationDistance(eta.distanceMeters, unitSystem)} · ${formatNavigationDuration(eta.durationSeconds)}`
+            ? `${formatNavigationDistance(eta.distanceMeters, unitSystem)} by road · ${formatNavigationDuration(eta.durationSeconds)}`
             : etaUnavailable ? 'Route estimate unavailable' : 'Calculating route…'}
         </Text>
       </View>
@@ -160,6 +164,12 @@ export function DestinationCard({
           <Text style={styles.destinationPrimarySubtitle}>{providerLabel}</Text>
         </View>
       </Pressable>
+      {contact.phone || contact.website ? (
+        <PlaceContactActions
+          key={JSON.stringify([name, destination.lat, destination.lon, contact.phone, contact.website])}
+          name={name} phone={contact.phone} website={contact.website}
+        />
+      ) : null}
       {isHost ? (
         <Pressable
           testID="regroup-action"
@@ -180,6 +190,44 @@ export function DestinationCard({
         </Text>
       ) : null}
     </View>
+  );
+}
+
+function PlaceContactActions({ name, phone, website }: {
+  name: string; phone?: string; website?: string;
+}): React.JSX.Element {
+  const [error, setError] = React.useState('');
+  async function open(url: string, failure: string) {
+    setError('');
+    try { await Linking.openURL(url); }
+    catch { setError(failure); }
+  }
+  return (
+    <>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {phone ? (
+          <Pressable
+            accessibilityRole="button" accessibilityLabel={`Call ${name}`}
+            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, pressed && pressedFeedback]}
+            onPress={() => void open(`tel:${phone.replace(/[ ().-]/g, '')}`, 'Couldn’t open the phone app.')}
+          >
+            <Ionicons name="call-outline" size={18} color={colors.textPrimary} />
+            <Text style={styles.destinationSecondaryTitle}>Call</Text>
+          </Pressable>
+        ) : null}
+        {website ? (
+          <Pressable
+            accessibilityRole="link" accessibilityLabel={`Open website for ${name}`}
+            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, pressed && pressedFeedback]}
+            onPress={() => void open(website, 'Couldn’t open the website.')}
+          >
+            <Ionicons name="globe-outline" size={18} color={colors.textPrimary} />
+            <Text style={styles.destinationSecondaryTitle}>Website</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {error ? <Text style={styles.destinationActionError} accessibilityLiveRegion="polite">{error}</Text> : null}
+    </>
   );
 }
 
@@ -254,14 +302,15 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
             <Pressable
               testID="route-preview-add-stop"
               accessibilityRole="button"
-              accessibilityLabel="Add a stop"
-              accessibilityHint="Petrol, cafés or food on the way"
+              accessibilityLabel="Add stop"
+              accessibilityHint="Search for a place or browse nearby stops"
               accessibilityState={{ disabled: replanning }}
               disabled={replanning}
               onPress={() => { haptics.select(); onAddStop(); }}
-              style={({ pressed }) => [styles.routePreviewAvoidButton, replanning && styles.routePreviewBusy, pressed && pressedFeedback]}
+              style={({ pressed }) => [styles.routePreviewAvoidButton, styles.routePreviewAddStopButton, replanning && styles.routePreviewBusy, pressed && pressedFeedback]}
             >
-              <Ionicons name="add" size={24} color={colors.textPrimary} />
+              <Ionicons name="add" size={17} color={colors.textPrimary} />
+              <Text maxFontSizeMultiplier={1.3} style={styles.addStopControlLabel}>Add stop</Text>
             </Pressable>
           ) : null}
           {cycling ? <Ionicons name="bicycle-outline" size={20} color={colors.textPrimary} accessibilityLabel="Cycling route" /> : <Pressable
@@ -407,7 +456,7 @@ export function RoutePreviewSheet({ bottom, preview, unitSystem, replanning = fa
   onChoose: (index: number) => void;
   onStart: () => void;
   onShare: () => void;
-  /** Takes out the stop added from the top bar's Add a stop. */
+  /** Takes out the stop added from the top bar's Add stop. */
   onRemoveStop?: () => void;
   stopEditor?: { onMove: (index: number, direction: -1 | 1) => void; onRemove: (index: number) => void };
 }): React.JSX.Element {

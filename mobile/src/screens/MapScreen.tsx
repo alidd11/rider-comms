@@ -30,7 +30,8 @@ import { useRide } from '../ride/RideContext';
 import { ProximityVoice } from '../voice/ProximityVoice';
 import { LaunchCover } from './LaunchCover';
 import { HostPanel } from '../ride/HostPanel';
-import { parseRideInviteLink } from '../ride/rideInvite';
+import { useSharedDestination } from './useSharedDestination';
+import { useRideInviteLink } from '../ride/useRideInviteLink';
 import { useSettings } from '../settings/SettingsContext';
 import { MapDrawer } from './MapDrawer';
 import { useFriends } from '../friends/FriendsContext';
@@ -44,7 +45,7 @@ import { HazardDetailCard } from '../components/HazardDetailCard';
 import { useTripLiveActivity } from './useNavigationLiveActivity';
 import { NavigationTurnMarker } from './NavigationTurnMarker';
 import { hasStoppedNavigationFix, isNavigationGpsNotice } from '../navigationGpsHealth';
-import { buildNavigationProviderUrl, navigationTargetFromValues, openNavigationUrl } from '../navigationLinks';
+import { buildNavigationProviderUrl, openNavigationUrl } from '../navigationLinks';
 import type { NavigationTarget } from '../navigationLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
@@ -70,9 +71,10 @@ import { queuedReportsText, useHazardReports } from './useHazardReports';
 import { StopsOnTheWaySheet } from './StopsOnTheWaySheet';
 import { useNavigationSummary } from './useNavigationSummary';
 import { usePresence } from './usePresence';
-import { useInAppNavigation } from './useInAppNavigation';
+import { isRouteDestination, useInAppNavigation } from './useInAppNavigation';
 import { IOS_ROUTE_STOP_LIMIT } from './navigationStopPolicy';
 import { RouteStopPins } from './RouteStopPins';
+import { RoutePreviewMapLabels } from './RoutePreviewMapLabels';
 import { haptics } from '../haptics';
 import { canDropPin, droppedPinPlace } from '../search/droppedPin';
 import { mapFeaturePlace } from '../search/mapPlaceSelection';
@@ -395,14 +397,16 @@ export function MapScreen(): React.JSX.Element {
   React.useEffect(() => {
     if (lockedForSafety || !hasStopRoute || segment !== 'public') setStopsSheetOpen(false);
   }, [hasStopRoute, lockedForSafety, segment]);
+  const stopSearchDestination = activeRoute ? navigationDestination : routePreview?.target ?? null;
   const findNamedStops = React.useCallback(async (query: string) => {
     const { suggestions } = await client.suggestPlaces(query, currentLocationRef.current, newPlaceSearchSession());
     return suggestions.flatMap(({ id, name, address, mapCoordinate }) =>
       mapCoordinate && Number.isFinite(mapCoordinate.lat) && Number.isFinite(mapCoordinate.lon)
+        && !isRouteDestination({ ...mapCoordinate, name }, stopSearchDestination)
         ? [{ id, name, address, lat: mapCoordinate.lat, lon: mapCoordinate.lon }]
         : [],
     );
-  }, [client]);
+  }, [client, stopSearchDestination]);
 
   // During turn-by-turn guidance the selected rider avatar must follow the
   // device's live high-accuracy fix, not the slower ride-location round trip.
@@ -447,20 +451,15 @@ export function MapScreen(): React.JSX.Element {
       ? 'stale'
       : 'none';
 
-  // A ridercomms://join?code=… invite link (shared by a host) opens the Ride
-  // tab with the code filled in; the rider still taps Join.
+  // A shared invite prefills Join without switching away from guidance.
   const [inviteCode, setInviteCode] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    const openInvite = (url: string | null | undefined) => {
-      const code = parseRideInviteLink(url);
-      if (!code) return;
-      setInviteCode(code);
-      navigation.setParams({ segment: 'host', at: Date.now() });
-    };
-    void Linking.getInitialURL().then(openInvite).catch(() => {});
-    const subscription = Linking.addEventListener('url', ({ url }) => openInvite(url));
-    return () => subscription.remove();
-  }, [navigation]);
+  const openRideInvite = React.useCallback((code: string) => {
+    setInviteCode(code);
+    setSegment('host');
+    setDrawerOpen(false);
+  }, []);
+  const deferIncomingMapSelection = Boolean(activeRoute || navigationArrival) || lockedForSafety || !mapFocused;
+  useRideInviteLink(route.name === 'Map', deferIncomingMapSelection, openRideInvite);
 
   // The tab bar gives the map the whole screen during turn-by-turn
   // navigation (and while moving, see Tabs in navigation/index.tsx).
@@ -480,19 +479,18 @@ export function MapScreen(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.params?.at]);
 
-  React.useEffect(() => {
-    const target = navigationTargetFromValues(
-      route.params?.lat,
-      route.params?.lon,
-      route.params?.label
-    );
+  const clearSharedDestinationParams = React.useCallback(() => {
+    navigation.setParams({ lat: undefined, lon: undefined, label: undefined });
+  }, [navigation]);
+  const openSharedDestination = React.useCallback((target: NavigationTarget) => {
+    closeRoutePreview();
+    setSegment('public');
+    setDrawerOpen(false);
+    setSelectedPlace(null);
+    setSelectedHazardId(null);
     setNavigationTarget(target);
-    if (target) {
-      closeRoutePreview();
-      setSegment('public');
-      setSelectedPlace(null);
-    }
-  }, [closeRoutePreview, route.params?.at, route.params?.label, route.params?.lat, route.params?.lon]);
+  }, [closeRoutePreview, setSelectedHazardId]);
+  useSharedDestination(route.params ?? {}, deferIncomingMapSelection, clearSharedDestinationParams, openSharedDestination);
 
   React.useEffect(() => {
     const id = route.params?.curatedRouteId;
@@ -939,6 +937,7 @@ export function MapScreen(): React.JSX.Element {
                 now={navigationPuck?.now ?? selfMapLocation}
                 target={navigationPuck?.target ?? selfMapLocation}
                 glideMs={navigationPuck?.glideMs ?? 0}
+                routeGlide={navigationPuck?.routeGlide}
                 coneDegrees={navigationPuck?.coneDegrees ?? null}
                 avatarId={avatarId}
                 displayName={displayName}
@@ -1035,32 +1034,9 @@ export function MapScreen(): React.JSX.Element {
                 zIndex={6}
               />
             )) : null}
-            {/* Travel time on each route; a tap chooses it. */}
-            {!activeRoute && routePreview ? routePreview.choices.map((choice) => {
-              const path = routePreview.routes[choice.index]!.coordinates;
-              const point = path[Math.min(path.length - 1, Math.floor(path.length * ([0.5, 0.35, 0.65][choice.index] ?? 0.5)))];
-              if (!point) return null;
-              const chosen = choice.index === routePreview.index;
-              return (
-                <Marker
-                  key={`route-preview-time-${choice.index}`}
-                  testID={`route-preview-time-${choice.index}`}
-                  coordinate={{ latitude: point.lat, longitude: point.lon }}
-                  anchor={{ x: 0.5, y: 0.5 }}
-                  zIndex={chosen ? 8 : 7}
-                  tracksViewChanges={false}
-                  accessibilityLabel={`${choice.text}${chosen ? ', chosen' : ''}`}
-                  onPress={navigationLoading || lockedForSafety ? undefined : () => chooseRoutePreview(choice.index)}
-                >
-                  <View style={[styles.routePreviewBubble, chosen && styles.routePreviewBubbleChosen]}>
-                    <Text style={[styles.routePreviewBubbleText, chosen && styles.routePreviewBubbleTextChosen]}>{choice.time}</Text>
-                    {choice.label !== 'Alternative' ? (
-                      <Text style={[styles.routePreviewBubbleLabel, chosen && styles.routePreviewBubbleTextChosen]}>{choice.label}</Text>
-                    ) : null}
-                  </View>
-                </Marker>
-              );
-            }) : null}
+            {!activeRoute && routePreview ? (
+              <RoutePreviewMapLabels preview={routePreview} locked={navigationLoading || lockedForSafety} onChoose={chooseRoutePreview} />
+            ) : null}
             {Platform.OS === 'ios' ? <RouteStopPins stops={manualStops} /> : null}
             {activeRoute && routeLineCoordinates && (
               <>
@@ -1350,6 +1326,7 @@ export function MapScreen(): React.JSX.Element {
 
       <HazardReportSheet
         visible={reportSheetOpen}
+        confirmBeforeSending={!activeRoute && !lockedForSafety}
         stayOpenWhileParked={Platform.OS === 'ios' && !lockedForSafety
           && movementState === 'stationary' && speedMps !== null && speedMps <= 0.5}
         onClose={closeReportSheet}
@@ -1435,7 +1412,8 @@ export function MapScreen(): React.JSX.Element {
           bottom={insets.bottom + spacing.sm}
           destination={selectedDestination}
           subtitle={selectedDestinationSubtitle}
-          phone={selectedPlace?.phone}
+          phone={lockedForSafety ? undefined : selectedPlace?.phone}
+          website={lockedForSafety ? undefined : selectedPlace?.website}
           isRegroup={selectedIsRegroup}
           eta={destinationEta}
           etaUnavailable={destinationEtaUnavailable}

@@ -91,7 +91,7 @@ test('loads friends, requests, and conversations on mount', async () => {
 
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(result.current.friends).toEqual([friend('a')]);
-  expect(client.getFriendActivity).toHaveBeenCalledTimes(1);
+  expect(client.getFriendActivity).not.toHaveBeenCalled();
 });
 
 test('establishes a baseline cursor and bumps both revisions', async () => {
@@ -378,19 +378,62 @@ test('remove re-throws a specific message and sets the error banner on failure',
   await waitFor(() => expect(client.getConversations).toHaveBeenCalledTimes(conversationsBefore + 1));
 });
 
-test('polls friend activity on a 30s interval', async () => {
+test('presence fetches immediately on focus and every 30s only while visible and foregrounded', async () => {
+  jest.useFakeTimers();
+  AppState.currentState = 'active';
+  try {
+    const { getSocialEvents, resolveNext } = deferredSocialEvents();
+    const getFriendActivity = jest.fn().mockResolvedValue({
+      activity: [{ riderId: 'a', online: true, lastSeenAt: 10 }],
+    });
+    const client = baseClient({ getSocialEvents, getFriendActivity });
+    const { result } = await renderFriends(client);
+    const advance = async (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+    await advance(60_000);
+    await resolveNext(page([], 'c1'));
+    expect(getFriendActivity).not.toHaveBeenCalled();
+    expect(getSocialEvents).toHaveBeenCalledWith(expect.objectContaining({ after: 'c1' }));
+
+    await act(async () => { result.current.setPresenceScreenVisible(true); });
+    expect(getFriendActivity).toHaveBeenCalledTimes(1);
+    expect(result.current.activityByRider.a?.online).toBe(true);
+    await advance(29_999);
+    expect(getFriendActivity).toHaveBeenCalledTimes(1);
+    getFriendActivity.mockRejectedValueOnce(new Error('offline'));
+    await advance(1);
+    expect(getFriendActivity).toHaveBeenCalledTimes(2);
+    expect(result.current.activityByRider.a?.online).toBe(true);
+
+    const [, listener] = (AppState.addEventListener as jest.Mock).mock.calls.filter(([type]) => type === 'change').at(-1)!;
+    await act(async () => { listener('background'); });
+    await advance(60_000);
+    expect(getFriendActivity).toHaveBeenCalledTimes(2);
+    await act(async () => { listener('active'); });
+    expect(getFriendActivity).toHaveBeenCalledTimes(3);
+    await act(async () => { result.current.setPresenceScreenVisible(false); });
+    await advance(60_000);
+    expect(getFriendActivity).toHaveBeenCalledTimes(3);
+  } finally {
+    AppState.currentState = 'active';
+    jest.useRealTimers();
+  }
+});
+
+test('does not overlap a slow presence request or apply it after leaving Friends', async () => {
   jest.useFakeTimers();
   try {
     const { getSocialEvents } = deferredSocialEvents();
-    const client = baseClient({ getSocialEvents });
-    await renderFriends(client);
-    await waitFor(() => expect(client.getFriendActivity).toHaveBeenCalledTimes(1));
-
-    await act(async () => {
-      jest.advanceTimersByTime(30_000);
-    });
-
-    await waitFor(() => expect(client.getFriendActivity).toHaveBeenCalledTimes(2));
+    let resolveActivity!: (snapshot: Awaited<ReturnType<RiderCommsClient['getFriendActivity']>>) => void;
+    const getFriendActivity = jest.fn(() => new Promise<Awaited<ReturnType<RiderCommsClient['getFriendActivity']>>>((resolve) => {
+      resolveActivity = resolve;
+    }));
+    const { result } = await renderFriends(baseClient({ getSocialEvents, getFriendActivity }));
+    await act(async () => { result.current.setPresenceScreenVisible(true); });
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    expect(getFriendActivity).toHaveBeenCalledTimes(1);
+    await act(async () => { result.current.setPresenceScreenVisible(false); });
+    await act(async () => { resolveActivity({ activity: [{ riderId: 'late', online: true, lastSeenAt: 10 }] }); });
+    expect(result.current.activityByRider).toEqual({});
   } finally {
     jest.useRealTimers();
   }

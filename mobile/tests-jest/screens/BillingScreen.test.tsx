@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { AppState, Linking } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import type { BillingStatus } from '@rider-comms/shared';
+import type { NativeBillingStatus } from '../../src/api/client';
 import { BillingProvider } from '../../src/billing/BillingContext';
 import type { StoreAdapter, StoreError, StorePurchase } from '../../src/billing/subscriptionFlow';
 import { BillingScreen } from '../../src/screens/BillingScreen';
@@ -25,8 +25,9 @@ jest.mock('../../src/settings/SettingsContext', () => ({
   useSettings: () => ({ zoneTier: 'free', refreshProfile: mockRefreshProfile }),
 }));
 
-const FREE: BillingStatus = { tier: 'free', expiresAt: null, appAccountToken: 'acct-token', subscriptions: [], purchasesEnabled: true };
-const PREMIUM: BillingStatus = {
+const LEGACY: NativeBillingStatus = { tier: 'free', expiresAt: null, appAccountToken: 'acct-token', subscriptions: [], purchasesEnabled: true };
+const FREE: NativeBillingStatus = { ...LEGACY, purchasesEnabledByPlatform: { apple: true, google: true } };
+const PREMIUM: NativeBillingStatus = {
   ...FREE,
   tier: 'premium',
   expiresAt: Date.UTC(2026, 10, 7),
@@ -214,6 +215,49 @@ describe('BillingScreen', () => {
     expect(screen.getByText(/Renews /)).toBeTruthy();
   });
 
+  it.each([
+    ['apple', { apple: false, google: true }],
+    ['google', { apple: true, google: false }],
+    ['apple', undefined],
+    ['google', { apple: true }],
+  ] as const)('does not offer a new %s purchase without explicit readiness', async (platform, readiness) => {
+    mockClient.getBilling.mockResolvedValue({ ...LEGACY, purchasesEnabledByPlatform: readiness });
+    const { store } = fakeStore({ platform });
+    await renderScreen(store);
+    await waitFor(() => expect(store.loadProducts).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /Subscribe/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
+    expect(store.purchase).not.toHaveBeenCalled();
+  });
+
+  it.each(['disabled', 'legacy', 'offline', 'invalid-token'] as const)('blocks the sheet when a fresh check is %s despite cached readiness', async (mode) => {
+    const { store } = fakeStore();
+    await renderScreen(store);
+    const subscribe = await screen.findByLabelText('Subscribe to Premium, £4.49 / month');
+    if (mode === 'offline') mockClient.getBilling.mockRejectedValueOnce(new Error('offline'));
+    else if (mode === 'legacy') mockClient.getBilling.mockResolvedValueOnce(LEGACY);
+    else if (mode === 'invalid-token') mockClient.getBilling.mockResolvedValueOnce({ ...FREE, appAccountToken: '' });
+    else mockClient.getBilling.mockResolvedValueOnce({ ...FREE, purchasesEnabledByPlatform: { apple: false, google: true } });
+    const before = mockClient.getBilling.mock.calls.length;
+    await fireEvent.press(subscribe);
+    await waitFor(() => expect(mockClient.getBilling).toHaveBeenCalledTimes(before + 1));
+    expect(store.purchase).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
+    expect(screen.getByText('The store isn’t available right now. Try again in a moment.')).toBeTruthy();
+  });
+
+  it('uses the fresh token and relevant verifier even if the other store is not available', async () => {
+    const { store } = fakeStore({ platform: 'google' });
+    await renderScreen(store);
+    const subscribe = await screen.findByRole('button', { name: /Subscribe to Premium,/ });
+    mockClient.getBilling.mockResolvedValueOnce({ ...FREE, appAccountToken: 'fresh', purchasesEnabledByPlatform: { apple: false, google: true } });
+    await fireEvent.press(subscribe);
+    await waitFor(() => expect(store.purchase).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'premium_monthly' }),
+      { appAccountToken: 'fresh', replacing: null, upgrade: true },
+    ));
+  });
+
   it('stays quiet when the rider cancels, and explains a failed purchase', async () => {
     const { store, fail } = fakeStore();
     await renderScreen(store);
@@ -227,11 +271,12 @@ describe('BillingScreen', () => {
     expect(screen.queryByText(/couldn’t confirm your purchase/)).toBeNull();
   });
 
-  it('restores purchases', async () => {
+  it('restores purchases even if new purchases are unavailable in a legacy response', async () => {
+    mockClient.getBilling.mockResolvedValueOnce(LEGACY);
     const owned: StorePurchase = { platform: 'apple', productId: 'premium_plus_monthly', transactionId: '2000', purchaseToken: null, raw: {} };
     const { store } = fakeStore({ availablePurchases: jest.fn(async () => [owned]) });
     await renderScreen(store);
-    await screen.findByText('£4.49 / month');
+    await waitFor(() => expect(store.loadProducts).toHaveBeenCalled());
     await fireEvent.press(screen.getByText('Restore purchases'));
     expect(await screen.findByText('Your subscription is restored.')).toBeTruthy();
     expect(mockClient.verifyPurchase).toHaveBeenCalledWith({ platform: 'apple', transactionId: '2000' });
@@ -245,8 +290,8 @@ describe('BillingScreen', () => {
         return [owned];
       }),
     });
-    const finishCheck: { resolve?: (status: BillingStatus) => void } = {};
-    mockClient.verifyPurchase.mockImplementationOnce(() => new Promise<BillingStatus>((resolve) => { finishCheck.resolve = resolve; }));
+    const finishCheck: { resolve?: (status: NativeBillingStatus) => void } = {};
+    mockClient.verifyPurchase.mockImplementationOnce(() => new Promise<NativeBillingStatus>((resolve) => { finishCheck.resolve = resolve; }));
     await renderScreen(store);
     await screen.findByText('£4.49 / month');
     await fireEvent.press(screen.getByText('Restore purchases'));

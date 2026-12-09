@@ -65,7 +65,12 @@ export class BillingStore {
   }
 
   get purchasesEnabled(): boolean {
-    return Object.keys(this.verifiers).length > 0;
+    const { apple, google } = this.purchasesEnabledByPlatform;
+    return apple || google;
+  }
+
+  get purchasesEnabledByPlatform(): Record<BillingPlatform, boolean> {
+    return { apple: Boolean(this.verifiers.apple), google: Boolean(this.verifiers.google) };
   }
 
   async status(riderId: string): Promise<BillingStatus> {
@@ -77,13 +82,15 @@ export class BillingStore {
     const now = this.now();
     const subscriptions = rows.map((row) => rowToSubscription(row, now));
     const { tier, expiresAt } = bestTier(subscriptions);
-    return {
+    const status: BillingStatus & { purchasesEnabledByPlatform: Record<BillingPlatform, boolean> } = {
       tier,
       expiresAt,
       appAccountToken: appAccountTokenFor(riderId),
       subscriptions,
       purchasesEnabled: this.purchasesEnabled,
+      purchasesEnabledByPlatform: this.purchasesEnabledByPlatform,
     };
+    return status;
   }
 
   /** Ask the store about a purchase the app just made or restored, link it

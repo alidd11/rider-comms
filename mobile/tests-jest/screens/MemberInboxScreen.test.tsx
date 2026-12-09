@@ -1,0 +1,203 @@
+import * as React from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { MemberInboxScreen } from '../../src/screens/MemberInboxScreen';
+import { ApiError, type MemberInboxItem, type MemberInboxSnapshot } from '../../src/api/client';
+
+let mockRiderId = 'rider';
+const mockClient = {
+  getMemberInbox: jest.fn<Promise<MemberInboxSnapshot>, []>(),
+  setMemberInboxOffers: jest.fn<Promise<{ offersEnabled: boolean }>, [boolean]>(),
+  markMemberInboxRead: jest.fn<Promise<{ readAt: number }>, [string]>(),
+};
+jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: mockRiderId, client: mockClient }) }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34 }) }));
+jest.mock('@react-navigation/native', () => ({
+  useFocusEffect: (callback: () => void) => jest.requireActual<typeof React>('react').useEffect(callback, [callback]),
+}));
+
+const referenceTime = Date.now();
+const day = 86_400_000;
+const update: MemberInboxItem = { id: 'update', kind: 'update', title: 'App update', body: 'Ready for your next ride.', startsAt: referenceTime - day, endsAt: referenceTime + 10 * day, readAt: null };
+const offer: MemberInboxItem = { ...update, id: 'offer', kind: 'offer', title: 'Optional offer' };
+
+function props(goBack = jest.fn()): React.ComponentProps<typeof MemberInboxScreen> {
+  return { route: { key: 'inbox', name: 'MemberInbox' }, navigation: { goBack } } as unknown as React.ComponentProps<typeof MemberInboxScreen>;
+}
+
+beforeEach(() => {
+  jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
+  mockRiderId = 'rider';
+  mockClient.getMemberInbox.mockReset().mockResolvedValue({ items: [update], offersEnabled: false });
+  mockClient.setMemberInboxOffers.mockReset().mockImplementation(async (offersEnabled) => ({ offersEnabled }));
+  mockClient.markMemberInboxRead.mockReset().mockResolvedValue({ readAt: update.startsAt + 1 });
+});
+
+test('only a signed-in rider loads the inbox and the shared back action works', async () => {
+  mockRiderId = '';
+  const goBack = jest.fn();
+  await render(<MemberInboxScreen {...props(goBack)} />);
+  expect(screen.getByText('Sign in to view your inbox.')).toBeTruthy();
+  expect(mockClient.getMemberInbox).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to menu' }));
+  expect(goBack).toHaveBeenCalledTimes(1);
+});
+
+test('loads on focus, uses a single read request and retains unread until confirmed', async () => {
+  let finish!: (receipt: { readAt: number }) => void;
+  mockClient.markMemberInboxRead.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  await render(<MemberInboxScreen {...props()} />);
+  const mark = await screen.findByRole('button', { name: 'Mark App update as read' });
+  expect(screen.getByText(/Update.*Unread/)).toBeTruthy();
+  await fireEvent.press(mark);
+  expect(screen.getByText(/Update.*Unread/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Mark App update as read', disabled: true })).toBeTruthy();
+  expect(mockClient.markMemberInboxRead).toHaveBeenCalledTimes(1);
+  expect(mockClient.markMemberInboxRead).toHaveBeenCalledWith('update');
+  await act(async () => { finish({ readAt: Date.now() }); });
+  expect(screen.queryByRole('button', { name: 'Mark App update as read' })).toBeNull();
+  expect(screen.getByText(/Update.* · Read/)).toBeTruthy();
+});
+
+test('offers start off, opt in explicitly, and hide immediately after the server confirms opt out', async () => {
+  mockClient.getMemberInbox.mockResolvedValueOnce({ items: [update, offer], offersEnabled: false })
+    .mockResolvedValueOnce({ items: [update, offer], offersEnabled: true });
+  await render(<MemberInboxScreen {...props()} />);
+  const toggle = await screen.findByTestId('inbox-offers-switch');
+  expect(toggle.props.value).toBe(false);
+  expect(screen.queryByText('Optional offer')).toBeNull();
+  await fireEvent(toggle, 'valueChange', true);
+  expect(await screen.findByText('Optional offer')).toBeTruthy();
+  await fireEvent(screen.getByTestId('inbox-offers-switch'), 'valueChange', false);
+  await waitFor(() => expect(screen.queryByText('Optional offer')).toBeNull());
+  expect(mockClient.setMemberInboxOffers.mock.calls).toEqual([[true], [false]]);
+  expect(screen.getByText('App update')).toBeTruthy();
+});
+
+test('load failure is retryable, with an honest empty state and an invalid date omitted', async () => {
+  mockClient.getMemberInbox.mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ items: [{ ...update, startsAt: Number.NaN, readAt: 0 }], offersEnabled: false })
+    .mockRejectedValueOnce(new Error('offline'));
+  mockClient.setMemberInboxOffers.mockResolvedValueOnce({ offersEnabled: true });
+  await render(<MemberInboxScreen {...props()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Refresh inbox' }));
+  expect(screen.getByText('Update · Read')).toBeTruthy();
+  expect(screen.queryByText(/Invalid Date/)).toBeNull();
+  await fireEvent(await screen.findByTestId('inbox-offers-switch'), 'valueChange', true);
+  mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: true });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Refresh inbox' }));
+  expect(await screen.findByText('No messages yet.')).toBeTruthy();
+});
+
+test('keeps a failed mark unread and lets the rider retry', async () => {
+  mockClient.markMemberInboxRead.mockRejectedValueOnce(new Error('offline'));
+  await render(<MemberInboxScreen {...props()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Mark App update as read' }));
+  expect(await screen.findByText('Couldn’t mark the message as read. Try again.')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Mark App update as read' }));
+  expect(screen.queryByText(/Update.*Unread/)).toBeNull();
+});
+
+test('manual refresh reconciles withdrawn messages without polling or overlapping requests', async () => {
+  let finish!: (updated: MemberInboxSnapshot) => void;
+  mockClient.getMemberInbox.mockImplementationOnce(async () => ({ items: [update], offersEnabled: false }))
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await render(<MemberInboxScreen {...props()} />);
+  expect(await screen.findByText('App update')).toBeTruthy();
+  expect(mockClient.getMemberInbox).toHaveBeenCalledTimes(1);
+  const refresh = screen.getByRole('button', { name: 'Refresh inbox' });
+  await fireEvent.press(refresh);
+  await fireEvent.press(refresh);
+  expect(screen.getByRole('button', { name: 'Refresh inbox', disabled: true })).toBeTruthy();
+  expect(mockClient.getMemberInbox).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('App update')).toBeTruthy();
+  await act(async () => { finish({ items: [], offersEnabled: false }); });
+  expect(screen.getByRole('button', { name: 'Refresh inbox', disabled: false })).toBeTruthy();
+  expect(screen.queryByText('App update')).toBeNull();
+  expect(screen.getByText('No messages yet.')).toBeTruthy();
+});
+
+test('removes expired cached items at their own deadlines without polling', async () => {
+  jest.useFakeTimers({ now: referenceTime });
+  try {
+    mockClient.getMemberInbox.mockResolvedValue({
+      items: [{ ...update, endsAt: referenceTime + 2_000 }, { ...offer, endsAt: referenceTime + 1_000 }],
+      offersEnabled: true,
+    });
+    const view = await render(<MemberInboxScreen {...props()} />);
+    expect(screen.getByText('Optional offer')).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(1_000); });
+    expect(screen.queryByText('Optional offer')).toBeNull();
+    expect(screen.getByText('App update')).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(1_000); });
+    expect(screen.queryByText('App update')).toBeNull();
+    expect(screen.getByText('No messages yet.')).toBeTruthy();
+    expect(mockClient.getMemberInbox).toHaveBeenCalledTimes(1);
+    await view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('hides expired items on foreground even when the background timer has not fired', async () => {
+  jest.useFakeTimers({ now: referenceTime });
+  let listener!: (state: AppStateStatus) => void;
+  const remove = jest.fn();
+  const subscribe = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, callback) => {
+    listener = callback;
+    return { remove };
+  });
+  try {
+    mockClient.getMemberInbox.mockResolvedValue({
+      items: [{ ...offer, endsAt: referenceTime + 1_000 }], offersEnabled: true,
+    });
+    const view = await render(<MemberInboxScreen {...props()} />);
+    await act(async () => { listener('background'); });
+    jest.setSystemTime(referenceTime + 60_000);
+    expect(screen.getByText('Optional offer')).toBeTruthy();
+    await act(async () => { listener('active'); });
+    expect(screen.queryByText('Optional offer')).toBeNull();
+    expect(mockClient.getMemberInbox).toHaveBeenCalledTimes(1);
+    await view.unmount();
+    expect(remove).toHaveBeenCalled();
+  } finally {
+    subscribe.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+test('shows an unavailable state on an older backend and can recover on refresh', async () => {
+  mockClient.getMemberInbox
+    .mockRejectedValueOnce(new ApiError(404, { error: 'not_found' }))
+    .mockResolvedValueOnce({ items: [update], offersEnabled: false });
+  await render(<MemberInboxScreen {...props()} />);
+  expect(await screen.findByText('Inbox isn’t available on this version of the service yet.')).toBeTruthy();
+  expect(screen.queryByText('No messages yet.')).toBeNull();
+  expect(screen.queryByTestId('inbox-offers-switch')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh inbox' }));
+  expect(await screen.findByText('App update')).toBeTruthy();
+  expect(screen.queryByText('Inbox isn’t available on this version of the service yet.')).toBeNull();
+  expect(mockClient.getMemberInbox).toHaveBeenCalledTimes(2);
+});
+
+test('hides stale inbox controls if the server rolls back to a version without Inbox', async () => {
+  mockClient.getMemberInbox
+    .mockResolvedValueOnce({ items: [update], offersEnabled: false })
+    .mockRejectedValueOnce(new ApiError(404, { error: 'not_found' }));
+  await render(<MemberInboxScreen {...props()} />);
+  expect(await screen.findByText('App update')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh inbox' }));
+  expect(await screen.findByText('Inbox isn’t available on this version of the service yet.')).toBeTruthy();
+  expect(screen.queryByText('App update')).toBeNull();
+  expect(screen.queryByTestId('inbox-offers-switch')).toBeNull();
+});
+
+test('account decisions open only when explicitly chosen in the signed-in inbox', async () => {
+  const navigate = jest.fn();
+  const inbox = props();
+  await render(<MemberInboxScreen {...inbox} navigation={{ ...inbox.navigation, navigate }} />);
+  expect(navigate).not.toHaveBeenCalled();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Decisions about your account' }));
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(navigate).toHaveBeenCalledWith('DecisionNotices');
+});

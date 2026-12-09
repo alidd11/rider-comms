@@ -1,4 +1,5 @@
-import type { BillingPlatform, BillingStatus, PaidZoneTier, SubscriptionPeriod } from '@rider-comms/shared';
+import type { BillingPlatform, PaidZoneTier, SubscriptionPeriod } from '@rider-comms/shared';
+import type { NativeBillingStatus } from '../api/client';
 import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, tierForProductId } from '@rider-comms/shared';
 
 /**
@@ -52,15 +53,20 @@ export type VerifyRequest =
   | { platform: 'google'; purchaseToken: string; productId: string };
 
 export interface BillingApi {
-  getBilling(): Promise<BillingStatus>;
-  verifyPurchase(request: VerifyRequest): Promise<BillingStatus>;
+  getBilling(): Promise<NativeBillingStatus>;
+  verifyPurchase(request: VerifyRequest): Promise<NativeBillingStatus>;
 }
 
 export type VerifyOutcome =
-  | { kind: 'verified'; status: BillingStatus }
+  | { kind: 'verified'; status: NativeBillingStatus }
   | { kind: 'linked_elsewhere' }
   | { kind: 'ignored' }
   | { kind: 'failed'; message: string };
+
+export function canStartStorePurchase(status: NativeBillingStatus | null, platform: StoreAdapter['platform']): boolean {
+  return platform !== null && status?.purchasesEnabledByPlatform?.[platform] === true
+    && typeof status.appAccountToken === 'string' && status.appAccountToken.trim().length > 0;
+}
 
 export const PRODUCT_IDS: string[] = Object.values(SUBSCRIPTION_PRODUCT_IDS);
 
@@ -121,6 +127,7 @@ export async function verifyAndFinish(store: StoreAdapter, api: BillingApi, purc
       await finishQuietly(store, purchase);
       return { kind: 'linked_elsewhere' };
     }
+    if (errorStatus(error) === 502) return { kind: 'failed', message: 'The store returned a purchase, but we couldn’t verify it with the store yet. Use Restore purchases to retry without buying again.' };
     if (errorStatus(error) === 503) return { kind: 'failed', message: 'We couldn’t verify your purchase yet. If it appears in your store subscriptions, use Restore purchases when service returns.' };
     return { kind: 'failed', message: 'We couldn’t confirm your purchase yet. Check your connection; we’ll keep trying.' };
   }
@@ -135,7 +142,7 @@ async function finishQuietly(store: StoreAdapter, purchase: StorePurchase): Prom
 }
 
 export interface RestoreResult {
-  status: BillingStatus | null;
+  status: NativeBillingStatus | null;
   restored: number;
   linkedElsewhere: number;
   failed: number;
@@ -169,8 +176,15 @@ export async function restorePurchases(
   const result: RestoreResult = { status: null, restored: 0, linkedElsewhere: 0, failed: 0 };
   let purchases: StorePurchase[];
   try {
-    if (await store.syncForRestore?.() === 'cancelled') return { ...result, issue: 'cancelled' };
-    purchases = (await store.availablePurchases()).filter((purchase) => tierForProductId(purchase.productId, purchase.platform));
+    const knownSubscriptions = async () =>
+      (await store.availablePurchases()).filter((purchase) => tierForProductId(purchase.productId, purchase.platform));
+    // StoreKit already keeps current entitlements available. Don't make a
+    // separate account prompt or sync failure block a receipt we can verify.
+    purchases = await knownSubscriptions();
+    if (purchases.length === 0 && store.syncForRestore) {
+      if (await store.syncForRestore() === 'cancelled') return { ...result, issue: 'cancelled' };
+      purchases = await knownSubscriptions();
+    }
   } catch {
     return { ...result, issue: 'store' };
   }
@@ -204,6 +218,9 @@ export function restoreMessage(result: RestoreResult): string | null {
   if (result.linkedElsewhere > 0) return 'This store account’s subscription belongs to another Rider Comms account. Sign in to that account to use it.';
   if (result.failed > 0) return 'The store found a purchase. Couldn’t verify it with your Rider Comms account yet. Try Restore purchases again later.';
   if (result.issue === 'account') return 'We couldn’t refresh your Rider Comms plan. Check your connection and try Restore purchases again.';
+  if (result.status && result.status.tier !== 'free') {
+    return 'Your Rider Comms plan is already active. No additional subscription was found in this store account.';
+  }
   return 'No subscription was found for this store account.';
 }
 

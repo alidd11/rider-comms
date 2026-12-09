@@ -41,6 +41,8 @@ import { acquireNavigationAudioSession, releaseNavigationAudioSession } from '..
 import { watchNavigationLocation, type NavigationLocationWatch } from '../navigationLocationStream';
 import {
   buildNavigationPathIndex,
+  PUCK_MAX_PREDICTION_METERS,
+  PUCK_MAX_PREDICTION_SECONDS,
   routeTrafficLines,
   matchFixToPath,
   navigationOffRouteGraceMs,
@@ -49,6 +51,7 @@ import {
   navigationPuckConeDegrees,
   navigationPuckTravelHeading,
   navigationRouteStatus,
+  NAV_OFF_ROUTE_MAX_ACCURACY_M,
   navigationTripSeconds,
   recordNavigationTripFix,
   routeAheadPath,
@@ -68,6 +71,7 @@ import {
   navigationArrival as arrivedAtDestination,
 } from '@rider-comms/shared';
 import { bearingDegrees } from './mapMarkers';
+import { makeNavigationPuckGlide, type NavigationPuckGlide } from '../navigationPuckGlide';
 import type { UnitSystem } from '../settings/SettingsContext';
 import { DEFAULT_ROUTE_AVOIDANCE, type RouteAvoidance } from '../routeOptionsPreference';
 import { IOS_ROUTE_STOP_LIMIT } from './navigationStopPolicy';
@@ -79,6 +83,16 @@ import {
   CURATED_STOP_REACHED_METERS,
   type CuratedNavigationStop,
 } from '../routes/curatedNavigation';
+
+/** Along-route suggestions may use a different provider's pin for the same
+ * place. Match exact coordinates, or the same name with small pin drift,
+ * without hiding other branches of that business along the route. */
+export function isRouteDestination(place: { lat: number; lon: number; name: string }, target: NavigationTarget | null): boolean {
+  if (!target) return false;
+  if (place.lat === target.lat && place.lon === target.lon) return true;
+  const label = target.label?.trim().toLowerCase();
+  return Boolean(label && place.name.trim().toLowerCase() === label && metersBetween(place, target) <= 20);
+}
 
 const NAV_STEP_ARRIVAL_RADIUS_M = 30;
 /** Avoid repeated route requests while parked at the finish with missed stops. */
@@ -99,6 +113,8 @@ export interface NavigationPuckPlacement {
   now: { lat: number; lon: number };
   target: { lat: number; lon: number };
   glideMs: number;
+  /** Interpolate on the existing route geometry, not across its corners. */
+  routeGlide?: NavigationPuckGlide;
   /** Screen direction of the cone around the puck; null hides it. */
   coneDegrees: number | null;
 }
@@ -449,7 +465,7 @@ export function useInAppNavigation(
       maneuverDistanceMeters: maneuverDistance,
       maneuver: upcomingStep?.maneuver,
     });
-    const profile = Platform.OS === 'ios' && typeof speedMps === 'number' && speedMps >= 0 && speedMps < 7
+    const profile = Platform.OS === 'ios' && (!Number.isFinite(speedMps) || Number(speedMps) < 7)
       ? { ...defaultProfile, pitch: Math.min(38, defaultProfile.pitch) }
       : defaultProfile;
 
@@ -744,7 +760,7 @@ export function useInAppNavigation(
       const way = planning.routes[planning.index];
       if (!way || way.coordinates.length < 2) return [];
       const { places } = await client.searchAlongRoute(query, way.coordinates);
-      return stopsOnTheWay(places, way.durationSeconds);
+      return stopsOnTheWay(places.filter((place) => !isRouteDestination(place, planning.target)), way.durationSeconds);
     }
     const route = activeRoute;
     const progress = latestRouteProgress.current;
@@ -753,8 +769,9 @@ export function useInAppNavigation(
     const path = routeAheadPath(route.coordinates, here);
     if (path.length < 2) return [];
     const { places } = await client.searchAlongRoute(query, path);
-    return stopsOnTheWay(places, progress?.route === route ? progress.remainingSeconds : route.durationSeconds);
-  }, [activeRoute, client, currentLocation]);
+    return stopsOnTheWay(places.filter((place) => !isRouteDestination(place, navigationDestination)),
+      progress?.route === route ? progress.remainingSeconds : route.durationSeconds);
+  }, [activeRoute, client, currentLocation, navigationDestination]);
 
   // Commit an edit only once the complete replacement route is available.
   // Keep stop state and the route line in sync when a request fails or goes stale.
@@ -815,6 +832,7 @@ export function useInAppNavigation(
 
   const addNavigationStop = React.useCallback((place: { lat: number; lon: number; name: string }, options?: { inlineFailure: boolean }): Promise<boolean> => {
     const planning = !activeRoute && routePreviewRef.current;
+    if (isRouteDestination(place, planning ? planning.target : navigationDestination)) return Promise.resolve(false);
     const existing = planning ? planning.stops ?? [] : navigationStopsRef.current;
     const stop = { lat: place.lat, lon: place.lon, label: place.name };
     if (Platform.OS === 'ios' && (existing.length >= IOS_ROUTE_STOP_LIMIT
@@ -824,7 +842,7 @@ export function useInAppNavigation(
     const next = Platform.OS === 'ios' ? [...existing, stop] : [stop];
     return planning ? editPreviewStops(next, 'Couldn’t add that stop', options?.inlineFailure)
       : editNavigationStops(next, `Stop added: ${place.name}.`, 'Couldn’t add that stop. Try again.');
-  }, [activeRoute, editNavigationStops, editPreviewStops]);
+  }, [activeRoute, editNavigationStops, editPreviewStops, navigationDestination]);
 
   const skipNavigationStop = React.useCallback((): Promise<boolean> => {
     const [stop, ...next] = navigationStopsRef.current;
@@ -1135,6 +1153,17 @@ export function useInAppNavigation(
           fixAt = Math.min(position.timestamp, nowMs);
           if (!Number.isFinite(fixAt) || nowMs - fixAt > NAV_GPS_STALE_AFTER_MS || fixAt < latestIosNavigationFixAt.current) return;
           latestIosNavigationFixAt.current = fixAt;
+          const accuracy = position.coords.accuracy;
+          if (accuracy == null || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > NAV_OFF_ROUTE_MAX_ACCURACY_M) {
+            // A fresh but approximate fix cannot move the puck, trigger a
+            // turn/arrival, or claim the rider is stationary.
+            navOffRouteSince.current = null;
+            arrivalStoppedSince.current = null;
+            currentLocationAccuracyRef.current = null;
+            setNavigationSpeedMps(null);
+            setNavigationNotice(navigationGpsNotice(navGpsTracker.current.markWeakSignal(fixAt)));
+            return;
+          }
         }
         const recovered = navGpsTracker.current.recordFix(fixAt);
         if (recovered) {
@@ -1178,15 +1207,29 @@ export function useInAppNavigation(
         const ahead = predictNavigationPuck(puckPath, match, speed, age + NAV_PUCK_GLIDE_MS / 1000);
         const here = { lat: current.lat, lon: current.lon };
         const target = { lat: ahead.lat, lon: ahead.lon };
+        // A parked rider may genuinely be on a pavement, drive or green next
+        // to the route. Do not move the visible location onto the road until
+        // iPhone fixes show travel; keep existing route progress/reroute logic.
+        const holdAtFix = Platform.OS === 'ios' && (speed === null || speed <= 1.5);
+        const puckHere = holdAtFix ? raw : here;
+        const puckTarget = holdAtFix ? raw : target;
+        const routeGlide = Platform.OS === 'ios' && !holdAtFix && match.snapped && speed !== null
+          ? makeNavigationPuckGlide(
+              puckPath,
+              match.distanceAlongMeters + Math.min(PUCK_MAX_PREDICTION_METERS, speed * age),
+              match.distanceAlongMeters + Math.min(PUCK_MAX_PREDICTION_METERS, speed * Math.min(PUCK_MAX_PREDICTION_SECONDS, age + NAV_PUCK_GLIDE_MS / 1000)),
+            )
+          : undefined;
         // On the route, its direction is steadier than the GPS course.
         const cameraHeading = match.snapped && ahead.bearingDegrees !== null ? ahead.bearingDegrees : position.coords.heading;
         // Placed after the camera moves, so the cone is measured against the
         // map's new rotation.
         const placePuck = () => setNavigationPuck({
-          now: here,
-          target,
-          glideMs: NAV_PUCK_GLIDE_MS,
-          coneDegrees: navigationPuckConeDegrees(
+          now: puckHere,
+          target: puckTarget,
+          glideMs: holdAtFix ? 0 : NAV_PUCK_GLIDE_MS,
+          ...(routeGlide ? { routeGlide } : {}),
+          coneDegrees: holdAtFix ? null : navigationPuckConeDegrees(
             navigationPuckTravelHeading(match.snapped, ahead.bearingDegrees, position.coords.heading, speed),
             mapHeadingRef.current,
           ),
@@ -1311,12 +1354,12 @@ export function useInAppNavigation(
           // Apple Maps completes its camera move at its own pace. Follow
           // the current matched position instead of moving a full fix ahead
           // of the independently rendered puck. Keep Android's timed glide.
-          Platform.OS === 'ios' ? here : target,
+          Platform.OS === 'ios' ? puckHere : target,
           activeRoute,
           effectiveIndex,
           cameraHeading,
           // iOS reports -1 when it doesn't know the speed: pass "unknown",
-          // not "stopped", so the camera keeps its riding zoom.
+          // not "stopped".
           speed,
           NAV_PUCK_GLIDE_MS,
         );

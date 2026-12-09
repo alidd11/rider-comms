@@ -58,7 +58,28 @@ test('PWA Rider Comms Maps beta requires fresh admin permission at launch', asyn
 });
 
 
+// These checks exercise the real iframe, sandbox and navigation. The
+// opt-in live map suite, not ordinary PR CI, needs the CDN or map tiles.
+async function mockBetaBasemap(page) {
+  await page.route('https://unpkg.com/maplibre-gl@6.17.0/dist/**', (route) => {
+    if (new URL(route.request().url()).pathname.endsWith('.mjs')) {
+      return route.fulfill({
+        contentType: 'text/javascript',
+        headers: { 'access-control-allow-origin': '*' },
+        body: `export class Map {
+          addControl() {}
+          on(event, notify) { if (event === 'idle') queueMicrotask(notify); }
+        }
+        export class NavigationControl {}
+        export class ScaleControl {}`,
+      });
+    }
+    return route.fulfill({ contentType: 'text/css', body: '' });
+  });
+}
+
 test('PWA admin beta stays inside the app and can return to the classic map', async ({ page }) => {
+  await mockBetaBasemap(page);
   let checks = 0;
   await mockAuthenticatedApi(page, 'stationary', ({ url }) => {
     if (url.pathname !== '/admin/me') return null;
@@ -75,6 +96,7 @@ test('PWA admin beta stays inside the app and can return to the classic map', as
   await expect(page.frameLocator('#riderMapBetaFrame').locator('.return-classic')).toBeVisible();
   const mapChild = page.frameLocator('#riderMapBetaFrame').frameLocator('#mapBetaSandbox');
   await expect(mapChild.locator('#map')).toBeVisible();
+  await expect(mapChild.locator('#status')).toHaveAttribute('data-load-state', 'loaded');
   const storageIsolated = await page.frameLocator('#riderMapBetaFrame').locator('body').evaluate(() => {
     try { window.localStorage.getItem('rider-comms-session-v1'); return false; } catch { return true; }
   });
@@ -95,6 +117,7 @@ test('PWA admin beta stays inside the app and can return to the classic map', as
 });
 
 test('direct standalone map URL cannot run third-party code in the top-level Rider Comms origin', async ({ page }) => {
+  await mockBetaBasemap(page);
   await page.goto('/map-beta/');
   await expect(page.locator('.return-classic')).toBeVisible();
   await expect(page.locator('#mapBetaSandbox')).toHaveAttribute('sandbox', 'allow-scripts');
@@ -104,6 +127,7 @@ test('direct standalone map URL cannot run third-party code in the top-level Rid
   expect(topLevelScripts.every((url) => !url || !url.includes('unpkg.com'))).toBe(true);
   const child = page.frameLocator('#mapBetaSandbox');
   await expect(child.locator('#map')).toBeVisible();
+  await expect(child.locator('#status')).toHaveAttribute('data-load-state', 'loaded');
   const denied = await child.locator('body').evaluate(() => {
     try { window.localStorage.getItem('rider-comms-session-v1'); return false; }
     catch { return true; }
@@ -210,6 +234,9 @@ test('PWA admin beta closes on Ride Safe lock or cross-tab session change', asyn
   const entry = page.locator('#openMapBetaPreview');
   const dialog = page.locator('#riderMapBetaDialog');
   await entry.click();
+  // Opening waits for a fresh admin check. Assert the preview is actually
+  // open before locking it, so an empty dialog doesn't pass prematurely.
+  await expect(dialog).toBeVisible();
   await page.evaluate(() => {
     window.RiderMovementSafety.isLockedForSafety = () => true;
   });

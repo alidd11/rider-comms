@@ -14,6 +14,7 @@ import {
   ScrollView,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import type { TextInputInstance } from 'react-native';
@@ -23,14 +24,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, elevation, pressedFeedback } from '../theme';
 import { styles } from './PlaceSearchBar.styles';
-import { distanceBetweenMeters, formatPlaceDistance, isSearchQueryValid, IOS_PETROL_SEARCH_RADIUS_METERS, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
+import { isSearchQueryValid, IOS_PETROL_SEARCH_RADIUS_METERS, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
 import type { PlaceResult, PlaceSearchFailure, PlaceSuggestion } from '../api/places';
 import { nearbySearchCacheKey, PlacesCache, wrapPlacesSearchWithCache } from '../api/placesCache';
 import { useAuth } from '../auth/AuthContext';
 import { addRecentPlace, addRecentSearchQuery, parseRecentPlaces, parseRecentSearchQueries, recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../search/recentPlaces';
 import { normalizeSavedPostcode, SAVED_PLACE_LABELS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
-import { useSettings } from '../settings/SettingsContext';
 import { PLACE_BADGES, PlaceBadge } from '../components/PlaceBadge';
 import { useVoiceSearch } from '../search/voiceSearch';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
@@ -72,8 +72,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   showBar?: boolean;
 }>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true }, ref): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { client, riderId } = useAuth();
-  const { unitSystem } = useSettings();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [activeCategory, setActiveCategory] = React.useState<string | null>(null);
@@ -100,6 +100,13 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestRef = React.useRef(0);
   const appleSearch = Platform.OS === 'ios';
+  // Keep the same presentation while switching between browsing and typing.
+  // The native modal still owns focus; the map visible above it is contextual,
+  // not an interactive area or a second provider search.
+  const presentsOverMap = appleSearch && showBar;
+  const idleDiscovery = presentsOverMap && !saveAs && !query && !focusTypedSearch;
+  const compactBrowse = presentsOverMap && !saveAs && (activeCategory !== null || idleDiscovery) && windowHeight >= 700;
+  const typeFromBrowse = appleSearch && (activeCategory !== null || idleDiscovery);
   const locationRequired = !near && (!appleSearch || activeCategory !== null);
 
   React.useEffect(() => {
@@ -329,7 +336,6 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   const visibleResults = loading || searchError ? [] : activeCategory ? results : suggestions;
   const canShowResultsMap = appleSearch && !saveAs && visibleResults.some((item) => isPlaceResult(item) || Boolean(item.mapCoordinate));
-  const withDistance = (place: PlaceResult) => near ? { ...place, distanceMeters: distanceBetweenMeters(near, place) } : place;
   const recentPlacesHeader = (
     <View style={styles.resultsHeader}>
       <Text accessibilityRole="header" style={styles.resultsTitle}>Recent places</Text>
@@ -343,7 +349,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     <Pressable key={item.id} accessibilityRole="button"
       style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
       onPress={() => choose(item)}
-      accessibilityLabel={`Recent place: ${item.name}, ${item.address}${near ? `, ${formatPlaceDistance(item.distanceMeters, unitSystem)} away` : ''}`}
+      accessibilityLabel={`Recent place: ${item.name}, ${item.address}`}
     >
       <PlaceBadge kind="recent" />
       <View style={styles.resultInfo}>
@@ -351,7 +357,6 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         {item.address ? <Text style={styles.resultAddress} numberOfLines={2}>{item.address}</Text> : null}
       </View>
       <View style={styles.resultTrailing}>
-        {near ? <Text style={styles.resultDistance}>{formatPlaceDistance(item.distanceMeters, unitSystem)}</Text> : null}
         <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
       </View>
     </Pressable>
@@ -377,16 +382,24 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         testID="place-search-modal"
         visible={open}
         animationType="slide"
-        presentationStyle="fullScreen"
+        transparent={presentsOverMap}
+        presentationStyle={presentsOverMap ? 'overFullScreen' : 'fullScreen'}
         onRequestClose={close}
         onShow={() => {
           // Native autofocus can race iOS sheet presentation. Focus only
           // after it opens, and never for a nearby category shortcut.
-          if (appleSearch && open && !activeCategory) searchInputRef.current?.focus();
+          if (appleSearch && open && !typeFromBrowse) searchInputRef.current?.focus();
         }}
       >
         <KeyboardAvoidingView
-          style={[styles.screen, { paddingTop: insets.top }]}
+          testID={compactBrowse ? 'map-search-sheet' : 'full-place-search'}
+          style={[
+            styles.screen,
+            compactBrowse
+              ? [styles.nearbySheet, { marginTop: Math.max(insets.top + 56, Math.round(windowHeight * 0.22)) }]
+              : { paddingTop: insets.top },
+          ]}
+          accessibilityViewIsModal
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.header}>
@@ -395,22 +408,21 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             </Pressable>
             <View style={styles.inputShell}>
               <Ionicons name="search" size={19} color={colors.textMuted} />
-              {appleSearch && activeCategory ? (
-                // The iOS presentation can focus an editable view even when
-                // autoFocus is false. Keep nearby browse non-editable until
-                // the rider explicitly chooses to type a destination.
+              {typeFromBrowse ? (
+                // Keep browsing keyboard-free. A rider who activates this
+                // field gets the full-height typing and results layout.
                 <Pressable
-                  testID="nearby-edit-search"
+                  testID="browse-edit-search"
                   accessibilityRole="button"
                   accessibilityLabel="Type a place or address"
-                  accessibilityValue={{ text: activeCategory }}
+                  accessibilityValue={activeCategory ? { text: activeCategory } : undefined}
                   style={({ pressed }) => [styles.categoryInput, pressed && styles.pressed]}
                   onPress={() => {
                     setFocusTypedSearch(true);
                     updateQuery('');
                   }}
                 >
-                  <Text style={styles.categoryInputText}>{activeCategory}</Text>
+                  <Text style={[styles.categoryInputText, !activeCategory && styles.categoryInputPlaceholder]}>{activeCategory ?? "Search for a place"}</Text>
                 </Pressable>
               ) : (
                 <TextInput
@@ -514,7 +526,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                 </View>
               }
               ListFooterComponent={recentPlaces.length > 0 ? (
-                <View>{recentPlacesHeader}{recentPlaces.map((place) => recentPlaceRow(withDistance(place)))}</View>
+                <View>{recentPlacesHeader}{recentPlaces.map(recentPlaceRow)}</View>
               ) : undefined}
               renderItem={({ item }) => (
                 <Pressable accessibilityRole="button" accessibilityLabel={`Search again: ${item}`}
@@ -528,7 +540,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             />
           ) : !query && recentPlaces.length > 0 ? (
             <FlatList
-              data={recentPlaces.map(withDistance)}
+              data={recentPlaces}
               keyExtractor={(item) => `recent-${item.id}`}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
@@ -604,10 +616,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               }
               renderItem={({ item }) => {
                 const picking = pickingId === item.id;
-                const distance = item.distanceMeters;
                 return (
                   <Pressable accessibilityRole="button"
-                    style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
+                    style={({ pressed }) => [styles.resultRow, styles.searchResultCard, pressed && styles.resultRowPressed]}
                     onPress={() => { if (isPlaceResult(item)) choose(item); else void chooseSuggestion(item); }}
                     disabled={Boolean(pickingId)}
                     accessibilityState={{ busy: picking, disabled: Boolean(pickingId) && !picking }}
@@ -619,9 +630,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                       {item.address ? <Text style={styles.resultAddress} numberOfLines={2}>{item.address}</Text> : null}
                     </View>
                     <View style={styles.resultTrailing}>
-                      {picking ? <ActivityIndicator size="small" color={colors.accent} /> : distance !== undefined ? (
-                        <Text style={styles.resultDistance}>{formatPlaceDistance(distance, unitSystem)}</Text>
-                      ) : null}
+                      {picking ? <ActivityIndicator size="small" color={colors.accent} /> : null}
                       <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
                     </View>
                   </Pressable>

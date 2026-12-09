@@ -32,6 +32,14 @@ assert.ok(native.includes('transport=true'), 'Explicit transport evidence is req
 assert.ok(native.includes('if [ "$attempt" -eq 2 ] || [ "$transport" != true ]; then'), 'One recovery maximum');
 assert.ok(!native.includes('scripts/maestro_transport.py'), 'No duplicate Python Maestro classifier');
 assert.ok(!native.includes('maestro-ios-first-attempt.xml'), 'No obsolete duplicate evidence path');
+// Petrol must open the keyboard-free browse control, not the typing field.
+const [maestroSmoke, placeSearch] = await Promise.all([
+  readFile(new URL('../mobile/maestro/authenticated-smoke.yaml', import.meta.url), 'utf8'),
+  readFile(new URL('../mobile/src/screens/PlaceSearchBar.tsx', import.meta.url), 'utf8'),
+]);
+const petrolBrowseId = maestroSmoke.match(/id: drawer-petrol[\s\S]*?- assertVisible:\s+id: \^([a-z-]+)\$/)?.[1];
+assert.ok(petrolBrowseId && placeSearch.includes(`testID="${petrolBrowseId}"`),
+  'Maestro Petrol browse selector must exist on the native search control');
 const pages = workflows.find(({ path }) => path.endsWith('pages.yml'))?.source ?? '';
 assert.match(pages, /- run: npm ci(?:\n|$)/, 'Pages deployment must install the exact lockfile with npm ci');
 assert.doesNotMatch(pages, /- run: npm install(?:\n|$)/, 'Pages deployment must not mutate dependency resolution');

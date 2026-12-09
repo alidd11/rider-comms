@@ -27,3 +27,16 @@ test('keeps crash diagnostics and opt-in notification IDs aligned with iOS priva
     }]);
   }
 });
+
+test('discloses account-linked Inbox read status as app functionality', () => {
+  const category = 'NSPrivacyCollectedDataTypeProductInteraction';
+  assert.deepEqual(manifest.NSPrivacyCollectedDataTypes.filter((entry) => entry.NSPrivacyCollectedDataType === category), [{
+    NSPrivacyCollectedDataType: category,
+    NSPrivacyCollectedDataTypeLinked: true,
+    NSPrivacyCollectedDataTypeTracking: false,
+    NSPrivacyCollectedDataTypePurposes: [
+      'NSPrivacyCollectedDataTypePurposeAnalytics',
+      'NSPrivacyCollectedDataTypePurposeAppFunctionality',
+    ],
+  }]);
+});

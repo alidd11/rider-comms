@@ -221,6 +221,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
               <MenuRow icon="card-outline" label="Your plan" stackDetail={stackMenuContent} testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
               <MenuRow icon="settings-outline" label="Settings" divided onPress={() => navigation.navigate('Settings')} />
               <MenuRow icon="help-circle-outline" label="Help & Support" divided onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
+              {riderId ? <MenuRow icon="mail-outline" label="Inbox" divided testID="menu-member-inbox" onPress={() => navigation.navigate('MemberInbox')} /> : null}
             </View>
           </View>
           {/* Beta access can resolve while the user taps. Never insert the optional row above those controls. */}

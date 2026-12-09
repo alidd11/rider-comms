@@ -168,6 +168,8 @@ public final class RiderMapKitModule: Module {
       "name": name, "address": item.placemark.title ?? "",
       "lat": coordinate.latitude, "lon": coordinate.longitude,
     ]
+    if let phone = item.phoneNumber { result["phone"] = phone }
+    if let website = item.url?.absoluteString { result["website"] = website }
     if #available(iOS 18.0, *), let identifier = item.identifier {
       result["appleIdentifier"] = identifier.rawValue
     }

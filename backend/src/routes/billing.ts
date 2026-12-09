@@ -85,6 +85,7 @@ export async function handleBillingNotificationRoutes(ctx: PublicRouteContext): 
 export async function handleBillingRoutes(ctx: RouteContext): Promise<unknown> {
   const { req, res, url, actorId, billingStore, rateLimitStore } = ctx;
   if (url.pathname === '/billing' && req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
     return sendJson(res, 200, await billingStore.status(actorId));
   }
   if (url.pathname === '/billing/verify' && req.method === 'POST') {

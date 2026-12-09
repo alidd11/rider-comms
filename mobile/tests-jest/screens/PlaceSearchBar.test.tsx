@@ -1,6 +1,6 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert, Keyboard, Platform, TextInput } from 'react-native';
+import { Alert, Dimensions, Keyboard, Platform, StyleSheet, TextInput } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiError } from '../../src/api/client';
@@ -69,7 +69,13 @@ async function openSearch() {
   await fireEvent.press(screen.getByLabelText('Where to?'));
 }
 
+async function startTyping() {
+  const field = screen.queryByRole('button', { name: 'Type a place or address' });
+  if (field) await fireEvent.press(field);
+}
+
 async function typeQuery(value: string) {
+  await startTyping();
   await fireEvent.changeText(screen.getByPlaceholderText('Search for a place'), value);
   await act(async () => { jest.advanceTimersByTime(PLACE_SUGGEST_DEBOUNCE_MS); });
 }
@@ -95,6 +101,7 @@ test('suggests places as the rider types, after a short pause', async () => {
   await renderSearchBar();
   await openSearch();
 
+  await startTyping();
   await fireEvent.changeText(screen.getByPlaceholderText('Search for a place'), 'bike ca');
   await fireEvent.changeText(screen.getByPlaceholderText('Search for a place'), 'bike cafe');
   await act(async () => { jest.advanceTimersByTime(PLACE_SUGGEST_DEBOUNCE_MS - 1); });
@@ -105,7 +112,8 @@ test('suggests places as the rider types, after a short pause', async () => {
   expect(mockClient.suggestPlaces).toHaveBeenCalledWith('bike cafe', NEAR, expect.stringMatching(/^rc[0-9a-f]{30}$/));
   await act(async () => {});
   expect(await screen.findByText('Bike Cafe')).toBeTruthy();
-  expect(screen.getByText('1.2 km')).toBeTruthy();
+  // Provider distances are straight-line estimates, never route mileage.
+  expect(screen.queryByText('1.2 km')).toBeNull();
 });
 
 test('picking a suggestion looks it up in the same session, hands it to the map and remembers it', async () => {
@@ -303,6 +311,69 @@ test('the Petrol shortcut opens directly to nearby search without focusing the k
   }
 });
 
+test('nearby browse leaves the existing iPhone map visible without a second search', async () => {
+  const original = Dimensions.get.bind(Dimensions);
+  const dimensions = jest.spyOn(Dimensions, 'get').mockImplementation((name) => (
+    name === 'window' ? { ...original(name), height: 852 } : original(name)
+  ));
+  mockClient.searchNearbyPlaces.mockResolvedValue({ places: [place('park-sheet', 'Riverside Parking')] });
+  try {
+    const props = await renderSearchBar({ near: { lat: 51.49, lon: -0.14 } });
+    await openSearch();
+    expect(screen.getByTestId('map-search-sheet')).toBeTruthy();
+    expect(screen.getByTestId('place-search-modal').props.presentationStyle).toBe('overFullScreen');
+    expect(screen.getByTestId('place-search-modal').props.transparent).toBe(true);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Parking' }));
+    const sheet = screen.getByTestId('map-search-sheet');
+    expect(StyleSheet.flatten(sheet.props.style).marginTop).toBe(187);
+    expect(sheet.props.accessibilityViewIsModal).toBe(true);
+    expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
+    await act(async () => { jest.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS); });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Riverside Parking, Riverside Parking address' }));
+    expect(props.onSelect).toHaveBeenCalledTimes(1);
+    expect(mockClient.searchNearbyPlaces).toHaveBeenCalledTimes(1);
+    expect(mockClient.placeDetails).not.toHaveBeenCalled();
+  } finally {
+    dimensions.mockRestore();
+  }
+});
+
+test('compact nearby expands to full-height for typing', async () => {
+  const original = Dimensions.get.bind(Dimensions);
+  const dimensions = jest.spyOn(Dimensions, 'get').mockImplementation((name) => (
+    name === 'window' ? { ...original(name), height: 740 } : original(name)
+  ));
+  try {
+    await renderSearchBar();
+    await openSearch();
+    await fireEvent.press(screen.getByRole('button', { name: 'Parking' }));
+    expect(screen.getByTestId('map-search-sheet')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Type a place or address' }));
+    expect(screen.getByTestId('full-place-search')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Search for a place').props.autoFocus).toBe(true);
+
+  } finally {
+    dimensions.mockRestore();
+  }
+});
+
+test('nearby browse uses full-height search on a short viewport', async () => {
+  const original = Dimensions.get.bind(Dimensions);
+  const dimensions = jest.spyOn(Dimensions, 'get').mockImplementation((name) => (
+    name === 'window' ? { ...original(name), height: 600 } : original(name)
+  ));
+  try {
+    await renderSearchBar();
+    await openSearch();
+    await fireEvent.press(screen.getByRole('button', { name: 'Parking' }));
+    expect(screen.getByTestId('full-place-search')).toBeTruthy();
+    expect(screen.queryByTestId('map-search-sheet')).toBeNull();
+  } finally {
+    dimensions.mockRestore();
+  }
+});
+
 test('iOS nearby search switches to explicit keyboard entry without needing location', async () => {
   mockClient.suggestPlaces.mockResolvedValue({ suggestions: [] });
   const props = await renderSearchBar({ near: null });
@@ -321,11 +392,19 @@ test('iOS nearby search switches to explicit keyboard entry without needing loca
   expect(props.onRequestLocation).toHaveBeenCalledTimes(1);
 });
 
-test('iOS typed search does not request native autofocus before the sheet opens', async () => {
-  await renderSearchBar();
-  await openSearch();
-  expect(screen.getByLabelText('Search for a place').props.autoFocus).toBe(false);
-  await fireEvent(screen.getByTestId('place-search-modal'), 'show');
+test('iOS opens Discover without a keyboard until the rider taps the field', async () => {
+  const focus = jest.spyOn(TextInput.State, 'focusTextInput');
+  try {
+    await renderSearchBar();
+    await openSearch();
+    await fireEvent(screen.getByTestId('place-search-modal'), 'show');
+    expect(focus).not.toHaveBeenCalled();
+    expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
+    await startTyping();
+    expect(screen.getByPlaceholderText('Search for a place').props.autoFocus).toBe(true);
+  } finally {
+    focus.mockRestore();
+  }
 });
 
 test('lists and clears this rider’s recent places', async () => {
@@ -336,6 +415,7 @@ test('lists and clears this rider’s recent places', async () => {
   await openSearch();
 
   expect(await screen.findByText('Old Haunt')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /^Recent place: Old Haunt/ }).props.accessibilityLabel).not.toMatch(/away|miles|km/);
 
   await fireEvent.press(screen.getByLabelText('Clear recent places'));
 

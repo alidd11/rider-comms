@@ -3,6 +3,7 @@ import { Alert, AppState, Dimensions, Platform, StyleSheet, Text } from 'react-n
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AuthProvider } from '../../src/auth/AuthContext';
+import { SuspendedSignIn, type AppealResult, type SuspensionNotice } from '../../src/api/suspensionAppeal';
 import { styles as authStyles } from '../../src/auth/AuthContext.styles';
 
 // The sign-in screen AuthProvider shows when there is no saved session:
@@ -579,4 +580,109 @@ test('Apple availability does not retry an older server that has no endpoint', a
   await act(async () => { jest.advanceTimersByTime(3_000); });
   expect(mockClientImpl.appleAvailability).toHaveBeenCalledTimes(1);
   expect(screen.queryByText('Sign in with Apple')).toBeNull();
+});
+
+function suspendedSignIn(submit: ConstructorParameters<typeof SuspendedSignIn>[1], overrides: Partial<SuspensionNotice> = {}) {
+  return new SuspendedSignIn({
+    id: '00000000-0000-4000-8000-000000000001',
+    until: Date.now() + 86400000,
+    appealBy: Date.now() + 172800000,
+    appealSubmittedAt: null,
+    message: 'This is the rider-visible decision.',
+    guideline: 'Ride safely',
+    legalGround: 'Rider-facing legal grounds.',
+    source: 'report',
+    automatedDetection: true,
+    internalRedress: 'You can ask for a review.',
+    externalRedress: 'Other options may be available.',
+    ...overrides,
+  }, submit);
+}
+
+test('proved suspension can submit an appeal without persisting a login', async () => {
+  const send = jest.fn(async () => 'submitted' as const);
+  mockClientImpl.logIn.mockRejectedValueOnce(suspendedSignIn(send));
+  await renderSignedOut();
+  await fillLogin('fixture', 'fixture-password');
+  await press('Sign in');
+  expect(screen.getByRole('header', { name: 'Account suspended' })).toBeTruthy();
+  expect(screen.getByText('This is the rider-visible decision.')).toBeTruthy();
+  expect(screen.getByText(/Suspended until /)).toBeTruthy();
+  expect(screen.getByText('Community Guidelines: Ride safely')).toBeTruthy();
+  expect(screen.getByText('This decision followed a report.')).toBeTruthy();
+  expect(screen.getByText('Automated tools helped detect the issue.')).toBeTruthy();
+  expect(screen.queryByText('Signed in content')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Submit appeal', disabled: true })).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText('Appeal statement'), 'Review this decision please.');
+  await press('Submit appeal');
+  expect(send).toHaveBeenCalledWith('Review this decision please.', expect.anything());
+  expect(screen.getByRole('alert')).toHaveTextContent('Appeal submitted.');
+  expect(screen.queryByLabelText('Appeal statement')).toBeNull();
+  expect(mockSetItemAsync).not.toHaveBeenCalled();
+  await press('Back to sign in');
+  expect(screen.getByLabelText('Password').props.value).toBe('');
+  expect(screen.queryByText('This is the rider-visible decision.')).toBeNull();
+});
+
+test('Apple proof exposes the same appeal but a rejected request remains retryable', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockClientImpl.appleAvailability.mockResolvedValue({ enabled: true });
+  const send = jest.fn<Promise<AppealResult>, Parameters<SuspendedSignIn['submit']>>()
+    .mockResolvedValueOnce('rate_limited').mockResolvedValueOnce('expired');
+  mockClientImpl.completeAppleSignIn.mockRejectedValueOnce(suspendedSignIn(send, {
+    source: 'staff', automatedDetection: false, until: null,
+  }));
+  await renderSignedOut();
+  await press('Sign in with Apple');
+  expect(screen.getByText('No end date is set.')).toBeTruthy();
+  expect(screen.getByText('Staff initiated this decision.')).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText('Appeal statement'), 'Review this decision please.');
+  await press('Submit appeal');
+  expect(screen.getByRole('alert')).toHaveTextContent(/Too many attempts\./);
+  expect(screen.getByLabelText('Appeal statement').props.value).toBe('Review this decision please.');
+  await press('Submit appeal');
+  expect(screen.getByRole('alert')).toHaveTextContent(/This appeal link is no longer available\./);
+  expect(screen.queryByLabelText('Appeal statement')).toBeNull();
+  expect(mockSetItemAsync).not.toHaveBeenCalled();
+});
+
+test.each([
+  [{ appealSubmittedAt: 1 }, 'You’ve already appealed this decision.'],
+  [{ appealBy: 1 }, 'The deadline to appeal has passed.'],
+])('does not collect a second or late appeal (%j)', async (overrides, message) => {
+  const send = jest.fn();
+  mockClientImpl.logIn.mockRejectedValueOnce(suspendedSignIn(send, overrides));
+  await renderSignedOut();
+  await fillLogin('fixture', 'fixture-password');
+  await press('Sign in');
+  expect(screen.getByText(message)).toBeTruthy();
+  expect(screen.queryByLabelText('Appeal statement')).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('backgrounding closes a suspension notice and aborts a pending appeal', async () => {
+  let changeState: ((value: 'background') => void) | undefined;
+  const listener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, handler) => {
+    changeState = handler;
+    return { remove: jest.fn() } as ReturnType<typeof AppState.addEventListener>;
+  });
+  let finish!: (result: AppealResult) => void;
+  const send = jest.fn<Promise<AppealResult>, Parameters<SuspendedSignIn['submit']>>()
+    .mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  mockClientImpl.logIn.mockRejectedValueOnce(suspendedSignIn(send));
+  await renderSignedOut();
+  await fillLogin('fixture', 'fixture-password');
+  await press('Sign in');
+  expect(listener).toHaveBeenCalledWith('change', expect.any(Function));
+  await fireEvent.changeText(screen.getByLabelText('Appeal statement'), 'Review this decision please.');
+  await press('Submit appeal');
+  const signal = send.mock.calls[0]?.[1];
+  expect(signal?.aborted).toBe(false);
+  expect(screen.getByText('Sending appeal…')).toBeTruthy();
+  await act(async () => { changeState?.('background'); });
+  expect(signal?.aborted).toBe(true);
+  await act(async () => { finish('submitted'); });
+  expect(screen.queryByText('Appeal submitted.')).toBeNull();
+  expect(screen.getByLabelText('Password').props.value).toBe('');
+  expect(mockSetItemAsync).not.toHaveBeenCalled();
 });

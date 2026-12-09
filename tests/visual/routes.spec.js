@@ -29,6 +29,7 @@ test('PWA route discovery previews route shape and hands the start back to the m
 
   await firstRoute.click();
   await expect(page.locator('.route-detail')).toBeVisible();
+  await expect(page.locator('.route-detail-stats')).not.toContainText('to start');
   await expect(page.locator('.route-trace-detail')).toBeVisible();
   await expect(page.locator('[data-start-full-route]')).toBeVisible();
   await expect(page.locator('.route-itinerary li').first()).toContainText('Start');
@@ -162,11 +163,17 @@ test('PWA Routes shows only roads that suit the rider’s vehicle', async ({ pag
   await page.goto('/');
   await openFromMenu(page, 'routes');
   const count = page.locator('.routes-count');
-  await expect(count).toHaveText('21 rides');
+  const a7 = page.locator('[data-curated-route="a7-selkirk-hawick"]');
+  await expect(count).toHaveText('22 rides');
+  await expect(a7).toBeVisible();
+
   await page.evaluate(() => window.RiderCuratedRoutes.setVehicle('scooter'));
   await expect(count).toHaveText('15 rides');
+  await expect(a7).toHaveCount(0);
+
   await page.evaluate(() => window.RiderCuratedRoutes.setVehicle('motorcycle_small'));
-  await expect(count).toHaveText('21 rides');
+  await expect(count).toHaveText('22 rides');
+  await expect(a7).toBeVisible();
 });
 
 test('PWA loads no route photos until Routes is opened', async ({ page }) => {

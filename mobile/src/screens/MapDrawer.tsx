@@ -15,8 +15,6 @@ import { useSavedPlaces } from '../search/useSavedPlaces';
 import { colors, MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../theme';
 import { PlaceSearchBar } from './PlaceSearchBar';
 import { PlaceBadge } from '../components/PlaceBadge';
-import { distanceBetweenMeters, formatPlaceDistance } from '../api/places';
-import { useSettings } from '../settings/SettingsContext';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 
 /** How far a slide has to travel before the drawer opens or closes. */
@@ -57,7 +55,6 @@ export function MapDrawer({
   near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style,
 }: MapDrawerProps): React.JSX.Element {
   const { riderId } = useAuth();
-  const { unitSystem } = useSettings();
   const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
   const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
@@ -244,15 +241,13 @@ export function MapDrawer({
           const label = SAVED_PLACE_LABELS[slot];
           const place = savedPlaces[slot];
           const postcode = savedPostcodes[slot];
-          // Like Google Maps: how far it is, or that it still needs setting.
-          const distance = place && near ? formatPlaceDistance(distanceBetweenMeters(near, place), unitSystem) : '';
           const isSaved = Boolean(place || savedApplePlaces[slot] || postcode);
-          const detail = postcode ?? (place ? distance || place.address : isSaved ? 'Saved' : `Set ${label.toLowerCase()}`);
+          const detail = postcode ?? (place?.address || (isSaved ? 'Saved' : `Set ${label.toLowerCase()}`));
           return (
             <Pressable
               key={slot}
               accessibilityRole="button"
-              accessibilityLabel={postcode ? `${label}, ${postcode}` : place ? `${label}, ${place.name}${distance ? `, ${distance}` : ''}` : isSaved ? label : `Set ${label}`}
+              accessibilityLabel={postcode ? `${label}, ${postcode}` : place ? `${label}, ${place.name}` : isSaved ? label : `Set ${label}`}
               accessibilityHint={postcode ? 'Searches your saved postcode. Press and hold to change it.' : isSaved ? `Starts the route to ${label.toLowerCase()}. Press and hold to change it.` : `Choose your ${label.toLowerCase()} address`}
               accessibilityActions={isSaved ? [{ name: 'longpress', label: `Change or remove ${label}` }] : undefined}
               onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'longpress') editSavedPlace(slot); }}

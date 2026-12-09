@@ -5,6 +5,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import { PlanHideoutModal } from '../../src/screens/PlanHideoutModal';
 
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+
 jest.mock('react-native-maps', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -45,13 +47,14 @@ async function renderModal(onCreate = jest.fn(async () => undefined)) {
   return { onCreate, onClose };
 }
 
-const saveButton = () => screen.getByText('Save hideout');
+const saveButton = () => screen.getByRole('button', { name: 'Share meeting point' });
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  jest.resetAllMocks();
   location.getForegroundPermissionsAsync.mockResolvedValue(permission(false));
   location.requestForegroundPermissionsAsync.mockResolvedValue(permission(false));
   location.getLastKnownPositionAsync.mockResolvedValue({ coords: { latitude: 51.5, longitude: -0.12 } } as never);
+  location.getCurrentPositionAsync.mockResolvedValue({ coords: { latitude: 52.5, longitude: -0.22 } } as never);
 });
 
 test('never prompts for location on open, and saves a tapped spot', async () => {
@@ -70,13 +73,28 @@ test('never prompts for location on open, and saves a tapped spot', async () => 
   expect(onClose).toHaveBeenCalled();
 });
 
-test('drops the pin at the rider when location is already allowed', async () => {
+test('cache can centre the map but cannot select or share a point', async () => {
   location.getForegroundPermissionsAsync.mockResolvedValue(permission(true));
   const { onCreate } = await renderModal();
-  expect(screen.getByTestId('hideout-pin')).toBeTruthy();
+  expect(location.getLastKnownPositionAsync).toHaveBeenCalledTimes(1);
+  expect(location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  expect(location.getCurrentPositionAsync).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('hideout-pin')).toBeNull();
   await fireEvent.changeText(screen.getByPlaceholderText(/Name/), 'Home');
+  expect(saveButton()).toBeDisabled();
+  expect(onCreate).not.toHaveBeenCalled();
+});
+
+test('explicit location selection waits for a fresh fix and requires a separate Share tap', async () => {
+  location.requestForegroundPermissionsAsync.mockResolvedValue(permission(true));
+  const { onCreate } = await renderModal();
+  await fireEvent.press(screen.getByLabelText('Use my current location'));
+  await fireEvent.changeText(screen.getByPlaceholderText(/Name/), 'Named spot');
+  expect(location.getCurrentPositionAsync).toHaveBeenCalledTimes(1);
+  expect(location.getLastKnownPositionAsync).not.toHaveBeenCalled();
+  expect(onCreate).not.toHaveBeenCalled();
   await fireEvent.press(saveButton());
-  expect(onCreate).toHaveBeenCalledWith('Home', 51.5, -0.12);
+  expect(onCreate).toHaveBeenCalledWith('Named spot', 52.5, -0.22);
 });
 
 test('“My location” asks for permission and explains a refusal', async () => {
@@ -98,7 +116,7 @@ test('a refusal stays on screen in plain words, and no answer points at the conn
 
 test('“My location” explains when the position can’t be found, and the pin can be dragged', async () => {
   location.requestForegroundPermissionsAsync.mockResolvedValue(permission(true));
-  location.getLastKnownPositionAsync.mockRejectedValueOnce(new Error('no fix'));
+  location.getCurrentPositionAsync.mockRejectedValueOnce(new Error('no fix'));
   const { onCreate, onClose } = await renderModal();
   await fireEvent.press(screen.getByLabelText('Use my current location'));
   await act(async () => {});
@@ -115,4 +133,54 @@ test('“My location” explains when the position can’t be found, and the pin
   await fireEvent.changeText(screen.getByPlaceholderText(/Name/), 'Moved');
   await fireEvent.press(saveButton());
   expect(onCreate).toHaveBeenCalledWith('Moved', 53, -2);
+});
+
+
+test('a manual pin wins over a pending fresh fix', async () => {
+  location.requestForegroundPermissionsAsync.mockResolvedValue(permission(true));
+  let finish!: (value: Location.LocationObject) => void;
+  location.getCurrentPositionAsync.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  const { onCreate } = await renderModal();
+  await fireEvent.press(screen.getByLabelText('Use my current location'));
+  await fireEvent(screen.getByTestId('hideout-map'), 'press', { nativeEvent: { coordinate: { latitude: 54, longitude: -2 } } });
+  await act(async () => { finish({ coords: { latitude: 52.5, longitude: -0.22 } } as Location.LocationObject); });
+  await fireEvent.changeText(screen.getByPlaceholderText(/Name/), 'Manual point');
+  await fireEvent.press(saveButton());
+  expect(onCreate).toHaveBeenCalledWith('Manual point', 54, -2);
+});
+
+test('closing and reopening clears old drafts and ignores an earlier location response', async () => {
+  location.requestForegroundPermissionsAsync.mockResolvedValue(permission(true));
+  let finish!: (value: Location.LocationObject) => void;
+  location.getCurrentPositionAsync.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  const onClose = jest.fn();
+  const onCreate = jest.fn(async () => undefined);
+  const view = (visible: boolean) => <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}><PlanHideoutModal visible={visible} onClose={onClose} onCreate={onCreate} /></SafeAreaProvider>;
+  const modal = await render(view(true));
+  await fireEvent.changeText(screen.getByPlaceholderText(/Name/), 'Old draft');
+  await fireEvent.press(screen.getByLabelText('Use my current location'));
+  await fireEvent.press(screen.getByLabelText('Close meeting point planner'));
+  await modal.rerender(view(false));
+  await modal.rerender(view(true));
+  await act(async () => { finish({ coords: { latitude: 52.5, longitude: -0.22 } } as Location.LocationObject); });
+  expect(screen.getByLabelText('Meeting point name').props.value).toBe('');
+  expect(screen.queryByTestId('hideout-pin')).toBeNull();
+  expect(saveButton()).toBeDisabled();
+});
+
+test('the explicit Share action starts at most one request even with same-render taps', async () => {
+  let finish!: () => void;
+  const onCreate = jest.fn().mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+  const { onClose } = await renderModal(onCreate);
+  await fireEvent.changeText(screen.getByPlaceholderText(/Name/), 'Coffee stop');
+  await fireEvent(screen.getByTestId('hideout-map'), 'press', { nativeEvent: { coordinate: { latitude: 54, longitude: -2 } } });
+  let fiber = saveButton().unstable_fiber;
+  while (fiber && typeof fiber.memoizedProps?.onPress !== 'function') fiber = fiber.return;
+  const press = fiber?.memoizedProps?.onPress;
+  expect(press).toBeInstanceOf(Function);
+  await act(async () => { void press(); void press(); });
+  expect(onCreate).toHaveBeenCalledTimes(1);
+  expect(saveButton()).toBeDisabled();
+  await act(async () => { finish(); });
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

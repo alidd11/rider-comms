@@ -417,7 +417,7 @@ test('an older vehicle preference read cannot overwrite a new rider selection', 
     await act(() => result.current.setRiderVehicle('moped'));
     await act(async () => { finish('motorcycle_small'); });
     expect(result.current.riderVehicle).toBe('moped');
-    expect(result.current.riderVehicleEligibility).toBe('scooter');
+    expect(result.current.riderVehicleEligibility).toBeNull();
   } finally {
     AsyncStorage.getItem = originalGet;
   }

@@ -257,7 +257,7 @@ test('reporting without any known location is a no-op', async () => {
   expect(client.createHazard).not.toHaveBeenCalled();
 });
 
-test('confirming a hazard increments its confirmation count and clears the selection', async () => {
+test('confirming waits for server counts and clears the selection', async () => {
   const client = {
     getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('h1')] })),
     confirmHazard: jest.fn(async () => ({})),
@@ -274,11 +274,11 @@ test('confirming a hazard increments its confirmation count and clears the selec
   });
 
   expect(client.confirmHazard).toHaveBeenCalledWith('h1');
-  expect(result.current.hazards[0]!.confirmations).toBe(1);
+  expect(result.current.hazards[0]!.confirmations).toBe(0);
   expect(result.current.selectedHazardId).toBeNull();
 });
 
-test('denying a hazard increments its denial count', async () => {
+test('denying a hazard never invents a denial count', async () => {
   const client = {
     getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('h1')] })),
     denyHazard: jest.fn(async () => ({})),
@@ -291,7 +291,23 @@ test('denying a hazard increments its denial count', async () => {
   });
 
   expect(client.denyHazard).toHaveBeenCalledWith('h1');
+  expect(result.current.hazards[0]!.denials).toBe(0);
+  expect(client.getNearbyHazards).toHaveBeenCalledTimes(1);
+
+  // Apply actual counts only when the already scheduled refresh returns.
+  client.getNearbyHazards.mockResolvedValueOnce({ hazards: [{ ...fakeHazard('h1'), denials: 1 }] });
+  await act(async () => { jest.advanceTimersByTime(60_000); });
   expect(result.current.hazards[0]!.denials).toBe(1);
+});
+
+test('expires the report confirmation even if its pin stays selected', async () => {
+  const { result } = await renderHazards();
+  await act(async () => { await result.current.openReportSheet(); });
+  await act(async () => { await result.current.handleReport('police'); });
+  expect(result.current.reportNotice?.text).toBe('Police reported.');
+  await act(async () => { jest.advanceTimersByTime(5_000); });
+  expect(result.current.selectedHazardId).toBe('new');
+  expect(result.current.reportNotice).toBeNull();
 });
 
 test('surfaces a generic alert and still clears selection when a vote fails', async () => {
