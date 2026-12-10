@@ -1,3 +1,5 @@
+import { typographyForPalette, useNavigationPalette } from '../navigationTone';
+import type { ThemeColors } from '../theme';
 import * as React from 'react';
 import { AccessibilityInfo, Alert, Animated, Easing, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,9 +14,9 @@ import { parseRecentPlaces, parseRecentSearchQueries, recentPlacesStorageKey, re
 import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
-import { colors, MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../theme';
+import { colors, darkColors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
 import { PlaceSearchBar } from './PlaceSearchBar';
-import { mapSheetSurface } from './mapSheetSurface';
+import { useMapSheetSurface } from './mapSheetSurface';
 import { PlaceBadge } from '../components/PlaceBadge';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 
@@ -56,6 +58,9 @@ export interface MapDrawerProps {
 export function MapDrawer({
   near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style, destinationSearchRequest = 0,
 }: MapDrawerProps): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const drawerStyles = night ? nightStyles : styles;
+  const mapSheetSurface = useMapSheetSurface();
   const { riderId } = useAuth();
   const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
@@ -217,7 +222,7 @@ export function MapDrawer({
 
   return (
     <View
-      style={[styles.drawer, mapSheetSurface.shape, { paddingBottom: bottomPad }, style, searchShowing && styles.drawerBehindSearch]}
+      style={[drawerStyles.drawer, mapSheetSurface.shape, { paddingBottom: bottomPad }, style, searchShowing && drawerStyles.drawerBehindSearch]}
       pointerEvents={searchShowing ? 'box-none' : 'auto'}
       onLayout={measurePeek}
       testID="map-drawer"
@@ -230,26 +235,26 @@ export function MapDrawer({
         accessibilityState={{ expanded: open }}
         onPress={() => onOpenChange(!open)}
         hitSlop={8}
-        style={({ pressed }) => [styles.handleButton, pressed && pressedFeedback]}
+        style={({ pressed }) => [drawerStyles.handleButton, pressed && pressedFeedback]}
         testID="map-drawer-handle"
       >
-        <View style={styles.handle} />
+        <View style={drawerStyles.handle} />
       </Pressable>}
 
       <PlaceSearchBar ref={searchRef} near={near} onRequestLocation={onRequestLocation} onSelect={onSelectPlace} onSave={saveSavedPlace}
         onMapSearchVisibilityChange={setSearchShowing} />
 
       {!searchShowing && <>
-      <View style={styles.shortcuts}>
+      <View style={drawerStyles.shortcuts}>
         <Pressable accessibilityRole="button" accessibilityLabel="Group Ride"
           onPress={onGroupRide} testID="drawer-group-ride"
-          style={({ pressed }) => [styles.shortcut, compact && styles.shortcutCompact, pressed && styles.pressed]}>
-          <View style={[styles.rideBadge, { width: badgeSize, height: badgeSize }]}>
+          style={({ pressed }) => [drawerStyles.shortcut, compact && drawerStyles.shortcutCompact, pressed && drawerStyles.pressed]}>
+          <View style={[drawerStyles.rideBadge, { width: badgeSize, height: badgeSize }]}>
             <Ionicons name="people" size={18} color="#fff" />
           </View>
-          <View style={styles.shortcutCopy}>
-            <Text style={[styles.shortcutText, compact && styles.shortcutTextCompact]} numberOfLines={1}>Group Ride</Text>
-            <Text style={[styles.shortcutDetail, compact && styles.shortcutTextCompact]} numberOfLines={1}>Join or host</Text>
+          <View style={drawerStyles.shortcutCopy}>
+            <Text style={[drawerStyles.shortcutText, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Group Ride</Text>
+            <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Join or host</Text>
           </View>
         </Pressable>
         {SAVED_PLACE_SLOTS.map((slot) => {
@@ -268,13 +273,13 @@ export function MapDrawer({
               onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'longpress') editSavedPlace(slot); }}
               onPress={() => void openSavedPlace(slot)}
               onLongPress={() => editSavedPlace(slot)}
-              style={({ pressed }) => [styles.shortcut, compact && styles.shortcutCompact, pressed && styles.pressed]}
+              style={({ pressed }) => [drawerStyles.shortcut, compact && drawerStyles.shortcutCompact, pressed && drawerStyles.pressed]}
               testID={`drawer-${slot}`}
             >
               <PlaceBadge kind={slot} size={badgeSize} />
-              <View style={styles.shortcutCopy}>
-                <Text style={[styles.shortcutText, compact && styles.shortcutTextCompact]} numberOfLines={1}>{label}</Text>
-                {detail ? <Text style={[styles.shortcutDetail, compact && styles.shortcutTextCompact]} numberOfLines={1}>{detail}</Text> : null}
+              <View style={drawerStyles.shortcutCopy}>
+                <Text style={[drawerStyles.shortcutText, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>{label}</Text>
+                {detail ? <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>{detail}</Text> : null}
               </View>
             </Pressable>
           );
@@ -283,45 +288,45 @@ export function MapDrawer({
           accessibilityRole="button"
           accessibilityLabel="Petrol stations nearby"
           onPress={() => searchRef.current?.open({ category: 'Petrol' })}
-          style={({ pressed }) => [styles.shortcut, compact && styles.shortcutCompact, pressed && styles.pressed]}
+          style={({ pressed }) => [drawerStyles.shortcut, compact && drawerStyles.shortcutCompact, pressed && drawerStyles.pressed]}
           testID="drawer-petrol"
         >
           <PlaceBadge kind="fuel" size={badgeSize} />
-          <View style={styles.shortcutCopy}>
-            <Text style={[styles.shortcutText, compact && styles.shortcutTextCompact]} numberOfLines={1}>Petrol</Text>
-            <Text style={[styles.shortcutDetail, compact && styles.shortcutTextCompact]} numberOfLines={1}>Nearby</Text>
+          <View style={drawerStyles.shortcutCopy}>
+            <Text style={[drawerStyles.shortcutText, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Petrol</Text>
+            <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Nearby</Text>
           </View>
         </Pressable>
       </View>
 
       <Animated.View
-        style={[styles.recentClip, recentClipSize]}
+        style={[drawerStyles.recentClip, recentClipSize]}
         accessibilityElementsHidden={!open}
         importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
         pointerEvents={open ? 'auto' : 'none'}
       >
-        <View style={[styles.recent, { height: openHeight + bottomPad }]} testID="map-drawer-recent">
+        <View style={[drawerStyles.recent, { height: openHeight + bottomPad }]} testID="map-drawer-recent">
           {!hasRecents ? (
-            <View style={styles.empty} testID="map-drawer-empty" onLayout={({ nativeEvent: { layout } }) => {
+            <View style={drawerStyles.empty} testID="map-drawer-empty" onLayout={({ nativeEvent: { layout } }) => {
               if (layout.height > 0) setEmptyContentHeight(Math.ceil(layout.height));
             }}>
-              <Text style={styles.emptyTitle}>No recent places yet</Text>
-              <Text style={styles.emptyText}>Use Where to? to look up a destination.</Text>
+              <Text style={drawerStyles.emptyTitle}>No recent places yet</Text>
+              <Text style={drawerStyles.emptyText}>Use Where to? to look up a destination.</Text>
             </View>
           ) : (
-            <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
-              <Text style={styles.recentTitle} accessibilityRole="header">Recent</Text>
+            <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={drawerStyles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
+              <Text style={drawerStyles.recentTitle} accessibilityRole="header">Recent</Text>
               {recentQueries.map((query) => (
                 <Pressable
                   key={query}
                   accessibilityRole="button"
                   accessibilityLabel={`Search again: ${query}`}
                   onPress={() => { onOpenChange(false); searchRef.current?.open({ initialQuery: query }); }}
-                  style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
+                  style={({ pressed }) => [drawerStyles.recentRow, pressed && drawerStyles.pressed]}
                 >
                   <PlaceBadge kind="recent" />
-                  <View style={styles.recentCopy}>
-                    <Text numberOfLines={2} style={styles.recentName}>{query}</Text>
+                  <View style={drawerStyles.recentCopy}>
+                    <Text numberOfLines={2} style={drawerStyles.recentName}>{query}</Text>
                   </View>
                 </Pressable>
               ))}
@@ -334,12 +339,12 @@ export function MapDrawer({
                     onOpenChange(false);
                     onSelectPlace(place);
                   }}
-                  style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
+                  style={({ pressed }) => [drawerStyles.recentRow, pressed && drawerStyles.pressed]}
                 >
                   <PlaceBadge kind="recent" />
-                  <View style={styles.recentCopy}>
-                    <Text numberOfLines={1} style={styles.recentName}>{place.name}</Text>
-                    <Text numberOfLines={1} style={styles.recentAddress}>{place.address}</Text>
+                  <View style={drawerStyles.recentCopy}>
+                    <Text numberOfLines={1} style={drawerStyles.recentName}>{place.name}</Text>
+                    <Text numberOfLines={1} style={drawerStyles.recentAddress}>{place.address}</Text>
                   </View>
                 </Pressable>
               ))}
@@ -352,7 +357,7 @@ export function MapDrawer({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) => StyleSheet.create({
   drawer: {
     position: 'absolute',
     left: 0,
@@ -400,3 +405,6 @@ const styles = StyleSheet.create({
   emptyTitle: { ...type.body, fontWeight: '700', color: colors.textPrimary },
   emptyText: { ...type.caption, color: colors.textSecondary },
 });
+
+const styles = makeStyles(colors);
+const nightStyles = makeStyles(darkColors);

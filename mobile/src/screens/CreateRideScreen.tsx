@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, ScrollView, StyleSheet, ActivityIndicator, AppState } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -7,6 +7,8 @@ import type { RootStackParamList } from '../navigation';
 import { ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { rideRefusalMessage } from '../ride/rideErrors';
+import { parseRideHostAllowance, rideHostAllowanceCopy } from '../ride/rideHosting';
+import type { RideHostAllowance } from '../ride/rideHosting';
 import { userFacingError } from '../errors/userFacingError';
 import { colors, spacing, radii, type, elevation, MIN_TOUCH_TARGET } from '../theme';
 import { useRide } from '../ride/RideContext';
@@ -28,7 +30,31 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
   const [loading, setLoading] = React.useState(false);
   const createInFlight = React.useRef(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [allowance, setAllowance] = React.useState<RideHostAllowance | 'checking' | null>('checking');
+  const allowanceRequest = React.useRef<AbortController | null>(null);
+  const checkAllowance = React.useCallback(() => {
+    allowanceRequest.current?.abort();
+    const controller = new AbortController();
+    allowanceRequest.current = controller;
+    setAllowance('checking');
+    void client.getRideHostAllowance(controller.signal).then((result) => {
+      if (!controller.signal.aborted) setAllowance(parseRideHostAllowance(result));
+    }).catch(() => {
+      if (!controller.signal.aborted) setAllowance(null);
+    });
+  }, [client]);
+  React.useEffect(() => {
+    checkAllowance();
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active') checkAllowance();
+    });
+    return () => {
+      allowanceRequest.current?.abort();
+      foreground.remove();
+    };
+  }, [checkAllowance]);
 
+  const exhausted = typeof allowance === 'object' && allowance?.mode === 'limited' && allowance.remaining === 0;
   const handleCreate = React.useCallback(async () => {
     if (createInFlight.current) return;
     createInFlight.current = true;
@@ -47,11 +73,12 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
       navigation.goBack();
     } catch (err) {
       setError(err instanceof ApiError && err.status === 403 ? rideRefusalMessage(err, 'host') : userFacingError(err, 'Couldn’t start the ride.'));
+      if (err instanceof ApiError && (err.body as { error?: unknown } | null)?.error === 'free_ride_host_limit_reached') checkAllowance();
     } finally {
       createInFlight.current = false;
       setLoading(false);
     }
-  }, [client, navigation, startRide]);
+  }, [checkAllowance, client, navigation, startRide]);
 
   return (
     <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.container} contentContainerStyle={[styles.content, { paddingBottom: bottom + spacing.lg }]} testID="host-ride-scroll">
@@ -65,6 +92,16 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
         once the ride has started.
       </Text>
 
+      <View style={styles.allowance} testID="hosting-allowance">
+        <Text style={styles.allowanceTitle} accessibilityRole="header">Hosting allowance</Text>
+        <Text style={styles.allowanceText} accessibilityLiveRegion="polite">{rideHostAllowanceCopy(allowance)}</Text>
+        {allowance === null && (
+          <Pressable accessibilityRole="button" onPress={checkAllowance} style={styles.allowanceAction}>
+            <Text style={styles.allowanceActionText}>Check again</Text>
+          </Pressable>
+        )}
+      </View>
+
       {error && (
         <View style={styles.errorBox} accessible accessibilityRole="alert" accessibilityLiveRegion="assertive">
           <Ionicons name="alert-circle" size={18} color={colors.danger} />
@@ -74,13 +111,16 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
 
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={loading ? 'Creating ride' : 'Create ride'}
+        accessibilityLabel={loading ? 'Creating ride' : exhausted ? 'Check allowance' : 'Create ride'}
         accessibilityState={{ disabled: loading, busy: loading }}
         style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
-        onPress={handleCreate}
+        onPress={exhausted ? checkAllowance : handleCreate}
         disabled={loading}
       >
-        {loading ? <ActivityIndicator color={colors.accentText} /> : <Text style={styles.buttonText}>Create Ride</Text>}
+        {loading ? <ActivityIndicator color={colors.accentText} /> : <Text style={styles.buttonText}>{exhausted ? 'Check allowance' : 'Create Ride'}</Text>}
+      </Pressable>
+      <Pressable accessibilityRole="button" onPress={navigation.goBack} style={[styles.allowanceAction, styles.joinAction]}>
+        <Text style={styles.allowanceActionText}>Back to Join a ride</Text>
       </Pressable>
     </ScrollView>
   );
@@ -101,6 +141,12 @@ const styles = StyleSheet.create({
   },
   title: { ...type.heading, marginBottom: spacing.sm },
   body: { ...type.body, marginBottom: spacing.lg },
+  allowance: { backgroundColor: colors.surface, borderRadius: radii.md, padding: spacing.md, marginBottom: spacing.lg, gap: spacing.xs },
+  allowanceTitle: { ...type.body, fontWeight: '600' },
+  allowanceText: { ...type.body },
+  allowanceAction: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', alignSelf: 'flex-start' },
+  allowanceActionText: { ...type.body, color: colors.accent, fontWeight: '600' },
+  joinAction: { alignSelf: 'center', marginTop: spacing.xs },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',

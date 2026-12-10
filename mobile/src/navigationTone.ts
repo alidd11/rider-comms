@@ -3,10 +3,24 @@
 // summary never sit as white slabs over the night map. In dark mode the
 // adaptive theme colours are already dark, so nothing changes.
 import * as React from 'react';
-import { colors, darkColors, lightColors } from './theme';
+import { colors, darkColors, lightColors, type } from './theme';
 import type { ThemeColors } from './theme';
 
+// Scope automatic night colours to the map, not Settings or other screens.
 export const NavigationNightContext = React.createContext(false);
+
+export function typographyForPalette(palette: ThemeColors) {
+  return {
+    ...type,
+    display: { ...type.display, color: palette.textPrimary },
+    title: { ...type.title, color: palette.textPrimary },
+    heading: { ...type.heading, color: palette.textPrimary },
+    subheading: { ...type.subheading, color: palette.textPrimary },
+    body: { ...type.body, color: palette.textSecondary },
+    caption: { ...type.caption, color: palette.textMuted },
+    label: { ...type.label, color: palette.textMuted },
+  };
+}
 
 /** Whether navigation is in its night look, and the colours to draw it with. */
 export function useNavigationPalette(): { night: boolean; palette: ThemeColors } {

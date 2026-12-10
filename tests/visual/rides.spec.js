@@ -133,6 +133,60 @@ test('PWA resumes consented ride location after its first GPS fix and maps membe
   expect(guestPositions.every((point) => point.lat === 51.51 && point.lng === -0.13)).toBe(true);
 });
 
+test('PWA explains that Free hosting is capped without hiding Join', async ({ page }) => {
+  await mockAuthenticatedApi(page, 'stationary', ({ url, request }) =>
+    url.pathname === '/rides' && request.method() === 'POST'
+      ? { status: 403, body: { error: 'free_ride_host_limit_reached' } } : null);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) },
+    });
+  });
+  await page.goto('/');
+  await openTab(page, 'ride');
+  await page.locator('#createRideBtn').click();
+  await expect(page.locator('#appNotification')).toContainText('You’ve hosted 2 group rides this month. You can still join a friend’s ride. Hosting resets on the 1st (UK time).');
+  await expect(page.locator('#rideJoinState')).toBeVisible();
+});
+
+test('PWA shows the server hosting balance, offers a recheck, and leaves Join reachable', async ({ page }) => {
+  let checks = 0;
+  let starts = 0;
+  await mockAuthenticatedApi(page, 'stationary', ({ url, request }) => {
+    if (url.pathname === '/rides/hosting-allowance') {
+      checks += 1;
+      return { body: { mode: 'limited', remaining: checks === 1 ? 0 : 1, limit: 2, resetsOn: '2027-01-01' } };
+    }
+    if (url.pathname === '/rides' && request.method() === 'POST') starts += 1;
+    return null;
+  });
+  await page.goto('/');
+  await openTab(page, 'ride');
+  await expect(page.locator('#rideHostAllowance')).toContainText('0 of 2 Free rides left to host. Resets 1 January 2027 (UK time).');
+  await expect(page.getByRole('textbox', { name: 'Ride invite code' })).toBeVisible();
+  await page.getByRole('button', { name: 'Check allowance' }).click();
+  await expect(page.locator('#rideHostAllowance')).toContainText('1 of 2 Free rides left to host');
+  expect(starts).toEqual(0);
+});
+
+test('PWA can retry a missing allowance without guessing or blocking Join or hosting', async ({ page }) => {
+  let checks = 0;
+  await mockAuthenticatedApi(page, 'stationary', ({ url }) => {
+    if (url.pathname !== '/rides/hosting-allowance') return null;
+    checks += 1;
+    return checks === 1 ? { status: 404, body: { error: 'not_found' } } : { body: { mode: 'unlimited' } };
+  });
+  await page.goto('/');
+  await openTab(page, 'ride');
+  await expect(page.locator('#rideHostAllowance')).toContainText('Couldn’t check hosting allowance');
+  await expect(page.locator('#rideHostAllowance')).not.toContainText('rides left');
+  await expect(page.getByRole('textbox', { name: 'Ride invite code' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start a ride' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect(page.locator('#rideHostAllowance')).toContainText('Your plan has no monthly hosting cap.');
+});
+
 test('PWA keeps private-ride speaker identity visible across tabs', async ({ page }) => {
   let currentRide = null;
   await mockAuthenticatedApi(page, 'stationary', ({ url, request }) => {

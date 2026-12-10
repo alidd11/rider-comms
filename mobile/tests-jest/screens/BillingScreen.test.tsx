@@ -102,7 +102,7 @@ describe('BillingScreen', () => {
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.privacy);
   });
 
-  it('puts Free first and shows the included benefits inside every card', async () => {
+  it('compares hosting frequency and ride size inside every card', async () => {
     const { store } = fakeStore();
     await renderScreen(store);
     await screen.findByText('£4.49 / month');
@@ -114,11 +114,11 @@ describe('BillingScreen', () => {
       const card = within(cards[index]!);
       expect(card.getByRole('header', { name })).toBeTruthy();
       expect(card.getByText(/^Up to .* mi of Nearby Voice$/)).toBeTruthy();
-      for (const benefit of ['Turn-by-turn navigation', 'Road alerts', 'Group ride voice']) {
+      for (const benefit of ['Up to 20 riders per ride, including the host', index === 0 ? 'Host 2 group rides per month' : 'Unlimited group ride hosting']) {
         expect(card.getByText(benefit, { exact: true })).toBeTruthy();
       }
     }
-    expect(screen.queryByText(/^Every plan includes/)).toBeNull();
+    expect(screen.getByTestId('billing-common-benefits')).toHaveTextContent(/navigation and road alerts.*without using a hosting slot/);
   });
 
   it('keeps the compact iOS Plans page still when it fits and scrollable for overflow', async () => {

@@ -6,6 +6,7 @@ import {
 } from '@rider-comms/shared';
 import type { RegroupPoint, RideCodeRecord } from '@rider-comms/shared';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
+import { effectiveZoneTier, ProfileStore } from './profileStore.ts';
 
 export interface Ride {
   id: string;
@@ -30,6 +31,33 @@ export type JoinRideResult =
 // someone joins, that's just bootstrapping, not a violation. Only the upper
 // bound needs active enforcement.
 const MAX_RIDE_MEMBERS = 20;
+const FREE_HOSTS_PER_MONTH = 2;
+const rideHostMonth = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  year: 'numeric',
+  month: '2-digit',
+});
+
+type RideHostAllowance =
+  | { mode: 'unlimited' }
+  | { mode: 'limited'; remaining: number; limit: number; resetsOn: string };
+
+interface RideHostPlanRow {
+  zone_tier: string;
+  zone_tier_expires_at: string | null;
+  free_ride_host_month: string | null;
+  free_ride_hosts_used: number;
+}
+
+function freeRideHostMonth(host: RideHostPlanRow | undefined, now: number) {
+  const month = rideHostMonth.format(now);
+  const used = host?.free_ride_host_month === month ? host.free_ride_hosts_used : 0;
+  return { month, used };
+}
+
+export class RideHostAllowanceError extends Error {
+  constructor() { super('free_ride_host_limit_reached'); }
+}
 
 export type RideActionResult =
   | { ok: true; ride: Ride }
@@ -112,6 +140,13 @@ async function slideRideCode(db: { query: (sql: string, values: unknown[]) => Pr
 }
 
 export class RideStore {
+  private readonly profiles = new ProfileStore();
+
+  private readonly now: () => number;
+
+  constructor(now: () => number = Date.now) {
+    this.now = now;
+  }
 
   private async loadRide(rideId: string): Promise<Ride | undefined> {
     const pool = getPool();
@@ -130,13 +165,47 @@ export class RideStore {
     };
   }
 
-  async createRide(creatorId: string): Promise<{ ride: Ride; codeRecord: RideCodeRecord }> {
+  /** Read-only snapshot for this rider; creating a ride still checks the live
+   * allowance again in the write transaction. First-time riders need no row. */
+  async getHostAllowance(riderId: string): Promise<RideHostAllowance> {
     await ensureMigrated();
+    const { rows: [host] } = await getPool().query<RideHostPlanRow>(
+      `SELECT zone_tier, zone_tier_expires_at, free_ride_host_month, free_ride_hosts_used
+       FROM rider_profiles WHERE rider_id = $1`,
+      [riderId],
+    );
+    const now = this.now();
+    if (host && effectiveZoneTier(host.zone_tier, host.zone_tier_expires_at, now) !== 'free') return { mode: 'unlimited' };
+    const { month, used } = freeRideHostMonth(host, now);
+    const [monthNumber, year] = month.split('/').map(Number);
+    // Construct the next UK civil date, not a timestamp at UTC midnight.
+    const resetsOn = new Date(Date.UTC(year!, monthNumber!, 1)).toISOString().slice(0, 10);
+    return { mode: 'limited', remaining: FREE_HOSTS_PER_MONTH - used, limit: FREE_HOSTS_PER_MONTH, resetsOn };
+  }
+
+  async createRide(creatorId: string): Promise<{ ride: Ride; codeRecord: RideCodeRecord }> {
+    await this.profiles.getOrCreate(creatorId);
     const id = randomUUID();
-    const createdAt = Date.now();
     let codeRecord = createRideCodeRecord(id);
-    await withTransaction(async (client) => {
-      await client.query('INSERT INTO rides (id, created_by, created_at) VALUES ($1, $2, $3)', [id, creatorId, createdAt]);
+    const createdAt = await withTransaction(async (client) => {
+      // Serialise creation per account, alongside any entitlement update. Keep
+      // the tally on the profile so ending a ride does not refund a host slot.
+      const { rows: [host] } = await client.query<RideHostPlanRow>(
+        `SELECT zone_tier, zone_tier_expires_at, free_ride_host_month, free_ride_hosts_used
+         FROM rider_profiles WHERE rider_id = $1 FOR UPDATE`,
+        [creatorId],
+      );
+      if (!host) throw new Error('Ride host profile no longer exists.');
+      const now = this.now();
+      if (effectiveZoneTier(host.zone_tier, host.zone_tier_expires_at, now) === 'free') {
+        const { month, used } = freeRideHostMonth(host, now);
+        if (used >= FREE_HOSTS_PER_MONTH) throw new RideHostAllowanceError();
+        await client.query(
+          'UPDATE rider_profiles SET free_ride_host_month = $2, free_ride_hosts_used = $3 WHERE rider_id = $1',
+          [creatorId, month, used + 1],
+        );
+      }
+      await client.query('INSERT INTO rides (id, created_by, created_at) VALUES ($1, $2, $3)', [id, creatorId, now]);
       await client.query('INSERT INTO ride_members (ride_id, rider_id) VALUES ($1, $2)', [id, creatorId]);
 
       // A conflict does not abort the transaction, unlike catching a unique
@@ -152,6 +221,7 @@ export class RideStore {
         if (inserted.rowCount) break;
         codeRecord = createRideCodeRecord(id);
       }
+      return now;
     });
 
     const ride: Ride = { id, createdBy: creatorId, createdAt, memberIds: new Set([creatorId]), regroup: null };

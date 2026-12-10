@@ -1,4 +1,5 @@
 import { handleRiderDecisions, handleScopedAppeal } from './routes/decisions.ts';
+import { handlePublicSupport } from './routes/publicSupport.ts';
 import { accountActionOrigins } from './accountWebLinks.ts';
 import { readJsonBody } from './serverHttp.ts';
 import { appSwitches } from './appSwitches.ts';
@@ -108,6 +109,7 @@ const SUSPENSION_EXPIRY_INTERVAL_MS = 5 * 60_000;
 export interface ApiServerOptions {
   allowedOrigins?: readonly string[];
   trustProxy?: boolean;
+  supportContactEnabled?: boolean;
   logger?: (event: ApiRequestLog) => void;
   /** The API's public address, for the servers list in /openapi.json. */
   publicApiUrl?: string;
@@ -353,6 +355,9 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       const url = new URL(req.url ?? '/', 'http://localhost');
       // Every route also answers under /v1, so clients can pin the version.
       url.pathname = apiPath(url.pathname);
+      if (url.pathname === '/support/contact') {
+        return await handlePublicSupport(req, res, address, options.supportContactEnabled === true, rateLimitStore);
+      }
       const requestOrigins = accountActionOrigins({
         enabled: process.env.ACCOUNT_WEB_ACTIONS_ENABLED === 'true',
         origin: req.headers.origin, method: req.method, pathname: url.pathname, existing: allowedOrigins,
@@ -527,6 +532,7 @@ async function startProductionServer(): Promise<void> {
     moderationStore: productionModerationStore,
     allowedOrigins,
     trustProxy: process.env.TRUST_PROXY === 'true',
+    supportContactEnabled: process.env.BTS_SUPPORT_CONTACT_ENABLED === 'true',
     logger: (event) => log(requestLogLevel(event), 'http_request', { ...event }),
     rateLimitStore: productionRateLimitStore,
     socialRateLimitStore: productionSocialRateLimitStore,

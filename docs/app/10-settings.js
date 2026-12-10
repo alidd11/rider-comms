@@ -312,7 +312,7 @@
         return {
           title: 'Your plan',
           body: `<div class="plan-summary"><span>You’re on</span><strong>${escapeHtml(PLAN_INFO[currentTier].name)}</strong><small>${PLAN_INFO[currentTier].radiusMiles} mi Nearby range${expiryLabel ? ` · ${escapeHtml(expiryLabel)}` : ''}</small></div>
-            <p class="billing-intro">Plans change how far Nearby reaches. Group rides, voice chat, navigation and road alerts are included on every plan.</p>
+            <p class="billing-intro">Plans change how far Nearby reaches and how many rides you can host each month. Every plan includes joining group rides, voice chat, navigation and road alerts.</p>
             <div class="plan-list">${Object.entries(PLAN_INFO).map(([tier, plan]) => `<article class="plan-card${tier === currentTier ? ' current' : ''}" data-plan-tier="${tier}">
               <div class="plan-top"><span><strong>${escapeHtml(plan.name)}</strong>${tier === 'free' ? '' : `<small class="plan-price">${escapeHtml(plan.price)}</small>`}</span>${tier === currentTier ? '<span class="plan-pill">Current</span>' : ''}</div>
               <p>${escapeHtml(plan.blurb)}</p>

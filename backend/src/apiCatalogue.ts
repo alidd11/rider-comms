@@ -31,6 +31,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/client-errors', 'Service', 'public', 'Report an app crash or error'),
 
   e('POST', '/auth/signup', 'Account', 'public', 'Create an account'),
+  e('POST', '/support/contact', 'Support', 'public', 'Send an unverified support request from the BTS Labs site when enabled'),
   e('POST', '/partners/apply', 'Partners', 'public', 'Apply to sell or advertise on Rider Comms; no account needed, rate-limited per address, reviewed by staff'),
   e('POST', '/auth/login', 'Account', 'public', 'Sign in'),
   e('GET', '/auth/apple/availability', 'Account', 'public', 'Whether native Sign in with Apple is available'),
@@ -75,6 +76,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/rides', 'Rides', 'rider', 'Start a group ride'),
   e('POST', '/rides/join', 'Rides', 'rider', 'Join a ride by code'),
   e('GET', '/rides/current', 'Rides', 'rider', 'The ride the rider is in'),
+  e('GET', '/rides/hosting-allowance', 'Rides', 'rider', 'Your current group ride hosting allowance'),
   e('GET', '/rides/{rideId}', 'Rides', 'rider', 'A ride and its members'),
   e('DELETE', '/rides/{rideId}', 'Rides', 'rider', 'End a ride (leader)'),
   e('POST', '/rides/{rideId}/leave', 'Rides', 'rider', 'Leave a ride'),

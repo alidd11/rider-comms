@@ -1,5 +1,6 @@
 import { appSwitches } from '../appSwitches.ts';
 import { RIDE_VOICE_TOKEN_TTL_SECONDS, mintVoiceToken, proximityRoomName, rideRoomName } from '../liveKitToken.ts';
+import { RideHostAllowanceError } from '../rideStore.ts';
 import { PresenceStore, ImplausibleLocationJumpError, StaleLocationFixError } from '../presenceStore.ts';
 import { consumeRateLimit, isCoordinate, rateLimitSubject, readJsonBody, sendJson } from '../serverHttp.ts';
 import { effectiveNearbyRange } from '@rider-comms/shared';
@@ -24,7 +25,12 @@ export async function handleLiveRoutes(ctx: RouteContext): Promise<unknown> {
   const { req, res, url, address, actorId, rideStore, presenceStore, profileStore, moderationStore, rateLimitStore, liveKitCredentials, adminStatsStore, revokeProximityVoiceParticipants } = ctx;
   if (req.method === 'POST' && url.pathname === '/rides') {
     if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('rider', actorId), 'ride_create'))) return;
-    const { ride, codeRecord } = await rideStore.createRide(actorId);
+    const created = await rideStore.createRide(actorId).catch((error: unknown) => {
+      if (error instanceof RideHostAllowanceError) return null;
+      throw error;
+    });
+    if (!created) return sendJson(res, 403, { error: 'free_ride_host_limit_reached' });
+    const { ride, codeRecord } = created;
     void adminStatsStore.increment('rides_started').catch(() => { /* A missed dashboard count must never fail a ride. */ });
     recordMilestone(adminStatsStore, actorId, 'ride');
     return sendJson(res, 201, { ...rideBody(ride), code: codeRecord.code, expiresAt: codeRecord.expiresAt });

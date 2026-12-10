@@ -56,9 +56,8 @@ function PlanCard({
       ) : null}
       {renewal ? <Text style={styles.renewal}>{renewal}</Text> : null}
       <Text style={styles.planRange}>Up to {TIER_RADIUS_MILES[option.tier]} mi of Nearby Voice</Text>
-      <Text style={styles.planBenefits}>Turn-by-turn navigation</Text>
-      <Text style={styles.planBenefits}>Road alerts</Text>
-      <Text style={styles.planBenefits}>Group ride voice</Text>
+      <Text style={styles.planBenefits}>{isPaidTier(option.tier) ? 'Unlimited group ride hosting' : 'Host 2 group rides per month'}</Text>
+      <Text style={styles.planBenefits}>Up to 20 riders per ride, including the host</Text>
       {current ? (
         <View style={[styles.primaryButton, ios && styles.iosPlanButton, styles.currentButton]}>
           <Text accessibilityLabel="Current plan" style={styles.currentButtonText}>Current</Text>
@@ -269,6 +268,9 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
           </View>
         ) : null}
         <View style={[styles.plans, ios && styles.iosPlans]}>{displayedOptions.map(renderOption)}</View>
+        <Text style={styles.commonBenefits} testID="billing-common-benefits">
+          Every plan includes turn-by-turn navigation and road alerts. Join friends’ rides with voice without using a hosting slot.
+        </Text>
 
         <View style={[styles.actions, ios && styles.iosActions]}>
           <Pressable
@@ -372,6 +374,7 @@ const styles = StyleSheet.create({
   planPrice: { ...type.body, color: colors.textSecondary, marginTop: 2 },
   planRange: { ...type.caption, color: colors.textPrimary, marginTop: 3 },
   planBenefits: { ...type.caption, color: colors.textSecondary, marginTop: 2 },
+  commonBenefits: { ...type.caption, color: colors.textSecondary, marginTop: spacing.sm },
   renewal: { ...type.caption, color: colors.textSecondary, marginTop: 3 },
   primaryButton: {
     minHeight: MIN_TOUCH_TARGET,

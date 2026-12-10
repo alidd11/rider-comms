@@ -1,20 +1,22 @@
+import type { ThemeColors } from '../theme';
+import { useNavigationPalette, typographyForPalette } from '../navigationTone';
 import * as React from 'react';
 import { View, Text, Pressable, Modal, Platform, StyleSheet, Animated, ScrollView, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { HazardType } from '@rider-comms/shared';
-import { mapSheetSurface } from './mapSheetSurface';
-import { colors, spacing, radii, type, pressedFeedback, MIN_TOUCH_TARGET } from '../theme';
+import { useMapSheetSurface } from './mapSheetSurface';
+import { colors as adaptiveColors, darkColors, spacing, radii, pressedFeedback, MIN_TOUCH_TARGET } from '../theme';
 import { HazardIcon } from '../components/HazardIcon';
 import { SHEET_GRAB_ZONE, useDragToDismiss } from '../components/useDragToDismiss';
 
 export const HAZARD_TYPE_META: Record<HazardType, { label: string; color: string }> = {
-  police: { label: 'Police', color: colors.accent },
-  hidden_police: { label: 'Hidden police', color: colors.accent },
-  police_checkpoint: { label: 'Police checkpoint', color: colors.accent },
-  camera: { label: 'Mobile speed camera', color: colors.accent },
-  accident: { label: 'Accident', color: colors.danger },
-  road_closure: { label: 'Road closure', color: colors.danger },
+  police: { label: 'Police', color: adaptiveColors.accent },
+  hidden_police: { label: 'Hidden police', color: adaptiveColors.accent },
+  police_checkpoint: { label: 'Police checkpoint', color: adaptiveColors.accent },
+  camera: { label: 'Mobile speed camera', color: adaptiveColors.accent },
+  accident: { label: 'Accident', color: adaptiveColors.danger },
+  road_closure: { label: 'Road closure', color: adaptiveColors.danger },
 };
 
 const HAZARD_TYPE_ORDER: HazardType[] = [
@@ -43,6 +45,9 @@ export function HazardReportSheet({
   onClose: () => void;
   onReport: (type: HazardType) => void;
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
+  const mapSheetSurface = useMapSheetSurface();
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
   const narrowGrid = width < 350 || fontScale >= 1.45;
@@ -164,7 +169,7 @@ export function HazardReportSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) => StyleSheet.create({
   autoClose: { ...type.caption, textAlign: 'center', marginTop: spacing.md },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
   sheet: {
@@ -220,3 +225,6 @@ const styles = StyleSheet.create({
   typeIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   typeLabel: { ...type.caption, color: colors.textPrimary, textAlign: 'center', fontWeight: '700' },
 });
+
+const defaultStyles = makeStyles(adaptiveColors);
+const nightStyles = makeStyles(darkColors);

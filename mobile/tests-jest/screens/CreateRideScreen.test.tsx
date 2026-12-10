@@ -5,11 +5,13 @@ import { ApiError } from '../../src/api/client';
 import { CreateRideScreen } from '../../src/screens/CreateRideScreen';
 
 const mockCreateRide = jest.fn();
+const mockGetRideHostAllowance = jest.fn();
+const mockRideClient = { createRide: mockCreateRide, getRideHostAllowance: mockGetRideHostAllowance };
 const mockStartRide = jest.fn();
 const mockPreflight = jest.fn();
 let mockLockedForSafety = false;
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 34 }) }));
-jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: { createRide: mockCreateRide } }) }));
+jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockRideClient }) }));
 jest.mock('../../src/ride/RideContext', () => ({ useRide: () => ({ startRide: mockStartRide }) }));
 jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ lockedForSafety: mockLockedForSafety }) }));
 jest.mock('../../src/safety/RideSafeSurface', () => ({ RideSafeSurface: () => null }));
@@ -28,6 +30,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockLockedForSafety = false;
   mockPreflight.mockResolvedValue(undefined);
+  mockGetRideHostAllowance.mockResolvedValue({ mode: 'limited', remaining: 2, limit: 2, resetsOn: '2026-06-01' });
   mockCreateRide.mockResolvedValue({ rideId: 'hosted', code: 'ABC234' });
 });
 
@@ -78,4 +81,64 @@ test('shows a retryable host message after an unexpected failure', async () => {
   await fireEvent.press(screen.getByRole('button', { name: 'Create ride' }));
   expect(screen.getByRole('alert')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Create ride', disabled: false })).toBeTruthy();
+});
+
+test('the Free hosting limit explains the reset and that invites still work', async () => {
+  mockCreateRide.mockRejectedValueOnce(new ApiError(403, { error: 'free_ride_host_limit_reached' }));
+  const goBack = await renderCreate();
+  await fireEvent.press(screen.getByRole('button', { name: 'Create ride' }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/You’ve hosted 2 group rides this month. You can still join a friend’s ride. Hosting resets on the 1st \(UK time\)\./);
+  expect(mockStartRide).not.toHaveBeenCalled();
+  expect(goBack).not.toHaveBeenCalled();
+});
+
+
+test('shows the remaining Free rides and the server’s UK reset date', async () => {
+  mockGetRideHostAllowance.mockResolvedValueOnce({ mode: 'limited', remaining: 1, limit: 2, resetsOn: '2026-06-01' });
+  await renderCreate();
+  expect(await screen.findByText('1 of 2 Free rides left to host. Resets 1 June 2026 (UK time). You can still join with a code.')).toBeTruthy();
+});
+
+test('shows a live loading status without inventing a remaining count', async () => {
+  let complete!: (value: unknown) => void;
+  mockGetRideHostAllowance.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+  await renderCreate();
+  expect(screen.getByText('Checking hosting allowance…')).toBeTruthy();
+  expect(screen.queryByText(/Free rides left/)).toBeNull();
+  await act(async () => complete({ mode: 'unlimited' }));
+  expect(await screen.findByText('Your plan has no monthly hosting cap.')).toBeTruthy();
+});
+
+test('rechecks an exhausted allowance without POST or microphone access and keeps joining reachable', async () => {
+  mockGetRideHostAllowance.mockResolvedValueOnce({ mode: 'limited', remaining: 0, limit: 2, resetsOn: '2026-06-01' });
+  const goBack = await renderCreate();
+  expect(await screen.findByText(/0 of 2 Free rides left/)).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Check allowance' }));
+  expect(mockCreateRide).not.toHaveBeenCalled();
+  expect(mockPreflight).not.toHaveBeenCalled();
+  expect(await screen.findByText(/2 of 2 Free rides left/)).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to Join a ride' }));
+  expect(goBack).toHaveBeenCalledTimes(1);
+});
+
+test('keeps hosting and Join accessible offline without guessing the allowance', async () => {
+  mockGetRideHostAllowance.mockRejectedValueOnce(new ApiError(404, { error: 'not_found' }));
+  await renderCreate();
+  expect(await screen.findByText(/Couldn’t check hosting allowance/)).toBeTruthy();
+  expect(screen.queryByText(/Free rides left/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Create ride' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Back to Join a ride' })).toBeEnabled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Check again' }));
+  expect(await screen.findByText(/2 of 2 Free rides left/)).toBeTruthy();
+});
+
+test.each([null, {}, { mode: 'limited' }, { mode: 'limited', limit: 2.5, remaining: 0, resetsOn: '2026-06-01' },
+  { mode: 'limited', limit: 0, remaining: 0, resetsOn: '2026-06-01' }, { mode: 'limited', limit: 2, remaining: '0', resetsOn: '2026-06-01' },
+  { mode: 'limited', limit: 2, remaining: 2.5, resetsOn: '2026-06-01' }, { mode: 'limited', limit: 2, remaining: -1, resetsOn: '2026-06-01' },
+  { mode: 'limited', limit: 2, remaining: 3, resetsOn: null }, { mode: 'limited', limit: 2, remaining: 1, resetsOn: undefined },
+  { mode: 'limited', limit: 2, remaining: 1, resetsOn: '2026-06-10' }, { mode: 'limited', limit: 2, remaining: 1, resetsOn: '2026-13-01' },
+])('does not display an invented hosting balance for invalid data (%j)', async (snapshot) => {
+  mockGetRideHostAllowance.mockResolvedValueOnce(snapshot);
+  await renderCreate();
+  expect(await screen.findByText(/Couldn’t check hosting allowance/)).toBeTruthy();
 });

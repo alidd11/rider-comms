@@ -23,8 +23,8 @@ import MapView, { Marker, Polyline } from 'react-native-maps';
 import type { RootStackParamList, TabParamList } from '../navigation';
 import { HIDDEN_TAB_BAR_STYLE, TAB_BAR_STYLE } from '../navigation/tabBarStyle';
 import { useAuth } from '../auth/AuthContext';
-import { colors, spacing, MIN_TOUCH_TARGET, pressedFeedback } from '../theme';
-import { BOTTOM_BAR_HEIGHT, HUD_ACTION_HEIGHT, MAP_ACTION_SIZE, NAVIGATION_ACTION_SIZE, NAVIGATION_SPEED_SIZE, NAVIGATION_SUMMARY_BASE_HEIGHT, styles } from './MapScreen.styles';
+import { colors as adaptiveColors, darkColors, spacing, MIN_TOUCH_TARGET, pressedFeedback } from '../theme';
+import { BOTTOM_BAR_HEIGHT, HUD_ACTION_HEIGHT, MAP_ACTION_SIZE, NAVIGATION_ACTION_SIZE, NAVIGATION_SPEED_SIZE, NAVIGATION_SUMMARY_BASE_HEIGHT, styles as defaultStyles, nightStyles } from './MapScreen.styles';
 import { RideBar } from '../ride/RideBar';
 import { saveGuidedRideHistory } from '../ride/rideHistory';
 import { useRide } from '../ride/RideContext';
@@ -52,7 +52,6 @@ import type { NavigationTarget } from '../navigationLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
 import { useDarkOutside } from './useDarkOutside';
-import { useMapStatusBar } from './useMapStatusBar';
 import { MapHeaderEdgeGlow, MapHeaderWarning, MAP_HEADER_BUTTON_SIZE, mapNoticeColor, selectMapNoticeTone, type MapNoticeTone } from './MapHeaderWarning';
 import { MapSelfRiderCard, useMapSelfRiderCard } from './MapSelfRiderCard';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
@@ -250,6 +249,9 @@ export function MapScreen(): React.JSX.Element {
   // Dark basemap from sunset to sunrise, even with the phone in light mode.
   const darkOutside = useDarkOutside(currentLocation);
   const mapIsDark = colorScheme === 'dark' || darkOutside;
+  const mapChromeNight = Platform.OS === 'ios' && (segment === 'public' || lockedForSafety) && mapIsDark;
+  const colors = mapChromeNight ? darkColors : adaptiveColors;
+  const styles = mapChromeNight ? nightStyles : defaultStyles;
   const hudSpeed = speedMps == null ? null : Math.round(speedMps * (unitSystem === 'km' ? 3.6 : 2.23694));
 
   const hasCurrentLocation = currentLocation !== null;
@@ -390,14 +392,6 @@ export function MapScreen(): React.JSX.Element {
   React.useEffect(() => {
     if (!tripNearbyAvailable) closeTripNearby();
   }, [closeTripNearby, tripNearbyAvailable]);
-
-  // Keep the map full bleed; adjust only the system icons for the night map.
-  // Active turn-by-turn guidance controls its own status-bar contrast.
-  useMapStatusBar(
-    mapReady && (segment === 'public' || lockedForSafety) && !(activeRoute && currentNavigationStep),
-    mapIsDark,
-    colorScheme === 'light',
-  );
 
   const hasStopRoute = Boolean(activeRoute || routePreview);
   const manualStops = activeRoute ? navigationStops : routePreview?.stops ?? [];
@@ -918,7 +912,7 @@ export function MapScreen(): React.JSX.Element {
     showNearbyRouteHint ? 'warning' : null,
     showAnnouncement && announcement.announcement ? (announcement.announcement.tone === 'warning' ? 'warning' : 'positive') : null,
   );
-  const mapNoticeNight = darkOutside || colorScheme === 'dark';
+  const mapNoticeNight = mapIsDark;
   const belowMapHeader = mapHeaderTop + Math.max(MAP_HEADER_BUTTON_SIZE, inlineMapWarnings ? inlineWarningHeight : 0) + spacing.sm;
   const drawerVisible = segment === 'public' && !lockedForSafety && !activeRoute && !routePreview && !selectedDestination && !selectedHazard && !navigationArrival;
   // Moving off with the route preview open: go, on the route it shows.
@@ -931,7 +925,9 @@ export function MapScreen(): React.JSX.Element {
   const bottomBarOffset = activeRide && rideBarHeight > 0 && !(drawerVisible && drawerOpen) ? rideBarHeight : bottomInset + spacing.sm;
 
   return (
+    <NavigationNightContext.Provider value={mapChromeNight}>
     <View style={styles.container}>
+      {mapFocused && mapChromeNight && !(activeRoute && currentNavigationStep) ? <StatusBar barStyle="light-content" /> : null}
       {segment === 'public' || lockedForSafety ? (
         <View style={styles.mapFill}>
           <MapView
@@ -1520,7 +1516,7 @@ export function MapScreen(): React.JSX.Element {
       )}
 
       {activeRoute && currentNavigationStep && (
-        <NavigationNightContext.Provider value={darkOutside && colorScheme !== 'dark'}>
+        <NavigationNightContext.Provider value={mapChromeNight || (darkOutside && colorScheme !== 'dark')}>
           {Platform.OS === 'ios' && mapFocused ? <StatusBar barStyle="light-content" /> : null}
           <NavigationBanner
             top={insets.top + spacing.sm}
@@ -1641,5 +1637,6 @@ export function MapScreen(): React.JSX.Element {
       />
       <LaunchCover mapReady={mapReady} hasFix={Boolean(currentLocation)} />
     </View>
+    </NavigationNightContext.Provider>
   );
 }

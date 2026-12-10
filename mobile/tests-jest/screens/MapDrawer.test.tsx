@@ -8,6 +8,8 @@ import { recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../../src
 import { savedPlacesStorageKey } from '../../src/search/savedPlaces';
 import { resolveSavedApplePlace } from '../../src/api/nativeMapKitPlaces';
 import { MapDrawer } from '../../src/screens/MapDrawer';
+import { NavigationNightContext } from '../../src/navigationTone';
+import { darkColors } from '../../src/theme';
 import type { MapDrawerProps } from '../../src/screens/MapDrawer';
 
 const SAFE_AREA_METRICS = {
@@ -379,4 +381,23 @@ it('opens the existing search from an explicit route request and does not reopen
   } finally {
     Platform.OS = original;
   }
+});
+
+
+it('switches the drawer and search sheet to the map’s night colours without changing the system theme', async () => {
+  const tree = (night: boolean) => <NavigationNightContext.Provider value={night}><Harness /></NavigationNightContext.Provider>;
+  const { rerender } = await render(tree(false));
+  const day = StyleSheet.flatten(screen.getByTestId('map-drawer').props.style);
+  expect(day.backgroundColor).not.toEqual(darkColors.surface);
+
+  await rerender(tree(true));
+  expect(StyleSheet.flatten(screen.getByTestId('map-drawer').props.style)).toMatchObject({
+    backgroundColor: darkColors.surface,
+    borderColor: darkColors.border,
+  });
+  expect(StyleSheet.flatten(screen.getByText('Where to?').props.style).color).toBe(darkColors.textMuted);
+  await fireEvent.press(screen.getByLabelText('Where to?'));
+  expect(StyleSheet.flatten((await screen.findByTestId('map-search-sheet')).props.style).backgroundColor).toBe(darkColors.background);
+  await rerender(tree(false));
+  expect(StyleSheet.flatten(screen.getByTestId('map-search-sheet').props.style).backgroundColor).not.toBe(darkColors.background);
 });

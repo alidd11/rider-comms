@@ -1,11 +1,15 @@
+import type { ThemeColors } from '../theme';
+import { useNavigationPalette } from '../navigationTone';
 import * as React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, pressedFeedback, spacing } from '../theme';
+import { colors as adaptiveColors, darkColors, pressedFeedback, spacing } from '../theme';
 import type { NavigationStop } from './useInAppNavigation';
 import { IOS_ROUTE_STOP_LIMIT } from './navigationStopPolicy';
 
 export function RouteStopNumber({ number }: { number: number | 'S' }): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   return <View style={styles.number}><Text style={styles.numberText}>{number}</Text></View>;
 }
 
@@ -15,6 +19,8 @@ export function RouteStopList({ stops, busy, onMove, onRemove }: {
   onMove: (index: number, direction: -1 | 1) => void;
   onRemove: (index: number) => void;
 }): React.JSX.Element | null {
+  const { night } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   if (stops.length === 0) return null;
   return (
     <View testID="route-stop-list" accessibilityState={{ busy }} style={styles.list}>
@@ -43,6 +49,8 @@ function StopAction({ icon, label, busy, onPress }: {
   busy: boolean;
   onPress: () => void;
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   return (
     <Pressable style={({ pressed }) => [styles.action, pressed && pressedFeedback]}
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: busy }}
@@ -52,7 +60,7 @@ function StopAction({ icon, label, busy, onPress }: {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   list: { paddingVertical: spacing.sm },
   heading: { color: colors.textSecondary, fontWeight: '700', marginBottom: spacing.xs },
   row: { minHeight: 48, gap: spacing.xs, paddingLeft: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border, flexDirection: 'row', alignItems: 'center' },
@@ -61,3 +69,6 @@ const styles = StyleSheet.create({
   numberText: { color: colors.accentText, fontSize: 14, fontWeight: '800' },
   action: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });
+
+const defaultStyles = makeStyles(adaptiveColors);
+const nightStyles = makeStyles(darkColors);

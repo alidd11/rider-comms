@@ -56,6 +56,7 @@ Deletion happens in three ways:
 | Internal staff notes about a rider (in a formal access-request copy) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
 | What was removed from a data access request copy, and the exemption used | As long as the export's audit-log entry: 2 years | Deleted with the audit-log entry (foreign key), by the 15-minute retention sweep | `accessRequest.ts`, `retentionStore.ts` |
 | Subscription records (plan, store purchase reference, renewal date) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
+| Free group-ride hosting allowance (month and count only) | The latest recorded hosting month and count remain on the profile until replaced by the next successful Free host in a later month, or account deletion. An older month is not counted toward the current allowance. | Replaced on first successful Free host in a new month; removed with the profile on account deletion | `free_ride_host_month`, `free_ride_hosts_used`, `rideStore.ts`, `accountDeletionStore.ts` |
 | Apple sign-in link (Apple user ID, refresh token) | Until account deletion; the token is then revoked with Apple | Account deletion; Apple revocation worker | `apple*` stores |
 | Hideouts | Until deleted by their creator or account deletion | User action / account deletion | `hideoutStore.ts` |
 | Social realtime events | 7 days | Hourly social sweep | `SOCIAL_EVENT_RETENTION_MS` |
@@ -96,3 +97,13 @@ Still open:
   until those backups expire.
 - **Hosting logs** include request paths and client addresses. Confirm the
   provider's log retention and state it in the privacy policy.
+
+### BTS Labs website contact form
+
+When enabled, the form creates an unassigned support case with the visitor's
+message and **unverified** reply address. It does not link to a Rider Comms
+account, send email, or accept attachments. Only support staff and admins can
+access the case. The support queue owner must review and close completed/spam
+cases promptly; the existing closed support-case retention then applies. Review
+the existing retention policy and website privacy notice with the data owner
+before enabling public intake.

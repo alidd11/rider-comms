@@ -1,7 +1,9 @@
+import { typographyForPalette } from '../navigationTone';
+import type { ThemeColors } from '../theme';
 import { StyleSheet } from 'react-native';
-import { colors, spacing, radii, type, elevation } from '../theme';
+import { colors, darkColors, spacing, radii, elevation } from '../theme';
 
-export const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) => StyleSheet.create({
   collapsed: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 46,
     paddingHorizontal: 14, borderRadius: 23, backgroundColor: colors.surface,
@@ -91,3 +93,6 @@ export const styles = StyleSheet.create({
   stateActionText: { ...type.caption, color: colors.accentText, fontWeight: '800' },
   attribution: { ...type.caption, paddingHorizontal: 20, paddingTop: 9, borderTopWidth: 1, borderTopColor: colors.border, textAlign: 'right', fontSize: 12 },
 });
+
+export const styles = makeStyles(colors);
+export const nightStyles = makeStyles(darkColors);

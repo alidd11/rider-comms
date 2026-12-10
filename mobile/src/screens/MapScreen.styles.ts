@@ -1,6 +1,8 @@
+import { typographyForPalette } from '../navigationTone';
+import type { ThemeColors } from '../theme';
 import { ROAD_REPORT_BG, ROAD_REPORT_FG } from '../components/RoadHazardIcon';
 import { StyleSheet } from 'react-native';
-import { colors, lightColors, spacing, type, elevation, MIN_TOUCH_TARGET, radii } from '../theme';
+import { colors, darkColors, lightColors, spacing, elevation, MIN_TOUCH_TARGET, radii } from '../theme';
 
 export const NAVIGATION_SUMMARY_BASE_HEIGHT = 104;
 // Map screen controls (PWA: .map-bottom-bar, .map-action-small, .hud-button).
@@ -12,7 +14,7 @@ export const MAP_ACTION_SIZE = 52;
 export const NAVIGATION_ACTION_SIZE = 54;
 export const NAVIGATION_SPEED_SIZE = 64;
 
-export const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   mapFill: { flex: 1 },
   map: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
@@ -779,3 +781,6 @@ export const styles = StyleSheet.create({
   rideBarSlotFloating: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   rideBarHidden: { opacity: 0 },
 });
+
+export const styles = makeStyles(colors);
+export const nightStyles = makeStyles(darkColors);

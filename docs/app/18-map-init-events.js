@@ -388,6 +388,7 @@
     openRideInvite();
     window.addEventListener('hashchange', openRideInvite);
     $('#createRideBtn').addEventListener('click', createRide);
+    $('#rideHostAllowanceRetry').addEventListener('click', refreshRideHostAllowance);
     $('#leaveRideBtn').addEventListener('click', endRide);
     $('#activeRideLocationConsent').addEventListener('change', (event) => {
       void setRideLocationSharing(event.target.checked);

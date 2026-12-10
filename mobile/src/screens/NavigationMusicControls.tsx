@@ -30,7 +30,7 @@ export function NavigationMusicControls({ canControl = true, verifyParked = true
       <Pressable accessibilityRole="button" accessibilityLabel="Apple Music" accessibilityState={{ expanded, disabled: !canControl }}
         accessibilityHint={canControl ? 'Opens playback controls when you’re parked' : 'Park to use music controls'}
         disabled={!canControl} onPress={() => setOpen(value => !value)}
-        style={({ pressed }) => [mapStyles.mapActionButton, !canControl && styles.disabled, pressed && pressedFeedback]}>
+        style={({ pressed }) => [mapStyles.mapActionButton, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }, !canControl && styles.disabled, pressed && pressedFeedback]}>
         <RiderActionGlyph action="music" color={expanded ? palette.accent : palette.textPrimary} />
       </Pressable>
     </View>

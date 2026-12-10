@@ -315,21 +315,21 @@
       price: 'Free',
       blurb: 'Good for riding around town with friends close by.',
       radiusMiles: 1,
-      features: ['1 mi Nearby range', 'Group rides at any distance with a host code', 'Voice chat, navigation and road alerts'],
+      features: ['1 mi Nearby range', 'Host 2 group rides per month', 'Up to 20 riders per ride, including the host', 'Join friends’ rides by code', 'Navigation, road alerts and group voice'],
     },
     premium: {
       name: 'Premium',
-      price: '£4.99 / month',
+      price: 'See price in app',
       blurb: 'A wider range for group rides that spread out on the motorway.',
       radiusMiles: 6,
-      features: ['6 mi Nearby range', 'Everything in Free'],
+      features: ['6 mi Nearby range', 'Unlimited group ride hosting', 'Up to 20 riders per ride, including the host', 'Join friends’ rides by code', 'Navigation, road alerts and group voice'],
     },
     premium_plus: {
       name: 'Premium+',
-      price: '£9.99 / month',
+      price: 'See price in app',
       blurb: 'The widest range, for a long convoy spread over miles.',
       radiusMiles: 20,
-      features: ['20 mi Nearby range', 'Everything in Free'],
+      features: ['20 mi Nearby range', 'Unlimited group ride hosting', 'Up to 20 riders per ride, including the host', 'Join friends’ rides by code', 'Navigation, road alerts and group voice'],
     },
   };
   function planTier(value) {
@@ -916,7 +916,10 @@
     if (screen === 'map') { renderMapRiders(); refreshNearbyHazards(); }
     syncHazardRefresh(screen === 'map');
     if (screen === 'friends') loadFriendsData();
-    if (screen === 'ride') refreshActiveRide();
+    if (screen === 'ride') {
+      refreshActiveRide();
+      void refreshRideHostAllowance();
+    }
     if (screen === 'settings') renderSettingsList();
     // Leaving the page another way forgets that it came from the menu.
     if (screenOpenedFromMenu !== null && screen !== screenOpenedFromMenu) setScreenOpenedFromMenu(null);
@@ -2728,16 +2731,68 @@
       renderRide();
       const membersChanged = !previous?.members || previous.rideId !== ride?.rideId || !sameMembers(previous.memberIds, ride?.memberIds);
       if (ride && (!poll || membersChanged)) await loadRideRoster();
-      else if (!ride && previous) showToast(`That ride has ended. ${rideEndSummary(previous.rideId)}`.trim());
+      else if (!ride && previous) {
+        void refreshRideHostAllowance();
+        showToast(`That ride has ended. ${rideEndSummary(previous.rideId)}`.trim());
+      }
     } catch {
       // Transient failures leave the last verified state intact. A fresh
       // login starts with no verified ride and can retry from the Ride tab.
     }
   }
 
+  let rideHostAllowance = null;
+  let hostAllowanceRequest = 0;
+  const hostResetDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+  function parseRideHostAllowance(value) {
+    if (!value || typeof value !== 'object') return null;
+    if (value.mode === 'unlimited') return { mode: 'unlimited' };
+    const { mode, remaining, limit, resetsOn } = value;
+    if (mode !== 'limited' || !Number.isSafeInteger(limit) || limit < 1
+      || !Number.isSafeInteger(remaining) || remaining < 0 || remaining > limit
+      || typeof resetsOn !== 'string' || !/^\d{4}-\d{2}-01$/.test(resetsOn) || !Number.isFinite(Date.parse(resetsOn))) return null;
+    return { mode, remaining, limit, resetsOn };
+  }
+
+  function hostAllowanceExhausted() {
+    return rideHostAllowance?.mode === 'limited' && rideHostAllowance.remaining === 0;
+  }
+
+  function renderRideHostAllowance() {
+    const summary = $('#rideHostAllowance');
+    const button = $('#createRideBtn');
+    if (rideHostAllowance === 'checking') summary.textContent = 'Checking hosting allowance…';
+    else if (rideHostAllowance === null) summary.textContent = 'Couldn’t check hosting allowance. You can still try to start a ride or join with a code.';
+    else if (rideHostAllowance.mode === 'unlimited') summary.textContent = 'Your plan has no monthly hosting cap.';
+    else {
+      const reset = hostResetDate.format(new Date(rideHostAllowance.resetsOn));
+      summary.textContent = `${rideHostAllowance.remaining} of ${rideHostAllowance.limit} Free rides left to host. Resets ${reset} (UK time). You can still join with a code.`;
+    }
+    $('#rideHostAllowanceRetry').hidden = rideHostAllowance !== null;
+    if (!button.disabled) button.querySelector('span').textContent = hostAllowanceExhausted() ? 'Check allowance' : 'Start a ride';
+  }
+
+  async function refreshRideHostAllowance() {
+    if (state.screen !== 'ride' || state.activeRide || !session?.token) return;
+    const token = session.token;
+    const request = ++hostAllowanceRequest;
+    rideHostAllowance = 'checking';
+    renderRideHostAllowance();
+    const snapshot = await apiFetch('GET', '/rides/hosting-allowance', undefined, 6000).catch(() => null);
+    if (request !== hostAllowanceRequest || session?.token !== token || state.screen !== 'ride' || state.activeRide) return;
+    rideHostAllowance = parseRideHostAllowance(snapshot);
+    renderRideHostAllowance();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refreshRideHostAllowance();
+  });
+
   const RIDE_ERROR_MESSAGES = {
     invalid_or_expired: 'That code doesn’t match an active ride. Check it with your host.',
     ride_full: 'This ride is full (20 riders max). Ask the host to start another.',
+    free_ride_host_limit_reached: 'You’ve hosted 2 group rides this month. You can still join a friend’s ride. Hosting resets on the 1st (UK time).',
     rate_limited: 'Too many attempts. Wait a moment and try again.',
     email_verification_required: 'Verify your email first: open the link we sent you (Settings → Account and login → Email).',
     terms_acceptance_required: 'Accept the latest Terms in Settings before riding with others.',
@@ -2749,6 +2804,10 @@
   /** Creates a real private ride (POST /rides) — the backend returns the
    * real ride ID and a fresh six-character share code. */
   async function createRide() {
+    if (hostAllowanceExhausted()) {
+      void refreshRideHostAllowance();
+      return;
+    }
     const button = $('#createRideBtn');
     button.disabled = true;
     button.textContent = 'Starting…';
@@ -2769,9 +2828,11 @@
       const reason = error instanceof ApiError ? error.body?.error : undefined;
       showToast(RIDE_ERROR_MESSAGES[reason]
         || (error instanceof ApiError && error.status >= 500 ? 'Couldn’t start the ride. Check your connection and try again.' : 'Couldn’t start the ride.'), 'error');
+      if (reason === 'free_ride_host_limit_reached') void refreshRideHostAllowance();
     } finally {
       button.disabled = false;
       button.innerHTML = `${icon('plus')}<span>Start a ride</span>`;
+      renderRideHostAllowance();
     }
   }
 
@@ -2828,6 +2889,7 @@
       persist();
       renderRide();
       renderMapRiders();
+      void refreshRideHostAllowance();
       showToast(`${ride.isHost ? 'Ride ended.' : 'You left the ride.'} ${rideEndSummary(ride.rideId)}`.trim());
     } catch {
       showToast(ride.isHost ? 'Couldn’t end the ride. Try again.' : 'Couldn’t leave the ride. Try again.');
@@ -3517,7 +3579,7 @@
         return {
           title: 'Your plan',
           body: `<div class="plan-summary"><span>You’re on</span><strong>${escapeHtml(PLAN_INFO[currentTier].name)}</strong><small>${PLAN_INFO[currentTier].radiusMiles} mi Nearby range${expiryLabel ? ` · ${escapeHtml(expiryLabel)}` : ''}</small></div>
-            <p class="billing-intro">Plans change how far Nearby reaches. Group rides, voice chat, navigation and road alerts are included on every plan.</p>
+            <p class="billing-intro">Plans change how far Nearby reaches and how many rides you can host each month. Every plan includes joining group rides, voice chat, navigation and road alerts.</p>
             <div class="plan-list">${Object.entries(PLAN_INFO).map(([tier, plan]) => `<article class="plan-card${tier === currentTier ? ' current' : ''}" data-plan-tier="${tier}">
               <div class="plan-top"><span><strong>${escapeHtml(plan.name)}</strong>${tier === 'free' ? '' : `<small class="plan-price">${escapeHtml(plan.price)}</small>`}</span>${tier === currentTier ? '<span class="plan-pill">Current</span>' : ''}</div>
               <p>${escapeHtml(plan.blurb)}</p>
@@ -10187,6 +10249,7 @@
     openRideInvite();
     window.addEventListener('hashchange', openRideInvite);
     $('#createRideBtn').addEventListener('click', createRide);
+    $('#rideHostAllowanceRetry').addEventListener('click', refreshRideHostAllowance);
     $('#leaveRideBtn').addEventListener('click', endRide);
     $('#activeRideLocationConsent').addEventListener('change', (event) => {
       void setRideLocationSharing(event.target.checked);

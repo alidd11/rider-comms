@@ -1,3 +1,5 @@
+import type { ThemeColors } from '../theme';
+import { useNavigationPalette } from '../navigationTone';
 // The group's regroup point (set by the ride host): a flag on the map and a
 // chip that says where and how far, one tap from the route there.
 import * as React from 'react';
@@ -8,7 +10,7 @@ import type { RegroupPoint } from '@rider-comms/shared';
 import { metersBetween } from '../api/directions';
 import { formatNavigationDistance } from '../navigationGuidance';
 import type { UnitSystem } from '../settings/SettingsContext';
-import { colors, elevation, MIN_TOUCH_TARGET, pressedFeedback, spacing } from '../theme';
+import { colors as adaptiveColors, darkColors, elevation, MIN_TOUCH_TARGET, pressedFeedback, spacing } from '../theme';
 
 export const REGROUP_FALLBACK_LABEL = 'Regroup point';
 
@@ -24,6 +26,8 @@ export function isRegroupSpot(point: RegroupPoint | null, place: { lat: number; 
 }
 
 export function RegroupMarker({ point, onPress }: { point: RegroupPoint; onPress: () => void }): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   return (
     <Marker
       coordinate={{ latitude: point.lat, longitude: point.lon }}
@@ -55,6 +59,8 @@ export function RegroupChip({
   top: number;
   onPress: () => void;
 }): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   const title = regroupTitle(point);
   const distance = from ? formatNavigationDistance(metersBetween(from, point), unitSystem) : null;
   return (
@@ -77,7 +83,7 @@ export function RegroupChip({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   marker: {
     width: 40,
     height: 40,
@@ -117,3 +123,6 @@ const styles = StyleSheet.create({
   chipText: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: colors.textSecondary },
   chipLead: { fontWeight: '800', color: colors.textPrimary },
 });
+
+const defaultStyles = makeStyles(adaptiveColors);
+const nightStyles = makeStyles(darkColors);
