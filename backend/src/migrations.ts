@@ -1808,4 +1808,12 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    name: '0102_public_support_rate_limits',
+    sql: `
+      ALTER TABLE rate_limit_events DROP CONSTRAINT rate_limit_events_action_check;
+      ALTER TABLE rate_limit_events ADD CONSTRAINT rate_limit_events_action_check
+        CHECK (action IN ('auth', 'auth_account', 'signup_ip', 'api', 'ride_join_rider', 'ride_join_ip', 'hazard_create', 'directions', 'places', 'place_suggestions', 'client_error', 'presence', 'verification_resend', 'password_reset_request', 'password_reset_account', 'billing_verify', 'ride_create', 'hideout_create', 'partner_apply', 'support_contact_ip', 'support_contact_global'));
+    `,
+  },
 ];

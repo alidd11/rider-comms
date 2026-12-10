@@ -96,3 +96,13 @@ Still open:
   until those backups expire.
 - **Hosting logs** include request paths and client addresses. Confirm the
   provider's log retention and state it in the privacy policy.
+
+### BTS Labs website contact form
+
+When enabled, the form creates an unassigned support case with the visitor's
+message and **unverified** reply address. It does not link to a Rider Comms
+account, send email, or accept attachments. Only support staff and admins can
+access the case. The support queue owner must review and close completed/spam
+cases promptly; the existing closed support-case retention then applies. Review
+the existing retention policy and website privacy notice with the data owner
+before enabling public intake.
