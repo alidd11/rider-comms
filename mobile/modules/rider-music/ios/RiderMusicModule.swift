@@ -23,6 +23,27 @@ public final class RiderMusicModule: Module {
       }
     }.runOnQueue(.main)
 
+    AsyncFunction("libraryPlaylists") { () -> [[String: String]] in
+      guard MPMediaLibrary.authorizationStatus() == .authorized else { return [] }
+      return self.libraryPlaylists().map { playlist in
+        ["id": String(playlist.persistentID), "title": playlist.name ?? "Playlist"]
+      }
+    }.runOnQueue(.main)
+
+    AsyncFunction("playPlaylist") { (id: String, promise: Promise) in
+      guard MPMediaLibrary.authorizationStatus() == .authorized,
+            let playlist = self.libraryPlaylists().first(where: { String($0.persistentID) == id }),
+            !playlist.items.isEmpty else {
+        promise.reject("MUSIC_PLAYLIST_UNAVAILABLE", "This playlist is unavailable.")
+        return
+      }
+      // Playback belongs to Music, not to navigation's or voice chat's audio session.
+      let player = MPMusicPlayerController.systemMusicPlayer
+      player.setQueue(with: playlist)
+      player.play()
+      promise.resolve(self.snapshot())
+    }.runOnQueue(.main)
+
     AsyncFunction("control") { (action: String) -> [String: Any] in
       guard MPMediaLibrary.authorizationStatus() == .authorized else { return self.snapshot() }
       let player = MPMusicPlayerController.systemMusicPlayer
@@ -56,6 +77,12 @@ public final class RiderMusicModule: Module {
         self.detachObservers()
       }
     }
+  }
+
+  private func libraryPlaylists() -> [MPMediaPlaylist] {
+    // A short, on-demand list for the map surface. Nothing is persisted or sent off-device.
+    let collections = MPMediaQuery.playlists().collections ?? []
+    return Array(collections.lazy.compactMap { $0 as? MPMediaPlaylist }.prefix(6))
   }
 
   private func snapshot() -> [String: Any] {

@@ -28,6 +28,7 @@ interface BillingContextValue {
   platform: StoreAdapter['platform'];
   appleTerms: Record<string, StoreProduct['appleTerms']>;
   storeAvailable: boolean;
+  refreshingProducts: boolean;
   busy: 'purchase' | 'restore' | null;
   message: string | null;
   clearMessage: () => void;
@@ -59,8 +60,11 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     currentVerifier.current = verify;
     return () => { currentVerifier.current = null; };
   }, [verify]);
+  const statusRevision = React.useRef(0);
   const [status, setStatus] = React.useState<NativeBillingStatus | null>(null);
   const [products, setProducts] = React.useState<StoreProduct[]>([]);
+  const [refreshingProducts, setRefreshingProducts] = React.useState(false);
+  const catalogRefresh = React.useRef({ revision: 0, pending: false });
   const [connected, setConnected] = React.useState(false);
   const restoreInFlight = React.useRef(false);
   const startingPurchase = React.useRef<object | null>(null);
@@ -68,13 +72,16 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   const [message, setMessage] = React.useState<string | null>(null);
 
   const applyStatus = React.useCallback((next: NativeBillingStatus) => {
+    statusRevision.current += 1;
     setStatus(next);
     void refreshProfile().catch(() => undefined);
   }, [refreshProfile]);
 
   const refresh = React.useCallback(async () => {
+    const revision = ++statusRevision.current;
     try {
-      setStatus(await api.getBilling());
+      const next = await api.getBilling();
+      if (statusRevision.current === revision) setStatus(next);
     } catch {
       // Offline: the screen keeps the last known plan.
     }
@@ -114,24 +121,37 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     });
     let connectedToStore = false;
     let lookup = 0;
-    const load = async () => {
+    const load = async (refreshing = false) => {
       const request = ++lookup;
+      if (refreshing) {
+        catalogRefresh.current = { revision: catalogRefresh.current.revision + 1, pending: true };
+        setRefreshingProducts(true);
+      }
       try {
         const loaded = await store.loadProducts(productIdsFor(store.platform));
         if (!cancelled && lookup === request) setProducts(loaded);
       } catch {
+        // A failed storefront refresh no longer confirms the previous prices.
         // An unavailable store can be queried again on the next foreground.
+        if (refreshing && !cancelled && lookup === request) setProducts([]);
+      } finally {
+        if (refreshing && !cancelled && lookup === request) {
+          catalogRefresh.current.pending = false;
+          setRefreshingProducts(false);
+        }
       }
     };
     const foreground = AppState.addEventListener('change', (state) => {
       if (state !== 'active' || !connectedToStore) return;
       void refresh();
       if (store.platform !== 'apple') return;
-      // Storefront and introductory eligibility may have changed in Settings.
-      setProducts([]);
-      void load();
+      // Keep the cards in place while checking whether the storefront or
+      // introductory eligibility changed. Don't launch with that old quote.
+      void load(true);
     });
     if (store.platform === 'apple') setProducts([]);
+    catalogRefresh.current = { revision: catalogRefresh.current.revision + 1, pending: false };
+    setRefreshingProducts(false);
     void store.connect().then((ok) => {
       if (cancelled) return;
       connectedToStore = ok;
@@ -140,6 +160,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     });
     return () => {
       cancelled = true;
+      statusRevision.current += 1;
       removePurchase();
       removeError();
       foreground?.remove();
@@ -150,8 +171,9 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
 
   const subscribe = React.useCallback(async (tier: PaidZoneTier, period: SubscriptionPeriod = 'month') => {
     if (startingPurchase.current || restoreInFlight.current || busy !== null) return;
-    if (!connected || (period === 'year' && store.platform !== 'apple')) return;
+    if (catalogRefresh.current.pending || !connected || (period === 'year' && store.platform !== 'apple')) return;
     const attempt = {};
+    const catalogRevision = catalogRefresh.current.revision;
     startingPurchase.current = attempt;
     setMessage(null);
     const productId = (period === 'year' ? APPLE_ANNUAL_PRODUCT_IDS : SUBSCRIPTION_PRODUCT_IDS)[tier];
@@ -172,9 +194,11 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       const replacing = store.platform === 'google' ? purchaseToReplace(await store.availablePurchases(), tier) : null;
       // The cached status can be stale if server credentials changed while
       // the Plans page was open. Check again directly before opening the store.
+      const revision = ++statusRevision.current;
       const current = await api.getBilling();
       if (currentVerifier.current !== verify) return;
-      setStatus(current);
+      if (statusRevision.current === revision) setStatus(current);
+      if (catalogRevision !== catalogRefresh.current.revision) throw new Error('Storefront changed');
       if (!canStartStorePurchase(current, store.platform)) throw new Error('Store verification unavailable');
       await store.purchase(product, {
         appAccountToken: current.appAccountToken,
@@ -225,6 +249,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     platform: store.platform,
     appleTerms,
     storeAvailable: connected && canStartStorePurchase(status, store.platform),
+    refreshingProducts,
     busy,
     message,
     clearMessage: () => setMessage(null),
@@ -232,7 +257,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     restore,
     manage,
     refresh,
-  }), [appleTerms, busy, connected, manage, message, prices, refresh, restore, status, store.platform, subscribe]);
+  }), [appleTerms, busy, connected, manage, message, prices, refresh, refreshingProducts, restore, status, store.platform, subscribe]);
 
   return <BillingContext.Provider value={value}>{children}</BillingContext.Provider>;
 }

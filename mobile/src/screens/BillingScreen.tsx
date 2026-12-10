@@ -63,7 +63,9 @@ function PlanCard({
       ) : null}
       {renewal ? <Text style={styles.renewal}>{renewal}</Text> : null}
       <Text style={styles.planRange}>Up to {TIER_RADIUS_MILES[option.tier]} mi of Nearby Voice</Text>
-      <Text style={styles.planBenefits}>Navigation, road alerts and group ride voice</Text>
+      <Text style={styles.planBenefits}>Turn-by-turn navigation</Text>
+      <Text style={styles.planBenefits}>Road alerts</Text>
+      <Text style={styles.planBenefits}>Group ride voice</Text>
       {current || unavailable ? null : (
         <Pressable
           accessibilityRole="button"
@@ -156,7 +158,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
     <PlanCard
       key={`${option.tier}:${period}`}
       option={option}
-      disabled={billing.busy !== null}
+      disabled={billing.busy !== null || (option.action !== 'manage' && billing.refreshingProducts)}
       unavailable={option.action !== 'manage' && (unavailable || disablePurchase === true)}
       renewal={option.action === 'current' ? renewal : null}
       showPrice={!unavailable}
@@ -240,12 +242,18 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
         <View style={[styles.actions, ios && styles.iosActions]}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Restore purchases"
             accessibilityState={{ disabled: billing.busy !== null, busy: billing.busy === 'restore' }}
             disabled={billing.busy !== null}
             onPress={() => void billing.restore()}
             style={({ pressed }) => [styles.linkButton, ios && styles.iosLinkButton, pressed && styles.buttonPressed]}
           >
-            {billing.busy === 'restore' ? <ActivityIndicator color={colors.textPrimary} /> : <Text style={styles.linkButtonText}>Restore purchases</Text>}
+            <Text style={[styles.linkButtonText, billing.busy === 'restore' && styles.hiddenLabel]}>Restore purchases</Text>
+            {billing.busy === 'restore' ? (
+              <View style={styles.linkSpinner} pointerEvents="none">
+                <ActivityIndicator color={colors.textPrimary} />
+              </View>
+            ) : null}
           </Pressable>
           {isPaidTier(tier) ? (
             <Pressable accessibilityRole="button" onPress={() => void billing.manage()} style={({ pressed }) => [styles.linkButton, ios && styles.iosLinkButton, pressed && styles.buttonPressed]}>
@@ -356,6 +364,8 @@ const styles = StyleSheet.create({
   actions: { marginTop: spacing.lg, gap: spacing.xs },
   linkButton: { minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   linkButtonText: { ...type.button, color: colors.textPrimary },
+  hiddenLabel: { opacity: 0 },
+  linkSpinner: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' },
   terms: { ...type.caption, color: colors.textSecondary, marginTop: spacing.lg },
   legalLinks: { flexWrap: 'wrap', flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
   legalLink: { ...type.caption, color: colors.textPrimary, textDecorationLine: 'underline', paddingVertical: spacing.sm },

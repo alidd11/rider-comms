@@ -6,6 +6,7 @@ import { MemberInboxOffersSettings } from '../../src/screens/MemberInboxOffersSe
 import { ApiError, type MemberInboxItem, type MemberInboxSnapshot } from '../../src/api/client';
 
 let mockRiderId = 'rider';
+let mockPreventRemove: (() => void) | undefined;
 const mockClient = {
   getMemberInbox: jest.fn<Promise<MemberInboxSnapshot>, []>(),
   setMemberInboxOffers: jest.fn<Promise<{ offersEnabled: boolean }>, [boolean]>(),
@@ -15,6 +16,7 @@ jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: mock
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34 }) }));
 jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (callback: () => void) => jest.requireActual<typeof React>('react').useEffect(callback, [callback]),
+  usePreventRemove: (prevent: boolean, callback: () => void) => { mockPreventRemove = prevent ? callback : undefined; },
 }));
 
 const referenceTime = Date.now();
@@ -44,20 +46,35 @@ test('only a signed-in rider loads the inbox and the shared back action works', 
   expect(goBack).toHaveBeenCalledTimes(1);
 });
 
-test('loads on focus, uses a single read request and retains unread until confirmed', async () => {
+test('shows titles only, opens full detail, and only clears unread after a confirmed receipt', async () => {
   let finish!: (receipt: { readAt: number }) => void;
   mockClient.markMemberInboxRead.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-  await render(<MemberInboxScreen {...props()} />);
-  const mark = await screen.findByRole('button', { name: 'Mark App update as read' });
-  expect(screen.getByText(/Update.*Unread/)).toBeTruthy();
-  await fireEvent.press(mark);
-  expect(screen.getByText(/Update.*Unread/)).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Mark App update as read', disabled: true })).toBeTruthy();
-  expect(mockClient.markMemberInboxRead).toHaveBeenCalledTimes(1);
+  const goBack = jest.fn();
+  await render(<MemberInboxScreen {...props(goBack)} />);
+  const message = await screen.findByRole('button', { name: /App update,.*Unread/ });
+  expect(screen.queryByText(update.body)).toBeNull();
+  expect(mockClient.markMemberInboxRead).not.toHaveBeenCalled();
+
+  await fireEvent.press(message);
+  expect(screen.getByRole('header', { name: update.title })).toBeTruthy();
+  expect(screen.getByText(update.body)).toBeTruthy();
   expect(mockClient.markMemberInboxRead).toHaveBeenCalledWith('update');
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
+  expect(goBack).not.toHaveBeenCalled();
+  expect(screen.queryByText(update.body)).toBeNull();
+  expect(screen.getByRole('button', { name: /App update,.*Unread/, disabled: true })).toBeTruthy();
+  expect(mockClient.markMemberInboxRead).toHaveBeenCalledTimes(1);
+
   await act(async () => { finish({ readAt: Date.now() }); });
-  expect(screen.queryByRole('button', { name: 'Mark App update as read' })).toBeNull();
-  expect(screen.getByText(/Update.* · Read/)).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: /App update,.* Read$/ }));
+  expect(screen.getByText(update.body)).toBeTruthy();
+  expect(mockClient.markMemberInboxRead).toHaveBeenCalledTimes(1);
+  expect(mockPreventRemove).toBeDefined();
+  await act(async () => { mockPreventRemove?.(); });
+  expect(screen.getByRole('header', { name: 'Inbox' })).toBeTruthy();
+  expect(goBack).not.toHaveBeenCalled();
+  expect(mockPreventRemove).toBeUndefined();
 });
 
 test('offers are managed in Settings, start off and only reflect saved changes', async () => {
@@ -110,7 +127,7 @@ test('load failure is retryable, with a compact empty state and an invalid date 
     .mockResolvedValueOnce({ items: [{ ...update, startsAt: Number.NaN, readAt: 0 }], offersEnabled: false });
   await render(<MemberInboxScreen {...props()} />);
   await fireEvent.press(await screen.findByRole('button', { name: 'Refresh inbox' }));
-  expect(screen.getByText('Update · Read')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'App update, Update, Read' })).toBeTruthy();
   expect(screen.queryByText(/Invalid Date/)).toBeNull();
   mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: true });
   await fireEvent.press(await screen.findByRole('button', { name: 'Refresh inbox' }));
@@ -138,10 +155,13 @@ test('only scrolls when measured inbox contents need more room and tracks change
 test('keeps a failed mark unread and lets the rider retry', async () => {
   mockClient.markMemberInboxRead.mockRejectedValueOnce(new Error('offline'));
   await render(<MemberInboxScreen {...props()} />);
-  await fireEvent.press(await screen.findByRole('button', { name: 'Mark App update as read' }));
-  expect(await screen.findByText('Couldn’t mark the message as read. Try again.')).toBeTruthy();
-  await fireEvent.press(screen.getByRole('button', { name: 'Mark App update as read' }));
-  expect(screen.queryByText(/Update.*Unread/)).toBeNull();
+  await fireEvent.press(await screen.findByRole('button', { name: /App update,.*Unread/ }));
+  expect(await screen.findByText('Couldn’t mark the message as read.')).toBeTruthy();
+  expect(screen.getByText(update.body)).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry marking as read' }));
+  expect(screen.queryByText('Couldn’t mark the message as read.')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
+  expect(screen.getByRole('button', { name: /App update,.* Read$/ })).toBeTruthy();
 });
 
 test('manual refresh reconciles withdrawn messages without polling or overlapping requests', async () => {
@@ -171,9 +191,12 @@ test('removes expired cached items at their own deadlines without polling', asyn
       offersEnabled: true,
     });
     const view = await render(<MemberInboxScreen {...props()} />);
-    expect(screen.getByText('Optional offer')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: /Optional offer,.*Unread/ }));
+    expect(screen.getByText(offer.body)).toBeTruthy();
     await act(async () => { jest.advanceTimersByTime(1_000); });
     expect(screen.queryByText('Optional offer')).toBeNull();
+    expect(screen.queryByText(offer.body)).toBeNull();
+    expect(screen.getByRole('header', { name: 'Inbox' })).toBeTruthy();
     expect(screen.getByText('App update')).toBeTruthy();
     await act(async () => { jest.advanceTimersByTime(1_000); });
     expect(screen.queryByText('App update')).toBeNull();
