@@ -409,7 +409,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.header}>
-            <Pressable accessibilityRole="button" style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={close} accessibilityLabel="Back to map">
+            <Pressable accessibilityRole="button" style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={close} accessibilityLabel="Back to map" testID="place-search-back-to-map">
               <Ionicons name="chevron-back" size={23} color={colors.textPrimary} />
             </Pressable>
             <View style={styles.inputShell}>

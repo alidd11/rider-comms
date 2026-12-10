@@ -251,7 +251,8 @@ appId: com.ridercomms.app
 - takeScreenshot: authenticated-map
 # Petrol opens search on nearby petrol stations. The iOS simulator has
 # dropped this first tap and left the map unchanged, so tap until the
-# search page shows.
+# search page shows. The back control is icon-only; native accessibility
+# labels can exist in the tree even when Maestro misses the text selector.
 - retry:
     maxRetries: 3
     commands:
@@ -259,8 +260,9 @@ appId: com.ridercomms.app
           id: drawer-petrol
           optional: true
       - extendedWaitUntil:
-          visible: "Back to map"
-          timeout: 8000
+          visible:
+            id: ^place-search-back-to-map$
+          timeout: 15000
 - runFlow:
     when:
       platform: iOS
@@ -276,8 +278,12 @@ appId: com.ridercomms.app
     maxRetries: 3
     commands:
       - tapOn:
-          text: "Back to map"
+          id: ^place-search-back-to-map$
           optional: true
+      - extendedWaitUntil:
+          notVisible:
+            id: ^place-search-back-to-map$
+          timeout: 8000
       - extendedWaitUntil:
           visible:
             id: drawer-home
@@ -419,8 +425,8 @@ appId: com.ridercomms.app
           id: close-menu
           optional: true
       - waitForAnimationToEnd
-# iPhone opens Recent rides first; Android goes straight to Profile. Check
-# both screens on iPhone, and keep Edit profile under Account and login.
+# iPhone opens the combined Profile and Recent rides page. Android opens
+# the separate read-only Profile; editing remains under Account and login there.
 - retry:
     maxRetries: 3
     commands:
@@ -458,28 +464,23 @@ appId: com.ridercomms.app
     when:
       platform: iOS
     commands:
+      - assertVisible: "^Profile(,.*)?$"
       - assertVisible: "^Recent rides(,.*)?$"
+      - assertVisible:
+          id: ^ride-history-edit-profile$
       - takeScreenshot: authenticated-recent-rides
-      - retry:
-          maxRetries: 3
-          commands:
-            - runFlow:
-                when:
-                  visible:
-                    id: ride-history-view-profile
-                commands:
-                  - tapOn:
-                      id: ride-history-view-profile
-            - extendedWaitUntil:
-                visible: "^Profile(,.*)?$"
-                timeout: 10000
-- assertNotVisible: "^Edit profile(,.*)?$"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertNotVisible: "^Edit profile(,.*)?$"
 - takeScreenshot: authenticated-profile
 - retry:
     maxRetries: 3
     commands:
       - runFlow:
           when:
+            platform: Android
             visible: "^Profile(,.*)?$"
           commands:
             - tapOn: "^Go back(,.*)?$"
@@ -488,9 +489,10 @@ appId: com.ridercomms.app
           when:
             platform: iOS
             visible:
-              id: profile-ride-history-screen
+              id: ^ride-history-back-to-menu$
           commands:
-            - tapOn: "^Back to menu(,.*)?$"
+            - tapOn:
+                id: ^ride-history-back-to-menu$
             - waitForAnimationToEnd
       - extendedWaitUntil:
           visible:

@@ -33,13 +33,22 @@ assert.ok(native.includes('if [ "$attempt" -eq 2 ] || [ "$transport" != true ]; 
 assert.ok(!native.includes('scripts/maestro_transport.py'), 'No duplicate Python Maestro classifier');
 assert.ok(!native.includes('maestro-ios-first-attempt.xml'), 'No obsolete duplicate evidence path');
 // Petrol must open the keyboard-free browse control, not the typing field.
-const [maestroSmoke, placeSearch] = await Promise.all([
+const [maestroSmoke, placeSearch, rideHistory] = await Promise.all([
   readFile(new URL('../mobile/maestro/authenticated-smoke.yaml', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/screens/PlaceSearchBar.tsx', import.meta.url), 'utf8'),
+  readFile(new URL('../mobile/src/ride/RecentRides.tsx', import.meta.url), 'utf8'),
 ]);
 const petrolBrowseId = maestroSmoke.match(/id: drawer-petrol[\s\S]*?- assertVisible:\s+id: \^([a-z-]+)\$/)?.[1];
 assert.ok(petrolBrowseId && placeSearch.includes(`testID="${petrolBrowseId}"`),
   'Maestro Petrol browse selector must exist on the native search control');
+const petrolReturn = maestroSmoke.match(/takeScreenshot: authenticated-petrol([\s\S]*?)# On the iOS simulator a first tap/)?.[1] ?? '';
+assert.match(petrolReturn, /tapOn:\n +id: \^place-search-back-to-map\$[\s\S]*?notVisible:\n +id: \^place-search-back-to-map\$[\s\S]*?visible:\n +id: drawer-home/,
+  'Petrol smoke must close the sheet before accepting the underlying map');
+assert.ok(placeSearch.includes('testID="place-search-back-to-map"'), 'Keep the icon-only search back selector stable');
+for (const id of ['ride-history-edit-profile', 'ride-history-back-to-menu']) {
+  assert.ok(rideHistory.includes(`"${id}"`) && maestroSmoke.includes(`id: ^${id}$`),
+    `Keep the unified iOS profile smoke aligned with the native ${id} control`);
+}
 // A late iOS credential sheet must be checked again during the welcome wait,
 // without skipping onboarding or globally relaxing product assertions.
 const welcomeGate = maestroSmoke.match(/- runFlow:\n {4}when:\n {6}platform: iOS\n {4}commands:\n {6}- retry:[\s\S]*?(?=\n- runFlow:\n {4}when:\n {6}platform: Android)/)?.[0];

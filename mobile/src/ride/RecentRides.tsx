@@ -47,7 +47,7 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
   const scrolls = viewportHeight > 0 && contentHeight > viewportHeight + 1;
   return (
     <View testID="profile-ride-history-screen" style={[styles.page, { paddingTop: insets.top + spacing.sm }]}>
-      <ScreenHeader title="Profile" backLabel="Back to menu" onBack={() => navigation.goBack()} style={styles.pageHeader} />
+      <ScreenHeader title="Profile" backLabel="Back to menu" backTestID="ride-history-back-to-menu" onBack={() => navigation.goBack()} style={styles.pageHeader} />
       <ScrollView testID="profile-ride-history-scroll" alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto"
         scrollEnabled={scrolls} bounces={scrolls} showsVerticalScrollIndicator={scrolls}
         onLayout={event => setViewportHeight(event.nativeEvent.layout.height)}
@@ -63,7 +63,7 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
           </View>
           {bio ? <Text style={styles.row}>{bio}</Text> : null}
           <View style={styles.profileActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Edit profile" onPress={() => navigation.navigate('SettingsPage', { page: 'editProfile' })}
+            <Pressable testID="ride-history-edit-profile" accessibilityRole="button" accessibilityLabel="Edit profile" onPress={() => navigation.navigate('SettingsPage', { page: 'editProfile' })}
               style={({ pressed }) => [styles.profileAction, Platform.OS === 'ios' && styles.profileIconAction, pressed && pressedFeedback]}>
               <RiderActionGlyph action="edit" androidSize={18} />
               {Platform.OS !== 'ios' && <Text style={styles.actionCopy}>Edit profile</Text>}

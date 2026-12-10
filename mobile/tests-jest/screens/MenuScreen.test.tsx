@@ -381,11 +381,15 @@ test('profile leads ride history and keeps Edit profile and connected profiles a
     expect(rows[2].getByText('<0.1 mi')).toBeTruthy();
     expect(rows[3].getByText('Guided ride')).toBeTruthy();
     expect(rows[3].getByText('1.2 mi')).toBeTruthy();
-    await fireEvent.press(hero.getByRole('button', { name: 'Edit profile' }));
+    const edit = hero.getByTestId('ride-history-edit-profile');
+    expect(edit).toBe(hero.getByRole('button', { name: 'Edit profile' }));
+    await fireEvent.press(edit);
     expect(nav.navigate).toHaveBeenLastCalledWith('SettingsPage', { page: 'editProfile' });
     await fireEvent.press(hero.getByRole('button', { name: 'Connected profiles' }));
     expect(nav.navigate).toHaveBeenLastCalledWith('SettingsPage', { page: 'myProfile' });
-    await fireEvent.press(screen.getByRole('button', { name: 'Back to menu' }));
+    const back = screen.getByTestId('ride-history-back-to-menu');
+    expect(back).toBe(screen.getByRole('button', { name: 'Back to menu' }));
+    await fireEvent.press(back);
     expect(nav.goBack).toHaveBeenCalledTimes(1);
   } finally {
     await AsyncStorage.clear();
