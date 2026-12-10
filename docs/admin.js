@@ -196,6 +196,10 @@
     }
   }
 
+  // The server answers this when it can't check two-step codes (its
+  // encryption key is missing or doesn't match); retrying won't help.
+  const MFA_UNAVAILABLE_SIGN_IN = 'Two-step sign-in isn’t available right now: the server can’t check codes. Ask an administrator.';
+
   async function request(method, path, body) {
     const headers = { Authorization: `Bearer ${session.token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -278,6 +282,7 @@
           input.focus();
           error.textContent = failure instanceof ApiError && failure.status === 401 ? 'That code isn’t right, or was already used.'
             : failure instanceof ApiError && failure.status === 429 ? 'Too many tries. Wait a few minutes, then try again.'
+            : failure instanceof ApiError && failure.code === 'mfa_encryption_unavailable' ? MFA_UNAVAILABLE_SIGN_IN
             : 'Could not reach the server. Try again.';
         }
       });
@@ -338,6 +343,8 @@
     const fail = (failure) => {
       error.textContent = failure instanceof ApiError && failure.status === 401 ? 'That code isn’t right.'
         : failure instanceof ApiError && failure.code === 'reauth_cancelled' ? 'Your password is needed to change this.'
+        : failure instanceof ApiError && failure.code === 'mfa_encryption_unavailable'
+          ? 'Two-step sign-in can’t be set up yet: the server isn’t ready for it. Ask an administrator.'
         : 'Something went wrong. Try again.';
     };
     let status;
@@ -6104,6 +6111,7 @@
           code.focus();
           return;
         }
+        else if (failure instanceof ApiError && failure.code === 'mfa_encryption_unavailable') error.textContent = MFA_UNAVAILABLE_SIGN_IN;
         else if (failure instanceof ApiError && failure.status === 401) error.textContent = 'The username or password is incorrect.';
         else error.textContent = 'Sign-in could not complete. Check your connection and try again.';
         password.value = '';

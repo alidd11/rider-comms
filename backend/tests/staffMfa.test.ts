@@ -1,12 +1,14 @@
-import { after, before, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
 import {
-  base32Decode, base32Encode, matchTotp, openSecret, otpauthUri, sealSecret, totpAt, TOTP_STEP_SECONDS,
+  base32Decode, base32Encode, inspectSecret, matchTotp, openSecret, otpauthUri, sealSecret, totpAt, TOTP_STEP_SECONDS,
 } from '../src/staffMfa.ts';
 import { ModerationStore } from '../src/moderationStore.ts';
+import { sessionTokenHash } from '../src/authStore.ts';
 
 const hasDatabase = Boolean(process.env.DATABASE_URL);
 const nowStep = () => Math.floor(Date.now() / 1000 / TOTP_STEP_SECONDS);
@@ -37,23 +39,64 @@ describe('TOTP and secret helpers', () => {
     assert.match(otpauthUri(secret, 'rider_1'), /^otpauth:\/\/totp\/Rider%20Comms%20Staff%3Arider_1\?secret=.+&digits=6&period=30$/);
   });
 
-  it('encrypts the secret when a key is configured, and refuses it without the key', () => {
+  it('requires a canonical encryption key for new secrets and authenticates ciphertext', () => {
     const previous = process.env.STAFF_MFA_ENCRYPTION_KEY;
     try {
       delete process.env.STAFF_MFA_ENCRYPTION_KEY;
-      assert.equal(sealSecret('ABC'), 'plain:ABC');
+      assert.throws(() => sealSecret('ABC'), /mfa_encryption_unavailable/);
       assert.equal(openSecret('plain:ABC'), 'ABC');
       process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
       const sealed = sealSecret('ABCDEF');
       assert.match(sealed, /^v1:/);
       assert.ok(!sealed.includes('ABCDEF'));
       assert.equal(openSecret(sealed), 'ABCDEF');
-      process.env.STAFF_MFA_ENCRYPTION_KEY = 'too-short';
-      assert.equal(sealSecret('X'), 'plain:X');
-      assert.throws(() => openSecret(sealed), /mfa_secret_unreadable/);
+      assert.notEqual(sealSecret('ABCDEF'), sealed);
+      const [version, iv, tag, body] = sealed.split(':');
+      const tampered = [version, iv, (tag![0] === 'A' ? 'B' : 'A') + tag!.slice(1), body].join(':');
+      assert.throws(() => openSecret(tampered));
+      const shortTag = Buffer.from(tag!, 'base64').subarray(0, 12).toString('base64');
+      assert.throws(() => openSecret([version, iv, shortTag, body].join(':')), /mfa_secret_unreadable/);
+      assert.throws(() => openSecret(sealed + ':extra'), /mfa_secret_unreadable/);
+      assert.throws(() => openSecret([version, iv + ' ', tag, body].join(':')), /mfa_secret_unreadable/);
+      process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 8).toString('base64');
+      assert.throws(() => openSecret(sealed));
+      for (const invalid of ['too-short', Buffer.alloc(32, 7).toString('base64') + '\n']) {
+        process.env.STAFF_MFA_ENCRYPTION_KEY = invalid;
+        assert.throws(() => sealSecret('X'), /mfa_encryption_unavailable/);
+        assert.throws(() => openSecret(sealed), /mfa_secret_unreadable/);
+      }
     } finally {
       if (previous === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
       else process.env.STAFF_MFA_ENCRYPTION_KEY = previous;
+    }
+  });
+  it('uses only the current key for writes and accepts one explicit previous key during rotation', () => {
+    const original = process.env.STAFF_MFA_ENCRYPTION_KEY;
+    const originalPrevious = process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+    const oldKey = Buffer.alloc(32, 3).toString('base64');
+    const newKey = Buffer.alloc(32, 4).toString('base64');
+    try {
+      delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+      process.env.STAFF_MFA_ENCRYPTION_KEY = oldKey;
+      const oldCiphertext = sealSecret('ABCDEF');
+      process.env.STAFF_MFA_ENCRYPTION_KEY = newKey;
+      process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = oldKey;
+      assert.deepEqual(inspectSecret(oldCiphertext), { seed: 'ABCDEF', key: 'previous' });
+      const newCiphertext = sealSecret('ABCDEF');
+      assert.deepEqual(inspectSecret(newCiphertext), { seed: 'ABCDEF', key: 'current' });
+      for (const invalid of ['', 'invalid', newKey]) {
+        process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = invalid;
+        assert.throws(() => sealSecret('ABCDEF'), /mfa_encryption_unavailable/);
+        assert.throws(() => openSecret(newCiphertext), /mfa_secret_unreadable/);
+      }
+      delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+      assert.throws(() => openSecret(oldCiphertext), /mfa_secret_unreadable/);
+      assert.equal(openSecret(newCiphertext), 'ABCDEF');
+    } finally {
+      if (original === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_ENCRYPTION_KEY = original;
+      if (originalPrevious === undefined) delete process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY = originalPrevious;
     }
   });
 });
@@ -62,15 +105,27 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
   let ctx: TestServer;
   const created: string[] = [];
   const password = 'Correct-horse-battery-2026';
+  const previousKey = process.env.STAFF_MFA_ENCRYPTION_KEY;
+  let testAddress: string;
+  beforeEach(() => {
+    // Model a separate synthetic client per scenario. The durable database
+    // rate limiter still applies to all requests from that client, but these
+    // tests must not exhaust the loopback IP budget of other HTTP suites.
+    // RFC 3849 documentation-only address; never used outside this fixture.
+    testAddress = '2001:db8::' + randomBytes(8).toString('hex').match(/.{4}/g)!.join(':');
+  });
   before(async () => {
+    process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
     await ensureMigrated();
-    ctx = startTestServer();
+    ctx = startTestServer({ trustProxy: true });
     await ctx.ready;
   });
   after(async () => {
     await ctx.close();
     if (created.length) await getPool().query('DELETE FROM users WHERE id = ANY($1::text[])', [created]);
     await resetDbForTests();
+    if (previousKey === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+    else process.env.STAFF_MFA_ENCRYPTION_KEY = previousKey;
   });
 
   const makeStaff = async (role: 'admin' | 'moderator') => {
@@ -84,7 +139,7 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
     return { riderId: signed.riderId, username };
   };
   const login = (username: string, code?: string) => fetch(ctx.baseUrl() + '/auth/staff-login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Real-IP': testAddress },
     body: JSON.stringify({ username, password, deviceName: 'Staff test', ...(code === undefined ? {} : { code }) }),
   });
   const call = (token: string, path: string, body?: unknown) => fetch(ctx.baseUrl() + path, {
@@ -106,6 +161,9 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
     const { recoveryCodes } = await confirmed.json() as { recoveryCodes: string[] };
     assert.equal(recoveryCodes.length, 10);
     assert.equal((await call(token, '/admin/mfa/setup', {})).status, 409);
+    const stored = await getPool().query<{ secret: string }>('SELECT secret FROM staff_mfa WHERE rider_id = (SELECT user_id FROM account_sessions WHERE token_hash = $1)', [sessionTokenHash(token)]);
+    assert.match(stored.rows[0]!.secret, /^v1:/);
+    assert.equal(openSecret(stored.rows[0]!.secret), setup.secret);
     return { token, secret: setup.secret, recoveryCodes, step };
   };
 
@@ -156,6 +214,73 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
     assert.equal((await call(fresh, '/admin/mfa/disable', { code: recoveryCodes[1] })).status, 200);
     assert.equal((await login(admin.username)).status, 200);
     assert.equal((await call(fresh, '/admin/mfa/confirm', { code: '123456' })).status, 409);
+  });
+
+  it('upgrades a legacy secret only after successful verification and preserves recovery-code replay protection', async () => {
+    const admin = await makeStaff('admin');
+    const { secret, recoveryCodes } = await enrol(admin.username);
+    const legacy = 'plain:' + secret;
+    await getPool().query('UPDATE staff_mfa SET secret = $2 WHERE rider_id = $1', [admin.riderId, legacy]);
+    const readSecret = async () => (await getPool().query<{ secret: string }>('SELECT secret FROM staff_mfa WHERE rider_id = $1', [admin.riderId])).rows[0]!.secret;
+    assert.equal((await login(admin.username, 'invalid')).status, 401);
+    assert.equal(await readSecret(), legacy);
+    assert.equal((await login(admin.username, recoveryCodes[0])).status, 200);
+    const migrated = await readSecret();
+    assert.match(migrated, /^v1:/);
+    assert.equal(openSecret(migrated), secret);
+    assert.equal((await login(admin.username, recoveryCodes[0])).status, 401);
+    assert.equal(await readSecret(), migrated);
+  });
+
+  it('returns a safe service error for unavailable encryption without creating or confirming plaintext enrolments', async () => {
+    const admin = await makeStaff('admin');
+    const { token } = await (await login(admin.username)).json() as { token: string };
+    assert.equal((await call(token, '/auth/reauthenticate', { password })).status, 200);
+    const seed = base32Encode(Buffer.alloc(20, 5));
+    const previous = process.env.STAFF_MFA_ENCRYPTION_KEY;
+    try {
+      delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      const unavailable = await call(token, '/admin/mfa/setup', {});
+      assert.equal(unavailable.status, 503);
+      assert.deepEqual(await unavailable.json(), { error: 'mfa_encryption_unavailable' });
+      assert.equal((await getPool().query('SELECT 1 FROM staff_mfa WHERE rider_id = $1', [admin.riderId])).rowCount, 0);
+      // Simulate a legacy, incomplete enrolment from before the upgrade.
+      await getPool().query(
+        'INSERT INTO staff_mfa (rider_id, secret, enabled_at, last_step, recovery_hashes, created_at) VALUES ($1,$2,NULL,NULL,ARRAY[]::text[],$3)',
+        [admin.riderId, 'plain:' + seed, Date.now()],
+      );
+      const confirm = await call(token, '/admin/mfa/confirm', { code: totpAt(seed, nowStep()) });
+      assert.equal(confirm.status, 503);
+      assert.deepEqual(await confirm.json(), { error: 'mfa_encryption_unavailable' });
+      const pending = await getPool().query<{ secret: string; enabled_at: string | null; recovery_hashes: string[] }>(
+        'SELECT secret, enabled_at, recovery_hashes FROM staff_mfa WHERE rider_id = $1', [admin.riderId]);
+      assert.deepEqual(pending.rows[0], { secret: 'plain:' + seed, enabled_at: null, recovery_hashes: [] });
+    } finally {
+      if (previous === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_ENCRYPTION_KEY = previous;
+    }
+    assert.equal((await call(token, '/admin/mfa/confirm', { code: totpAt(seed, nowStep()) })).status, 200);
+  });
+
+  it('revokes a provisional staff login when encrypted MFA cannot be opened and preserves recovery codes', async () => {
+    const admin = await makeStaff('admin');
+    const { token, recoveryCodes } = await enrol(admin.username);
+    const activeSessions = async () => (await getPool().query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM account_sessions WHERE user_id = $1', [admin.riderId])).rows[0]!.count;
+    const beforeCount = await activeSessions();
+    const previous = process.env.STAFF_MFA_ENCRYPTION_KEY;
+    try {
+      process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 8).toString('base64');
+      const response = await login(admin.username, recoveryCodes[0]);
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: 'mfa_encryption_unavailable' });
+      assert.equal(await activeSessions(), beforeCount);
+      assert.deepEqual(await (await call(token, '/admin/mfa')).json(), { enabled: true, recoveryCodesLeft: 10 });
+    } finally {
+      if (previous === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_ENCRYPTION_KEY = previous;
+    }
+    assert.equal((await login(admin.username, recoveryCodes[0])).status, 200);
   });
 
   it('lets an admin reset a colleague with a note, recorded in the audit log', async () => {
