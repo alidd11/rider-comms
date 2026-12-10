@@ -7,8 +7,8 @@
  * spoken navigation prompt can reduce real remote-chat playout volume.
  *
  * The rider's own music app is OS-managed: audioSession.ts lets it keep
- * playing (ducked) under voice. Rider Comms has no music feature of its own,
- * so nothing reports music playing and the music level stays at zero.
+ * playing (ducked) under voice. The optional iOS playback controls do not
+ * create a separate audio stream or feed music gain into this engine.
  */
 import { computeAudioGains } from '@rider-comms/shared';
 import type { AudioGainLevels, AudioSourceState } from '@rider-comms/shared';

@@ -1,0 +1,10 @@
+{
+  "guidelines": {
+    "zero_tolerance": { "heading": "Zero tolerance", "anchor": "zero-tolerance" },
+    "ride_safely": { "heading": "Ride safely", "anchor": "ride-safely" }
+  },
+  "redress": {
+    "internal": "If you think we got this wrong, you can appeal. Someone who was not involved in the original decision will review it.",
+    "external": "You may also have access to out-of-court dispute settlement or the courts, depending on where you live."
+  }
+}

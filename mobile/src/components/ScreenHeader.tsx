@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { RiderActionGlyph } from './RiderActionGlyph';
 import { View, Text, StyleSheet, Pressable, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { StyleProp, ViewStyle } from 'react-native';
@@ -12,16 +13,17 @@ type ScreenHeaderProps = {
   onBack?: () => void;
   /** What the back chevron says to screen readers. */
   backLabel?: string;
+  backTestID?: string;
 };
 
 /** Shared hierarchy for every non-map root screen. */
-export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go back' }: ScreenHeaderProps): React.JSX.Element {
+export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go back', backTestID }: ScreenHeaderProps): React.JSX.Element {
   const ios = Platform.OS === 'ios';
   return (
     <View style={[styles.header, ios && styles.iosHeader, style]}>
       {onBack ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={ios ? undefined : 8} style={({ pressed }) => [styles.back, ios && styles.iosBack, pressed && pressedFeedback]}>
-          <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
+        <Pressable testID={backTestID} accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={ios ? undefined : 8} style={({ pressed }) => [styles.back, ios && styles.iosBack, pressed && pressedFeedback]}>
+          <RiderActionGlyph action="back" size={24} androidSize={26} />
         </Pressable>
       ) : null}
       <View style={styles.copy}>
@@ -38,19 +40,22 @@ type ScreenHeaderActionProps = {
   label: string;
   closeLabel: string;
   icon: React.ComponentProps<typeof Ionicons>['name'];
+  showLabel?: boolean;
 };
 
 /** A tool toggle is not a primary button, even while its panel is open. */
-export function ScreenHeaderAction({ open, onPress, label, closeLabel, icon }: ScreenHeaderActionProps) {
+export function ScreenHeaderAction({ open, onPress, label, closeLabel, icon, showLabel = false }: ScreenHeaderActionProps) {
+  const showText = Platform.OS !== 'ios' && showLabel && !open;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={open ? closeLabel : label}
       accessibilityState={{ expanded: open }}
       onPress={onPress}
-      style={({ pressed }) => [styles.toolButton, open && styles.toolButtonOpen, pressed && pressedFeedback]}
+      style={({ pressed }) => [styles.toolButton, showText && styles.labelledToolButton, open && styles.toolButtonOpen, pressed && pressedFeedback]}
     >
-      <Ionicons name={open ? 'close' : icon} size={21} color={colors.textPrimary} />
+      {open ? <RiderActionGlyph action="close" androidSize={21} /> : <Ionicons name={icon} size={showText ? 17 : 22} color={colors.textPrimary} accessible={false} />}
+      {showText ? <Text style={styles.toolLabel}>{label}</Text> : null}
     </Pressable>
   );
 }
@@ -61,6 +66,8 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent',
     alignItems: 'center', justifyContent: 'center',
   },
+  labelledToolButton: { width: undefined, height: undefined, minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', paddingHorizontal: spacing.sm, gap: 5, backgroundColor: colors.surfaceRaised, borderColor: colors.border },
+  toolLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '700', flexShrink: 1 },
   toolButtonOpen: { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
   header: {
     flexDirection: 'row',

@@ -79,6 +79,7 @@
       "buildNumber": "1",
       "supportsTablet": false,
       "infoPlist": {
+        "NSAppleMusicUsageDescription": "Rider Comms can show what’s playing and let you play library playlists, pause or skip tracks while parked.",
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
         "NSLocationWhenInUseUsageDescription": "Rider Comms uses your location to show your position on the map and continue directions on an active route with the screen locked. Group sharing and Nearby matching are opt-in.",
         "NSMicrophoneUsageDescription": "Rider Comms uses your microphone when you turn on voice chat or tap to search by voice. Spoken turn directions do not need your microphone.",
@@ -157,12 +158,21 @@
             "NSPrivacyCollectedDataTypeLinked": true,
             "NSPrivacyCollectedDataTypeTracking": false,
             "NSPrivacyCollectedDataTypePurposes": [
-              "NSPrivacyCollectedDataTypePurposeAnalytics"
+              "NSPrivacyCollectedDataTypePurposeAnalytics",
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
             ]
           },
           {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
-            "NSPrivacyCollectedDataTypeLinked": false,
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeDeviceID",
+            "NSPrivacyCollectedDataTypeLinked": true,
             "NSPrivacyCollectedDataTypeTracking": false,
             "NSPrivacyCollectedDataTypePurposes": [
               "NSPrivacyCollectedDataTypePurposeAppFunctionality"

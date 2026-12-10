@@ -201,9 +201,9 @@ if (!nativeTollExemptionSource.includes('export const TOLLS_EXEMPTIONS_RELEASED 
     || !nativeSettingsSource.includes("if (page === 'tollsExemptions' && !TOLLS_EXEMPTIONS_RELEASED)")) {
   throw new Error('Tolls & exemptions must remain gated while existing toll avoidance is available');
 }
-// About is the last section of Help & Support on both clients.
-if (!pwaMapSource.includes("['Legal', 'legalLinks'], ['About', 'aboutCard']") || !nativeSettingsSource.includes('<AboutPage title="About" />')) {
-  throw new Error('About must close Help & Support on both clients');
+// App Information is the last section of Help & Support on both clients.
+if (!pwaMapSource.includes("['Legal', 'legalLinks'], ['App Information', 'aboutCard']") || !nativeSettingsSource.includes('<AboutPage title="App Information" />')) {
+  throw new Error('App Information must close Help & Support on both clients');
 }
 // Help & Support shows one version: the one in mobile/app.json.
 const nativeAppVersion = JSON.parse(await readFile(new URL('../mobile/app.json', import.meta.url), 'utf8')).expo.version;
@@ -246,10 +246,14 @@ if (/<h2 class="group-title">(?:Account|Preferences|Privacy and safety)<\/h2>/.t
 if (!/patchProfile\(\{ unitSystem: next \}\)/.test(pwaMapSource) || !nativeSettingsSource.includes("setUnitSystem(unit)")) {
   throw new Error('Distance units must persist through the rider profile on both clients');
 }
-// Neither client offers settings for features that don't work yet: there is
-// no push delivery and no offline map download (App Review guideline 2.1).
-if (/data-settings-target="notifications"|setActiveSheet\('notifications'\)|page: 'notifications'/.test(pwaMapSource + nativeSettingsSource)) {
-  throw new Error('Notification settings must stay hidden on both clients until push delivery exists');
+// The retired rider web surface must not expose notification settings. The
+// native app already offers registration; that is not proof of delivery.
+if (/data-settings-target="notifications"|setActiveSheet\('notifications'\)/.test(pwaMapSource)) {
+  throw new Error('The retired web app must not expose notification settings');
+}
+if (!nativeSettingsRoot.includes("openPage('notifications')")
+  || !nativeNotificationSettingsSource.includes('Delivery hasn’t been verified.')) {
+  throw new Error('Native notification settings must remain reachable without claiming delivery');
 }
 if (!pwaMapSource.includes('Reset Rider Comms settings to their defaults?') || !nativeSettingsSource.includes('Reset Rider Comms settings?')) {
   throw new Error('Settings reset behavior must exist on both clients');
@@ -355,8 +359,8 @@ for (const [label, source, patterns] of [
   ['Native navigation', nativeMapSource, [
     /navigationFollowing/,
     /navigationMuted/,
-    /size=\{PUCK_AVATAR_SIZE\}/,
-    /size=\{44\}/,
+    /size=\{Math\.round\(PUCK_AVATAR_SIZE \* scale\)\}/,
+    /size=\{Math\.round\(44 \* scale\)\}/,
     /focusNavigationCamera/,
     /navigationPromptProgress/,
     /navigationPromptStageForDistance/,
@@ -554,7 +558,7 @@ if (
   !/NavigationRoadAhead/.test(nativeMapSource)
   || !/navigationRoadAlerts/.test(nativeMapSource)
   || !/navigationHazardsAhead\(/.test(nativeMapSource)
-  || !/const topOcclusion = insets\.top \+ spacing\.sm \+ navigationBannerHeight/.test(nativeMapSource)
+  || !/const navigationTopOcclusion = navigationBannerHeight \+ \(Platform\.OS === 'ios' \? 0 : insets\.top \+ spacing\.sm\)/.test(nativeMapSource)
   || !/visibleMapHazards/.test(nativeMapSource)
 ) {
   throw new Error('Native navigation must surface route-ahead hazards below the measured guidance header');

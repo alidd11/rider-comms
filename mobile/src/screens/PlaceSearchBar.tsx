@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -13,22 +14,24 @@ import {
   ScrollView,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import type { TextInputInstance } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { ApplePlaceResultsMap } from './ApplePlaceResultsMap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, elevation, pressedFeedback } from '../theme';
 import { styles } from './PlaceSearchBar.styles';
-import { distanceBetweenMeters, formatPlaceDistance, isSearchQueryValid, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
+import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from './mapSheetSurface';
+import { isSearchQueryValid, IOS_PETROL_SEARCH_RADIUS_METERS, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
 import type { PlaceResult, PlaceSearchFailure, PlaceSuggestion } from '../api/places';
 import { nearbySearchCacheKey, PlacesCache, wrapPlacesSearchWithCache } from '../api/placesCache';
 import { useAuth } from '../auth/AuthContext';
-import { addRecentPlace, parseRecentPlaces, recentPlacesStorageKey } from '../search/recentPlaces';
-import { SAVED_PLACE_LABELS } from '../search/savedPlaces';
+import { addRecentPlace, addRecentSearchQuery, parseRecentPlaces, parseRecentSearchQueries, recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../search/recentPlaces';
+import { normalizeSavedPostcode, SAVED_PLACE_LABELS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
-import { useSettings } from '../settings/SettingsContext';
 import { PLACE_BADGES, PlaceBadge } from '../components/PlaceBadge';
 import { useVoiceSearch } from '../search/voiceSearch';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
@@ -55,9 +58,16 @@ const CATEGORIES: readonly { label: SearchCategoryLabel; types: readonly string[
   { label: 'Repair', types: ['car_repair'], icon: 'wrench', badge: 'repair' },
 ];
 
+// Prioritise common stops for all vehicle types, without hiding the
+// motorcycle-specific options behind a horizontal gesture.
+const DISCOVERY_ORDER: readonly SearchCategoryLabel[] = [
+  'Petrol', 'Parking', 'Coffee', 'Restaurants', 'EV charging', 'Repair', 'Bike parking', 'Bike shops',
+];
+const DISCOVERY_CATEGORIES = DISCOVERY_ORDER.map((label) => CATEGORIES.find((category) => category.label === label)!);
+
 /** Opens search from elsewhere: on a category, or to choose Home or Work. */
 export interface PlaceSearchHandle {
-  open: (options?: { category?: SearchCategoryLabel; saveAs?: SavedPlaceSlot; current?: PlaceResult }) => void;
+  open: (options?: { category?: SearchCategoryLabel; saveAs?: SavedPlaceSlot; current?: PlaceResult; initialQuery?: string }) => void;
 }
 
 export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
@@ -65,16 +75,21 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   onSelect: (place: PlaceResult) => void;
   onRequestLocation: () => Promise<void>;
   /** A place chosen (or null: removed) while search was choosing Home or Work. */
-  onSave?: (slot: SavedPlaceSlot, place: PlaceResult | null) => void;
+  onSave?: (slot: SavedPlaceSlot, place: PlaceResult | null, riderQuery?: string) => void;
   /** False hides the Where to? bar, for search opened only from code (Settings). */
   showBar?: boolean;
-}>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true }, ref): React.JSX.Element {
+  onMapSearchVisibilityChange?: (visible: boolean) => void;
+}>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true, onMapSearchVisibilityChange }, ref): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { client, riderId } = useAuth();
-  const { unitSystem } = useSettings();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [activeCategory, setActiveCategory] = React.useState<string | null>(null);
+  const [categoryViewportWidth, setCategoryViewportWidth] = React.useState(0);
+  const [categoryContentWidth, setCategoryContentWidth] = React.useState(0);
+  const [focusTypedSearch, setFocusTypedSearch] = React.useState(false);
+  const searchInputRef = React.useRef<TextInputInstance>(null);
   const [saveAs, setSaveAs] = React.useState<SavedPlaceSlot | null>(null);
   const [savedCurrent, setSavedCurrent] = React.useState<PlaceResult | null>(null);
   const [results, setResults] = React.useState<PlaceResult[]>([]);
@@ -85,12 +100,27 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const sessionRef = React.useRef<string | null>(null);
   // Bumped when search closes, so a lookup still in flight then is ignored.
   const pickRef = React.useRef(0);
+  const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
   const [loading, setLoading] = React.useState(false);
+  const [mapPreviewOpen, setMapPreviewOpen] = React.useState(false);
   const [searchError, setSearchError] = React.useState<PlaceSearchFailure | null>(null);
   const [retryToken, setRetryToken] = React.useState(0);
   const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestRef = React.useRef(0);
+  const appleSearch = Platform.OS === 'ios';
+  // Keep the same presentation while switching between browsing and typing.
+  // The native modal still owns focus; the map visible above it is contextual,
+  // not an interactive area or a second provider search.
+  const presentsOverMap = appleSearch && showBar;
+  const idleDiscovery = presentsOverMap && !saveAs && !query && !focusTypedSearch;
+  const compactBrowse = presentsOverMap && !saveAs && (activeCategory !== null || idleDiscovery) && windowHeight >= COMPACT_MAP_SHEET_MIN_HEIGHT;
+  const typeFromBrowse = appleSearch && (activeCategory !== null || idleDiscovery);
+  const locationRequired = !near && (!appleSearch || activeCategory !== null);
+  const mapSearchShowing = presentsOverMap && open;
+  React.useLayoutEffect(() => {
+    onMapSearchVisibilityChange?.(mapSearchShowing);
+  }, [mapSearchShowing, onMapSearchVisibilityChange]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -104,6 +134,27 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
       });
     return () => { cancelled = true; };
   }, [riderId]);
+
+  React.useEffect(() => {
+    if (!appleSearch) return;
+    let current = true;
+    setRecentQueries([]);
+    AsyncStorage.getItem(recentSearchQueriesStorageKey(riderId))
+      .then((raw) => { if (current) setRecentQueries(parseRecentSearchQueries(raw)); })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [appleSearch, riderId]);
+
+  async function rememberQuery(value: string): Promise<void> {
+    const next = addRecentSearchQuery(recentQueries, value);
+    setRecentQueries(next);
+    await AsyncStorage.setItem(recentSearchQueriesStorageKey(riderId), JSON.stringify(next)).catch(() => {});
+  }
+
+  async function clearRecentQueries(): Promise<void> {
+    setRecentQueries([]);
+    await AsyncStorage.removeItem(recentSearchQueriesStorageKey(riderId)).catch(() => {});
+  }
 
   async function rememberPlace(place: PlaceResult): Promise<void> {
     const next = addRecentPlace(recentPlaces, place);
@@ -128,7 +179,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   React.useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const requestId = ++requestRef.current;
-    if ((!activeCategory && !isSearchQueryValid(query)) || !near) {
+    if (!open || locationRequired || (!activeCategory && !isSearchQueryValid(query))) {
       setResults([]);
       setSuggestions([]);
       setSearchError(null);
@@ -137,10 +188,16 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     }
     setSearchError(null);
     setLoading(true);
+    setResults([]);
+    setSuggestions([]);
     const category = CATEGORIES.find((item) => item.label === activeCategory);
     debounceRef.current = setTimeout(() => {
-      if (category) {
-        cachedSearchNearbyPlaces({ includedTypes: category.types, query: category.query }, near, client)
+      if (category && near) {
+        cachedSearchNearbyPlaces({
+          includedTypes: category.types,
+          query: category.query,
+          ...(appleSearch && category.label === 'Petrol' ? { radiusMeters: IOS_PETROL_SEARCH_RADIUS_METERS } : {}),
+        }, near, client)
           .then((result) => {
             if (requestId !== requestRef.current) return;
             setResults(result.places);
@@ -165,7 +222,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [query, activeCategory, near, client, retryToken]);
+  }, [open, query, activeCategory, near, client, retryToken, locationRequired, appleSearch]);
 
   const invalidateSearch = React.useCallback(() => {
     // Invalidate work synchronously, before React runs the next search effect.
@@ -176,6 +233,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     setResults([]);
     setSuggestions([]);
     setSearchError(null);
+    setMapPreviewOpen(false);
   }, []);
 
   React.useImperativeHandle(ref, () => ({
@@ -183,14 +241,20 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
       setSaveAs(options?.saveAs ?? null);
       setSavedCurrent(options?.saveAs ? options.current ?? null : null);
       if (options?.category) {
+        if (appleSearch) Keyboard.dismiss();
+        setFocusTypedSearch(false);
         if (activeCategory !== options.category) invalidateSearch();
         setActiveCategory(options.category);
         setQuery(options.category);
+      } else if (options?.initialQuery) {
+        invalidateSearch();
+        setActiveCategory(null);
+        setQuery(options.initialQuery);
       }
       setOpen(true);
-      if (!near) void onRequestLocation();
+      if (!near && (!appleSearch || options?.category)) void onRequestLocation();
     },
-  }), [activeCategory, invalidateSearch, near, onRequestLocation]);
+  }), [activeCategory, appleSearch, invalidateSearch, near, onRequestLocation]);
 
   async function chooseSuggestion(suggestion: PlaceSuggestion): Promise<void> {
     if (pickingId) return;
@@ -213,23 +277,29 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   function choose(place: PlaceResult): void {
     if (saveAs && place.id.startsWith('apple:') && (!place.appleIdentifier || place.appleIdentifier.length > 512)) {
-      Alert.alert('Can’t save this place', 'Apple Maps can’t save a shortcut for this result. You can still search for it on the map and use it for this trip.');
-      return;
-    }
-    if (saveAs) onSave?.(saveAs, place);
+      const postcode = normalizeSavedPostcode(query);
+      if (!postcode || normalizeSavedPostcode(place.name) !== postcode) {
+        Alert.alert('Can’t save this place', 'Try searching for a full UK postcode or choose a different address. You can still use this result for a trip.');
+        return;
+      }
+      onSave?.(saveAs, place, postcode);
+    } else if (saveAs) onSave?.(saveAs, place);
     onSelect(place);
     // Do not persist automatic history of Apple-supplied results.
     if (!place.id.startsWith('apple:')) void rememberPlace(place);
+    else if (!saveAs && !activeCategory && isSearchQueryValid(query)) void rememberQuery(query);
     close();
   }
 
   function close(): void {
     requestRef.current += 1;
     setOpen(false);
+    setMapPreviewOpen(false);
     setSaveAs(null);
     setSavedCurrent(null);
     setQuery('');
     setActiveCategory(null);
+    setFocusTypedSearch(false);
     setResults([]);
     setSuggestions([]);
     setPickingId(null);
@@ -241,10 +311,15 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   function chooseCategory(category: (typeof CATEGORIES)[number]): void {
     invalidateSearch();
+    setFocusTypedSearch(false);
     if (activeCategory === category.label) {
       setActiveCategory(null);
       setQuery('');
       return;
+    }
+    if (appleSearch) {
+      Keyboard.dismiss();
+      if (!near) void onRequestLocation();
     }
     setActiveCategory(category.label);
     setQuery(category.label);
@@ -272,45 +347,133 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     if (!open) setVoiceProblem(null);
   }, [open, toggleVoice, voiceConnected, voiceListening]);
 
+  const visibleResults = loading || searchError ? [] : activeCategory ? results : suggestions;
+  const canShowResultsMap = appleSearch && !saveAs && visibleResults.some((item) => isPlaceResult(item) || Boolean(item.mapCoordinate));
+  const discoveryHeader = (
+    <View style={styles.discoverySection} testID="nearby-discovery">
+      <Text accessibilityRole="header" style={styles.discoveryHeading}>Discover nearby</Text>
+      <View style={styles.discoveryGrid}>
+        {DISCOVERY_CATEGORIES.map((category) => (
+          <Pressable
+            key={category.label}
+            accessibilityRole="button"
+            accessibilityLabel={category.label}
+            onPress={() => chooseCategory(category)}
+            style={({ pressed }) => [styles.discoveryCategory, pressed && styles.resultRowPressed]}
+          >
+            <PlaceBadge kind={category.badge} size={32} />
+            <Text style={styles.discoveryCategoryText}>{category.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+
+  const recentPlacesHeader = (
+    <View style={styles.resultsHeader}>
+      <Text accessibilityRole="header" style={styles.resultsTitle}>Recent places</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Clear recent places" hitSlop={8}
+        onPress={() => void clearRecentPlaces()}>
+        <Text style={styles.clearRecent}>Clear</Text>
+      </Pressable>
+    </View>
+  );
+  const recentPlaceRow = (item: PlaceResult) => (
+    <Pressable key={item.id} accessibilityRole="button"
+      style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
+      onPress={() => choose(item)}
+      accessibilityLabel={`Recent place: ${item.name}, ${item.address}`}
+    >
+      <PlaceBadge kind="recent" />
+      <View style={styles.resultInfo}>
+        <Text style={styles.resultName} numberOfLines={2}>{item.name}</Text>
+        {item.address ? <Text style={styles.resultAddress} numberOfLines={2}>{item.address}</Text> : null}
+      </View>
+      <View style={styles.resultTrailing}>
+        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+      </View>
+    </Pressable>
+  );
+
   return (
     <>
-      {showBar ? (
+      {showBar && !mapSearchShowing ? (
         <Pressable accessibilityRole="button"
           style={({ pressed }) => [styles.collapsed, elevation.raised, pressed && styles.pressed]}
           onPress={() => {
             setOpen(true);
-            if (!near) void onRequestLocation();
+            if (!near && !appleSearch) void onRequestLocation();
           }}
           accessibilityLabel="Where to?"
+          accessibilityHint={presentsOverMap ? "Find nearby places or search by address" : undefined}
         >
           <Ionicons name="search" size={19} color={colors.textMuted} />
           <Text style={styles.collapsedText}>Where to?</Text>
+          {presentsOverMap ? <Text style={styles.collapsedDiscover}>Discover nearby</Text> : null}
         </Pressable>
       ) : null}
 
-      <Modal visible={open} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
+      <Modal
+        testID="place-search-modal"
+        visible={open}
+        animationType="slide"
+        transparent={presentsOverMap}
+        presentationStyle={presentsOverMap ? 'overFullScreen' : 'fullScreen'}
+        onRequestClose={close}
+        onShow={() => {
+          // Native autofocus can race iOS sheet presentation. Focus only
+          // after it opens, and never for a nearby category shortcut.
+          if (appleSearch && open && !typeFromBrowse) searchInputRef.current?.focus();
+        }}
+      >
         <KeyboardAvoidingView
-          style={[styles.screen, { paddingTop: insets.top }]}
+          testID={compactBrowse ? 'map-search-sheet' : 'full-place-search'}
+          style={[
+            styles.screen,
+            compactBrowse
+              ? [styles.nearbySheet, mapSheetSurface.shape, mapSheetSurface.fill, { marginTop: mapSheetTopInset(windowHeight, insets.top) }]
+              : { paddingTop: insets.top },
+          ]}
+          accessibilityViewIsModal
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.header}>
-            <Pressable accessibilityRole="button" style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={close} accessibilityLabel="Back to map">
+            <Pressable accessibilityRole="button" style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={close} accessibilityLabel="Back to map" testID="place-search-back-to-map">
               <Ionicons name="chevron-back" size={23} color={colors.textPrimary} />
             </Pressable>
             <View style={styles.inputShell}>
               <Ionicons name="search" size={19} color={colors.textMuted} />
-              <TextInput
-                style={styles.input}
-                accessibilityLabel={saveAs ? `Search for your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
-                value={query}
-                onChangeText={updateQuery}
-                placeholder={saveAs ? `Your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
-                placeholderTextColor={colors.textMuted}
-                autoFocus
-                returnKeyType="search"
-                autoCorrect={false}
-                clearButtonMode="while-editing"
-              />
+              {typeFromBrowse ? (
+                // Keep browsing keyboard-free. A rider who activates this
+                // field gets the full-height typing and results layout.
+                <Pressable
+                  testID="browse-edit-search"
+                  accessibilityRole="button"
+                  accessibilityLabel="Type a place or address"
+                  accessibilityValue={activeCategory ? { text: activeCategory } : undefined}
+                  style={({ pressed }) => [styles.categoryInput, pressed && styles.pressed]}
+                  onPress={() => {
+                    setFocusTypedSearch(true);
+                    updateQuery('');
+                  }}
+                >
+                  <Text style={[styles.categoryInputText, !activeCategory && styles.categoryInputPlaceholder]}>{activeCategory ?? "Search for a place"}</Text>
+                </Pressable>
+              ) : (
+                <TextInput
+                  ref={searchInputRef}
+                  style={styles.input}
+                  accessibilityLabel={saveAs ? `Search for your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
+                  value={query}
+                  onChangeText={updateQuery}
+                  placeholder={saveAs ? `Your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
+                  placeholderTextColor={colors.textMuted}
+                  autoFocus={!appleSearch || focusTypedSearch}
+                  returnKeyType="search"
+                  autoCorrect={false}
+                  clearButtonMode="while-editing"
+                />
+              )}
               {loading ? <ActivityIndicator size="small" color={colors.accent} /> : null}
               {Platform.OS !== 'ios' && query ? (
                 <Pressable accessibilityRole="button" onPress={() => updateQuery('')} hitSlop={8} accessibilityLabel="Clear search">
@@ -349,10 +512,21 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               </Pressable>
             </View>
           ) : null}
-          <ScrollView
+          {!idleDiscovery && !saveAs && categoryViewportWidth > 0 && categoryContentWidth > categoryViewportWidth + 1 ? (
+            <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.categoryBrowseHint}>
+              Swipe to browse categories
+            </Text>
+          ) : null}
+          {!idleDiscovery && <ScrollView
+            alwaysBounceVertical={false}
+            alwaysBounceHorizontal={false}
+            overScrollMode="auto"
             horizontal
-            showsHorizontalScrollIndicator={false}
+            testID="search-category-strip"
+            showsHorizontalScrollIndicator
             keyboardShouldPersistTaps="handled"
+            onLayout={(event) => setCategoryViewportWidth(event.nativeEvent.layout.width)}
+            onContentSizeChange={(width) => setCategoryContentWidth(width)}
             contentContainerStyle={styles.categories}
             style={saveAs ? styles.hidden : styles.categoryStrip}
           >
@@ -364,6 +538,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                   style={({ pressed }) => [styles.category, active && styles.categoryActive, pressed && styles.pressed]}
                   onPress={() => chooseCategory(category)}
                   accessibilityRole="button"
+                  accessibilityLabel={category.label}
                   accessibilityState={{ selected: active }}
                 >
                   <MaterialCommunityIcons name={category.icon} size={17} color={active ? colors.accentText : PLACE_BADGES[category.badge].color} />
@@ -371,55 +546,59 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                 </Pressable>
               );
             })}
-          </ScrollView>
+          </ScrollView>}
 
-          {!query && recentPlaces.length > 0 ? (
+          {!query && !saveAs && appleSearch && recentQueries.length > 0 ? (
             <FlatList
-              data={recentPlaces.map((place) => near
-                ? { ...place, distanceMeters: distanceBetweenMeters(near, place) }
-                : place)}
-              keyExtractor={(item) => `recent-${item.id}`}
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
+              data={recentQueries}
+              keyExtractor={(item) => item}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
               ListHeaderComponent={
-                <View style={styles.resultsHeader}>
-                  <View>
-                    <Text style={styles.resultsEyebrow}>History</Text>
-                    <Text style={styles.resultsTitle}>Recent places</Text>
+                <>
+                  {idleDiscovery ? discoveryHeader : null}
+                  <View style={styles.resultsHeader}>
+                    <Text accessibilityRole="header" style={styles.resultsTitle}>Recent searches</Text>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches" hitSlop={8}
+                      onPress={() => void clearRecentQueries()}>
+                      <Text style={styles.clearRecent}>Clear</Text>
+                    </Pressable>
                   </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear recent places"
-                    accessibilityHint="Removes saved recent places from this device"
-                    hitSlop={8}
-                    onPress={() => void clearRecentPlaces()}
-                  >
-                    <Text style={styles.clearRecent}>Clear</Text>
-                  </Pressable>
-                </View>
+                </>
               }
+              ListFooterComponent={recentPlaces.length > 0 ? (
+                <View>{recentPlacesHeader}{recentPlaces.map(recentPlaceRow)}</View>
+              ) : undefined}
               renderItem={({ item }) => (
-                <Pressable accessibilityRole="button"
+                <Pressable accessibilityRole="button" accessibilityLabel={`Search again: ${item}`}
                   style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
-                  onPress={() => choose(item)}
-                  accessibilityLabel={`Recent place: ${item.name}, ${item.address}${near ? `, ${formatPlaceDistance(item.distanceMeters, unitSystem)} away` : ''}`}
-                >
+                  onPress={() => updateQuery(item)}>
                   <PlaceBadge kind="recent" />
-                  <View style={styles.resultInfo}>
-                    <Text style={styles.resultName} numberOfLines={1}>{item.name}</Text>
-                    {item.address ? <Text style={styles.resultAddress} numberOfLines={1}>{item.address}</Text> : null}
-                  </View>
-                  <View style={styles.resultTrailing}>
-                    {near ? <Text style={styles.resultDistance}>{formatPlaceDistance(item.distanceMeters, unitSystem)}</Text> : null}
-                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-                  </View>
+                  <View style={styles.resultInfo}><Text style={styles.resultName} numberOfLines={2}>{item}</Text></View>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
                 </Pressable>
               )}
             />
-          ) : !near ? (
+          ) : !query && recentPlaces.length > 0 ? (
+            <FlatList
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
+              data={recentPlaces}
+              keyExtractor={(item) => `recent-${item.id}`}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.resultsContent}
+              ListHeaderComponent={<>{idleDiscovery ? discoveryHeader : null}{recentPlacesHeader}</>}
+              renderItem={({ item }) => recentPlaceRow(item)}
+            />
+          ) : locationRequired ? (
             <SearchState
               icon="location-outline"
               title="Location needed"
-              copy="Allow location to search nearby. Your position isn’t shared with other riders unless you turn sharing on."
+              copy={appleSearch ? "Allow location to see nearby results, or type a place or address instead." : "Allow location to search nearby. Your position isn’t shared with other riders unless you turn sharing on."}
               actionLabel="Try location again"
               onAction={() => void onRequestLocation()}
             />
@@ -427,30 +606,49 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             saveAs ? (
               <SearchState icon={saveAs === 'home' ? 'home-outline' : 'briefcase-outline'} title={`Search for your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address`} copy={`${SAVED_PLACE_LABELS[saveAs]} stays one tap away in Where to. Press and hold it there to change it.`} />
             ) : (
-              <SearchState icon="navigate-outline" title="Where do you want to go?" copy="Search by place or address, or choose a nearby category above." />
+              idleDiscovery ? (
+                <ScrollView
+                  contentContainerStyle={styles.resultsContent}
+                  alwaysBounceVertical={false}
+                  alwaysBounceHorizontal={false}
+                  overScrollMode="never"
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {discoveryHeader}
+                </ScrollView>
+              ) : <SearchState icon="navigate-outline" title="Where do you want to go?" copy="Search by place or address, or choose a nearby category above." />
             )
           ) : (
             <FlatList<PlaceResult | PlaceSuggestion>
-              data={activeCategory ? results : suggestions}
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
+              data={visibleResults}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
               ListHeaderComponent={
                 <>
-                  {Platform.OS === 'ios' ?
-                    <ApplePlaceResultsMap places={activeCategory ? results : suggestions} /> : null}
                   <View style={styles.resultsHeader}>
-                    <View>
+                    <View style={styles.resultInfo}>
                       <Text style={styles.resultsEyebrow}>{activeCategory ? 'Nearby' : 'Search results'}</Text>
                       <Text style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
                     </View>
-                    {!loading && activeCategory && results.length ? <Text style={styles.resultsCount}>{results.length} closest</Text> : null}
+                    <View>
+                      {visibleResults.length ? <Text style={styles.resultsCount}>{visibleResults.length} {visibleResults.length === 1 ? 'match' : 'matches'}</Text> : null}
+                      {canShowResultsMap ? (
+                        <Pressable accessibilityRole="button" accessibilityState={{ expanded: mapPreviewOpen }} onPress={() => setMapPreviewOpen((value) => !value)}>
+                          <Text style={styles.clearRecent}>{mapPreviewOpen ? 'Hide map' : 'Show map'}</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
+                  {canShowResultsMap && mapPreviewOpen ? <ApplePlaceResultsMap places={visibleResults} /> : null}
                 </>
               }
               ListEmptyComponent={
                 loading ? (
-                  <SearchState compact icon="search-outline" title="Searching…" copy="Looking for nearby places." />
+                  <SearchState compact icon="search-outline" title="Searching…" copy={activeCategory ? "Looking for nearby places." : "Looking for places and addresses."} />
                 ) : searchError ? (
                   <SearchState
                     compact
@@ -460,16 +658,27 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                     actionLabel="Try again"
                     onAction={() => setRetryToken((current) => current + 1)}
                   />
-                ) : !loading && isSearchQueryValid(query) ? (
-                  <SearchState compact icon="search-outline" title="No matching places" copy="Check the spelling or try a broader place name." />
-                ) : undefined
+                ) : activeCategory ? (
+                  <SearchState
+                    compact
+                    icon="search-outline"
+                    title={activeCategory === 'Petrol' ? 'No petrol stations nearby' : 'No nearby results'}
+                    copy="Try searching for a specific place or a different area."
+                    actionLabel="Search by name or address"
+                    onAction={() => {
+                      setFocusTypedSearch(true);
+                      updateQuery('');
+                    }}
+                  />
+                ) : isSearchQueryValid(query) ? (
+                  <SearchState compact icon="search-outline" title="No matching places" copy="Check the spelling, or try a nearby street or postcode." />
+                ) : <SearchState compact icon="search-outline" title="Keep typing" copy="Enter at least two characters to search." />
               }
               renderItem={({ item }) => {
                 const picking = pickingId === item.id;
-                const distance = item.distanceMeters;
                 return (
                   <Pressable accessibilityRole="button"
-                    style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
+                    style={({ pressed }) => [styles.resultRow, styles.searchResultCard, pressed && styles.resultRowPressed]}
                     onPress={() => { if (isPlaceResult(item)) choose(item); else void chooseSuggestion(item); }}
                     disabled={Boolean(pickingId)}
                     accessibilityState={{ busy: picking, disabled: Boolean(pickingId) && !picking }}
@@ -477,13 +686,11 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                   >
                     <PlaceBadge kind="pin" />
                     <View style={styles.resultInfo}>
-                      <Text style={styles.resultName} numberOfLines={1}>{item.name}</Text>
-                      {item.address ? <Text style={styles.resultAddress} numberOfLines={1}>{item.address}</Text> : null}
+                      <Text style={styles.resultName} numberOfLines={2}>{item.name}</Text>
+                      {item.address ? <Text style={styles.resultAddress} numberOfLines={2}>{item.address}</Text> : null}
                     </View>
                     <View style={styles.resultTrailing}>
-                      {picking ? <ActivityIndicator size="small" color={colors.accent} /> : distance !== undefined ? (
-                        <Text style={styles.resultDistance}>{formatPlaceDistance(distance, unitSystem)}</Text>
-                      ) : null}
+                      {picking ? <ActivityIndicator size="small" color={colors.accent} /> : null}
                       <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
                     </View>
                   </Pressable>

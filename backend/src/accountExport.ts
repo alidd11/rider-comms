@@ -1,3 +1,4 @@
+import { accessRequestInformation } from './accessRequest.ts';
 import { ensureMigrated, getPool } from './db.ts';
 
 /**
@@ -7,8 +8,10 @@ import { ensureMigrated, getPool } from './db.ts';
  * that holds rider data belongs in both.
  *
  * Left out on purpose: password hashes and session tokens (secrets), who
- * reported the rider and staff notes about them (other people's data), and
- * Social photo and video files, which are served through the app.
+ * reported the rider, and Social photo and video files, which are served
+ * through the app. Staff-written records appear here as dates only; a
+ * formal access request answered by staff adds their wording after review
+ * (accessRequest.ts).
  */
 export const EXPORT_FORMAT_VERSION = 1;
 
@@ -51,6 +54,8 @@ export async function exportRiderData(riderId: string, now = Date.now()): Promis
        FROM rider_profiles WHERE rider_id = $1`,
     ),
     subscriptions: await many('SELECT platform, product_id, tier, active, will_renew, expires_at, verified_at FROM store_subscriptions WHERE rider_id = $1'),
+    memberInboxPreferences: await one('SELECT offers_enabled FROM member_inbox_preferences WHERE rider_id = $1'),
+    memberInboxReads: await many('SELECT item_id, read_at FROM member_inbox_reads WHERE rider_id = $1 ORDER BY read_at, item_id'),
     friends: await many(
       `SELECT f.friend_id AS rider_id, p.display_name, p.handle, f.created_at
        FROM friendships f LEFT JOIN rider_profiles p ON p.rider_id = f.friend_id WHERE f.rider_id = $1 ORDER BY f.created_at`,
@@ -97,9 +102,17 @@ export async function exportRiderData(riderId: string, now = Date.now()): Promis
     // Internal staff notes: when each was written, like staff actions above
     // (the staff member and their wording stay internal).
     staffNotesAboutYou: await many('SELECT created_at FROM rider_staff_notes WHERE rider_id = $1 ORDER BY created_at'),
+    // Incident cases can be investigations, which a self-service copy must
+    // not reveal; a formal request lists them after staff review.
+    supportCasesAboutYou: await many(
+      "SELECT kind, status, created_at, updated_at FROM company_cases WHERE subject_rider_id = $1 AND kind <> 'incident' ORDER BY created_at",
+    ),
     devices: await many('SELECT device_name, created_at, last_seen_at, expires_at FROM account_sessions WHERE user_id = $1 ORDER BY created_at'),
     notificationDevices: await many('SELECT kind, created_at, updated_at FROM push_subscriptions WHERE rider_id = $1 ORDER BY created_at'),
     securityHistory: await many('SELECT event, device, created_at FROM security_events WHERE rider_id = $1 ORDER BY created_at'),
     lastSeenAt: (await one('SELECT last_seen_at FROM rider_activity WHERE rider_id = $1'))?.last_seen_at ?? null,
+    aboutThisCopy: 'Records our staff wrote about you (notes, decisions, cases) are listed here by date. To receive their wording too, make a data access request to our support team; we answer within one month.',
+    // What article 15 says a copy must come with: purposes, recipients, retention, rights.
+    yourInformation: accessRequestInformation(),
   };
 }

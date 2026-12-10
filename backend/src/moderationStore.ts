@@ -1,3 +1,5 @@
+import { recordReporterOutcomes, recordRestrictionNotice, type RiderDecisionDetails } from './decisionNoticeStore.ts';
+import { REASON_CATEGORY } from './moderationCategories.ts';
 import { randomUUID } from 'node:crypto';
 import type { GrantableStaffRole, StaffRole } from './staffRoles.ts';
 import type { PoolClient } from 'pg';
@@ -20,7 +22,7 @@ export const REPORT_STATUSES = ['open', 'dismissed', 'actioned'] as const;
 export type ReportStatus = (typeof REPORT_STATUSES)[number];
 export const REPORT_RESOLUTIONS = ['dismiss', 'suspend'] as const;
 export type ReportResolution = (typeof REPORT_RESOLUTIONS)[number];
-export type ModerationActionType = ReportResolution | 'unsuspend' | 'verify_email' | 'social_post_restore' | 'social_post_remove' | 'staff_grant' | 'staff_revoke' | 'data_export' | 'sign_out_everywhere' | 'password_reset_sent' | 'staff_mfa_reset' | 'push_broadcast' | 'hazard_remove' | 'scenic_route_remove' | 'app_switch_on' | 'app_switch_off' | 'announcement_publish' | 'announcement_end' | 'scenic_route_edit' | 'hazard_expire' | 'app_setting_change' | 'social_brand_change';
+export type ModerationActionType = ReportResolution | 'unsuspend' | 'verify_email' | 'social_post_restore' | 'social_post_remove' | 'staff_grant' | 'staff_revoke' | 'data_export' | 'sign_out_everywhere' | 'password_reset_sent' | 'staff_mfa_reset' | 'push_broadcast' | 'hazard_remove' | 'scenic_route_remove' | 'app_switch_on' | 'app_switch_off' | 'announcement_publish' | 'announcement_end' | 'scenic_route_edit' | 'hazard_expire' | 'app_setting_change' | 'social_brand_change' | 'account_delete' | 'appeal_decision';
 export const MAX_MODERATION_NOTE_LENGTH = 1000;
 
 export interface QueuedSafetyReport extends SafetyReport {
@@ -582,10 +584,10 @@ export class ModerationStore {
   }
 
   /** Suspends a rider without a report (what staff saw elsewhere), closing open reports against them. */
-  async suspendRider(riderId: string, moderatorId: string, note: string, until: number | null, now = Date.now()): Promise<SuspendResult> {
+  async suspendRider(riderId: string, moderatorId: string, note: string, until: number | null, now = Date.now(), details?: RiderDecisionDetails): Promise<SuspendResult> {
     await ensureMigrated();
     return withTransaction(async (client) => {
-      const current = await client.query<{ suspended_at: string | null }>('SELECT suspended_at FROM users WHERE id = $1', [riderId]);
+      const current = await client.query<{ suspended_at: string | null }>('SELECT suspended_at FROM users WHERE id = $1 FOR UPDATE', [riderId]);
       if (current.rows[0] && current.rows[0].suspended_at !== null) return { ok: false, error: 'already_suspended' };
       const refused = await this.applySuspension(client, riderId, moderatorId, now, until);
       if (refused) return { ok: false, error: refused };
@@ -595,6 +597,9 @@ export class ModerationStore {
         [riderId, now, moderatorId],
       );
       const action = await this.recordAction(client, moderatorId, riderId, null, 'suspend', suspensionNote(note, until), now);
+      await recordRestrictionNotice(client, { riderId, actionId: action.id, kind: 'account_suspended',
+        scope: 'account', source: 'staff', until, now, details, category: 'OTHER_VIOLATION_TC' });
+      await recordReporterOutcomes(client, resolved.rows.map((row) => row.id), action.id, 'action_taken', now);
       return { ok: true, action, resolvedReportIds: resolved.rows.map((row) => row.id).sort() };
     });
   }
@@ -604,7 +609,7 @@ export class ModerationStore {
     await ensureMigrated();
     return withTransaction(async (client) => {
       const { rows } = await client.query<{ id: string }>(
-        `UPDATE users SET suspended_at = NULL, suspended_until = NULL
+        `UPDATE users SET suspended_at = NULL, suspended_until = NULL, active_suspension_notice_id = NULL
          WHERE suspended_until IS NOT NULL AND suspended_until <= $1 RETURNING id`,
         [now],
       );
@@ -684,11 +689,12 @@ export class ModerationStore {
     note: string,
     now = Date.now(),
     suspendUntil: number | null = null,
+    details?: RiderDecisionDetails,
   ): Promise<ResolveReportResult> {
     await ensureMigrated();
     return withTransaction(async (client) => {
-      const { rows } = await client.query<{ reported_rider_id: string; status: ReportStatus }>(
-        'SELECT reported_rider_id, status FROM safety_reports WHERE id = $1 FOR UPDATE',
+      const { rows } = await client.query<{ reported_rider_id: string; status: ReportStatus; reason: ReportReason }>(
+        'SELECT reported_rider_id, status, reason FROM safety_reports WHERE id = $1 FOR UPDATE',
         [reportId],
       );
       const report = rows[0];
@@ -713,6 +719,13 @@ export class ModerationStore {
         resolution === 'suspend' ? [reportId, now, moderatorId, targetRiderId] : [reportId, now, moderatorId],
       );
       const action = await this.recordAction(client, moderatorId, targetRiderId, reportId, resolution, resolution === 'suspend' ? suspensionNote(note, suspendUntil) : note, now);
+      if (resolution === 'suspend') {
+        await recordRestrictionNotice(client, { riderId: targetRiderId, actionId: action.id,
+          kind: 'account_suspended', scope: 'account', source: 'report', until: suspendUntil,
+          now, details, category: REASON_CATEGORY[report.reason] });
+      }
+      await recordReporterOutcomes(client, resolved.rows.map((row) => row.id), action.id,
+        resolution === 'suspend' ? 'action_taken' : 'no_action', now);
       return { ok: true, action, resolvedReportIds: resolved.rows.map((row) => row.id).sort() };
     });
   }
@@ -730,8 +743,10 @@ export class ModerationStore {
       if (rows[0].suspended_at === null) {
         return { ok: false, error: 'not_suspended' };
       }
-      await client.query('UPDATE users SET suspended_at = NULL, suspended_until = NULL WHERE id = $1', [riderId]);
+      await client.query('UPDATE users SET suspended_at = NULL, suspended_until = NULL, active_suspension_notice_id = NULL WHERE id = $1', [riderId]);
       const action = await this.recordAction(client, moderatorId, riderId, null, 'unsuspend', note, now);
+      await recordRestrictionNotice(client, { riderId, actionId: action.id,
+        kind: 'account_reinstated', scope: 'account', source: 'staff', now });
       return { ok: true, action };
     });
   }
@@ -851,9 +866,20 @@ export class ModerationStore {
   }
 
   /** Records that staff exported a rider's data, and why. */
-  async recordDataExport(riderId: string, staffId: string, note: string, now = Date.now()): Promise<ModerationAction> {
+  /** Logs an admin deleting a rider's account, on the deletion's own transaction. */
+  async recordAccountDeletion(client: PoolClient, staffId: string, riderId: string, note: string, now = Date.now()): Promise<ModerationAction> {
+    return this.recordAction(client, staffId, riderId, null, 'account_delete', note, now);
+  }
+
+  /** Logs a staff data export; `alongside` writes related rows in the same transaction. */
+  async recordDataExport(riderId: string, staffId: string, note: string, now = Date.now(),
+    alongside?: (client: PoolClient, actionId: string) => Promise<void>): Promise<ModerationAction> {
     await ensureMigrated();
-    return withTransaction((client) => this.recordAction(client, staffId, riderId, null, 'data_export', note, now));
+    return withTransaction(async (client) => {
+      const action = await this.recordAction(client, staffId, riderId, null, 'data_export', note, now);
+      await alongside?.(client, action.id);
+      return action;
+    });
   }
 
   /** The moderation audit log, newest first, optionally for one rider. */

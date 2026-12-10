@@ -1216,6 +1216,57 @@
       "conditions": "https://www.trafficwatchni.com/",
       "routeSource": "https://www.visitmournegullionstrangford.com/things-to-do/mourne-coastal-route-from-newcastle-p847801",
       "reviewedAt": "2026-09-19"
+    },
+    {
+      "id": "a7-selkirk-hawick",
+      "name": "A7 Borders Drive",
+      "region": "Scottish Borders",
+      "road": "A7 · Selkirk to Hawick",
+      "description": "A short Scottish Borders drive along the A7 from Selkirk, past the Ashkirk turn, to the north edge of Hawick. It is a small section of the longer Borders Historic Route.",
+      "vehicleSuitability": [
+        "motorcycle_small",
+        "motorcycle_large",
+        "car",
+        "van"
+      ],
+      "highlights": [
+        "Border countryside",
+        "Ashkirk"
+      ],
+      "reviewedAt": "2026-12-09",
+      "note": "Stay on the signed A7. The pins are pass-through route points, not parking or overnight spots.",
+      "roadType": "Rural",
+      "distance": 9,
+      "minutes": 20,
+      "difficulty": "Moderate",
+      "safety": [
+        "The app uses standard driving directions, not height, width, weight or towing-aware routing. Check your own vehicle dimensions against signs, including on the approach, any diversion and at parking entrances.",
+        "Check Traffic Scotland before leaving. Temporary traffic control can delay journeys, and signed restrictions and official diversions take precedence.",
+        "The A7 has bends, changes in gradient and faster traffic between settlements. Do not stop by a checkpoint unless parking is permitted."
+      ],
+      "start": [
+        55.54261,
+        -2.83305
+      ],
+      "end": [
+        55.44106,
+        -2.7755
+      ],
+      "waypoints": [
+        [
+          55.49363,
+          -2.83531
+        ]
+      ],
+      "routeSource": "https://www.visitscotland.com/planning/travel-in-scotland/driving-road-trips/borders-historic-route",
+      "conditions": "https://www.traffic.gov.scot/traffic-information/roadworks",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/d/d4/A7_north_of_Hawick_-_geograph.org.uk_-_7486209.jpg",
+      "alt": "The A7 winding through fields north of Hawick",
+      "credit": "Steven Brown · CC BY-SA 2.0",
+      "imageAuthor": "Steven Brown",
+      "imageLicenseName": "CC BY-SA 2.0",
+      "source": "https://commons.wikimedia.org/wiki/File:A7_north_of_Hawick_-_geograph.org.uk_-_7486209.jpg",
+      "license": "https://creativecommons.org/licenses/by-sa/2.0/"
     }
   ];
 
@@ -1397,7 +1448,8 @@
         "Annalong"
       ],
       "end": "Newcastle"
-    }
+    },
+    "a7-selkirk-hawick": {"start": "A7, The Loan junction at Selkirk", "waypoints": ["A7, Ashkirk"], "end": "A7, Galalaw at Hawick"}
   };
 
   // Route types come from each route's reviewed road type and difficulty,
@@ -1575,12 +1627,6 @@
     return 2 * radiusMiles * Math.asin(Math.min(1, Math.sqrt(value)));
   };
 
-  const formatApproach = (miles) => {
-    if (miles < 0.1) return 'Start is here';
-    if (miles < 10) return `${miles.toFixed(1)} mi from you`;
-    return `${Math.round(miles)} mi from you`;
-  };
-
   // Settings → Vehicle details: only routes that suit what the rider rides
   // (native: routeMatchesVehicle). The app sets it at start and on change.
   let riderVehicle = null;
@@ -1729,13 +1775,12 @@
       ? '<p class="route-location-prompt" role="status">Allow location access to sort routes by distance to their start. Tap Near me again to retry.</p>'
       : '';
     root.innerHTML = locationNotice + visible.map((route, index) => {
-      const approach = riderLocation ? formatApproach(haversineMiles(riderLocation, route.start)) : '';
       const eager = routesScreenSeen && index < ROUTE_IMAGE_PREFETCH_COUNT;
       return `<button class="curated-route-card" data-curated-route="${route.id}" aria-label="View ${escapeHtml(route.name)} route overview">
         <img src="${routeCardImage(route)}" data-route-card-image="${route.id}" alt="${escapeHtml(route.alt)}" loading="${eager ? 'eager' : 'lazy'}" fetchpriority="${index < 4 ? 'high' : 'auto'}" decoding="async" referrerpolicy="no-referrer">
         <span class="route-photo-fallback" aria-hidden="true"><svg><use href="#i-route"/></svg></span>
         <span class="route-trace-card">${routeTraceSvg(route)}</span>
-        <span class="curated-route-overlay"><span class="route-region">${escapeHtml(route.region)}</span><strong>${escapeHtml(route.name)}</strong><small>${escapeHtml(route.road)}</small><span class="route-quick-stats">${category === 'near' && approach ? `<b class="route-approach" aria-label="Approximate straight-line distance to the route start: ${escapeHtml(approach)}">${escapeHtml(approach === 'Start is here' ? 'At route start' : `~${approach.replace(' from you', ' to start')}`)}</b>` : ''}<b><svg aria-hidden="true"><use href="#i-route"/></svg>${route.distance} mi</b><b><svg aria-hidden="true"><use href="#i-speedometer"/></svg>${escapeHtml(route.difficulty)}</b><b><svg aria-hidden="true"><use href="#i-history"/></svg>${route.minutes} min</b></span></span>
+        <span class="curated-route-overlay"><span class="route-region">${escapeHtml(route.region)}</span><strong>${escapeHtml(route.name)}</strong><small>${escapeHtml(route.road)}</small><span class="route-quick-stats"><b><svg aria-hidden="true"><use href="#i-route"/></svg>${route.distance} mi</b><b><svg aria-hidden="true"><use href="#i-speedometer"/></svg>${escapeHtml(route.difficulty)}</b><b><svg aria-hidden="true"><use href="#i-history"/></svg>${route.minutes} min</b></span></span>
       </button>`;
     }).join('');
     root.querySelectorAll('img[data-route-card-image]').forEach((image) => image.addEventListener('error', () => {
@@ -1808,14 +1853,14 @@
   function openRoute(id) {
     const route = routes.find((item) => item.id === id);
     if (!route) return;
-    const approach = riderLocation ? formatApproach(haversineMiles(riderLocation, route.start)) : '';
     const backdrop = document.createElement('div');
     backdrop.className = 'route-detail-backdrop';
     backdrop.innerHTML = `<section class="route-detail" role="dialog" aria-modal="true" aria-labelledby="routeDetailTitle">
       <div class="route-detail-photo"><img src="${routeCardImage(route)}" alt="${escapeHtml(route.alt)}" decoding="async" referrerpolicy="no-referrer"><button class="icon-button route-detail-close" aria-label="Close route overview">×</button><div><span>${escapeHtml(route.region)}</span><h2 id="routeDetailTitle">${escapeHtml(route.name)}</h2><p>${escapeHtml(route.road)}</p></div></div>
-      <div class="route-detail-body"><div class="route-detail-stats"><span><b>${route.distance} mi</b>route</span><span><b>${route.minutes} min</b>travel time*</span><span><b>${escapeHtml(route.difficulty)}</b>difficulty</span>${approach ? `<span><b>${escapeHtml(approach.replace(' from you', ''))}</b>to start</span>` : ''}</div>
+      <div class="route-detail-body"><div class="route-detail-stats"><span><b>${route.distance} mi</b>route</span><span><b>${route.minutes} min</b>travel time*</span><span><b>${escapeHtml(route.difficulty)}</b>difficulty</span></div>
+      ${route.vehicleSuitability.includes('van') ? `<div class="safety-box"><svg><use href="#i-shield"/></svg><div><strong>Vehicle restrictions</strong><p>${escapeHtml(route.safety[0])}</p></div></div>` : ''}
       <button class="button primary wide" data-start-full-route>Navigate full route</button>
-      <p class="caption route-action-note">Follow the start, ${route.waypoints.length} planned ${route.waypoints.length === 1 ? 'stop' : 'stops'} and finish in Rider Comms.</p>
+      <p class="caption route-action-note">Follow the start, ${route.waypoints.length} planned ${route.waypoints.length === 1 ? 'stop' : 'stops'} and finish in Rider Comms.${route.vehicleSuitability.includes('van') ? ' The marked points aren’t parking stops.' : ''}</p>
       <div class="route-road-preview-panel">
         <h3>Road-following preview</h3>
         <div class="route-road-preview-media">
@@ -1829,7 +1874,7 @@
       </div>
       <div class="route-itinerary"><h3>Route itinerary</h3><ol>${[route.start, ...route.waypoints, route.end].map((point, index, points) => `<li><span class="route-itinerary-marker">${index === 0 ? 'S' : index === points.length - 1 ? 'F' : index}</span><span><strong>${escapeHtml(index === 0 ? (itineraryLabels[route.id]?.start || 'Start') : index === points.length - 1 ? (itineraryLabels[route.id]?.end || 'Finish') : (itineraryLabels[route.id]?.waypoints[index - 1] || `Stop ${index}`))}</strong><small>${index === 0 ? 'Start' : index === points.length - 1 ? 'Finish' : `Stop ${index} of ${route.waypoints.length}`}</small></span></li>`).join('')}</ol></div><p>${escapeHtml(route.description)}</p><div class="rider-note"><strong>Route note</strong><p>${escapeHtml(route.note)}</p></div>
       <div><h3>Highlights</h3><div class="badge-row"><span class="badge">${escapeHtml(roadTypeLabels[route.roadType.toLowerCase()] || route.roadType)}</span>${route.highlights.map((item) => `<span class="badge">${escapeHtml(item)}</span>`).join('')}</div></div>
-      <div class="safety-box"><svg><use href="#i-shield"/></svg><div><strong>Before you go</strong>${route.safety.map((item) => `<p>${escapeHtml(item)}</p>`).join('')}</div></div>
+      <div class="safety-box"><svg><use href="#i-shield"/></svg><div><strong>Before you go</strong>${route.safety.slice(route.vehicleSuitability.includes('van') ? 1 : 0).map((item) => `<p>${escapeHtml(item)}</p>`).join('')}</div></div>
       <button class="button secondary wide" data-guide-route-start>Directions to starting point</button>
       <a class="button secondary wide" href="${mapsUrl(route)}" target="_blank" rel="noopener">Preview in Google Maps</a>
       <p class="caption route-action-note">*Travel time is an estimate without stops or traffic.${route.waypoints.length > 3 ? ' Google Maps may omit some waypoints on mobile; confirm each stop before riding.' : ''}</p>

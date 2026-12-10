@@ -2,7 +2,7 @@ import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { Platform } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { OnboardingScreen, ONBOARDING_COMPLETED_KEY } from '../../src/screens/OnboardingScreen';
 
@@ -103,21 +103,25 @@ it('walks iPhone riders through map, group ride and sharing without asking for l
       <OnboardingScreen onDone={onDone} />
     </SafeAreaProvider>,
   );
-  expect(screen.getByLabelText('Step 1 of 4')).toBeTruthy();
+  expect(screen.getByText('Step 1 of 4')).toBeTruthy();
   expect(screen.queryByTestId('onboarding-continue')).toBeNull();
 
   await fireEvent.press(screen.getByTestId('onboarding-get-started'));
   expect(screen.getByRole('header', { name: 'Find your way' })).toBeTruthy();
   expect(screen.getByText('Where to?')).toBeTruthy();
-  expect(screen.getByLabelText('Step 2 of 4')).toBeTruthy();
+  expect(screen.getByText('Step 2 of 4')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('onboarding-map-next'));
   expect(screen.getByRole('header', { name: 'Ride and talk together' })).toBeTruthy();
+  expect(screen.getByText('Group Ride')).toBeTruthy();
+  expect(screen.getByText(/host a private ride or join with a code/i)).toBeTruthy();
   expect(screen.getByText('Nearby Voice')).toBeTruthy();
-  expect(screen.getByLabelText('Step 3 of 4')).toBeTruthy();
+  expect(screen.getByText(/start directions, then tap nearby while parked to join/i)).toBeTruthy();
+  expect(screen.getByText(/stays off until you join and ends when your route ends/i)).toBeTruthy();
+  expect(screen.getByText('Step 3 of 4')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('onboarding-ride-next'));
   expect(screen.getByRole('header', { name: 'Your location' })).toBeTruthy();
   expect(screen.getByText(/first use a feature that needs your location/i)).toBeTruthy();
-  expect(screen.getByLabelText('Step 4 of 4')).toBeTruthy();
+  expect(screen.getByText('Step 4 of 4')).toBeTruthy();
   expect(onDone).not.toHaveBeenCalled();
 
   await act(async () => {
@@ -149,12 +153,51 @@ it('ignores a delayed press from an iPhone tour page after that page has changed
   await act(async () => { getStarted(); });
   const goFromMap = buttonHandler('onboarding-map-next');
   await act(async () => { goFromMap(); });
-  expect(screen.getByLabelText('Step 3 of 4')).toBeTruthy();
+  expect(screen.getByText('Step 3 of 4')).toBeTruthy();
   await act(async () => { goFromMap(); getStarted(); });
   expect(screen.getByRole('header', { name: 'Ride and talk together' })).toBeTruthy();
   expect(screen.queryByTestId('onboarding-map-next')).toBeNull();
   expect(screen.queryByTestId('onboarding-continue')).toBeNull();
   await fireEvent.press(screen.getByTestId('onboarding-ride-next'));
-  expect(screen.getByLabelText('Step 4 of 4')).toBeTruthy();
+  expect(screen.getByText('Step 4 of 4')).toBeTruthy();
   expect(onDone).not.toHaveBeenCalled();
+});
+
+it('keeps iPhone actions outside the scrolling copy and lets riders revisit each page', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const onDone = jest.fn();
+  await render(
+    <SafeAreaProvider initialMetrics={{ ...SAFE_AREA_METRICS, frame: { x: 0, y: 0, width: 320, height: 568 } }}>
+      <OnboardingScreen onDone={onDone} />
+    </SafeAreaProvider>,
+  );
+
+  const checkPage = (page: string, primary: string) => {
+    const content = screen.getByTestId('onboarding-' + page + '-content');
+    const controls = screen.getByTestId('onboarding-tour-actions');
+    expect(within(content).getByTestId('onboarding-' + page + '-title')).toBeTruthy();
+    expect(within(content).queryByTestId(primary)).toBeNull();
+    expect(within(controls).getByTestId(primary)).toBeTruthy();
+  };
+  const press = async (id: string) => { await fireEvent.press(screen.getByTestId(id)); };
+  const back = async () => { await fireEvent.press(screen.getByRole('button', { name: 'Back' })); };
+  checkPage('welcome', 'onboarding-get-started');
+  expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  await press('onboarding-get-started');
+  checkPage('map', 'onboarding-map-next');
+  await back();
+  checkPage('welcome', 'onboarding-get-started');
+  await press('onboarding-get-started');
+  await press('onboarding-map-next');
+  checkPage('ride', 'onboarding-ride-next');
+  await press('onboarding-ride-next');
+  checkPage('location', 'onboarding-continue');
+  expect(screen.getByText(/still open the map and search/i)).toBeTruthy();
+  await back();
+  checkPage('ride', 'onboarding-ride-next');
+  await back();
+  checkPage('map', 'onboarding-map-next');
+  expect(onDone).not.toHaveBeenCalled();
+  expect(askPermission).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)).toBeNull();
 });

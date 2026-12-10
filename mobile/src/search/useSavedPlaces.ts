@@ -2,19 +2,20 @@ import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { PlaceResult } from '../api/places';
 import { encodeSavedPlaceRecords, readSavedPlaceRecords, savedPlacesStorageKey, updateSavedPlaceRecords } from './savedPlaces';
-import type { SavedApplePlaces, SavedPlaces, SavedPlaceSlot } from './savedPlaces';
+import type { SavedApplePlaces, SavedPlaces, SavedPlaceSlot, SavedPostcodeQueries } from './savedPlaces';
 
 // Every screen using Home and Work (the map's drawer, Settings) hears about
 // a change made on another, so they never disagree.
 type Records = ReturnType<typeof readSavedPlaceRecords>;
 const listeners = new Set<(riderId: string, saved: Records) => void>();
-const EMPTY: Records = { apple: {}, legacy: {} };
+const EMPTY: Records = { apple: {}, legacy: {}, postcode: {} };
 
 /** Home and Work for this rider, kept on the device (PWA: riderComms.savedPlaces). */
 export function useSavedPlaces(riderId: string | null | undefined): {
   savedPlaces: SavedPlaces;
   savedApplePlaces: SavedApplePlaces;
-  setSavedPlace: (slot: SavedPlaceSlot, place: PlaceResult | null) => void;
+  savedPostcodes: SavedPostcodeQueries;
+  setSavedPlace: (slot: SavedPlaceSlot, place: PlaceResult | null, riderQuery?: string) => void;
 } {
   const [records, setRecords] = React.useState<Records>(EMPTY);
   const current = React.useRef<Records>(EMPTY);
@@ -43,14 +44,15 @@ export function useSavedPlaces(riderId: string | null | undefined): {
     };
   }, [riderId]);
 
-  const setSavedPlace = React.useCallback((slot: SavedPlaceSlot, place: PlaceResult | null) => {
+  const setSavedPlace = React.useCallback((slot: SavedPlaceSlot, place: PlaceResult | null, riderQuery?: string) => {
     if (!riderId) return;
-    const next = updateSavedPlaceRecords(current.current, slot, place);
+    const next = updateSavedPlaceRecords(current.current, slot, place, riderQuery);
+    if (next === current.current) return;
     void AsyncStorage.setItem(savedPlacesStorageKey(riderId), encodeSavedPlaceRecords(next)).catch(() => {
       // Saved places are a convenience; the shortcut asks again next time.
     });
     for (const listener of listeners) listener(riderId, next);
   }, [riderId]);
 
-  return { savedPlaces: records.legacy, savedApplePlaces: records.apple, setSavedPlace };
+  return { savedPlaces: records.legacy, savedApplePlaces: records.apple, savedPostcodes: records.postcode, setSavedPlace };
 }

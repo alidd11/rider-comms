@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { AppState } from 'react-native';
+import { AppState, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { colors, darkColors } from '../../src/theme';
 import type { Announcement } from '../../src/api/client';
 import { ANNOUNCEMENT_CLOSED_KEY, ANNOUNCEMENT_REFRESH_MS, AnnouncementBanner, useAnnouncement } from '../../src/screens/AnnouncementBanner';
 
@@ -78,10 +79,31 @@ test('shows nothing that has already ended, or when storage cannot be read', asy
   expect(screen.queryByTestId('announcement-banner')).toBeNull();
 });
 
-test('an information notice uses the accent colour, a warning the warning colour', async () => {
+test('uses a guidance-style panel and non-interactive green information and amber warning edge glows', async () => {
   const view = await render(<AnnouncementBanner announcement={{ ...winter, tone: 'info' }} top={10} onClose={() => undefined} />);
-  const info = screen.getByTestId('announcement-banner').props.style;
-  await view.rerender(<AnnouncementBanner announcement={winter} top={10} onClose={() => undefined} />);
-  const warning = screen.getByTestId('announcement-banner').props.style;
-  expect(JSON.stringify(info)).not.toEqual(JSON.stringify(warning));
+  const info = StyleSheet.flatten(screen.getByTestId('announcement-banner').props.style);
+  expect(info).toMatchObject({ top: 10, minHeight: 50, borderRadius: 18 });
+  const getGlow = () => screen.getByTestId('announcement-glow', { includeHiddenElements: true });
+  expect(getGlow().props.pointerEvents).toBe('none');
+  expect(getGlow().props.accessibilityElementsHidden).toBe(true);
+  expect(StyleSheet.flatten(within(getGlow()).getByTestId('announcement-glow-rim', { includeHiddenElements: true }).props.style).borderColor).toBe(colors.success);
+
+  await view.rerender(<AnnouncementBanner announcement={winter} top={10} onClose={() => undefined} night />);
+  expect(StyleSheet.flatten(screen.getByTestId('announcement-banner').props.style).backgroundColor).not.toBe(info.backgroundColor);
+  expect(StyleSheet.flatten(within(getGlow()).getByTestId('announcement-glow-rim', { includeHiddenElements: true }).props.style).borderColor).toBe(darkColors.warning);
+
+  await view.rerender(<AnnouncementBanner announcement={winter} top={10} onClose={() => undefined} showGlow={false} />);
+  expect(screen.queryByTestId('announcement-glow', { includeHiddenElements: true })).toBeNull();
+  expect(screen.getByText(winter.title)).toBeTruthy();
+});
+
+test('a positive announcement can use the same full-bleed iPhone surface as errors', async () => {
+  const close = jest.fn();
+  await render(<AnnouncementBanner announcement={{ ...winter, tone: 'info' }} top={67} onClose={close} fused />);
+  const panel = screen.getByTestId('announcement-banner-surface');
+  expect(StyleSheet.flatten(panel.props.style)).toMatchObject({ top: 0, left: 0, right: 0, paddingTop: 67 });
+  expect(panel.props.pointerEvents).toBe('box-none');
+  expect(screen.getByTestId('announcement-banner-backdrop', { includeHiddenElements: true }).props.pointerEvents).toBe('none');
+  await fireEvent.press(screen.getByRole('button', { name: 'Close announcement' }));
+  expect(close).toHaveBeenCalledTimes(1);
 });

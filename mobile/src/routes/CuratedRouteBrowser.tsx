@@ -5,6 +5,7 @@ import {
   Linking,
   Modal,
   PixelRatio,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -17,12 +18,14 @@ import Svg, { Circle, Polyline as SvgPolyline } from 'react-native-svg';
 import MapView, { Marker, Polyline as MapPolyline } from 'react-native-maps';
 import { useAuth } from '../auth/AuthContext';
 import type { InAppNavigationRoute } from '../api/directions';
-import { colors, spacing, pressedFeedback } from '../theme';
+import { colors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
 import { styles } from './CuratedRouteBrowser.styles';
+import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from '../screens/mapSheetSurface';
 import { useSettings } from '../settings/SettingsContext';
+import { RouteStopPins } from '../screens/RouteStopPins';
 import {
   CURATED_ROUTES,
-  googleMapsDirectionsUrl,
+  externalScenicPreview,
   routeMatchesCategory,
   routeMatchesVehicle,
   ROAD_TYPE_LABELS,
@@ -30,12 +33,12 @@ import {
   type RouteCategory,
 } from './curatedRoutes';
 import {
-  distanceMilesToRouteStart,
-  formatApproachDistance,
+  routeMatchesRideWindow,
   sortRoutesForDiscovery,
   type RideWindow,
   type RiderCoordinate,
 } from './routeDiscovery';
+import { VEHICLE_ROUTE_GUIDES } from './vehicleRouteGuides';
 import { routeCardImageSource } from './routeCardAssets';
 import { routeCardImageUri, routeHeroImageUri } from './routeImages';
 import { hasUsableRoadPreview, roadPreviewDiffersFromReviewedDistance } from './routePreview';
@@ -100,20 +103,21 @@ function RouteTrace({ route, width = 132, height = 76 }: { route: CuratedRoute; 
 
 function RouteOverview({
   route,
-  riderLocation,
   onClose,
   onGuideToStart,
   onNavigateFullRoute,
 }: {
   route: CuratedRoute | null;
-  riderLocation: RiderCoordinate | null;
   onClose: () => void;
   onGuideToStart: (route: CuratedRoute) => void;
   onNavigateFullRoute: (route: CuratedRoute) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const inPanel = Platform.OS === 'ios' && height >= COMPACT_MAP_SHEET_MIN_HEIGHT;
+  const controlsTop = (inPanel ? 0 : insets.top) + spacing.sm;
   const { client } = useAuth();
-  const { routeAvoidance } = useSettings();
+  const { routeAvoidance: { highways, tolls, ferries } } = useSettings();
   const [roadPreview, setRoadPreview] = React.useState<InAppNavigationRoute | null>(null);
   const [previewStatus, setPreviewStatus] = React.useState<'loading' | 'ready' | 'unavailable'>('loading');
   const previewMapRef = React.useRef<MapView | null>(null);
@@ -144,7 +148,7 @@ function RouteOverview({
     void client.getDrivingRoute(
       route.start,
       route.end,
-      routeAvoidance,
+      { highways, tolls, ferries },
       undefined,
       route.waypoints,
     ).then((result) => {
@@ -159,23 +163,50 @@ function RouteOverview({
       if (active) setPreviewStatus('unavailable');
     });
     return () => { active = false; };
-  }, [client, route, routeAvoidance.highways, routeAvoidance.tolls, routeAvoidance.ferries]);
+  }, [client, route, highways, tolls, ferries]);
 
   if (!route) return null;
 
   const roadCoordinates = roadPreview?.coordinates.map(({ lat, lon }) => ({ latitude: lat, longitude: lon })) ?? [];
+  const previewCoordinates = Platform.OS === 'ios' ? [
+    ...roadCoordinates,
+    ...[route.start, ...route.waypoints, route.end].map(({ lat, lon }) => ({ latitude: lat, longitude: lon })),
+  ] : roadCoordinates;
   const distanceDiffers = roadPreview
     ? roadPreviewDiffersFromReviewedDistance(route.distanceMiles, roadPreview.distanceMeters)
     : false;
   const credit = `${route.image.author} · ${route.image.licenseName}`;
-  const approach = riderLocation ? formatApproachDistance(distanceMilesToRouteStart(route, riderLocation)) : null;
+  const externalPreview = externalScenicPreview(Platform.OS, route);
+  const roadEstimate = previewStatus === 'ready' && roadPreview && roadCoordinates.length >= 2
+    ? { miles: Math.round(roadPreview.distanceMeters / 1609.344), minutes: Math.ceil(roadPreview.durationSeconds / 60) }
+    : null;
+  const vehicleCaution = route.vehicleSuitability.includes('van') ? route.safetyNotices[0] : undefined;
+  const plannedStops = `${route.waypoints.length} planned ${route.waypoints.length === 1 ? 'stop' : 'stops'}`;
+
 
   return (
-    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={styles.overviewRoot}>
+    <Modal
+      visible
+      animationType="slide"
+      transparent={inPanel}
+      presentationStyle={inPanel ? 'overFullScreen' : 'fullScreen'}
+      onRequestClose={onClose}
+    >
+      <View
+        testID="scenic-route-overview-panel"
+        accessibilityViewIsModal
+        style={[styles.overviewRoot, inPanel && [
+          styles.overviewPanel, mapSheetSurface.shape, mapSheetSurface.fill,
+          { marginTop: mapSheetTopInset(height, insets.top) },
+        ]]}
+      >
         <ScrollView
+          alwaysBounceHorizontal={false}
+          overScrollMode="auto"
           contentContainerStyle={[styles.overviewScroll, { paddingBottom: insets.bottom + spacing.xxl }]}
-          contentInsetAdjustmentBehavior="automatic"
+          contentInsetAdjustmentBehavior="never"
+          alwaysBounceVertical={false}
+          testID="scenic-route-overview-scroll"
         >
           <View style={styles.overviewHero}>
             {imageFailed ? (
@@ -186,29 +217,33 @@ function RouteOverview({
               <Image source={showHeroImage ? { uri: heroImageUri } : routeCardImageSource(route.id)} style={styles.overviewImage} resizeMode="cover" fadeDuration={0} accessibilityLabel={route.image.alt} onError={() => setImageFailed(true)} />
             )}
             <View style={styles.overviewShade} />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close route overview"
-              hitSlop={8}
-              onPress={onClose}
-              style={[styles.closeButton, { top: Math.max(insets.top, spacing.md) }]}
-            >
-              <Ionicons name="close" size={22} color={colors.textPrimary} />
-            </Pressable>
-            <View style={styles.heroCopy}>
+            <View testID="scenic-route-hero-copy" style={[styles.heroCopy, {
+              paddingTop: controlsTop + MIN_TOUCH_TARGET,
+              paddingLeft: insets.left + spacing.lg,
+              paddingRight: insets.right + spacing.lg,
+            }]}>
               <Text style={styles.heroRegion}>{route.region}</Text>
               <Text style={styles.heroTitle}>{route.name}</Text>
               <Text style={styles.heroRoad}>{route.road}</Text>
             </View>
           </View>
 
-          <View style={styles.overviewBody}>
+          <View style={[styles.overviewBody, {
+            paddingLeft: insets.left + spacing.lg,
+            paddingRight: insets.right + spacing.lg,
+          }]}>
             <View style={styles.metaStrip}>
-              <MetaItem icon="navigate-outline" value={`${route.distanceMiles} mi`} label="Route" />
-              <MetaItem icon="time-outline" value={`${route.estimatedDurationMinutes} min`} label="Travel time*" />
+              <MetaItem icon="navigate-outline" value={`${roadEstimate?.miles ?? route.distanceMiles} mi`} label={roadEstimate ? "Route distance" : "Guide distance"} />
+              <MetaItem icon="time-outline" value={`${roadEstimate?.minutes ?? route.estimatedDurationMinutes} min`} label={roadEstimate ? "Drive estimate" : "Guide time"} />
               <MetaItem icon="speedometer-outline" value={route.difficulty} label="Difficulty" />
-              {approach ? <MetaItem icon="locate-outline" value={approach.replace(' from you', '')} label="To start" /> : null}
             </View>
+
+            {vehicleCaution ? (
+              <View style={styles.noticeRow}>
+                <Ionicons name="warning-outline" size={18} color={colors.warning} />
+                <Text style={styles.noticeText}>{vehicleCaution}</Text>
+              </View>
+            ) : null}
 
             <Pressable
               style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}
@@ -222,7 +257,20 @@ function RouteOverview({
               <Ionicons name="navigate" size={19} color={colors.accentText} />
               <Text style={styles.primaryButtonText}>Navigate full route</Text>
             </Pressable>
-            <Text style={styles.estimateNote}>Through the start, {route.waypoints.length} planned {route.waypoints.length === 1 ? 'stop' : 'stops'} and the finish, in order.</Text>
+            <Text style={styles.estimateNote}>Through the start, {plannedStops} and the finish, in order.{vehicleCaution ? ' The marked points aren’t parking stops.' : ''}</Text>
+
+            <View testID="curated-route-itinerary" style={styles.itinerary}>
+              <Text style={styles.sectionTitle}>Route itinerary</Text>
+              {[route.start, ...route.waypoints, route.end].map((point, index, points) => (
+                <View key={`${index}-${point.lat}-${point.lon}`} style={styles.itineraryRow}>
+                  <View style={styles.itineraryIndex}><Text style={styles.itineraryIndexText}>{index === 0 ? 'S' : index === points.length - 1 ? 'F' : index}</Text></View>
+                  <View style={styles.itineraryCopy}>
+                    <Text style={styles.itineraryLabel}>{point.label}</Text>
+                    <Text style={styles.itineraryType}>{index === 0 ? 'Start' : index === points.length - 1 ? 'Finish' : `Stop ${index} of ${route.waypoints.length}`}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
 
             {previewStatus === 'ready' && roadPreview && roadCoordinates.length >= 2 ? (
               <View style={styles.roadPreviewPanel}>
@@ -240,12 +288,13 @@ function RouteOverview({
                     rotateEnabled={false}
                     pitchEnabled={false}
                     toolbarEnabled={false}
-                    onMapReady={() => previewMapRef.current?.fitToCoordinates(roadCoordinates, {
+                    onMapReady={() => previewMapRef.current?.fitToCoordinates(previewCoordinates, {
                       edgePadding: { top: 28, right: 28, bottom: 28, left: 28 },
                       animated: false,
                     })}
                   >
                     <MapPolyline coordinates={roadCoordinates} strokeColor="#4285F4" strokeWidth={5} />
+                    {Platform.OS === 'ios' ? <RouteStopPins stops={route.waypoints} /> : null}
                     <Marker
                       coordinate={{ latitude: route.start.lat, longitude: route.start.lon }}
                       title={`Start: ${route.start.label}`}
@@ -257,9 +306,7 @@ function RouteOverview({
                     />
                   </MapView>
                 </View>
-                <Text style={styles.previewInfo}>
-                  {Math.round(roadPreview.distanceMeters / 1609.344)} mi · {Math.ceil(roadPreview.durationSeconds / 60)} min calculated drive · {route.waypoints.length} planned stops
-                </Text>
+                <Text style={styles.previewInfo}>{plannedStops}</Text>
                 {distanceDiffers ? (
                   <Text style={styles.previewWarning}>Calculated distance differs from the reviewed route. Check the roads before riding.</Text>
                 ) : null}
@@ -277,19 +324,6 @@ function RouteOverview({
               </View>
             )}
 
-            <View style={styles.itinerary}>
-              <Text style={styles.sectionTitle}>Route itinerary</Text>
-              {[route.start, ...route.waypoints, route.end].map((point, index, points) => (
-                <View key={`${index}-${point.lat}-${point.lon}`} style={styles.itineraryRow}>
-                  <View style={styles.itineraryIndex}><Text style={styles.itineraryIndexText}>{index === 0 ? 'S' : index === points.length - 1 ? 'F' : index}</Text></View>
-                  <View style={styles.itineraryCopy}>
-                    <Text style={styles.itineraryLabel}>{point.label}</Text>
-                    <Text style={styles.itineraryType}>{index === 0 ? 'Start' : index === points.length - 1 ? 'Finish' : `Stop ${index} of ${route.waypoints.length}`}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-
             <Text style={styles.overviewDescription}>{route.description}</Text>
             <View style={styles.riderNote}>
               <MaterialCommunityIcons name="map-marker-path" size={22} color={colors.accent} />
@@ -306,7 +340,7 @@ function RouteOverview({
 
             <Text style={styles.sectionTitle}>Before you go</Text>
             <View style={styles.noticeList}>
-              {route.safetyNotices.map((notice) => (
+              {route.safetyNotices.filter((notice) => notice !== vehicleCaution).map((notice) => (
                 <View key={notice} style={styles.noticeRow}>
                   <Ionicons name="warning-outline" size={18} color={colors.warning} />
                   <Text style={styles.noticeText}>{notice}</Text>
@@ -326,15 +360,23 @@ function RouteOverview({
               <Ionicons name="flag-outline" size={19} color={colors.textPrimary} />
               <Text style={styles.secondaryButtonText}>Directions to starting point</Text>
             </Pressable>
-            <Pressable
-              style={({ pressed }) => [styles.secondaryButton, pressed && pressedFeedback]}
-              onPress={() => void openExternalUrl(googleMapsDirectionsUrl(route), 'Try opening your maps app manually.')}
-              accessibilityRole="button"
-            >
-              <MaterialCommunityIcons name="map-marker-path" size={19} color={colors.textPrimary} />
-              <Text style={styles.secondaryButtonText}>Preview in Google Maps</Text>
-            </Pressable>
-            <Text style={styles.estimateNote}>*Travel time is an estimate without stops or traffic.{route.waypoints.length > 3 ? ' Google Maps may omit some waypoints on mobile; confirm each stop before riding.' : ''}</Text>
+            {externalPreview && (
+              <Pressable
+                style={({ pressed }) => [styles.secondaryButton, pressed && pressedFeedback]}
+                onPress={() => void openExternalUrl(externalPreview.url, 'Try opening your maps app manually.')}
+                accessibilityRole="button"
+                accessibilityLabel="Preview in Google Maps"
+              >
+                <MaterialCommunityIcons name="map-marker-path" size={19} color={colors.textPrimary} />
+                <Text style={styles.secondaryButtonText}>Preview in Google Maps</Text>
+              </Pressable>
+            )}
+            {!roadEstimate || externalPreview?.mayOmitWaypoints ? (
+              <Text style={styles.estimateNote}>
+                {!roadEstimate ? 'Guide times exclude stops and traffic.' : ''}
+                {externalPreview?.mayOmitWaypoints ? ' This preview may omit some waypoints on mobile; confirm each stop before riding.' : ''}
+              </Text>
+            ) : null}
 
             <View style={styles.sourceBlock}>
               <Text style={styles.sectionTitle}>Sources & image rights</Text>
@@ -354,6 +396,14 @@ function RouteOverview({
             </View>
           </View>
         </ScrollView>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close route overview"
+          onPress={onClose}
+          style={({ pressed }) => [styles.closeButton, { top: controlsTop, right: insets.right + spacing.md }, pressed && pressedFeedback]}
+        >
+          <Ionicons name="close" size={22} color="#FFFFFF" />
+        </Pressable>
       </View>
     </Modal>
   );
@@ -364,13 +414,11 @@ function CuratedRouteCard({
   width,
   index,
   onPress,
-  approach,
 }: {
   route: CuratedRoute;
   width: number;
   index: number;
   onPress: () => void;
-  approach: string | null;
 }) {
   const [imageFailed, setImageFailed] = React.useState(false);
   const [highResolutionReady, setHighResolutionReady] = React.useState(false);
@@ -427,7 +475,6 @@ function CuratedRouteCard({
       <View style={styles.cardBody}>
         <Text style={styles.cardTitle} numberOfLines={2}>{route.name}</Text>
         <Text style={styles.cardRegion} numberOfLines={1}>{route.region}</Text>
-        {approach ? <Text style={styles.cardApproach}>{approach === 'Start is here' ? 'At route start' : `Approx. ${approach.replace(' from you', ' to start')} · straight line`}</Text> : null}
         <View style={styles.cardStats}>
           <View style={styles.cardStatItem}><Ionicons name="navigate-outline" size={11} color={colors.textMuted} /><Text style={styles.cardStat}>{route.distanceMiles} mi</Text></View>
           <View style={styles.cardStatItem}><Ionicons name="speedometer-outline" size={11} color={colors.textMuted} /><Text style={styles.cardStat}>{route.difficulty[0].toUpperCase() + route.difficulty.slice(1)}</Text></View>
@@ -439,8 +486,9 @@ function CuratedRouteCard({
 }
 
 
-function routeDiscoveryText(route: CuratedRoute): string {
-  return [route.name, route.region, route.road, route.description, route.riderNote, ...route.highlights].join(' ').toLocaleLowerCase();
+function routeDiscoveryText(route: Pick<CuratedRoute, 'name' | 'region' | 'road' | 'description'>
+  & Partial<Pick<CuratedRoute, 'riderNote' | 'highlights'>>): string {
+  return [route.name, route.region, route.road, route.description, route.riderNote, ...(route.highlights ?? [])].join(' ').toLocaleLowerCase();
 }
 
 export function CuratedRouteBrowser({
@@ -461,14 +509,18 @@ export function CuratedRouteBrowser({
   const { width: viewportWidth } = useWindowDimensions();
   const [selectedRoute, setSelectedRoute] = React.useState<CuratedRoute | null>(null);
   // Settings → Vehicle details: only routes that suit what the rider rides.
-  const { riderVehicle } = useSettings();
+  const { riderVehicleEligibility, riderVehicle } = useSettings();
+  const vehicleGuide = VEHICLE_ROUTE_GUIDES.find((guide) => guide.vehicle === riderVehicle);
+  const matchingGuide = vehicleGuide && routeMatchesRideWindow(vehicleGuide, rideWindow)
+    && routeMatchesCategory(vehicleGuide, category) && routeDiscoveryText(vehicleGuide).includes(query.trim().toLocaleLowerCase())
+    ? vehicleGuide : null;
   const routes = React.useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
     return sortRoutesForDiscovery(CURATED_ROUTES, rideWindow, category === 'near' ? riderLocation : null)
-      .filter((route) => routeMatchesVehicle(route, riderVehicle))
+      .filter((route) => riderVehicleEligibility !== null && routeMatchesVehicle(route, riderVehicleEligibility))
       .filter((route) => routeMatchesCategory(route, category))
       .filter((route) => !normalizedQuery || routeDiscoveryText(route).includes(normalizedQuery));
-  }, [category, query, rideWindow, riderLocation, riderVehicle]);
+  }, [category, query, rideWindow, riderLocation, riderVehicleEligibility]);
   const contentWidth = Math.min(viewportWidth - spacing.lg * 2, 720);
   const cardWidth = contentWidth >= 620 ? (contentWidth - spacing.md) / 2 : contentWidth;
 
@@ -476,15 +528,34 @@ export function CuratedRouteBrowser({
     <>
       <View style={styles.cardGrid}>
         {routes.map((route, index) => (
-          <CuratedRouteCard key={route.id} route={route} width={cardWidth} index={index} approach={category === 'near' && riderLocation ? formatApproachDistance(distanceMilesToRouteStart(route, riderLocation)) : null} onPress={() => setSelectedRoute(route)} />
+          <CuratedRouteCard key={route.id} route={route} width={cardWidth} index={index} onPress={() => setSelectedRoute(route)} />
         ))}
       </View>
-      {routes.length === 0 ? (
+      {matchingGuide ? (
+        <View style={styles.vehicleGuide}>
+          <Text style={styles.cardRegion}>Route guide only</Text>
+          <Text accessibilityRole="header" style={styles.cardTitle}>{matchingGuide.name}</Text>
+          <Text style={styles.cardRegion}>{matchingGuide.region} · {matchingGuide.road}</Text>
+          <Text style={styles.cardRegion}>{matchingGuide.distanceMiles} mi · About {matchingGuide.estimatedDurationMinutes} min</Text>
+          <Text style={styles.noticeText}>{matchingGuide.description}</Text>
+          <Text style={styles.noticeText}>{matchingGuide.accessNote}</Text>
+          <Text style={styles.noticeText}>Turn-by-turn directions aren’t available for this guide.</Text>
+          <Pressable accessibilityRole="link" style={styles.vehicleGuideLink}
+            onPress={() => void openExternalUrl(matchingGuide.routeSourceUrl, 'Try opening the guide again when you have a connection.')}>
+            <Text style={styles.sourceLink}>Read official route guide</Text>
+          </Pressable>
+          <Pressable accessibilityRole="link" style={styles.vehicleGuideLink}
+            onPress={() => void openExternalUrl(matchingGuide.conditionsUrl, 'Try checking conditions again when you have a connection.')}>
+            <Text style={styles.sourceLink}>Check route conditions</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {routes.length === 0 && !matchingGuide ? (
         <View style={styles.emptyState}>
           <MaterialCommunityIcons name="routes" size={28} color={colors.textMuted} />
-          {/* A vehicle no reviewed route suits yet (a van or motorhome) gets
+          {/* A vehicle no reviewed route suits yet (such as a pedal bike) gets
               its own message: no filter change would help (PWA: renderRoutes). */}
-          {CURATED_ROUTES.some((route) => routeMatchesVehicle(route, riderVehicle)) ? (
+          {vehicleGuide || CURATED_ROUTES.some((route) => riderVehicleEligibility !== null && routeMatchesVehicle(route, riderVehicleEligibility)) ? (
             <>
               <Text style={styles.emptyTitle}>No curated rides match</Text>
               <Text style={styles.emptyCopy}>Try another category, duration or search. Rider Comms only shows routes we have actually reviewed.</Text>
@@ -500,7 +571,6 @@ export function CuratedRouteBrowser({
       <RouteOverview
         key={selectedRoute?.id ?? 'closed'}
         route={selectedRoute}
-        riderLocation={riderLocation}
         onClose={() => setSelectedRoute(null)}
         onGuideToStart={onGuideToStart}
         onNavigateFullRoute={onNavigateFullRoute}

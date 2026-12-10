@@ -1,4 +1,7 @@
+import { DECISION_ID, parseDecisionNotices, type DecisionNotice } from './decisionNotices.ts';
+import { APPEAL_STATEMENT_LIMIT, type AppealResult, suspensionAppealFromResponse } from './suspensionAppeal.ts';
 import type {
+  BillingPlatform,
   BillingStatus,
   RegroupPoint,
   DirectMessage,
@@ -22,6 +25,27 @@ import type { InAppNavigationRoute, RouteCoordinate } from './directions';
 export type ScenicRouteInput = Omit<ScenicRoute, 'id' | 'createdBy' | 'createdAt'>;
 export interface ScenicRouteFilters { vehicleCategory?: VehicleCategory; roadType?: RoadType; maxDifficulty?: Difficulty }
 
+// Older servers may omit the per-platform verifier status. That is not
+// proof that this device's store can verify a new purchase.
+export type NativeBillingStatus = BillingStatus & {
+  purchasesEnabledByPlatform?: Partial<Record<BillingPlatform, boolean>>;
+};
+
+export interface MemberInboxItem {
+  id: string;
+  title: string;
+  body: string;
+  kind: 'update' | 'offer';
+  startsAt: number;
+  endsAt: number;
+  readAt: number | null;
+}
+
+export interface MemberInboxSnapshot {
+  items: MemberInboxItem[];
+  offersEnabled: boolean;
+}
+
 export type VerifyPurchaseRequest =
   | { platform: 'apple'; transactionId: string }
   | { platform: 'google'; purchaseToken: string; productId: string };
@@ -36,7 +60,7 @@ export interface JoinRideResponse { rideId: string }
 export interface RideResponse { rideId: string; createdBy: string; createdAt: number; memberIds: string[]; shareRideLocation: boolean; code: string | null; regroup?: RegroupPoint | null }
 export interface RideMemberLocation { riderId: string; lat: number; lon: number; updatedAt: number; batteryLow?: boolean }
 export interface PresenceResponse { inZoneWith: string[]; transitions: Array<{ a: string; b: string; type: 'entered' | 'left' }>; radiusMiles: number }
-export interface PlaceSummary { id: string; name: string; address: string; lat: number; lon: number; appleIdentifier?: string }
+export interface PlaceSummary { id: string; name: string; address: string; lat: number; lon: number; appleIdentifier?: string; phone?: string; website?: string }
 /** A place along the route; travelSeconds is the time via it to the end. */
 export interface PlaceAlongRoute extends PlaceSummary { travelSeconds?: number }
 
@@ -88,10 +112,11 @@ export class RiderCommsClient {
   constructor(baseUrl: string, fetchImpl: typeof fetch = fetch, token?: string, onUnauthorized?: () => void, placesProvider?: NativeMapsProvider) {
     this.baseUrl = baseUrl.replace(/\/$/, ''); this.fetchImpl = fetchImpl; this.token = token; this.onUnauthorized = onUnauthorized; this.placesProvider = placesProvider;
   }
-  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 10_000, signal?: AbortSignal): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 10_000, signal?: AbortSignal, appealAuthorization?: string): Promise<T> {
     const headers: Record<string, string> = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (appealAuthorization) headers.Authorization = appealAuthorization;
+    else if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
@@ -102,12 +127,37 @@ export class RiderCommsClient {
       const contentType = res.headers?.get?.('content-type') ?? '';
       const json = contentType.includes('application/json') || !res.headers ? await res.json() : { error: await res.text() };
       if (!res.ok) {
+        if (path.startsWith('/account/decisions')) {
+          if (res.status === 401 && this.token) this.onUnauthorized?.();
+          throw new ApiError(res.status, null);
+        }
+        if (appealAuthorization) throw new ApiError(res.status, null);
+        if ((path === '/auth/login' || path === '/auth/apple/complete') && res.status === 403
+            && (json as { error?: unknown } | null)?.error === 'account_suspended') {
+          const appeal = suspensionAppealFromResponse(res.status, json, this.submitScopedAppeal.bind(this));
+          throw appeal ?? new ApiError(res.status, { error: 'account_suspended' });
+        }
         const wrongPassword = (json as { error?: unknown } | null)?.error === 'invalid_credentials';
         if (res.status === 401 && this.token && !wrongPassword) this.onUnauthorized?.();
         throw new ApiError(res.status, json);
       }
       return json as T;
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); }
+  }
+  private async submitScopedAppeal(path: string, authorization: string, statement: string, signal: AbortSignal): Promise<AppealResult> {
+    return this.sendAppeal(path, statement, signal, authorization);
+  }
+  private async sendAppeal(path: string, statement: string, signal: AbortSignal, authorization?: string): Promise<AppealResult> {
+    try {
+      const result = await this.request<{ ok?: unknown }>('POST', path, { statement }, 10_000, signal, authorization);
+      return result?.ok === true ? 'submitted' : 'unavailable';
+    } catch (error) {
+      if (!(error instanceof ApiError)) return 'unavailable';
+      if (error.status === 409) return 'already_submitted';
+      if (error.status === 404 || error.status === 410) return 'expired';
+      if (error.status === 400) return 'invalid_statement';
+      return error.status === 429 ? 'rate_limited' : 'unavailable';
+    }
   }
   signUp(username: string, email: string, password: string, deviceName = 'Rider Comms mobile'): Promise<SignUpSession> { return this.request('POST', '/auth/signup', { username, email, password, deviceName, acceptTerms: true }); }
   logIn(username: string, password: string, deviceName = 'Rider Comms mobile'): Promise<LoginSession> { return this.request('POST', '/auth/login', { username, password, deviceName }); }
@@ -147,9 +197,9 @@ export class RiderCommsClient {
   reauthenticate(password: string): Promise<{ reauthenticated: true; validForMs: number }> { return this.request('POST', '/auth/reauthenticate', { password }); }
   exportAccountData(): Promise<Record<string, unknown>> { return this.request('GET', '/auth/export'); }
   deleteAccount(): Promise<Record<string, never>> { return this.request('DELETE', '/auth/me'); }
-  getBilling(): Promise<BillingStatus> { return this.request('GET', '/billing'); }
+  getBilling(): Promise<NativeBillingStatus> { return this.request('GET', '/billing'); }
   /** The store can be slow to answer the server, so this waits longer. */
-  verifyPurchase(request: VerifyPurchaseRequest): Promise<BillingStatus> { return this.request('POST', '/billing/verify', request, 20_000); }
+  verifyPurchase(request: VerifyPurchaseRequest): Promise<NativeBillingStatus> { return this.request('POST', '/billing/verify', request, 20_000); }
   createRide(): Promise<CreateRideResponse> { return this.request('POST', '/rides', {}); }
   joinRide(code: string): Promise<JoinRideResponse> { return this.request('POST', '/rides/join', { code }); }
   getRide(id: string): Promise<RideResponse> { return this.request('GET', `/rides/${encodeURIComponent(id)}`); }
@@ -186,6 +236,16 @@ export class RiderCommsClient {
       ...(waypoints?.length ? { waypoints: [...(via ? [via] : []), ...waypoints].map((point) => ({ lat: point.lat, lon: point.lon })) } : via ? { via: { lat: via.lat, lon: via.lon } } : {}),
     }, 12_000);
   }
+  /** Cycling must never fall back to the driving endpoint. */
+  async getCyclingRoute(
+    origin: RouteCoordinate,
+    destination: RouteCoordinate,
+    via?: RouteCoordinate | null,
+    waypoints?: readonly RouteCoordinate[],
+  ): Promise<InAppNavigationRoute> {
+    if (!this.placesProvider) throw new ApiError(503, { error: 'apple_cycling_unavailable' });
+    return this.placesProvider.getCyclingRoute(origin, destination, via, waypoints);
+  }
   /** Petrol (or a café) along the rest of the route, with the time via each. */
   searchAlongRoute(query: string, path: readonly RouteCoordinate[]): Promise<{ places: PlaceAlongRoute[] }> {
     if (this.placesProvider) return this.placesProvider.searchAlongRoute(query, path);
@@ -205,8 +265,9 @@ export class RiderCommsClient {
     return this.request('POST', '/places/nearby', { includedTypes, near: { lat: near.lat, lon: near.lon } });
   }
   /** Search as you type: suggestions within one search session. */
-  suggestPlaces(input: string, near: RouteCoordinate, sessionToken: string): Promise<{ suggestions: PlaceSuggestionSummary[] }> {
+  suggestPlaces(input: string, near: RouteCoordinate | null, sessionToken: string): Promise<{ suggestions: PlaceSuggestionSummary[] }> {
     if (this.placesProvider) return this.placesProvider.suggestPlaces(input, near, sessionToken);
+    if (!near) return Promise.resolve({ suggestions: [] });
     return this.request('POST', '/places/autocomplete', { input, near: { lat: near.lat, lon: near.lon }, sessionToken });
   }
   /** The place a rider picked from suggestions; this ends the session. */
@@ -266,6 +327,33 @@ export class RiderCommsClient {
     return this.request('GET', `/social/events?${query.toString()}`, undefined, Math.max(10_000, waitMs + 5_000));
   }
   getBlockedRiders(): Promise<{ blocked: BlockedRider[] }> { return this.request('GET', '/blocks'); }
+  async getDecisionNotices(signal: AbortSignal): Promise<DecisionNotice[] | null> {
+    try {
+      return parseDecisionNotices(await this.request('GET', '/account/decisions', undefined, 10_000, signal));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  }
+  async markDecisionRead(id: string, signal: AbortSignal): Promise<void> {
+    if (!DECISION_ID.test(id)) throw new Error('Invalid decision identifier');
+    const result = await this.request<{ ok?: unknown }>('POST', `/account/decisions/${id}/read`, undefined, 10_000, signal);
+    if (result?.ok !== true) throw new Error('Decision read not confirmed');
+  }
+  async submitDecisionAppeal(id: string, statement: string, signal: AbortSignal): Promise<AppealResult> {
+    if (!DECISION_ID.test(id)) return 'unavailable';
+    const trimmed = statement.trim();
+    if (!trimmed || trimmed.length > APPEAL_STATEMENT_LIMIT) return 'invalid_statement';
+    return this.sendAppeal(`/account/decisions/${id}/appeal`, trimmed, signal);
+  }
+  getMemberInbox(): Promise<MemberInboxSnapshot> { return this.request('GET', '/inbox'); }
+  setMemberInboxOffers(offersEnabled: boolean): Promise<{ offersEnabled: boolean }> {
+    return this.request('PATCH', '/inbox/preferences', { offersEnabled });
+  }
+  markMemberInboxRead(id: string): Promise<{ readAt: number }> {
+    return this.request('POST', `/inbox/${encodeURIComponent(id)}/read`);
+  }
+
   /** Push notifications on this phone (backend/src/routes/push.ts). */
   registerPushToken(token: string): Promise<Record<string, never>> { return this.request('PUT', '/push/subscriptions', { kind: 'expo', token }); }
   unregisterPushToken(token: string): Promise<Record<string, never>> { return this.request('DELETE', '/push/subscriptions', { address: token }); }

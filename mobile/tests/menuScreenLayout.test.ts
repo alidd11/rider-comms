@@ -9,7 +9,7 @@ const events = readFileSync(new URL('../../docs/app/18-map-init-events.js', impo
 
 test('Menu stays fixed when content fits but never traps short-screen accessibility users', () => {
   assert.match(native, /scrollEnabled=\{menuNeedsScroll\}/);
-  assert.match(native, /menuContentHeight > menuHeight \+ 2/);
+  assert.match(native, /menuContentHeight > menuHeight \+ StyleSheet\.hairlineWidth/);
   assert.match(native, /onContentSizeChange=/);
   assert.match(native, /minHeight: 50/);
   assert.match(styles, /\.app-menu\.app-menu-needs-scroll\{overflow-y:auto/);

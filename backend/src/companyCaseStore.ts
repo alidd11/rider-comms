@@ -5,7 +5,21 @@ import { roleCan } from './staffRoles.ts';
 import type { StaffRole } from './staffRoles.ts';
 
 /** Manually created internal work items. No customer messages, finance
- * accounting, legal deadline calculations or automatic rider contact. */
+ * accounting or automatic rider contact. Privacy cases start with the
+ * statutory one-month target; staff can change it (an extension, say). */
+/**
+ * The UK GDPR deadline for answering a rider's rights request: one calendar
+ * month from the day it arrives, to the same date next month, or the month's
+ * last day when it has no such date (31 January is due 28 or 29 February).
+ * Due by the end of that day (UTC).
+ */
+export function privacyRequestDueAt(receivedAt: number): number {
+  const received = new Date(receivedAt);
+  const year = received.getUTCFullYear(), month = received.getUTCMonth() + 1;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Date.UTC(year, month, Math.min(received.getUTCDate(), lastDay), 23, 59, 59, 999);
+}
+
 export const CASE_KINDS = ['support', 'appeal', 'privacy', 'incident'] as const;
 export type CaseKind = (typeof CASE_KINDS)[number];
 export const CASE_STATUSES = ['open', 'in_progress', 'waiting', 'resolved', 'closed'] as const;
@@ -153,12 +167,14 @@ export class CompanyCaseStore {
         if (!rider.rowCount) return null;
       }
       const now = Date.now(), id = randomUUID();
+      // Privacy requests (access, deletion, correction) have a legal deadline.
+      const dueAt = input.kind === 'privacy' ? privacyRequestDueAt(now) : null;
       const { rows } = await client.query<CaseRow>(
         `INSERT INTO company_cases (id, kind, title, description, priority,
-         subject_rider_id, created_by, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING *`,
+         subject_rider_id, created_by, created_at, updated_at, due_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9) RETURNING *`,
         [id, input.kind, input.title, input.description, input.priority,
-          input.subjectRiderId, input.actorId, now],
+          input.subjectRiderId, input.actorId, now, dueAt],
       );
       await appendEvent(client, id, input.actorId, 'created', 'Internal case created', null, 'open', now);
       return toCase(rows[0]!);
@@ -188,6 +204,11 @@ export class CompanyCaseStore {
       let event: string;
       if (input.action === 'status') {
         const value = input.value;
+        if (row.kind === 'appeal' && (value === 'resolved' || value === 'closed' ||
+          row.status === 'resolved' || row.status === 'closed')) {
+          const linked = await client.query('SELECT 1 FROM decision_appeals WHERE case_id = $1', [input.id]);
+          if (linked.rowCount) return { ok: false, error: 'invalid_transition' };
+        }
         if (!isCaseStatus(value)) return { ok: false, error: 'invalid_transition' };
         const nextByStatus: Record<CaseStatus, readonly CaseStatus[]> = {
           open: ['in_progress', 'waiting', 'resolved'],

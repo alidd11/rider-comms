@@ -73,18 +73,19 @@ function Separator({ inset }: { inset: number }): React.JSX.Element {
 
 /** A Settings-root row: coloured round icon, title, the current choice in
  * grey when there is one, chevron. */
-export function CategoryRow({ icon, customIcon, tint, title, value, first = false, onPress }: {
+export function CategoryRow({ icon, customIcon, tint, title, value, spokenValue, first = false, onPress }: {
   icon?: IconName;
   /** For glyphs Ionicons lacks (the motorbike), drawn white at 22pt. */
   customIcon?: React.ReactNode;
   tint: string;
   title: string;
   value?: string;
+  spokenValue?: string;
   first?: boolean;
   onPress: () => void;
 }): React.JSX.Element {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, ui.categoryRow, pressed && ui.pressed]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={[title, spokenValue ?? value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, ui.categoryRow, pressed && ui.pressed]}>
       {first ? null : <Separator inset={60} />}
       <View style={[ui.categoryIcon, { backgroundColor: tint }, usesInsetSettings && menuChrome.iconTile]}>
         {customIcon ?? (icon ? <Ionicons name={icon} size={usesInsetSettings ? 19 : 17} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} /> : null)}
@@ -233,7 +234,7 @@ const ui = StyleSheet.create({
   // stays on one line, as in iOS Settings, so every row keeps its height.
   categoryTitle: { flex: undefined, flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   categoryValue: { flexShrink: 1, maxWidth: undefined },
-  danger: { color: '#F07474' },
+  danger: { color: usesInsetSettings ? colors.danger : '#F07474' },
   stackRow: { flexDirection: 'column', alignItems: 'stretch', gap: 10, paddingVertical: 14 },
   segmented: { flexDirection: 'row', padding: 3, borderRadius: 999 },
   segment: { flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },

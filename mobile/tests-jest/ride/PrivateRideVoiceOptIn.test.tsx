@@ -475,3 +475,27 @@ test('retry voice never cancels an explicit local mute', async () => {
   expect(screen.getByLabelText('Unmute your microphone')).toBeTruthy();
   expect(mockVox).not.toHaveBeenCalledWith(true);
 });
+
+test('late events from an old room cannot break a replacement group voice connection', async () => {
+  mockRide = { rideId: 'ride-one', isHost: false };
+  mockOptIn = true;
+  const view = await render(<RideBar />);
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  const previous = mockRoom.mock.lastCall?.[0];
+  await roomEvent('onConnected');
+  await roomEvent('onError', new Error('network dropped'));
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  await fireEvent.press(screen.getByLabelText('Retry voice connection'));
+  await waitFor(() => expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  await roomEvent('onConnected');
+  await act(async () => {
+    previous.onDisconnected();
+    previous.onError(new Error('old room'));
+    previous.onMediaDeviceFailure();
+  });
+  expect(screen.getAllByText('Voice connected').length).toBeGreaterThan(0);
+  expect(screen.queryByText('Voice unavailable')).toBeNull();
+  expect(mockSetMuted).not.toHaveBeenCalled();
+  await view.unmount();
+});

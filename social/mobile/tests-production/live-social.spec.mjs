@@ -160,6 +160,9 @@ test('shows the real feed, reports a post, shares a photo and deletes it', async
   await (await chooser).setFiles({ name: 'ride.png', mimeType: 'image/png', buffer: PIXEL });
   await page.getByRole('button', { name: 'Review post' }).click();
   await expect(page.getByText('Everyone in the Rider Social test')).toBeVisible();
+  await expect(page.getByText('Other invited testers can see this post.', { exact: false })).toBeVisible();
+  await expect(page.getByText('GPS metadata is removed, but route maps', { exact: false })).toBeVisible();
+  expect(state.created).toEqual([]);
   await expect(page.getByRole('radio', { name: /Audience/ })).toHaveCount(0);
   await page.getByLabel('Create caption').fill('First photo from the test');
   await page.getByRole('button', { name: 'Share post' }).click();
@@ -176,6 +179,38 @@ test('shows the real feed, reports a post, shares a photo and deletes it', async
   await mine.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(mine).toHaveCount(0);
   await expect(page.getByText('Post deleted.')).toBeVisible();
+});
+
+test('can preview manually entered ride statistics without saving or publishing', async ({ page }) => {
+  const state = { posts: [], calls: [], uploads: [], created: [], reports: [] };
+  await mockApi(page, state);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Create' }).click();
+  await page.getByRole('button', { name: 'Preview a ride recap' }).click();
+  await expect(page.getByText(/does not import rides from Rider Comms/)).toBeVisible();
+  await page.getByRole('button', { name: 'Preview recap' }).click();
+  await expect(page.getByRole('alert')).toHaveText(/Enter ride time/);
+  await page.getByLabel('Ride time (minutes)').fill('65');
+  await page.getByRole('button', { name: 'Preview recap' }).click();
+  const preview = page.getByTestId('manual-recap-card');
+  await expect(preview.getByText('1 h 5 min')).toBeVisible();
+  await expect(preview.getByText('Distance', { exact: true })).toHaveCount(0);
+  await expect(preview.getByText('Riders', { exact: true })).toHaveCount(0);
+
+  await page.getByLabel('Distance (miles, optional)').fill('0');
+  await page.getByLabel('Riders including you (optional)').fill('3');
+  await page.getByRole('button', { name: 'Preview recap' }).click();
+  await expect(preview.getByText('0 mi')).toBeVisible();
+  await expect(preview.getByText('3', { exact: true })).toBeVisible();
+  await expect(preview.getByText('Preview only. No map. Nothing is shared.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Share post' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close ride recap preview' }).click();
+  await page.getByRole('button', { name: 'Preview a ride recap' }).click();
+  await expect(page.getByLabel('Ride time (minutes)')).toHaveValue('');
+  await expect(page.getByLabel('Distance (miles, optional)')).toHaveValue('');
+  await expect(page.getByLabel('Riders including you (optional)')).toHaveValue('');
+  expect(state.uploads).toEqual([]);
+  expect(state.created).toEqual([]);
 });
 
 test('says so when the feed can’t load, and retries', async ({ page }) => {
@@ -486,6 +521,8 @@ test('likes and saved posts survive a fresh app session', async ({ page }) => {
 });
 
 test('For you retries independently and appends older Reel pages', async ({ page }) => {
+  // The retry, feed switching and pagination are separate browser waits.
+  test.setTimeout(60_000);
   const first = post('for-you-first', other, 'First discovery Reel', { kind: 'reel' });
   const second = post('for-you-next', other, 'Older discovery Reel', { kind: 'reel' });
   first.media[0].kind = second.media[0].kind = 'video';

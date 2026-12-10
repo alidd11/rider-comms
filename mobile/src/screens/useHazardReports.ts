@@ -10,6 +10,7 @@ import { HAZARD_TYPE_META } from './HazardReportSheet';
 // Navigation updates GPS frequently; keep the hazard network refresh on a
 // one-minute cadence while recomputing route-relative distance locally.
 const HAZARD_REFRESH_INTERVAL_MS = 60_000;
+const HAZARD_CONFIRMATION_MS = 5_000;
 // A report made with no signal is kept and retried, because riders lose
 // signal on exactly the roads worth reporting. After half an hour the
 // hazard may be gone, so an unsent report is dropped.
@@ -46,7 +47,13 @@ export function parseQueuedReports(raw: string | null): QueuedReport[] {
 
 /** Shown on the map while reports wait for signal (PWA: the same toast). */
 export function queuedReportsText(count: number): string {
-  return count === 1 ? 'Road report waiting for signal.' : `${count} road reports waiting for signal.`;
+  return count === 1 ? 'Road report waiting to send.' : `${count} road reports waiting to send.`;
+}
+
+function canRetryReport(error: unknown): boolean {
+  // Don't replay a report the service has actually rejected, including a
+  // rate limit. Network failure, request timeout and transient 5xx can recover.
+  return !(error instanceof ApiError) || error.status === 408 || error.status >= 500;
 }
 
 function apiErrorCode(error: unknown): string {
@@ -93,8 +100,17 @@ export function useHazardReports(
   const pendingHazardReportLocation = React.useRef<{ lat: number; lon: number } | null>(null);
   const [reportSheetOpen, setReportSheetOpen] = React.useState(false);
   const [reportNotice, setReportNotice] = React.useState<{ hazardId: string; text: string } | null>(null);
+  React.useEffect(() => {
+    if (!reportNotice) return;
+    const timer = setTimeout(() => setReportNotice(null), HAZARD_CONFIRMATION_MS);
+    return () => clearTimeout(timer);
+  }, [reportNotice]);
   const hazardsRef = React.useRef(hazards);
   hazardsRef.current = hazards;
+  // A refresh that started before a successful report (or a fresher refresh)
+  // must not replace the map with an older snapshot.
+  const hazardVersion = React.useRef(0);
+  const appliedHazardVersion = React.useRef(0);
   const [queuedReports, setQueuedReports] = React.useState<QueuedReport[]>([]);
   const queuedReportsRef = React.useRef(queuedReports);
   queuedReportsRef.current = queuedReports;
@@ -130,10 +146,14 @@ export function useHazardReports(
     async function fetchHazards() {
       const location = currentLocationRef.current;
       if (!location) return;
+      const version = ++hazardVersion.current;
       try {
         const { hazards: fetched } = await client.getNearbyHazards(location.lat, location.lon);
         // A reply without a list keeps the last one (web: loadNearbyHazards).
-        if (!cancelled && Array.isArray(fetched)) setHazards(fetched);
+        if (!cancelled && version > appliedHazardVersion.current && Array.isArray(fetched)) {
+          appliedHazardVersion.current = version;
+          setHazards(fetched);
+        }
       } catch {
         // Nearby hazards are a secondary layer on top of the core map.
       }
@@ -185,14 +205,15 @@ export function useHazardReports(
       const text = alreadyReported ? `${label} already reported here. Thanks for confirming it.` : `${label} reported.`;
       setReportNotice({ hazardId: created.id, text });
       announceRef.current(text);
+      appliedHazardVersion.current = ++hazardVersion.current;
       setHazards((current) => [created, ...current.filter((hazard) => hazard.id !== created.id)]);
       setSelectedHazardId(created.id);
     } catch (error) {
-      if (!(error instanceof ApiError)) {
-        // No answer from the server: keep the report and send it once
-        // there's signal, rather than stopping the rider with an alert.
+      if (canRetryReport(error)) {
+        // Keep a temporary failure queued rather than interrupting the rider
+        // or showing a success that the server has not acknowledged.
         setQueuedReports((current) => [...current, { hazardType, lat: reportLocation.lat, lon: reportLocation.lon, queuedAt: Date.now() }]);
-        announceRef.current(`No signal. Your ${label.toLowerCase()} report will send when you’re back in signal.`);
+        announceRef.current(`Your ${label.toLowerCase()} report is waiting to send. We’ll try again shortly.`);
         return;
       }
       const code = apiErrorCode(error);
@@ -219,15 +240,16 @@ export function useHazardReports(
           for (const report of queuedReportsRef.current) {
             const label = HAZARD_TYPE_META[report.hazardType].label;
             if (Date.now() - report.queuedAt > QUEUED_REPORT_MAX_AGE_MS) {
-              announceRef.current(`Couldn’t send your earlier ${label.toLowerCase()} report. There was no signal for too long.`);
+              announceRef.current(`Couldn’t send your earlier ${label.toLowerCase()} report before it expired.`);
             } else {
               try {
                 const created = await client.createHazard(report.hazardType, report.lat, report.lon);
+                appliedHazardVersion.current = ++hazardVersion.current;
                 setHazards((current) => [created, ...current.filter((hazard) => hazard.id !== created.id)]);
                 announceRef.current(`${label} report sent.`);
               } catch (error) {
-                // Still no signal: try again on the next tick.
-                if (!(error instanceof ApiError)) break;
+                if (canRetryReport(error)) break;
+                announceRef.current(`Couldn’t send your earlier ${label.toLowerCase()} report. It wasn’t accepted.`);
               }
             }
             setQueuedReports((current) => current.filter((entry) => entry !== report));
@@ -244,13 +266,10 @@ export function useHazardReports(
     try {
       if (direction === 'confirm') await client.confirmHazard(hazardId);
       else await client.denyHazard(hazardId);
-      setHazards((current) =>
-        current.map((h) =>
-          h.id === hazardId
-            ? { ...h, confirmations: h.confirmations + (direction === 'confirm' ? 1 : 0), denials: h.denials + (direction === 'deny' ? 1 : 0) }
-            : h
-        )
-      );
+      appliedHazardVersion.current = ++hazardVersion.current;
+      // The response acknowledges the request, not a count change: votes
+      // from the reporter or repeated votes can be no-ops. Keep server counts
+      // until the already-scheduled refresh rather than inventing a vote.
     } catch (error) {
       const code = apiErrorCode(error);
       Alert.alert(

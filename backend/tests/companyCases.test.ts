@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { authenticatedFetch, postJson, startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
-import { parseCaseCursor, caseKindsForRole, canAccessCaseKind } from '../src/companyCaseStore.ts';
+import { parseCaseCursor, caseKindsForRole, canAccessCaseKind, privacyRequestDueAt } from '../src/companyCaseStore.ts';
 
 const hasDatabase = Boolean(process.env.DATABASE_URL);
 const ADMIN = 'rider_caseadmin';
@@ -21,6 +21,11 @@ describe('company case domain helpers', () => {
     assert.deepEqual(caseKindsForRole('moderator'), ['appeal']);
     assert.deepEqual(caseKindsForRole('admin'), ['support', 'appeal', 'privacy', 'incident']);
     assert.equal(canAccessCaseKind('support', 'privacy'), false);
+    const utc = (text: string) => Date.parse(`${text}Z`);
+    assert.equal(privacyRequestDueAt(utc('2026-03-03T10:00:00')), utc('2026-04-03T23:59:59.999'));
+    assert.equal(privacyRequestDueAt(utc('2027-01-31T08:00:00')), utc('2027-02-28T23:59:59.999'));
+    assert.equal(privacyRequestDueAt(utc('2028-01-31T08:00:00')), utc('2028-02-29T23:59:59.999'));
+    assert.equal(privacyRequestDueAt(utc('2026-12-15T00:00:00')), utc('2027-01-15T23:59:59.999'));
     assert.equal(canAccessCaseKind('moderator', 'incident'), false);
     assert.equal(parseCaseCursor(null), null);
     assert.equal(parseCaseCursor('oops'), undefined);
@@ -164,9 +169,13 @@ describe('company case API and audit', { skip: !hasDatabase && 'DATABASE_URL not
   });
 
   it('serialises competing updates and forbids assigning a privacy case to support staff', async () => {
+    const before = Date.now();
     const privacy = await create(ADMIN, 'privacy', 'Privacy request intake validation');
     assert.equal(privacy.status, 201);
-    const id = (await privacy.json() as { item: { id: string } }).item.id;
+    const created = (await privacy.json() as { item: { id: string; dueAt: number | null } }).item;
+    const id = created.id;
+    // A privacy request starts with its one-month legal deadline.
+    assert.ok(created.dueAt === privacyRequestDueAt(before) || created.dueAt === privacyRequestDueAt(Date.now()));
     const wrongAssignee = await postJson(ctx, ADMIN, caseUrl(id) + '/assign', {
       expectedVersion: 1, note: 'Attempt cross-team assignment', assigneeId: SUPPORT,
     });

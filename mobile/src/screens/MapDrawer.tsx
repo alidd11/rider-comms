@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AccessibilityInfo, Alert, Animated, Easing, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, Easing, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LayoutChangeEvent, StyleProp, ViewStyle } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,15 +8,14 @@ import * as Haptics from 'expo-haptics';
 import { resolveSavedApplePlace } from '../api/nativeMapKitPlaces';
 import type { PlaceResult } from '../api/places';
 import { useAuth } from '../auth/AuthContext';
-import { parseRecentPlaces, recentPlacesStorageKey } from '../search/recentPlaces';
+import { parseRecentPlaces, parseRecentSearchQueries, recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../search/recentPlaces';
 import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
 import { colors, MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../theme';
 import { PlaceSearchBar } from './PlaceSearchBar';
+import { mapSheetSurface } from './mapSheetSurface';
 import { PlaceBadge } from '../components/PlaceBadge';
-import { distanceBetweenMeters, formatPlaceDistance } from '../api/places';
-import { useSettings } from '../settings/SettingsContext';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 
 /** How far a slide has to travel before the drawer opens or closes. */
@@ -45,6 +44,7 @@ export interface MapDrawerProps {
   /** The drawer's resting height, so the map's controls can sit above it. */
   onPeekHeight: (height: number) => void;
   bottomInset: number;
+  destinationSearchRequest?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -54,13 +54,20 @@ export interface MapDrawerProps {
  * its handle for recent places.
  */
 export function MapDrawer({
-  near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style,
+  near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style, destinationSearchRequest = 0,
 }: MapDrawerProps): React.JSX.Element {
   const { riderId } = useAuth();
-  const { unitSystem } = useSettings();
+  const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
-  const { savedPlaces, savedApplePlaces, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
+  const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
   const searchRef = React.useRef<PlaceSearchHandle>(null);
+  const [searchShowing, setSearchShowing] = React.useState(false);
+  const handledSearchRequest = React.useRef(destinationSearchRequest);
+  React.useEffect(() => {
+    if (destinationSearchRequest === handledSearchRequest.current) return;
+    handledSearchRequest.current = destinationSearchRequest;
+    searchRef.current?.open();
+  }, [destinationSearchRequest]);
 
   // Home and Work: start the route, or choose the place the first time
   // (they can also be set in Settings, Map & navigation).
@@ -68,6 +75,11 @@ export function MapDrawer({
   React.useEffect(() => () => { lookupRef.current += 1; }, [riderId, savedApplePlaces]);
   const openSavedPlace = async (slot: SavedPlaceSlot) => {
     const lookup = ++lookupRef.current;
+    const postcode = savedPostcodes[slot];
+    if (postcode) {
+      searchRef.current?.open({ initialQuery: postcode });
+      return;
+    }
     const appleId = savedApplePlaces[slot];
     if (appleId) {
       try {
@@ -87,12 +99,13 @@ export function MapDrawer({
   const editSavedPlace = (slot: SavedPlaceSlot) => {
     const label = SAVED_PLACE_LABELS[slot];
     const place = savedPlaces[slot];
-    if (!place && !savedApplePlaces[slot]) {
+    const postcode = savedPostcodes[slot];
+    if (!place && !savedApplePlaces[slot] && !postcode) {
       searchRef.current?.open({ saveAs: slot });
       return;
     }
-    Alert.alert(label, place ? `${place.name}${place.address ? `, ${place.address}` : ''}` : 'Manage this saved Apple Maps place.', [
-      { text: `Change ${label}`, onPress: () => searchRef.current?.open({ saveAs: slot, current: place }) },
+    Alert.alert(label, postcode ?? (place ? `${place.name}${place.address ? `, ${place.address}` : ''}` : 'Manage this saved Apple Maps place.'), [
+      { text: `Change ${label}`, onPress: () => searchRef.current?.open({ saveAs: slot, current: place, initialQuery: postcode }) },
       { text: `Remove ${label}`, style: 'destructive', onPress: () => saveSavedPlace(slot, null) },
       { text: 'Cancel', style: 'cancel' },
     ]);
@@ -110,7 +123,8 @@ export function MapDrawer({
   const [peekHeight, setPeekHeight] = React.useState(0);
   const maxOpenHeight = Math.max(MIN_OPEN_HEIGHT, Math.round(windowHeight - insets.top - OPEN_TOP_CLEARANCE - peekHeight));
   const [emptyContentHeight, setEmptyContentHeight] = React.useState(INITIAL_EMPTY_CONTENT_HEIGHT);
-  const openHeight = recentPlaces.length > 0
+  const hasRecents = recentPlaces.length > 0 || recentQueries.length > 0;
+  const openHeight = hasRecents
     ? maxOpenHeight
     : Math.min(maxOpenHeight, emptyContentHeight + spacing.md);
   const openHeightRef = React.useRef(openHeight);
@@ -134,7 +148,10 @@ export function MapDrawer({
   React.useEffect(() => {
     const listener = visibleHeight.addListener(({ value }) => { currentHeight.current = value; });
     void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => { reduceMotion.current = enabled; }).catch(() => {});
-    return () => visibleHeight.removeListener(listener);
+    return () => {
+      visibleHeight.stopAnimation();
+      visibleHeight.removeListener(listener);
+    };
   }, [visibleHeight]);
 
   const settleTo = React.useCallback((target: number) => {
@@ -153,6 +170,13 @@ export function MapDrawer({
   React.useEffect(() => {
     if (!riderId) return;
     let cancelled = false;
+    setRecentQueries([]);
+    setRecentPlaces([]);
+    if (Platform.OS === 'ios') {
+      AsyncStorage.getItem(recentSearchQueriesStorageKey(riderId))
+        .then((raw) => { if (!cancelled) setRecentQueries(parseRecentSearchQueries(raw)); })
+        .catch(() => {});
+    }
     AsyncStorage.getItem(recentPlacesStorageKey(riderId))
       .then((raw) => { if (!cancelled) setRecentPlaces(parseRecentPlaces(raw)); })
       .catch(() => { if (!cancelled) setRecentPlaces([]); });
@@ -185,21 +209,22 @@ export function MapDrawer({
 
   const measurePeek = React.useCallback((event: LayoutChangeEvent) => {
     // Only the resting drawer sets the controls' height, never one mid-slide.
-    if (!openRef.current && currentHeight.current < 1) {
+    if (!searchShowing && !openRef.current && currentHeight.current < 1) {
       setPeekHeight(event.nativeEvent.layout.height);
       onPeekHeight(event.nativeEvent.layout.height);
     }
-  }, [onPeekHeight]);
+  }, [onPeekHeight, searchShowing]);
 
   return (
     <View
-      style={[styles.drawer, { paddingBottom: bottomPad }, style]}
+      style={[styles.drawer, mapSheetSurface.shape, { paddingBottom: bottomPad }, style, searchShowing && styles.drawerBehindSearch]}
+      pointerEvents={searchShowing ? 'box-none' : 'auto'}
       onLayout={measurePeek}
       testID="map-drawer"
       accessibilityLabel="Where to"
       {...panResponder.panHandlers}
     >
-      <Pressable
+      {!searchShowing && <Pressable
         accessibilityRole="button"
         accessibilityLabel={open ? 'Hide recent places' : 'Show recent places'}
         accessibilityState={{ expanded: open }}
@@ -209,10 +234,12 @@ export function MapDrawer({
         testID="map-drawer-handle"
       >
         <View style={styles.handle} />
-      </Pressable>
+      </Pressable>}
 
-      <PlaceSearchBar ref={searchRef} near={near} onRequestLocation={onRequestLocation} onSelect={onSelectPlace} onSave={saveSavedPlace} />
+      <PlaceSearchBar ref={searchRef} near={near} onRequestLocation={onRequestLocation} onSelect={onSelectPlace} onSave={saveSavedPlace}
+        onMapSearchVisibilityChange={setSearchShowing} />
 
+      {!searchShowing && <>
       <View style={styles.shortcuts}>
         <Pressable accessibilityRole="button" accessibilityLabel="Group Ride"
           onPress={onGroupRide} testID="drawer-group-ride"
@@ -228,16 +255,15 @@ export function MapDrawer({
         {SAVED_PLACE_SLOTS.map((slot) => {
           const label = SAVED_PLACE_LABELS[slot];
           const place = savedPlaces[slot];
-          // Like Google Maps: how far it is, or that it still needs setting.
-          const distance = place && near ? formatPlaceDistance(distanceBetweenMeters(near, place), unitSystem) : '';
-          const isSaved = Boolean(place || savedApplePlaces[slot]);
-          const detail = place ? distance || place.address : isSaved ? 'Saved' : `Set ${label.toLowerCase()}`;
+          const postcode = savedPostcodes[slot];
+          const isSaved = Boolean(place || savedApplePlaces[slot] || postcode);
+          const detail = postcode ?? (place?.address || (isSaved ? 'Saved' : `Set ${label.toLowerCase()}`));
           return (
             <Pressable
               key={slot}
               accessibilityRole="button"
-              accessibilityLabel={place ? `${label}, ${place.name}${distance ? `, ${distance}` : ''}` : isSaved ? label : `Set ${label}`}
-              accessibilityHint={isSaved ? `Starts the route to ${label.toLowerCase()}. Press and hold to change it.` : `Choose your ${label.toLowerCase()} address`}
+              accessibilityLabel={postcode ? `${label}, ${postcode}` : place ? `${label}, ${place.name}` : isSaved ? label : `Set ${label}`}
+              accessibilityHint={postcode ? 'Searches your saved postcode. Press and hold to change it.' : isSaved ? `Starts the route to ${label.toLowerCase()}. Press and hold to change it.` : `Choose your ${label.toLowerCase()} address`}
               accessibilityActions={isSaved ? [{ name: 'longpress', label: `Change or remove ${label}` }] : undefined}
               onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'longpress') editSavedPlace(slot); }}
               onPress={() => void openSavedPlace(slot)}
@@ -275,7 +301,7 @@ export function MapDrawer({
         pointerEvents={open ? 'auto' : 'none'}
       >
         <View style={[styles.recent, { height: openHeight + bottomPad }]} testID="map-drawer-recent">
-          {recentPlaces.length === 0 ? (
+          {!hasRecents ? (
             <View style={styles.empty} testID="map-drawer-empty" onLayout={({ nativeEvent: { layout } }) => {
               if (layout.height > 0) setEmptyContentHeight(Math.ceil(layout.height));
             }}>
@@ -283,8 +309,22 @@ export function MapDrawer({
               <Text style={styles.emptyText}>Use Where to? to look up a destination.</Text>
             </View>
           ) : (
-            <ScrollView style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
+            <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
               <Text style={styles.recentTitle} accessibilityRole="header">Recent</Text>
+              {recentQueries.map((query) => (
+                <Pressable
+                  key={query}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Search again: ${query}`}
+                  onPress={() => { onOpenChange(false); searchRef.current?.open({ initialQuery: query }); }}
+                  style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
+                >
+                  <PlaceBadge kind="recent" />
+                  <View style={styles.recentCopy}>
+                    <Text numberOfLines={2} style={styles.recentName}>{query}</Text>
+                  </View>
+                </Pressable>
+              ))}
               {recentPlaces.map((place) => (
                 <Pressable
                   key={place.id}
@@ -307,6 +347,7 @@ export function MapDrawer({
           )}
         </View>
       </Animated.View>
+      </>}
     </View>
   );
 }
@@ -320,13 +361,9 @@ const styles = StyleSheet.create({
     zIndex: 12,
     paddingTop: spacing.xs,
     paddingHorizontal: spacing.md,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: 0,
-    borderColor: colors.border,
     backgroundColor: colors.surface,
   },
+  drawerBehindSearch: { borderWidth: 0, backgroundColor: 'transparent' },
   // 32 tall plus the 8pt hit slop on each side meets the 48pt touch minimum.
   handleButton: { alignSelf: 'center', width: 88, height: 32, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xs },
   handle: { width: 40, height: 5, borderRadius: 3, backgroundColor: colors.border },

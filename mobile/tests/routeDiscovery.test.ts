@@ -3,7 +3,6 @@ import { describe, it } from 'node:test';
 import { CURATED_ROUTES } from '../src/routes/curatedRoutes.ts';
 import {
   distanceMilesToRouteStart,
-  formatApproachDistance,
   routeMatchesRideWindow,
   sortRoutesForDiscovery,
 } from '../src/routes/routeDiscovery.ts';
@@ -32,9 +31,4 @@ describe('route discovery', () => {
     assert.deepEqual(sortRoutesForDiscovery(CURATED_ROUTES, 'all', null), [...CURATED_ROUTES]);
   });
 
-  it('formats approach distance for route cards without false precision', () => {
-    assert.equal(formatApproachDistance(0.05), 'Start is here');
-    assert.equal(formatApproachDistance(4.24), '4.2 mi from you');
-    assert.equal(formatApproachDistance(42.4), '42 mi from you');
-  });
 });

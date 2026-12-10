@@ -45,13 +45,72 @@ with their account, reports about and by them, staff history, signed-in
 devices and sign-in history, as far as the viewer's role allows
 (`GET /admin/riders/:riderId`). Its actions: suspend (with a length) or
 unsuspend (moderators), verify email, send a password reset link or sign
-out every device (support), export data (admins). Each needs a reason.
+out every device (support), export data or delete the account (admins).
+Each needs a reason.
 
-Data access requests: riders download everything held about them with
-`GET /auth/export`. Admins can answer a request by email from the Riders
-page (Export data, `POST /admin/riders/:riderId/export` with a reason), which
-is recorded as `data_export`. The export leaves out password hashes, tokens,
-who reported the rider and staff notes about them.
+### Deleting an account for a rider (right to erasure)
+
+Riders delete their own account in Settings. When they can't (suspended,
+or locked out of their email), an admin can do it from the rider's page
+(**More actions → Delete account**, `POST /admin/riders/:riderId/delete`):
+log a Privacy case, check it is the rider asking, type their username to
+confirm and give the reason. It's the same deletion as in Settings, and it
+also disconnects voice and signs out every device. The `account_delete`
+audit entry is written on the same transaction, so it exists only if the
+deletion happened. Reports and staff decisions about the rider stay for
+2 years, as for any deleted account. Staff accounts can't be deleted
+here; remove the role first.
+
+### Data access requests (UK GDPR article 15)
+
+Riders can download a copy of their data themselves (`GET /auth/export`). It
+lists staff-written records (notes, decisions, cases) by date only, and says
+how to ask for their wording.
+
+A **formal request** (by email or any other route, in any wording) is
+answered by an admin from the rider's page or the Riders list (**Export
+data**):
+
+1. **Log it** as a Privacy case. The case starts with the legal deadline:
+   one calendar month from the day the request arrived (the same date next
+   month, or that month's last day). If the request is complex, or the
+   rider has made several, it can be extended by up to two more months.
+   Tell the rider within the first month, and move the case target.
+2. **Check identity** before sending anything. Ask only for what you need,
+   e.g. a reply from the account's email address. The clock can pause while
+   you wait for this or for a clarification.
+3. **Review.** The export screen lists every record staff wrote about the
+   rider: notes, decision reasons, reports about them, support cases and
+   their notes, and second reviews (`GET /admin/riders/:riderId/export-review`).
+   Each goes out in full unless you choose otherwise:
+   - **Include with words removed** or **Withhold**, only when an exemption
+     covers it, and you must name it: someone else's identity (e.g. the
+     reporter, Data Protection Act 2018 sch. 2 para 16), preventing or
+     detecting crime (sch. 1 para 2), privileged legal advice, or another
+     exemption. Replace removed words with `[removed]`.
+   - A report's own wording (the reporter's words) always needs a decision.
+     Remove what identifies the reporter, not the substance of the
+     complaint.
+   - Embarrassment or inconvenience is never a reason to remove anything.
+4. **Export.** `POST /admin/riders/:riderId/export` with the reason and the
+   decisions. It's recorded as `data_export`, with each removal and its
+   exemption in `data_access_decisions`. If records changed during the
+   review, nothing is exported; start again.
+5. **Send** the file securely, and close the case.
+
+The copy has everything in the rider's own export, plus
+`formalAccessRequest`: the staff records with their wording and dates. It
+lists what was withheld and why, except removals made to prevent crime,
+because saying so could tip someone off. It also has `yourInformation`, the
+details article 15 requires alongside the data: purposes, recipients,
+international transfers, retention (from the retention schedule), source,
+automated decisions, the rider's other rights and how to complain to the ICO.
+
+Never included: password hashes and tokens, who reported the rider, and
+staff names. Staff names are left out because moderators face retaliation;
+if a rider asks for a particular staff member's identity, an admin decides
+that case by case. Write every note, reason and case as if the rider will
+read it, because they can.
 
 Sign-ins, wrong passwords, password resets, sign-outs and revoked devices are
 kept for 180 days in `security_events`. Riders see their own with
@@ -64,7 +123,7 @@ Open **https://alidd11.github.io/rider-comms/admin.html**, or install the Staff 
 
 On a computer the top bar holds the sections: Overview, Action inbox, Riders, Moderation, Cases, Insights and Settings. Sections with several pages list them in a row of tabs underneath:
 
-- **Moderation:** Report queue, Map content, Audit log and Decision review.
+- **Moderation:** Report queue, Map content, Audit log, Decision review and Safety report.
 - **Cases:** Case desk, Company areas and Partners.
 - **Settings:** Notifications, Official Social page, Announcements, App switches, App settings, Staff and System.
 
@@ -74,9 +133,11 @@ On a phone every page is in the menu. Press `?` for keyboard shortcuts: `g` then
 | --- | --- |
 | **Overview** | Today's work: what needs a decision, this week's four headline figures, and the work queues. |
 | **Action inbox** | Rider reports and reported Social posts in one table, with owner and waiting time. New arrivals wait behind a banner instead of moving rows. |
-| **Riders** | Search, sortable columns, a ⋯ menu per rider and a CSV export (no email addresses). A rider's page has their account, **internal notes** (staff only, never shown to the rider, deleted with the account), reports, staff history, devices and sign-ins. Suspend or Unsuspend is always visible; other actions are under **More actions**. |
+| **Riders** | Search, sortable columns, a ⋯ menu per rider and a CSV export (no email addresses). A rider's page has their account, **internal notes** (staff only in the app, but released with a formal access request, so stick to facts; deleted with the account), reports, staff history, devices and sign-ins. Suspend or Unsuspend is always visible; other actions are under **More actions**. |
 | **Moderation → Report queue** | Open reports in **priority order** (see Service levels). Each shows the rider's context and the reporter's record. Reported Social photos and Reels are blurred until you choose to see them. |
 | **Moderation → Decision review** | Admins only. A random sample of other staff's decisions from the last 30 days to agree or disagree with (a disagreement needs a note), and the agreement rate. Use disagreements in team discussion; nothing changes for the rider. |
+| **Moderation → Safety report** | Admins, moderators and support. One DSA half-year (or a month) laid out like the EU Digital Services Act's harmonised transparency template, each row carrying its DSA Transparency Database code: notices from riders by category, decisions and their timing, own-initiative moderation, account restrictions, appeals, orders from authorities and the moderation team. Counts only, exportable as CSV. Rows the Hub doesn't record yet (trusted flaggers, authority orders, the automatic content check, reversals on appeal) say **Not recorded** rather than zero. Report reasons map to DSA categories in `backend/src/safetyReport.ts`; review that mapping with legal advice before a regulator relies on it. |
+| **Settings → Approvals** | Admins only. Deleting a rider's account and sending a push to every rider need a **second admin**: the request waits here for up to a day, and a different admin approves it with a note (which carries it out, in the asker's name, with both notes in the audit log) or refuses it. The asker can withdraw their own request. When there is no other admin, the action goes ahead straight away and its audit-log note starts **[No second admin available]**; the Safety report counts these. Feature switches and app settings stay single-admin so an incident can be handled at once. |
 | **Insights** | Trends, growth and **Trust & safety performance**: reports received, decisions, median and 90th-percentile time to decision, the open backlog, decisions by staff member, and the **Monthly record** CSV (counts only), kept for Online Safety Act record keeping. |
 | **Revenue** (admins only) | Active subscriptions by plan and store, those set to end at renewal, new and ended in the period with churn, and estimated monthly revenue at UK list price (VAT included, before Apple's and Google's commission), from purchases verified with the stores; test purchases are left out. A CSV by plan. When configured, separate store-reported settlement proceeds, refunds, net and CSV by store and currency; separate estimate and freshness labels. Reports are not a bank-payout reconciliation (`GET /admin/revenue`). |
 
@@ -134,7 +195,9 @@ explaining the decision for the audit log.
 | `GET /moderation/actions?riderId=…&limit=100` | The audit log, newest first, optionally for one rider. |
 | `POST /admin/riders/:riderId/notes` `{ "body": "…" }` | Adds an internal note (1–2000 characters) to a rider; support and moderators. |
 | `GET /admin/safety/performance?days=7` | Volume, time to decision, backlog and (for audit readers) decisions by staff member. |
+| `GET /admin/approvals`, `POST /admin/approvals/{id}/approve\|reject\|cancel` | Requests waiting for a second admin, and deciding or withdrawing one (admins; approve and refuse need a note and a recent password check). |
 | `GET /admin/safety/records?month=YYYY-MM` | One month's safety record, counts only (audit readers). |
+| `GET /admin/safety/report?period=YYYY-H1\|YYYY-H2\|YYYY-MM` | The trust and safety report in the DSA template's shape, counts only (audit readers). |
 | `GET` / `POST /admin/decision-reviews` | Admins: a sample of decisions to review, and `{ "actionId", "verdict": "agree" \| "disagree", "note" }`. |
 
 Errors: `403 admin_required`, `403 forbidden_target` (the target is an admin
@@ -199,3 +262,18 @@ in place. Record appeal decisions in the audit log note.
 - A monitored support address for appeals and erasure requests.
 - Retention is decided: closed reports and decisions are kept for 2 years
   (see `RETENTION.md`).
+
+## Rider decisions and appeals (draft)
+
+The backend can store decision reasons separately from internal notes and
+show reporters a generic outcome. The existing Social removal pipeline
+permanently deletes removed posts and queues their media for deletion; a
+successful later appeal cannot restore a deleted post.
+
+Leave `RIDER_DECISIONS_ENABLED` off until the rider-facing mobile and web
+flows are ready, the support address is confirmed, and the solicitor has
+reviewed the guideline and appeal wording in `legal/decision-copy.json`
+and the legal drafts. This flag gates rider access and the Staff Hub form.
+The migration and stores record notices and generic report outcomes before
+they become accessible. The UK-only release and existing storefront settings
+are unchanged by this work.

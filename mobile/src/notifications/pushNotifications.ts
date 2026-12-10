@@ -66,7 +66,7 @@ export async function pushEnabledOnDevice(riderId: string): Promise<boolean> {
 type PushDeviceStatus = { on: boolean; permission: PushPermission };
 
 /** Re-read both settings after leaving iOS Settings. Never ask during a refresh. */
-export function watchPushDeviceStatus(riderId: string, publish: (value: PushDeviceStatus) => void) {
+export function watchPushDeviceStatus(riderId: string, publish: (value: PushDeviceStatus) => void, onReadError?: () => void) {
   let generation = 0;
   let stopped = false;
   const refresh = async () => {
@@ -77,6 +77,7 @@ export function watchPushDeviceStatus(riderId: string, publish: (value: PushDevi
       if (!stopped && generation === request) publish({ on, permission });
     } catch {
       // A failed read is not an Off setting. Retain the last known value.
+      if (!stopped && generation === request) onReadError?.();
     }
   };
   const subscription = AppState.addEventListener('change', (state) => {
@@ -190,10 +191,11 @@ export async function syncPush(client: PushClient, riderId: string): Promise<voi
 
 /** The in-app route a notification opens: '#friends', '#chat:<riderId>'
  * or '#map' (a regroup point from the ride's host). */
-export function notificationRoute(data: unknown): { screen: 'friends' } | { screen: 'map' } | { screen: 'chat'; riderId: string } | null {
+export function notificationRoute(data: unknown): { screen: 'friends' } | { screen: 'map' } | { screen: 'settings' } | { screen: 'chat'; riderId: string } | null {
   const route = data && typeof data === 'object' ? (data as { route?: unknown }).route : undefined;
   if (route === '#friends') return { screen: 'friends' };
   if (route === '#map') return { screen: 'map' };
+  if (route === '#settings') return { screen: 'settings' };
   const chat = typeof route === 'string' ? /^#chat:([A-Za-z0-9_-]+)$/.exec(route) : null;
   return chat ? { screen: 'chat', riderId: chat[1]! } : null;
 }

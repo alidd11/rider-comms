@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Platform, View } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 import { AVATAR_PRESETS, type HazardReport } from '@rider-comms/shared';
+import { makeNavigationPuckGlide } from '../../src/navigationPuckGlide';
 import {
   HazardMarker,
   NavigationPuckMarker,
@@ -9,6 +10,7 @@ import {
   SmoothSelfMarker,
   bearingDegrees,
   riderMapLabel,
+  riderPuckScale,
 } from '../../src/screens/mapMarkers';
 
 const mockAnimateMarkerToCoordinate = jest.fn();
@@ -33,7 +35,7 @@ function drawing(view: Awaited<ReturnType<typeof render>>): string {
   return JSON.stringify(toJSON({ includeHiddenElements: true }));
 }
 
-function puck(coneDegrees: number | null) {
+function puck(coneDegrees: number | null, scale = 1) {
   return (
     <NavigationPuckMarker
       now={HERE}
@@ -43,6 +45,7 @@ function puck(coneDegrees: number | null) {
       avatarId="ember"
       displayName="Sam"
       description="Your location"
+      scale={scale}
     />
   );
 }
@@ -58,6 +61,7 @@ afterEach(() => {
 });
 
 test('the navigation puck glides ahead and points its cone the way the rider travels', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   const view = await render(puck(40));
   expect(mockAnimateMarkerToCoordinate).toHaveBeenCalledWith({ latitude: AHEAD.lat, longitude: AHEAD.lon }, 1000);
   expect(drawing(view)).toContain('navigation-puck-cone');
@@ -67,6 +71,55 @@ test('the navigation puck glides ahead and points its cone the way the rider tra
   expect(view.getByTestId('marker').props.tracksViewChanges).toBe(false);
   await view.rerender(puck(90));
   expect(view.getByTestId('marker').props.tracksViewChanges).toBe(true);
+});
+
+test('iOS immediately retargets the puck on a new fix without a queued native glide', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const draw = (now: typeof HERE, target: typeof HERE, reduceMotion = false) => (
+    <NavigationPuckMarker now={now} target={target} glideMs={1000} coneDegrees={null}
+      avatarId="ember" displayName="Sam" description="Your location" reduceMotion={reduceMotion} />
+  );
+  const next = { lat: 51.5003, lon: -0.1 };
+  const later = { lat: 51.5005, lon: -0.1 };
+  const view = await render(draw(HERE, AHEAD));
+  const coordinate = () => view.getByTestId('marker').props.coordinate;
+  expect(coordinate()).toEqual({ latitude: HERE.lat, longitude: HERE.lon });
+  await act(async () => { jest.advanceTimersByTime(500); });
+  expect(coordinate().latitude).toBeCloseTo(51.5001, 6);
+  await view.rerender(draw({ ...HERE }, { ...AHEAD }));
+  await act(async () => { jest.advanceTimersByTime(250); });
+  expect(coordinate().latitude).toBeCloseTo(51.50015, 7);
+  await view.rerender(draw(next, later));
+  expect(coordinate()).toEqual({ latitude: next.lat, longitude: next.lon });
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  expect(coordinate().latitude).toBeCloseTo(later.lat, 7);
+  await view.rerender(draw(later, next, true));
+  await act(async () => { jest.advanceTimersByTime(1500); });
+  expect(coordinate()).toEqual({ latitude: later.lat, longitude: later.lon });
+  expect(mockAnimateMarkerToCoordinate).not.toHaveBeenCalled();
+});
+
+test('iPhone draws on an L-shaped route at the midpoint, rather than across the corner', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const end = { lat: AHEAD.lat, lon: AHEAD.lon + 0.0003 };
+  const routeGlide = makeNavigationPuckGlide({
+    points: [HERE, AHEAD, end], cumulative: [0, 20, 40], totalMeters: 40,
+  }, 0, 40);
+  const view = await render(<NavigationPuckMarker now={HERE} target={end} glideMs={1000} routeGlide={routeGlide}
+    coneDegrees={null} avatarId="ember" displayName="Sam" description="Your location" />);
+  await act(async () => { jest.advanceTimersByTime(500); });
+  expect(view.getByTestId('marker').props.coordinate).toEqual({ latitude: AHEAD.lat, longitude: AHEAD.lon });
+  await act(async () => { jest.advanceTimersByTime(500); });
+  expect(view.getByTestId('marker').props.coordinate).toEqual({ latitude: end.lat, longitude: end.lon });
+});
+
+test('the iPhone puck keeps a compact high contrast location ring centred without a heading', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const view = await render(puck(null));
+  const ring = view.getByTestId('navigation-puck-location-ring', { includeHiddenElements: true });
+  expect(ring).toHaveStyle({ width: 42, height: 42, borderColor: '#F2FBFF' });
+  expect(view.getByTestId('marker').props.anchor).toEqual({ x: 0.5, y: 0.5 });
+  expect(drawing(view)).not.toContain('navigation-puck-cone');
 });
 
 test('the navigation puck hides its cone when the direction is unknown', async () => {
@@ -134,6 +187,10 @@ test('hazard markers grow and stay redrawn while selected', async () => {
   await view.rerender(<HazardMarker hazard={hazard} selected onPress={onPress} />);
   expect(view.getByTestId('marker').props.tracksViewChanges).toBe(true);
   expect(view.getByTestId('marker').props.zIndex).toBe(12);
+  expect(view.getByTestId('marker').props.centerOffset).toEqual({ x: 0, y: 44 * (0.5 - 62 / 64) });
+  expect(view.getByTestId('marker').props.anchor.y).toBe(62 / 64);
+  expect(view.getByTestId('marker').props.accessibilityLabel).toBeTruthy();
+  expect(view.getByTestId('marker').props.title).toBeUndefined();
 });
 
 test('bearings and map labels', () => {
@@ -141,4 +198,29 @@ test('bearings and map labels', () => {
   expect(bearingDegrees(AHEAD, HERE)).toBeCloseTo(180, 5);
   expect(riderMapLabel('  ')).toBe('Rider');
   expect(riderMapLabel('Bartholomew-Jones Smith')).toBe('Bartholomew…');
+});
+
+test('settled zoom scales down the iOS navigation puck without moving its anchor', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  expect([NaN, -1, 0.02, 0.1, 0.5, 180].map(riderPuckScale)).toEqual([1, 1, 1, 0.84, 0.68, 0.68]);
+  const view = await render(puck(40));
+  const base = Number(view.getByTestId('navigation-puck-cone', { includeHiddenElements: true }).props.width);
+  const anchor = view.getByTestId('marker').props.anchor;
+  await act(async () => { jest.advanceTimersByTime(300); });
+  await view.rerender(puck(40, riderPuckScale(0.5)));
+  expect(view.getByTestId('navigation-puck-cone', { includeHiddenElements: true }).props.width).toBe(Math.round(base * 0.68));
+  expect(view.getByTestId('marker').props.anchor).toEqual(anchor);
+  expect(view.getByTestId('marker').props.tracksViewChanges).toBe(true);
+  await view.rerender(puck(40));
+  expect(view.getByTestId('navigation-puck-cone', { includeHiddenElements: true }).props.width).toBe(base);
+});
+
+test('a hazard can stay visible without an interactive marker or callout', async () => {
+  const hazard = { id: 'h1', type: 'road_closure', lat: HERE.lat, lon: HERE.lon } as HazardReport;
+  const view = await render(<HazardMarker hazard={hazard} selected={false} />);
+  const marker = view.getByTestId('marker');
+  expect(marker.props.coordinate).toEqual({ latitude: HERE.lat, longitude: HERE.lon });
+  expect(marker.props.tappable).toBe(false);
+  expect(marker.props.title).toBeUndefined();
+  expect(marker.props.onPress).toBeUndefined();
 });

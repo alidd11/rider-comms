@@ -2,9 +2,10 @@ import * as React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { HazardReport } from '@rider-comms/shared';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, elevation, MIN_TOUCH_TARGET, spacing, type } from '../theme';
+import { colors, elevation, MIN_TOUCH_TARGET, radii, spacing, type } from '../theme';
 import { HazardMarkerIcon } from './HazardIcon';
 import { HAZARD_TYPE_META } from '../screens/HazardReportSheet';
+import { mapSheetSurface } from '../screens/mapSheetSurface';
 
 export function hazardAgeLabel(timestampMs: number, nowMs = Date.now()): string {
   const minutes = Math.max(0, Math.round((nowMs - timestampMs) / 60_000));
@@ -15,12 +16,14 @@ export function hazardAgeLabel(timestampMs: number, nowMs = Date.now()): string 
 
 export function HazardDetailCard({
   hazard,
+  fused = false,
   bottomInset,
   onDismiss,
   onVote,
   notice,
 }: {
   hazard: HazardReport;
+  fused?: boolean;
   /** Confirms the rider's own report, e.g. "Accident reported." */
   notice?: string | null;
   bottomInset: number;
@@ -30,7 +33,8 @@ export function HazardDetailCard({
   const meta = HAZARD_TYPE_META[hazard.type];
   return (
     <View
-      style={[styles.card, { bottom: bottomInset }]}
+      testID="map-hazard-panel"
+      style={[styles.card, fused ? [mapSheetSurface.shape, mapSheetSurface.dock, { paddingBottom: bottomInset }] : { bottom: bottomInset }]}
       accessibilityLiveRegion="polite"
       accessibilityLabel={`${meta.label}. Reported ${hazardAgeLabel(hazard.createdAt)}.`}
     >
@@ -39,8 +43,8 @@ export function HazardDetailCard({
           <HazardMarkerIcon type={hazard.type} size={32} selected />
         </View>
         <View style={styles.copy}>
-          <Text numberOfLines={1} style={styles.title}>{meta.label}</Text>
-          <Text numberOfLines={1} style={styles.meta}>Reported {hazardAgeLabel(hazard.createdAt)}</Text>
+          <Text accessibilityRole="header" style={styles.title}>{meta.label}</Text>
+          <Text style={styles.meta}>Reported {hazardAgeLabel(hazard.createdAt)}</Text>
         </View>
         <Pressable
           accessibilityRole="button"
@@ -58,29 +62,33 @@ export function HazardDetailCard({
           <Text style={styles.noticeText}>{notice}</Text>
         </View>
       ) : null}
-      <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Still there, ${hazard.confirmations} confirmations`}
-          style={({ pressed }) => [styles.voteButton, pressed && styles.votePressed]}
-          onPress={() => void onVote(hazard.id, 'confirm')}
-        >
-          <Text style={styles.voteLabel}>Still there</Text>
-          <View style={[styles.count, styles.confirmCount]}>
-            <Text style={[styles.countText, { color: colors.accentInk }]}>{hazard.confirmations}</Text>
-          </View>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Gone, ${hazard.denials} reports`}
-          style={({ pressed }) => [styles.voteButton, pressed && styles.votePressed]}
-          onPress={() => void onVote(hazard.id, 'deny')}
-        >
-          <Text style={styles.voteLabel}>Gone</Text>
-          <View style={[styles.count, styles.denyCount]}>
-            <Text style={[styles.countText, { color: colors.danger }]}>{hazard.denials}</Text>
-          </View>
-        </Pressable>
+      <View style={styles.feedback}>
+        <Text style={styles.feedbackPrompt}>Can you confirm this report?</Text>
+        <View style={styles.actions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Still there, ${hazard.confirmations} confirmations`}
+            style={({ pressed }) => [styles.voteButton, pressed && styles.votePressed]}
+            onPress={() => void onVote(hazard.id, 'confirm')}
+          >
+            <Text style={styles.voteLabel}>Still there</Text>
+            <View style={[styles.count, styles.confirmCount]}>
+              <Text style={[styles.countText, { color: colors.accentInk }]}>{hazard.confirmations}</Text>
+            </View>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Gone, ${hazard.denials} reports`}
+            accessibilityHint="Casts a vote. It doesn’t remove the report."
+            style={({ pressed }) => [styles.voteButton, pressed && styles.votePressed]}
+            onPress={() => void onVote(hazard.id, 'deny')}
+          >
+            <Text style={styles.voteLabel}>Gone</Text>
+            <View style={[styles.count, styles.denyCount]}>
+              <Text style={[styles.countText, { color: colors.danger }]}>{hazard.denials}</Text>
+            </View>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -92,12 +100,12 @@ const styles = StyleSheet.create({
     left: spacing.md,
     right: spacing.md,
     zIndex: 11,
-    gap: 10,
-    padding: 12,
-    borderRadius: 18,
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
     ...elevation.raised,
   },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -114,22 +122,26 @@ const styles = StyleSheet.create({
   },
   copy: { minWidth: 0, flex: 1 },
   title: { ...type.subheading, color: colors.textPrimary, fontWeight: '800' },
-  meta: { ...type.caption, color: colors.textSecondary, marginTop: 1 },
+  meta: { ...type.caption, color: colors.textMuted, marginTop: 2 },
   dismiss: {
-    width: 40,
-    height: 40,
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
     flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
-    backgroundColor: 'transparent',
+    borderRadius: MIN_TOUCH_TARGET / 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
   },
-  dismissPressed: { backgroundColor: colors.surfaceRaised },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  dismissPressed: { opacity: 0.7 },
+  feedback: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  feedbackPrompt: { ...type.caption, color: colors.textMuted },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   notice: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   noticeText: { ...type.caption, flex: 1, color: colors.textPrimary, fontWeight: '700' },
   voteButton: {
-    minWidth: 0,
+    minWidth: 108,
     minHeight: MIN_TOUCH_TARGET,
     flex: 1,
     flexDirection: 'row',
@@ -140,7 +152,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     borderRadius: 12,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceRaised,
   },
   votePressed: { opacity: 0.7 },
   voteLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '800' },

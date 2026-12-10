@@ -14,9 +14,10 @@
   const PERIOD_KEY = 'rider-comms-admin-period';
   const MAX_NOTE_LENGTH = 1000;
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
-  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
-  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
+  const FORM_VIEWS = new Set(['notifications', 'announcements', 'switches', 'settings', 'social-brand']);
+  const VIEWS = ['overview', 'insights', 'revenue', 'company', 'inbox', 'riders', 'moderation', 'cases', 'case', 'partners', 'partner', 'content', 'social-brand', 'audit', 'quality', 'safety', 'approvals', 'notifications', 'announcements', 'switches', 'settings', 'staff', 'system', 'rider'];
+  const VIEW_TITLES = { overview: 'Overview', insights: 'Insights', revenue: 'Revenue', company: 'Company areas', inbox: 'Action inbox', riders: 'Riders', moderation: 'Moderation', cases: 'Case desk', case: 'Case details', partners: 'Partners', partner: 'Application', content: 'Map content', 'social-brand': 'Official Social page', audit: 'Audit log', quality: 'Decision review', safety: 'Safety report', approvals: 'Approvals', notifications: 'Notifications', announcements: 'Announcements', switches: 'App switches', settings: 'App settings', staff: 'Staff and roles', system: 'System', rider: 'Rider' };
+  const VIEW_PERMISSIONS = { overview: 'view_overview', insights: 'view_overview', revenue: 'view_finance', company: 'view_overview', inbox: 'moderate', riders: 'view_riders', moderation: 'moderate', cases: 'view_cases', case: 'view_cases', partners: 'review_partners', partner: 'review_partners', content: 'moderate', 'social-brand': 'manage_social_brand', audit: 'view_audit', quality: 'manage_staff', safety: 'view_audit', approvals: 'manage_staff', notifications: 'send_notifications', announcements: 'send_notifications', switches: 'manage_switches', settings: 'manage_switches', staff: 'manage_staff', system: 'view_system', rider: 'view_riders' };
   /** Ready-made reasons staff can start a note from; they can edit before saving. */
   const NOTE_TEMPLATES = {
     dismiss: ['Checked the conversation: no rule broken.', 'Duplicate of an earlier report.', 'Not enough to act on; watching the account.'],
@@ -59,14 +60,14 @@
     sexual: 'Sexual content',
     other: 'Other',
   };
-  const ACTION_LABELS = { dismiss: 'Dismissed a report', suspend: 'Suspended rider', unsuspend: 'Unsuspended rider', verify_email: 'Verified email', social_post_restore: 'Restored a Social post', social_post_remove: 'Removed a Social post', staff_grant: 'Gave a staff role', staff_revoke: 'Removed a staff role', data_export: 'Exported data', sign_out_everywhere: 'Signed out everywhere', password_reset_sent: 'Sent a password reset', staff_mfa_reset: 'Reset two-step sign-in', push_broadcast: 'Sent a push notification', hazard_remove: 'Removed a hazard', scenic_route_remove: 'Removed a scenic route', app_switch_on: 'Turned on', app_switch_off: 'Turned off', announcement_publish: 'Published an announcement', announcement_end: 'Ended an announcement', scenic_route_edit: 'Edited a scenic route', hazard_expire: 'Took a hazard off the map', app_setting_change: 'Changed an app setting', social_brand_change: 'Changed official Social content' };
+  const ACTION_LABELS = { dismiss: 'Dismissed a report', suspend: 'Suspended rider', unsuspend: 'Unsuspended rider', verify_email: 'Verified email', social_post_restore: 'Restored a Social post', social_post_remove: 'Removed a Social post', staff_grant: 'Gave a staff role', staff_revoke: 'Removed a staff role', data_export: 'Exported data', member_inbox_publish: 'Published a member inbox item', member_inbox_end: 'Stopped a member inbox item', account_delete: 'Deleted an account', sign_out_everywhere: 'Signed out everywhere', password_reset_sent: 'Sent a password reset', staff_mfa_reset: 'Reset two-step sign-in', push_broadcast: 'Sent a push notification', hazard_remove: 'Removed a hazard', scenic_route_remove: 'Removed a scenic route', app_switch_on: 'Turned on', app_switch_off: 'Turned off', announcement_publish: 'Published an announcement', announcement_end: 'Ended an announcement', scenic_route_edit: 'Edited a scenic route', hazard_expire: 'Took a hazard off the map', app_setting_change: 'Changed an app setting', social_brand_change: 'Changed official Social content' };
   const ACTION_GROUPS = [
     ['all', 'All actions', null],
     ['reports', 'Reports', ['dismiss', 'suspend', 'unsuspend']],
     ['social', 'Social posts', ['social_post_restore', 'social_post_remove', 'social_brand_change']],
-    ['accounts', 'Accounts', ['verify_email', 'data_export', 'sign_out_everywhere', 'password_reset_sent']],
+    ['accounts', 'Accounts', ['verify_email', 'data_export', 'account_delete', 'sign_out_everywhere', 'password_reset_sent']],
     ['staff', 'Staff', ['staff_grant', 'staff_revoke', 'staff_mfa_reset']],
-    ['app', 'App', ['push_broadcast', 'hazard_remove', 'hazard_expire', 'scenic_route_remove', 'scenic_route_edit', 'app_switch_on', 'app_switch_off', 'announcement_publish', 'announcement_end', 'app_setting_change']],
+    ['app', 'App', ['push_broadcast', 'hazard_remove', 'hazard_expire', 'scenic_route_remove', 'scenic_route_edit', 'app_switch_on', 'app_switch_off', 'announcement_publish', 'announcement_end', 'member_inbox_publish', 'member_inbox_end', 'app_setting_change']],
   ];
 
   const pageEl = document.getElementById('page');
@@ -130,6 +131,8 @@
   let contentQuery = '';
   let auditGroup = 'all';
   let auditRider = '';
+  // The safety report's period: a DSA half-year ("2026-H2") or a month ("2026-11").
+  let safetyPeriod = (() => { const now = new Date(); return `${now.getUTCFullYear()}-H${now.getUTCMonth() < 6 ? 1 : 2}`; })();
   let me = null;
   const allowed = (permission) => Boolean(me?.permissions?.includes(permission));
   let overviewCache = null;
@@ -153,7 +156,8 @@
     view === 'inbox' ? inboxFilter : null,
     view === 'inbox' ? inboxOwnerFilter : null,
     view === 'audit' ? auditGroup : null,
-    view === 'audit' ? auditRider : null]);
+    view === 'audit' ? auditRider : null,
+    view === 'safety' ? safetyPeriod : null]);
   const names = new Map();
 
   // ------------------------------------------------------------ Utilities
@@ -462,6 +466,7 @@
     signOut: ['M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3', 'M10.5 11 13.5 8l-3-3', 'M13.5 8H6.5'],
     device: ['M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z', 'M7 12.5h2'],
     keyboard: ['M2 4.5h12v7H2z', 'M4.5 7h.01M7 7h.01M9 7h.01M11.5 7h.01', 'M5 9.5h6'],
+    rows: ['M2.5 4h11', 'M2.5 8h11', 'M2.5 12h11'],
     bell: ['M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z', 'M6.5 14a1.6 1.6 0 0 0 3 0'],
     download: ['M8 2.5v8', 'M4.5 7 8 10.5 11.5 7', 'M2.5 13.5h11'],
     more: ['M3 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M7 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
@@ -508,10 +513,24 @@
     if (days < 30) return `${days}d ago`;
     return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
+  // "3 of the 12 riders shown joined in the last 7 days." in plain words;
+  // nothing at all for an empty list.
+  function shownShare(count, total, [one, many], verb) {
+    if (!total) return '';
+    if (count === 0) return total === 1 ? `No ${many} shown ${verb}.` : `None of the ${total} ${many} shown ${verb}.`;
+    if (total === 1) return `The ${one} shown ${verb}.`;
+    if (count === total) return `All ${total} ${many} shown ${verb}.`;
+    return `${count} of the ${total} ${many} shown ${verb}.`;
+  }
+  // One way to write a full date and time everywhere, in the staff member's
+  // own locale and without seconds.
+  function formatDateTime(ms) {
+    return new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  }
   function timeEl(ms, fallback = '—') {
     const text = formatRelative(ms);
     if (!text) return document.createTextNode(fallback);
-    return el('time', { datetime: new Date(ms).toISOString(), title: new Date(ms).toLocaleString(), text, dataset: { relative: String(ms) } });
+    return el('time', { datetime: new Date(ms).toISOString(), title: formatDateTime(ms), text, dataset: { relative: String(ms) } });
   }
   // "5m ago" stays true while a page is left open: relative times refresh
   // every 30 seconds while the tab is visible.
@@ -701,6 +720,8 @@
       el('span', { class: 'legend-key', text: 'This period' }),
       previousTotal !== null ? el('span', { class: 'legend-key compare', text: 'Previous period' }) : null,
       el('span', { class: 'legend-key partial', text: 'Today (so far)' }),
+      // The shaded stretch at the start is days before this measure was collected.
+      tracked && values[0] === null ? el('span', { class: 'legend-key untracked', text: 'Not tracked yet' }) : null,
       toggle,
     ]));
     tableWrap.append(el('table', { class: 'table' }, [
@@ -917,7 +938,28 @@
     return wrap;
   }
 
+  // What each page is for, behind the ⓘ beside its title. Pages that pass
+  // their own text (it depends on what's shown) override this.
+  const PAGE_ABOUT = {
+    overview: 'Your starting point: what needs a decision now, the work queues your role covers and this week’s headline figures.',
+    company: 'Each part of the company and where its staff work happens. Open an area to go straight to its queue.',
+    inbox: 'Everything waiting for a decision in one list: rider reports and reported Social posts, most urgent first. Open an item to claim it, review the evidence and record a decision in Moderation.',
+    riders: 'Find any rider by name, username, email or ID. Open a rider for their account, history and staff notes. Exports leave email addresses out.',
+    moderation: 'Review reported riders and Social posts and decide what happens. Every decision is recorded in the audit log with your note.',
+    notifications: 'Send a push notification to every rider who has them turned on. Preview it and test it on your own device first. Every send is recorded with a note.',
+    announcements: 'A banner on the rider map for a set time. It never shows while a rider is moving, and riders can close it.',
+    settings: 'App-wide settings: how long hazard reports stay on the map, the oldest phone app version allowed and the store links. Every change is recorded with a note.',
+    switches: 'Pause a feature for every rider at once, for example during an incident. Every change is recorded with a note and shown here.',
+    cases: 'Internal work cases: incidents, privacy requests, appeals and customer support. You see the workstreams your role covers.',
+    partners: 'Seller and advertiser applications. Check each against the checklist and record the decision with a note.',
+    safety: 'What riders reported, what staff decided and how quickly, laid out like the EU Digital Services Act transparency template with its codes. Counts only. “Not recorded” means the Staff Hub doesn’t track that yet.',
+    approvals: 'Deleting a rider’s account and sending a push to every rider need a second admin. Requests wait here for a day. When there’s no other admin, the action goes ahead and the audit log says so.',
+    staff: 'Who can use the Staff Hub and what each role can do. Only admins add, change or remove staff.',
+    system: 'Live health of the service and the outside services it uses, app crash reports, and how long each kind of data is kept.',
+  };
+
   function pageHeader(title, subtitle, actions = [], info = null) {
+    info ??= title === VIEW_TITLES[view] ? PAGE_ABOUT[view] ?? null : null;
     const refresh = el('button', { type: 'button', class: 'button desktop-refresh', dataset: { refresh: '' }, text: 'Refresh' });
     refresh.addEventListener('click', () => void confirmLeaveDraft().then((go) => { if (go) void render(); }));
     // The shell already identifies the Operations Hub and current section.
@@ -962,17 +1004,85 @@
     return el('div', { class: 'scroll-row' }, [group]);
   }
 
+  // ------------------------------------------------------------ Filters
+  // Every list filters the same way: one bar holding, in this order, view
+  // tabs (segmented), a search box with its own button, and compact
+  // dropdowns captioned inside the box like the Period picker. A count of
+  // what's shown sits at the far end.
+  function filterSelect(caption, options, value, onChange, ariaLabel = caption) {
+    const select = el('select', { class: 'reporting-range-select filter-select', 'aria-label': ariaLabel },
+      options.map(([optionValue, text]) => el('option', { value: optionValue, text })));
+    select.value = value;
+    select.addEventListener('change', () => onChange(select.value));
+    return el('label', { class: 'reporting-range filter-field' }, [el('span', { class: 'reporting-range-caption', text: caption }), select]);
+  }
+  function searchBox({ label, placeholder, value = '', onSubmit, button = 'Search', maxlength = 100 }) {
+    const input = el('input', { class: 'input', type: 'search', placeholder, 'aria-label': label, maxlength,
+      autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' });
+    input.value = value;
+    const form = el('form', { class: 'search-form', role: 'search' }, [
+      el('div', { class: 'search' }, [icon('search'), input]),
+      el('button', { type: 'submit', class: 'button', text: button }),
+    ]);
+    form.addEventListener('submit', (event) => { event.preventDefault(); onSubmit(input.value.trim()); });
+    form.input = input;
+    return form;
+  }
+  function filterBar(items, { label = null, count = null, className = '', countClass = '' } = {}) {
+    return el('div', { class: `toolbar filter-bar ${className}`.trim(), role: label ? 'group' : null, 'aria-label': label }, [
+      ...items,
+      count === null ? null : el('span', { class: `filter-count ${countClass}`.trim(), role: 'status', text: count }),
+    ]);
+  }
+
   function emptyState(iconName, title, text) {
     return el('div', { class: 'empty' }, [icon(iconName), el('p', { class: 'empty-title', text: title }), text ? el('p', { class: 'empty-text', text }) : null]);
   }
 
-  function skeletonOverview() {
+  /**
+   * The note every staff change is recorded with, the same on every page: a
+   * visible label, a "Required" marker and a hint that stays visible while
+   * typing (a placeholder would vanish). `context` names the item for screen
+   * readers when several notes share a page; the hint is read as the field's
+   * description. Returns the field to place and the input to read.
+   */
+  let auditNoteCount = 0;
+  function auditNote({ label = 'Note for the audit log', hint = null, context = null, required = true,
+    requiredText = 'Required', multiline = true, rows = 3, maxlength = MAX_NOTE_LENGTH, className = 'note', id = null } = {}) {
+    const inputId = id || `audit-note-${++auditNoteCount}`;
+    const hintId = `${inputId}-hint`;
+    const input = el(multiline ? 'textarea' : 'input', {
+      class: className, id: inputId, maxlength, rows: multiline ? rows : null, autocomplete: 'off',
+      'aria-describedby': hint ? hintId : null, required: required || null,
+    });
+    const field = el('div', { class: 'field audit-note' }, [
+      el('div', { class: 'field-label-row' }, [
+        el('label', { class: 'field-name', for: inputId }, [label, context ? el('span', { class: 'visually-hidden', text: ` (${context})` }) : null]),
+        requiredText ? el('span', { class: 'field-required', 'aria-hidden': 'true', text: requiredText }) : null,
+      ]),
+      hint ? el('p', { class: 'field-hint', id: hintId, text: hint }) : null,
+      input,
+    ]);
+    return { field, input };
+  }
+
+  // Figure pages load into a placeholder of their own shape, so the page
+  // doesn't jump from a list outline to tiles and charts.
+  const FIGURE_SKELETONS = {
+    insights: { kpis: 8, charts: 'Trends' },
+    revenue: { kpis: 4, charts: 'Trend' },
+    overview: { kpis: 4, charts: null },
+  };
+  function skeletonOverview(view = 'insights') {
+    const shape = FIGURE_SKELETONS[view];
     const kpi = () => el('div', { class: 'card kpi' }, [el('div', { class: 'skeleton sk-label' }), el('div', { class: 'skeleton sk-value' }), el('div', { class: 'skeleton sk-foot' })]);
     return [
-      pageHeader('Insights', null),
-      el('div', { class: 'kpis' }, Array.from({ length: 8 }, kpi)),
-      el('h2', { class: 'section-title', text: 'Trends' }),
-      el('div', { class: 'charts' }, Array.from({ length: 2 }, () => el('div', { class: 'card' }, [el('div', { class: 'skeleton sk-chart' })]))),
+      pageHeader(VIEW_TITLES[view], null),
+      el('div', { class: 'kpis' }, Array.from({ length: shape.kpis }, kpi)),
+      ...(shape.charts ? [
+        el('h2', { class: 'section-title', text: shape.charts }),
+        el('div', { class: 'charts' }, Array.from({ length: 2 }, () => el('div', { class: 'card' }, [el('div', { class: 'skeleton sk-chart' })]))),
+      ] : skeletonList()),
     ];
   }
 
@@ -1141,9 +1251,9 @@
             description: 'Backend readiness, provider configuration, request performance and recovery runbooks.',
             fact: 'Health, traffic and database diagnostics',
             destination: 'system', action: 'Inspect platform' }),
-          unit({ title: 'Privacy & compliance', status: 'Partial',
-            description: 'Track internal privacy requests, account data exports and audit trails. Deadline automation and identity verification workflows remain separate.',
-            fact: 'Internal privacy case records · deadline automation pending',
+          unit({ title: 'Privacy & compliance', status: 'Connected',
+            description: 'Privacy requests as cases with the one-month legal deadline, reviewed data access copies, account deletion and the audit trail. Identity checks are done by staff.',
+            fact: 'Privacy cases · access requests · erasure',
             destination: 'cases', action: 'Open privacy cases', startKind: 'privacy', permittedRoles: ['admin'] }),
           unit({ title: 'Commercial & billing', status: 'Partial',
             description: 'Subscriptions by plan and store, new and ended, with estimated revenue at list price. Store payouts, refunds and tax need the App Store and Google Play finance reports.',
@@ -1151,7 +1261,7 @@
             destination: 'revenue', action: 'Open revenue', permittedRoles: ['admin'] }),
         ]),
         el('p', { class: 'company-methodology', text:
-          'Scope: Rider Comms accounts and activity share a backend with Rider Social. Social audience, customer messaging and response SLAs, finance reconciliation, privacy request deadline automation and company-wide revenue require dedicated, permission-scoped datasets before they can be reported here.' }),
+          'Scope: Rider Comms accounts and activity share a backend with Rider Social. Social audience, customer messaging and response SLAs, finance reconciliation and company-wide revenue require dedicated, permission-scoped datasets before they can be reported here.' }),
       ])
     );
   }
@@ -1425,8 +1535,9 @@
     ];
     const reviewCard = (item) => {
       const card = el('article', { class: 'card report review-card', dataset: { actionId: item.actionId } }, decisionSummary(item));
-      const note = el('textarea', { class: 'note', maxlength: 1000, 'aria-label': `Review note for decision ${item.actionId}`,
-        placeholder: 'Why (required if you disagree)' });
+      const { field: noteField, input: note } = auditNote({ label: 'Your review note', context: `decision ${item.actionId}`,
+        required: false, requiredText: 'Required if you disagree', maxlength: 1000,
+        hint: 'If you disagree, say what should have happened, so the person who decided can learn from it.' });
       const agree = el('button', { type: 'button', class: 'button', text: 'Agree' });
       const disagree = el('button', { type: 'button', class: 'button button-danger', text: 'Disagree' });
       const error = el('p', { class: 'error-text', role: 'alert' });
@@ -1444,7 +1555,7 @@
       };
       agree.addEventListener('click', () => void send('agree'));
       disagree.addEventListener('click', () => void send('disagree'));
-      card.append(note, el('div', { class: 'actions' }, [error, agree, disagree]));
+      card.append(noteField, el('div', { class: 'actions' }, [error, agree, disagree]));
       return card;
     };
     pageEl.replaceChildren(
@@ -1618,24 +1729,7 @@
   function exportButton(rider) {
     if (!allowed('manage_staff')) return null;
     const button = el('button', { type: 'button', class: 'button button-small', dataset: { action: 'export-data' }, text: 'Export data', 'aria-label': `Export ${rider.username}'s data` });
-    button.addEventListener('click', async () => {
-      const choice = await actionDialog({
-        title: `Export ${rider.username}’s account data?`,
-        description: 'For a verified access request only. This download contains personal data; store and share it securely.',
-        confirmLabel: 'Export',
-      });
-      if (!choice) return;
-      button.disabled = true;
-      try {
-        const data = await api('POST', `/admin/riders/${encodeURIComponent(rider.riderId)}/export`, { note: choice.note });
-        downloadJson(data, `rider-comms-data-${rider.riderId}-${new Date().toISOString().slice(0, 10)}.json`);
-        flash('Data export downloaded.');
-      } catch (error) {
-        flash(actionErrorMessage(error), 'danger');
-      } finally {
-        button.disabled = false;
-      }
-    });
+    button.addEventListener('click', () => void answerAccessRequest(rider, rider.username, button));
     return button;
   }
 
@@ -1664,23 +1758,17 @@
   });
 
   function renderRiders(riders, nextOffset = null) {
-    const form = el('form', { class: 'toolbar', role: 'search' });
-    const input = el('input', { class: 'input', type: 'search', name: 'q', placeholder: 'Search name, username, email or ID', 'aria-label': 'Search riders', maxlength: 100, autocomplete: 'off' });
-    input.value = riderQuery;
-    const filterSelect = el('select', { class: 'input select', 'aria-label': 'Show riders' },
-      Object.entries(RIDER_FILTER_LABELS).map(([value, label]) => el('option', { value, text: label })));
-    filterSelect.value = riderFilter;
-    filterSelect.addEventListener('change', () => {
-      riderFilter = filterSelect.value;
-      riderQuery = input.value.trim();
-      renderAndFocus('select[aria-label="Show riders"]');
-    });
-    form.append(el('div', { class: 'search' }, [icon('search'), input]), filterSelect, el('button', { type: 'submit', class: 'button', text: 'Search' }));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      riderQuery = input.value.trim();
-      renderAndFocus('input[aria-label="Search riders"]');
-    });
+    const search = searchBox({ label: 'Search riders', placeholder: 'Name, username, email or ID…', value: riderQuery,
+      onSubmit: (text) => { riderQuery = text; renderAndFocus('input[aria-label="Search riders"]'); } });
+    search.input.name = 'q';
+    const form = filterBar([
+      search,
+      filterSelect('Show', Object.entries(RIDER_FILTER_LABELS), riderFilter, (next) => {
+        riderFilter = next;
+        riderQuery = search.input.value.trim();
+        renderAndFocus('select[aria-label="Show riders"]');
+      }, 'Show riders'),
+    ]);
 
     const displayName = (rider) => rider.displayName || rider.username;
     const content = riders.length === 0
@@ -1747,7 +1835,7 @@
       form,
       ...[].concat(content),
       ...(loadMore ? [el('div', { class: 'load-more-row' }, [loadMore])] : []),
-      el('p', { class: 'period-context workspace-notes', text: `${recentlyJoined} of ${riders.length} loaded rider accounts joined in the last 7 days.` }),
+      riders.length ? el('p', { class: 'period-context workspace-notes', text: shownShare(recentlyJoined, riders.length, ['rider', 'riders'], 'joined in the last 7 days') }) : null,
     );
   }
 
@@ -1779,9 +1867,15 @@
     if (error.code === 'not_suspended') return 'This rider is not suspended.';
     if (error.code === 'already_suspended') return 'This rider is already suspended.';
     if (error.code === 'already_reviewed') return 'Another admin has just reviewed this decision.';
+    if (error.code === 'original_reviewer') return 'Another moderator or administrator must review this appeal.';
+    if (error.code === 'invalid_outcome') return 'Check the appeal outcome and make sure any new end is earlier than the current one.';
+    if (error.code === 'rider_decision_required') return 'Add a guideline and message for the rider before saving.';
     if (error.code === 'own_decision') return 'You can’t review your own decision.';
     if (error.code === 'not_found') return 'That rider no longer exists.';
     if (error.code === 'reauth_cancelled') return 'Not changed: your password is needed for staff changes.';
+    if (error.code === 'is_staff') return 'Staff accounts can’t be deleted here. Remove their staff role first.';
+    if (error.code === 'confirm_username') return 'Not deleted: the username didn’t match.';
+    if (error.code === 'review_changed' || error.code === 'review_incomplete') return 'Records about this rider changed while you were reviewing. Nothing was exported; start again.';
     if (error.status === 403) return 'Your account is no longer staff.';
     return `Failed: ${error.code || error.message}`;
   }
@@ -1816,22 +1910,30 @@
         note.focus();
         return;
       }
-      if (button.dataset.action === 'suspend' && !(await confirmAction({
-        title: 'Suspend this rider?',
-        description: 'They are signed out everywhere and cannot sign in until the suspension ends or staff unsuspend them.',
-        confirmLabel: 'Suspend rider',
-        danger: true,
-      }))) return;
-      if (button.dataset.action === 'remove' && !(await confirmAction({
-        title: 'Remove this Social post?',
-        description: 'The post and its media will be removed for everyone. This cannot be undone.',
-        confirmLabel: 'Remove post',
-        danger: true,
-      }))) return;
+      const suspension = button.dataset.action === 'suspend';
+      const removal = button.dataset.action === 'remove';
+      let riderDecision;
+      if (suspension || removal) {
+        const settings = {
+          title: suspension ? 'Suspend this rider?' : 'Remove this Social post?',
+          description: suspension
+            ? 'They are signed out everywhere and cannot sign in until the suspension ends or staff unsuspend them.'
+            : 'The post and its media will be removed for everyone. This cannot be undone.',
+          confirmLabel: suspension ? 'Suspend rider' : 'Remove post',
+          danger: true,
+        };
+        const guidelineOptions = me?.decisionForm?.guidelines;
+        if (guidelineOptions) {
+          const decision = await actionDialog({ ...settings, decisionGuidelines: guidelineOptions, initialNote: text });
+          if (!decision) return;
+          riderDecision = decision.riderDecision;
+          note.value = decision.note;
+        } else if (!(await confirmAction(settings))) return;
+      }
       for (const other of card.querySelectorAll('button')) other.disabled = true;
       errorEl.textContent = '';
       try {
-        await run(text);
+        await run(note.value.trim(), riderDecision);
         await render();
         const done = { dismiss: 'Report dismissed', suspend: 'Rider suspended', unsuspend: 'Suspension lifted',
           remove: 'Post removed', restore: 'Post restored' }[button.dataset.action];
@@ -1967,7 +2069,8 @@
     const ownershipItems = [];
     let actionsRow = null;
     if (report.status === 'open' || report.reportedRiderSuspended) {
-      const note = el('textarea', { class: 'note', maxlength: MAX_NOTE_LENGTH, 'aria-label': `Note for report ${report.id}`, placeholder: 'Note for the audit log (required)' });
+      const { field: noteField, input: note } = auditNote({ context: `report ${report.id}`,
+        hint: 'Why you made this decision. Keep to facts: the rider can ask for a copy.' });
       const actions = el('div', { class: 'actions' });
       actionsRow = actions;
       if (report.status === 'open') {
@@ -1976,7 +2079,7 @@
         const length = el('select', { class: 'input select', 'aria-label': `Suspension length for report ${report.id}` }, SUSPENSION_LENGTHS.map(([value, label]) => el('option', { value, text: label, selected: value === '7' })));
         actions.append(dismiss, length, suspend);
         wireAction(card, dismiss, note, (text) => api('POST', `/moderation/reports/${encodeURIComponent(report.id)}/resolve`, { resolution: 'dismiss', note: text }));
-        wireAction(card, suspend, note, (text) => api('POST', `/moderation/reports/${encodeURIComponent(report.id)}/resolve`, { resolution: 'suspend', note: text, ...(length.value ? { days: Number(length.value) } : {}) }));
+        wireAction(card, suspend, note, (text, riderDecision) => api('POST', `/moderation/reports/${encodeURIComponent(report.id)}/resolve`, { resolution: 'suspend', note: text, riderDecision, ...(length.value ? { days: Number(length.value) } : {}) }));
         // Ready-made reasons as one compact picker instead of a wall of chips.
         const reasons = el('select', { class: 'input select note-reason', 'aria-label': `Start the note from a reason for report ${report.id}` }, [
           el('option', { value: '', text: 'Start from a reason…' }),
@@ -2082,7 +2185,7 @@
         actions.append(unsuspend);
         wireAction(card, unsuspend, note, (text) => api('POST', `/moderation/riders/${encodeURIComponent(report.reportedRiderId)}/unsuspend`, { note: text }));
       }
-      card.append(note, actions);
+      card.append(noteField, actions);
     }
 
     // History belongs to a specific report, not the bounded queue sample.
@@ -2172,12 +2275,13 @@
       media,
       el('p', { class: post.caption ? 'report-details' : 'report-details empty', text: post.caption || 'No caption.' }),
     ]);
-    const note = el('textarea', { class: 'note', maxlength: MAX_NOTE_LENGTH, 'aria-label': `Note for post ${post.id}`, placeholder: 'Note for the audit log (required)' });
+    const { field: noteField, input: note } = auditNote({ context: `post ${post.id}`,
+      hint: 'Why you made this decision. Keep to facts: the rider can ask for a copy.' });
     const restore = el('button', { type: 'button', class: 'button', dataset: { action: 'restore' }, text: 'Restore post' });
     const remove = el('button', { type: 'button', class: 'button button-danger', dataset: { action: 'remove' }, text: 'Remove post' });
     wireAction(card, restore, note, (text) => api('POST', `/moderation/social-posts/${encodeURIComponent(post.id)}/restore`, { note: text }));
-    wireAction(card, remove, note, (text) => api('POST', `/moderation/social-posts/${encodeURIComponent(post.id)}/remove`, { note: text }));
-    card.append(note, el('div', { class: 'actions' }, [restore, remove]), el('p', { class: 'error-text', role: 'alert' }));
+    wireAction(card, remove, note, (text, riderDecision) => api('POST', `/moderation/social-posts/${encodeURIComponent(post.id)}/remove`, { note: text, riderDecision }));
+    card.append(noteField, el('div', { class: 'actions' }, [restore, remove]), el('p', { class: 'error-text', role: 'alert' }));
     return card;
   }
 
@@ -2276,25 +2380,19 @@
           : 'No open reports or reported Social posts were returned for this source. Refresh to check again.')]);
 
     const recentItems = validItems.filter((item) => inReportingWindow(item.eventAt, 7)).length;
-    const sampleText = `${recentItems} of ${validItems.length} returned items arrived in the last 7 days. All open work remains visible regardless of age.`;
+    const sampleText = validItems.length
+      ? `${shownShare(recentItems, validItems.length, ['item', 'items'], 'arrived in the last 7 days')} Older open work stays listed until it is handled.`
+      : '';
     const note = response.mayHaveMore
       ? el('p', { class: 'inbox-limit-note', role: 'status',
-        text: sampleText + ' This is a bounded sample of up to 50 items; additional work may be waiting in Moderation.' })
-      : el('p', { class: 'inbox-limit-note',
+        text: `${sampleText} This shows the first 50 items; there may be more waiting in Moderation.`.trim() })
+      : el('p', { class: 'inbox-limit-note', hidden: !validItems.length,
         text: sampleText + ' Sorted by response target: overdue and most serious first.' });
 
     pageEl.replaceChildren(
       pageHeader('Action inbox', null),
-      tabs,
-      el('details', { class: 'inbox-intro' }, [
-        el('summary', { text: 'How this queue works' }),
-        el('span', { text: 'Review and assign work in Moderation. This inbox shows summary details only. Open an item to claim it, review evidence and record an audited decision.' }),
-      ]),
-      el('div', { class: 'inbox-triage-toolbar' }, [
-        ownershipTabs,
-        el('span', { class: 'inbox-sample-count', role: 'status',
-          text: `Showing ${visibleItems.length} of ${validItems.length} returned items` }),
-      ]),
+      filterBar([tabs, ownershipTabs].filter(Boolean), { className: 'inbox-triage-toolbar', countClass: 'inbox-sample-count',
+        count: `Showing ${visibleItems.length} of ${validItems.length} returned items` }),
       content,
       note,
     );
@@ -2334,7 +2432,7 @@
             'It may have been removed or changed since your inbox snapshot. No resolution is assumed.'),
           back,
         ]);
-        pageEl.replaceChildren(header, tabs, unavailable);
+        pageEl.replaceChildren(header, filterBar([tabs]), unavailable);
         return;
       }
       if (!isCurrentRender(generation)) return;
@@ -2395,7 +2493,7 @@
         ]) : el('p', { class: 'case-help', text:
           'Historical Social reporting could not be loaded. You can still review hidden content.' }),
       ]);
-      pageEl.replaceChildren(header, tabs, summary, el('div', { class: 'reports' }, posts.length
+      pageEl.replaceChildren(header, filterBar([tabs]), summary, el('div', { class: 'reports' }, posts.length
         ? posts.map(socialPostCard)
         : [el('div', { class: 'card' }, [emptyState('inbox', 'No hidden posts', 'Posts reported by three riders are hidden here until you restore or remove them.')])]));
       return;
@@ -2419,7 +2517,7 @@
     // overdue) first, so a fresh sexual-content report beats old spam.
     if (moderationView === 'open') reports.sort((a, b) => dueAt(a) - dueAt(b) || a.createdAt - b.createdAt);
     const cards = reports.map(reportCard);
-    pageEl.replaceChildren(header, tabs, ...(moderationView === 'open' && reports.length > 1 ? [bulkReportBar(cards)] : []), el('div', { class: 'reports' }, reports.length
+    pageEl.replaceChildren(header, filterBar([tabs]), ...(moderationView === 'open' && reports.length > 1 ? [bulkReportBar(cards)] : []), el('div', { class: 'reports' }, reports.length
       ? cards
       : [el('div', { class: 'card' }, [emptyState('inbox', moderationView === 'open' ? 'No open reports' : 'Nothing here yet', moderationView === 'open' ? 'You’re all caught up.' : null)])]));
   }
@@ -2505,17 +2603,14 @@
       contentKind = next;
       renderAndFocus('[aria-label="Content type"] [aria-pressed="true"]');
     }, 'Content type');
-    const toolbar = el('div', { class: 'toolbar content-toolbar' }, [tabs]);
+    const toolbar = filterBar([tabs]);
     if (contentKind === 'hazards') {
       const expired = el('input', { type: 'checkbox', checked: contentIncludeExpired });
       expired.addEventListener('change', () => { contentIncludeExpired = expired.checked; void render(); });
       toolbar.append(el('label', { class: 'inline-check' }, [expired, el('span', { text: 'Include expired' })]));
     } else {
-      const form = el('form', { class: 'search content-search', role: 'search' });
-      const input = el('input', { class: 'input', type: 'search', placeholder: 'Search route names', 'aria-label': 'Search scenic routes', maxlength: 100, value: contentQuery });
-      form.append(icon('search'), input);
-      form.addEventListener('submit', (event) => { event.preventDefault(); contentQuery = input.value.trim(); renderAndFocus('input[aria-label="Search scenic routes"]'); });
-      toolbar.append(form);
+      toolbar.append(searchBox({ label: 'Search scenic routes', placeholder: 'Route name…', value: contentQuery,
+        onSubmit: (text) => { contentQuery = text; renderAndFocus('input[aria-label="Search scenic routes"]'); } }));
     }
     const mapLink = (lat, lon) => el('a', { class: 'content-map-link', href: `https://www.google.com/maps?q=${lat.toFixed(5)},${lon.toFixed(5)}`, target: '_blank', rel: 'noopener noreferrer', text: `${lat.toFixed(4)}, ${lon.toFixed(4)}` });
     const removeButton = (item) => {
@@ -2666,10 +2761,13 @@
     const send = async (extra) => {
       testButton.disabled = sendButton.disabled = true;
       try {
-        await api('POST', '/admin/broadcasts', { ...message(), ...extra });
+        const result = await api('POST', '/admin/broadcasts', { ...message(), ...extra });
         if (!extra.test) Object.assign(broadcastDraft, { title: '', body: '', route: '#map' });
         await render();
-        flash(extra.test ? 'Test sent to your devices.' : `Sending to ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'}.`);
+        // With another admin on the team, a send to everyone waits for them.
+        flash(extra.test ? 'Test queued. Check Send history for the result.'
+          : result.approval ? 'Sent to another admin to approve. It goes out once they do.'
+          : `Sending to ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'}.`);
       } catch (failure) {
         error.textContent = failure instanceof ApiError && failure.code === 'broadcast_cooldown'
           ? 'A notification went to everyone in the last 10 minutes. Wait a few minutes before sending another.'
@@ -2684,8 +2782,8 @@
       if (!valid()) return;
       const choice = await actionDialog({
         title: `Send to ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'}?`,
-        description: `“${message().title}” goes to ${formatNumber(devices)} ${devices === 1 ? 'device' : 'devices'} now. Riders who turned off Rider Comms updates, and suspended riders, won’t get it. It can’t be unsent.`,
-        confirmLabel: 'Send now',
+        description: `“${message().title}” goes to ${formatNumber(devices)} ${devices === 1 ? 'device' : 'devices'} now. Riders who turned off Rider Comms updates, and suspended riders, won’t get it. If there’s another admin, they approve it first. It can’t be unsent.`,
+        confirmLabel: 'Send',
         templates: ['Service update for all riders.', 'Safety notice.'],
       });
       if (choice) void send({ note: choice.note });
@@ -2708,6 +2806,20 @@
         ]),
       ]),
     ]);
+    const testReference = (item) => {
+      if (!item.test || item.sentBy !== session.riderId || !item.delivered ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.id)) return null;
+      const button = el('button', { type: 'button', class: 'button button-small', text: 'Copy test reference' });
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(item.id);
+          flash('Test reference copied.');
+        } catch {
+          flash(`Test reference: ${item.id}`, 'info');
+        }
+      });
+      return button;
+    };
     const row = (item) => el('li', { class: 'list-row broadcast-row' }, [
       el('div', { class: 'broadcast-copy' }, [
         el('strong', { text: item.title }),
@@ -2716,14 +2828,19 @@
       ]),
       el('div', { class: 'trail' }, [
         item.test ? badge('Test', null, true) : null,
-        item.status === 'sending' ? badge('Sending', 'accent') : item.status === 'failed' ? badge('Failed', 'danger')
-          : el('span', { class: 'broadcast-count', text: `${formatNumber(item.delivered)} of ${formatNumber(item.devices)} devices` }),
+        item.status === 'sending' ? badge('Queued', 'accent') : item.status === 'failed' ? badge('Failed', 'danger')
+          : item.devices === 0 ? badge(item.test ? 'No devices registered for this account' : 'No eligible devices', 'warning')
+          : item.delivered === 0 ? badge('No devices accepted by the push service', 'warning')
+          : el('span', { class: 'broadcast-count', text: `Push service accepted ${formatNumber(item.delivered)} of ${formatNumber(item.devices)} devices` }),
+        testReference(item),
       ]),
     ]);
     pageEl.replaceChildren(
       pageHeader('Notifications', `Reaches ${formatNumber(riders)} ${riders === 1 ? 'rider' : 'riders'} on ${formatNumber(devices)} ${devices === 1 ? 'device' : 'devices'}`),
       compose,
-      el('h2', { class: 'section-title', text: 'Sent' }),
+      el('h2', { class: 'section-title', text: 'Send history' }),
+      el('p', { class: 'muted', text: 'Accepted means the push service took the request. It does not confirm the notification appeared on the device.' }),
+      el('p', { class: 'muted', text: 'If your test finds no registered devices, open Rider Comms on your phone using this account and check Settings → Notifications.' }),
       el('div', { class: 'card' }, [data.items.length
         ? el('ul', { class: 'list' }, data.items.map(row))
         : emptyState('inbox', 'Nothing sent yet', null)]),
@@ -2736,9 +2853,17 @@
   const ANNOUNCEMENT_BODY_MAX = 240;
   const ANNOUNCEMENT_DURATIONS = [['21600000', '6 hours'], ['86400000', '1 day'], ['259200000', '3 days'], ['604800000', '1 week'], ['1209600000', '2 weeks'], ['2592000000', '30 days']];
   const announcementDraft = { title: '', body: '', tone: 'info', start: '', duration: '86400000' };
+  let messageChannel = 'map';
+  function messageChannels() {
+    return filterBar([segmented([['map', 'Map announcements'], ['member', 'Member inbox']], messageChannel, (next) => {
+      messageChannel = next;
+      void render();
+    }, 'Publishing surface')]);
+  }
 
   /** In-app notices riders see on the map when they are not moving (admins only). */
   async function renderAnnouncements(generation) {
+    if (messageChannel === 'member') return renderMemberInbox(generation);
     const { items } = await api('GET', '/admin/announcements');
     if (!isCurrentRender(generation)) return;
     await loadNames(items.flatMap((item) => [item.createdBy, item.endedBy]).filter(Boolean));
@@ -2784,10 +2909,10 @@
       error.textContent = !title.value.trim() ? 'Add a title.' : !body.value.trim() ? 'Add a message.'
         : Number.isNaN(startsAt) ? 'Choose a valid start time.' : endsAt <= Date.now() ? 'That would already be over. Choose a later start.' : '';
       if (error.textContent) return;
-      const when = start.value && startsAt > Date.now() ? `from ${new Date(startsAt).toLocaleString()}` : 'now';
+      const when = start.value && startsAt > Date.now() ? `from ${formatDateTime(startsAt)}` : 'now';
       const choice = await actionDialog({
         title: 'Publish this announcement?',
-        description: `“${title.value.trim()}” shows to every rider ${when} until ${new Date(endsAt).toLocaleString()}. You can end it early.`,
+        description: `“${title.value.trim()}” shows to every rider ${when} until ${formatDateTime(endsAt)}. You can end it early.`,
         confirmLabel: 'Publish',
         templates: ['Service update for all riders.', 'Safety notice.', 'Planned maintenance.'],
       });
@@ -2842,7 +2967,7 @@
         }
       });
       const [label, kind] = STATE_BADGES[state];
-      const span = `${new Date(item.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} – ${new Date(item.endedAt ?? item.endsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+      const span = `${formatDateTime(item.startsAt)} – ${formatDateTime(item.endedAt ?? item.endsAt)}`;
       return el('li', { class: 'list-row broadcast-row announcement-row', dataset: { announcementId: item.id, state } }, [
         el('div', { class: 'broadcast-copy' }, [
           el('span', { class: 'switch-title' }, [el('strong', { text: item.title }), badge(label, kind), item.tone === 'warning' ? badge('Warning', 'warning') : null]),
@@ -2855,11 +2980,148 @@
     const live = items.filter((item) => stateOf(item) === 'live').length;
     pageEl.replaceChildren(
       pageHeader('Announcements', live ? `${live} showing to riders now` : 'Nothing showing to riders now'),
+      messageChannels(),
       compose,
       el('h2', { class: 'section-title', text: 'Recent' }),
       el('div', { class: 'card' }, [items.length
         ? el('ul', { class: 'list' }, items.map(row))
         : emptyState('inbox', 'No announcements yet', null)]),
+    );
+  }
+
+  const memberInboxDraft = { title: '', body: '', kind: 'update', start: '', duration: '86400000' };
+
+  function inboxAudience(kind) {
+    return kind === 'offer' ? 'Riders who opted in to offers' : 'All riders';
+  }
+
+  async function renderMemberInbox(generation) {
+    let items;
+    try {
+      ({ items } = await api('GET', '/admin/member-inbox'));
+    } catch (failure) {
+      // Keep the sibling channel accessible during backend rollout or rollback.
+      // Authentication and permission errors still use the shared route guard.
+      if (!(failure instanceof ApiError) || failure.status !== 404) throw failure;
+      if (!isCurrentRender(generation)) return;
+      const retry = el('button', { type: 'button', class: 'button button-primary', text: 'Retry' });
+      retry.addEventListener('click', () => void render());
+      pageEl.replaceChildren(
+        pageHeader('Member inbox', null),
+        messageChannels(),
+        el('div', { class: 'card' }, [
+          emptyState('inbox', 'Member inbox isn’t available on this version of the service yet.', 'You can still use Map announcements.'),
+          el('div', { class: 'retry-action' }, [retry]),
+        ]),
+      );
+      return;
+    }
+    if (!isCurrentRender(generation)) return;
+    const title = el('input', { class: 'input', maxlength: 60, autocomplete: 'off' });
+    const body = el('textarea', { class: 'note', maxlength: 240, rows: 3 });
+    const kind = el('select', { class: 'input select' }, [['update', 'Update'], ['offer', 'Offer']].map(([value, text]) => el('option', { value, text })));
+    const start = el('input', { class: 'input', type: 'datetime-local' });
+    const duration = el('select', { class: 'input select' }, ANNOUNCEMENT_DURATIONS.map(([value, text]) => el('option', { value, text })));
+    for (const [key, node] of Object.entries({ title, body, kind, start, duration })) node.value = memberInboxDraft[key];
+    const previewTitle = el('strong', { class: 'switch-title' });
+    const previewBody = el('p', { class: 'broadcast-meta' });
+    const previewAudience = el('p', { class: 'muted' });
+    const sync = () => {
+      Object.assign(memberInboxDraft, { title: title.value, body: body.value, kind: kind.value, start: start.value, duration: duration.value });
+      previewTitle.textContent = title.value.trim() || 'Title';
+      previewBody.textContent = body.value.trim() || 'Message';
+      previewAudience.textContent = inboxAudience(kind.value);
+    };
+    for (const node of [title, body, start]) node.addEventListener('input', sync);
+    for (const node of [kind, duration]) node.addEventListener('change', sync);
+    sync();
+    const error = el('p', { class: 'error-text', role: 'alert' });
+    const review = el('button', { class: 'button button-primary', type: 'button', text: 'Review inbox item' });
+    review.addEventListener('click', async () => {
+      const now = Date.now();
+      const startsAt = start.value ? new Date(start.value).getTime() : now;
+      const endsAt = startsAt + Number(duration.value);
+      const input = { title: title.value.trim(), body: body.value.trim(), kind: kind.value, startsAt, endsAt };
+      error.textContent = !input.title ? 'Add a title.' : !input.body ? 'Add a message.'
+        : !Number.isFinite(endsAt) || endsAt <= now ? 'Choose a start and duration that end in the future.' : '';
+      if (error.textContent) return;
+      const scheduled = startsAt > now;
+      review.disabled = true;
+      try {
+        const choice = await actionDialog({
+          title: scheduled ? 'Schedule this inbox item?' : 'Publish this inbox item?',
+          description: `“${input.title}”\n${input.body}\nAudience: ${inboxAudience(input.kind)}. ${scheduled ? `Starts ${formatDateTime(startsAt)}.` : 'Starts now.'} Ends ${formatDateTime(endsAt)}. No push or map banner.`,
+          confirmLabel: scheduled ? 'Schedule inbox item' : 'Publish to inbox',
+        });
+        if (!choice) return;
+        await api('POST', '/admin/member-inbox', { ...input, note: choice.note });
+        Object.assign(memberInboxDraft, { title: '', body: '', kind: 'update', start: '', duration: '86400000' });
+        if (!isCurrentRender(generation)) return;
+        await render();
+        flash(scheduled ? 'Inbox item scheduled.' : 'Inbox item published.');
+      } catch (failure) {
+        error.textContent = failure.message || 'Couldn’t save the inbox item. Try again.';
+      } finally {
+        review.disabled = false;
+      }
+    });
+    const field = (text, control) => el('label', { class: 'case-field' }, [el('span', { text }), control]);
+    const compose = el('section', { class: 'card broadcast-compose', 'aria-label': 'New inbox item' }, [
+      el('div', { class: 'broadcast-form' }, [
+        field('Title', title), field('Message', body),
+        el('div', { class: 'announcement-fields' }, [field('Type', kind), field('Starts (empty for now)', start), field('Runs for', duration)]),
+        error, el('div', { class: 'actions' }, [review]),
+      ]),
+      el('section', { class: 'announcement-preview', 'aria-label': 'Rider inbox preview' }, [
+        el('h2', { class: 'section-title', text: 'Rider inbox preview' }),
+        previewTitle, previewBody, previewAudience,
+        el('p', { class: 'muted', text: 'Inbox only. No push notification or map banner.' }),
+      ]),
+    ]);
+    const now = Date.now();
+    const stateOf = (item) => item.endedAt != null ? (item.endedAt < item.startsAt ? 'Cancelled' : 'Withdrawn')
+      : item.endsAt <= now ? 'Expired' : item.startsAt > now ? 'Scheduled' : 'Live';
+    const row = (item) => {
+      const status = stateOf(item);
+      const scheduled = status === 'Scheduled';
+      const available = scheduled || status === 'Live';
+      const verb = scheduled ? 'Cancel' : 'Withdraw';
+      const stop = available ? el('button', { class: 'button button-small', type: 'button', text: verb, 'aria-label': `${verb} ${item.title}` }) : null;
+      stop?.addEventListener('click', async () => {
+        stop.disabled = true;
+        try {
+          const choice = await actionDialog({
+            title: `${verb} this inbox item?`,
+            description: scheduled ? `“${item.title}” will not appear in riders’ inboxes.` : `“${item.title}” will stop appearing in riders’ inboxes.`,
+            confirmLabel: `${verb} inbox item`, danger: true,
+          });
+          if (!choice) return;
+          await api('POST', `/admin/member-inbox/${encodeURIComponent(item.id)}/end`, { note: choice.note });
+          if (!isCurrentRender(generation)) return;
+          await render();
+          flash(scheduled ? 'Inbox item cancelled.' : 'Inbox item withdrawn.');
+        } catch (failure) {
+          flash(failure.message || 'Couldn’t stop this item. Try again.', 'danger');
+        } finally {
+          stop.disabled = false;
+        }
+      });
+      return el('li', { class: 'list-row broadcast-row', dataset: { inboxItem: item.id } }, [
+        el('div', { class: 'broadcast-copy' }, [
+          el('span', { class: 'switch-title' }, [el('strong', { text: item.title }), badge(status, scheduled ? 'accent' : available ? 'success' : null)]),
+          el('span', { class: 'muted', text: item.body }),
+          el('span', { class: 'broadcast-meta', text: `${inboxAudience(item.kind)} · ${formatDateTime(item.startsAt)} – ${formatDateTime(item.endedAt ?? item.endsAt)}` }),
+        ]),
+        el('div', { class: 'trail' }, [stop]),
+      ]);
+    };
+    pageEl.replaceChildren(
+      pageHeader('Member inbox', `${items.filter((item) => stateOf(item) === 'Live').length} live`,
+        [], 'Send an update to all riders or an offer to riders who opted in. Items stay in the inbox and never interrupt the map.'),
+      messageChannels(), compose,
+      el('h2', { class: 'section-title', text: 'Recent inbox items' }),
+      el('div', { class: 'card' }, [items.length ? el('ul', { class: 'list' }, items.map(row))
+        : emptyState('inbox', 'No inbox items yet', 'Publish or schedule the first item above.')]),
     );
   }
 
@@ -3037,9 +3299,39 @@
    * reason (with ready-made starts), and for suspensions how long. Resolves
    * { note, days } or null when cancelled.
    */
-  function actionDialog({ title, description, confirmLabel, danger = false, templates = [], withLength = false, fields = [] }) {
+  function actionDialog({ title, description, confirmLabel, danger = false, templates = [], withLength = false, fields = [], decisionGuidelines = null, initialNote = '' }) {
     return new Promise((resolve) => {
-      const note = el('textarea', { class: 'note', id: 'actionNote', maxlength: MAX_NOTE_LENGTH, 'aria-label': 'Reason for the audit log', placeholder: 'Reason for the audit log (required)' });
+      const { field: noteField, input: note } = auditNote({ id: 'actionNote', hint: 'Why you’re making this change.' });
+      note.value = initialNote;
+      const riderReason = decisionGuidelines && el('select', { class: 'input select', 'aria-label': 'Guideline section' }, [
+        el('option', { value: '', text: 'Choose the guideline' }),
+        ...Object.entries(decisionGuidelines).map(([key, rule]) => el('option', { value: key, text: rule.heading })),
+      ]);
+      const riderMessage = decisionGuidelines && el('textarea', { class: 'note', rows: 4, maxlength: 1000, 'aria-label': 'Message to the rider' });
+      const legalGround = decisionGuidelines && el('input', { class: 'input', maxlength: 500, 'aria-label': 'Legal ground (if applicable)' });
+      const preview = decisionGuidelines && el('p', { class: 'card-description', text: 'Choose a guideline and enter a message to preview the notice.' });
+      const startingMessageText = 'We reviewed what happened and found that it broke the rule selected above because ';
+      const startingMessage = decisionGuidelines && el('button', { type: 'button', class: 'button button-small', text: 'Use a starting message' });
+      const decisionIsReady = () => Boolean(riderReason?.value && riderMessage.value.trim() && riderMessage.value.trim() !== startingMessageText.trim());
+      let decisionError = false;
+      const updatePreview = () => {
+        const rule = riderReason.value ? decisionGuidelines[riderReason.value].heading : 'Choose a guideline';
+        const ground = legalGround.value.trim();
+        preview.textContent = [`${rule}: ${riderMessage.value.trim() || 'No message entered.'}`, ground ? `Legal ground: ${ground}` : ''].filter(Boolean).join('\n');
+        startingMessage.disabled = Boolean(riderMessage.value.trim());
+        if (decisionError && decisionIsReady()) {
+          decisionError = false;
+          error.textContent = '';
+        }
+      };
+      startingMessage?.addEventListener('click', () => {
+        riderMessage.value = startingMessageText;
+        updatePreview();
+        riderMessage.focus();
+      });
+      riderReason?.addEventListener('change', updatePreview);
+      riderMessage?.addEventListener('input', updatePreview);
+      legalGround?.addEventListener('input', updatePreview);
       // Extra text fields the change itself needs (an edit), each required.
       const inputs = fields.map((field) => {
         const input = el(field.multiline ? 'textarea' : 'input', {
@@ -3061,9 +3353,23 @@
         el('h2', { class: 'card-title', id: 'actionTitle', text: title }),
         description ? el('p', { class: 'card-description', text: description }) : null,
         length ? el('label', { class: 'field-label' }, ['How long', length]) : null,
+        decisionGuidelines ? el('fieldset', { class: 'card rider-decision-section' }, [
+          el('legend', { text: 'What the rider sees' }),
+          el('div', { class: 'rider-decision-fields' }, [
+            el('p', { class: 'card-description', text: 'Explain the decision. Don’t identify the reporter or include private staff information.' }),
+            el('label', { class: 'field-label' }, ['Guideline section', riderReason]),
+            el('label', { class: 'field-label' }, ['Message to the rider', riderMessage]),
+            startingMessage,
+            el('label', { class: 'field-label' }, ['Legal ground (if applicable)', legalGround]),
+            el('div', { class: 'rider-decision-preview' }, [
+              el('h3', { class: 'field-label', text: 'Notice preview' }),
+              preview,
+            ]),
+          ]),
+        ]) : null,
         ...inputs.map(({ field, input }) => el('label', { class: 'field-label' }, [field.label, input])),
         chips,
-        note,
+        noteField,
         error,
         el('div', { class: 'actions' }, [cancel, confirm]),
       ]);
@@ -3073,6 +3379,7 @@
       dialog.addEventListener('close', () => { dialog.remove(); resolve(result); });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
+        decisionError = false;
         const empty = inputs.find(({ input }) => !input.value.trim());
         if (empty) {
           error.textContent = `${empty.field.label} can’t be empty.`;
@@ -3084,8 +3391,16 @@
           note.focus();
           return;
         }
+        if (decisionGuidelines && !decisionIsReady()) {
+          decisionError = true;
+          error.textContent = 'Choose a guideline and write a message for the rider.';
+          (!riderReason.value ? riderReason : riderMessage).focus();
+          return;
+        }
         result = {
           note: note.value.trim(), days: length && length.value ? Number(length.value) : null,
+          riderDecision: decisionGuidelines ? { guidelineKey: riderReason.value, message: riderMessage.value.trim(),
+            ...(legalGround.value.trim() ? { legalGround: legalGround.value.trim() } : {}) } : undefined,
           fields: Object.fromEntries(inputs.map(({ field, input }) => [field.name, input.value.trim()])),
         };
         dialog.close();
@@ -3094,6 +3409,130 @@
       dialog.showModal();
       (inputs[0]?.input ?? (chips ? chips.querySelector('button') : note)).focus();
     });
+  }
+
+  // ------------------------------------------------------- Access requests
+
+  const ACCESS_KIND_LABELS = { staff_note: 'Staff note', staff_action: 'Staff decision', report: 'Report about them', case: 'Support case', case_note: 'Support case note', decision_review: 'Second review of a decision' };
+  const ACCESS_EXEMPTIONS = [
+    ['third_party', 'Would identify someone else (e.g. the reporter)'],
+    ['crime_prevention', 'Would prejudice preventing or detecting crime'],
+    ['legal_privilege', 'Privileged legal advice'],
+    ['other', 'Another Data Protection Act 2018 exemption'],
+  ];
+  const ACCESS_DECISIONS = [['include', 'Include in full'], ['edit', 'Include with words removed'], ['withhold', 'Withhold']];
+
+  function accessItemTopic(item) {
+    if (item.kind === 'staff_action') return ACTION_LABELS[item.label] || item.label;
+    if (item.kind === 'report') return REASON_LABELS[item.label] || item.label;
+    if (item.kind === 'case' || item.kind === 'case_note') return CASE_KIND_LABELS[item.label] || item.label;
+    if (item.kind === 'decision_review') return item.label === 'agree' ? 'Agreed' : 'Disagreed';
+    return '';
+  }
+
+  /** A formal data access request (UK GDPR art. 15): the copy includes the
+   *  wording of every staff-written record about the rider. A person checks
+   *  each one first and may remove only what an exemption covers, naming it.
+   *  Resolves to { note, decisions } or null. */
+  function accessReviewDialog(name, items) {
+    return new Promise((resolve) => {
+      const rows = items.map((item, index) => {
+        const id = `access-${index}`;
+        const decision = el('select', { class: 'input select', id: `${id}-decision`, 'aria-label': `Decision for ${ACCESS_KIND_LABELS[item.kind]} ${index + 1}` }, [
+          ...(item.needsDecision ? [el('option', { value: '', text: 'Choose…' })] : []),
+          ...ACCESS_DECISIONS.map(([value, text]) => el('option', { value, text })),
+        ]);
+        const exemption = el('select', { class: 'input select', 'aria-label': `Exemption for ${ACCESS_KIND_LABELS[item.kind]} ${index + 1}` }, [
+          el('option', { value: '', text: 'Choose the exemption…' }),
+          ...ACCESS_EXEMPTIONS.map(([value, text]) => el('option', { value, text })),
+        ]);
+        const edited = el('textarea', { class: 'note', rows: 3, maxlength: 4000, 'aria-label': `Text to release for ${ACCESS_KIND_LABELS[item.kind]} ${index + 1}` });
+        edited.value = item.text;
+        const exemptionField = el('label', { class: 'field-label', hidden: true }, ['Why it can be removed', exemption]);
+        const editedField = el('label', { class: 'field-label', hidden: true }, ['Text to release (replace removed words with [removed])', edited]);
+        const sync = () => {
+          exemptionField.hidden = !decision.value || decision.value === 'include';
+          editedField.hidden = decision.value !== 'edit';
+        };
+        decision.addEventListener('change', sync);
+        const topic = accessItemTopic(item);
+        const box = el('fieldset', { class: 'access-item', dataset: { kind: item.kind, id: item.id } }, [
+          el('legend', { class: 'access-item-head' }, [
+            el('strong', { text: ACCESS_KIND_LABELS[item.kind] }),
+            topic ? el('span', { class: 'muted', text: ` · ${topic}` }) : null,
+            el('span', { class: 'muted', text: ` · ${new Date(item.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` }),
+            item.needsDecision ? badge('Check: another person’s words', 'warning') : null,
+          ]),
+          el('p', { class: 'access-item-text', text: item.text }),
+          el('label', { class: 'field-label', for: `${id}-decision` }, ['Decision', decision]),
+          exemptionField,
+          editedField,
+        ]);
+        return { item, box, decision, exemption, edited };
+      });
+      const { field: noteField, input: note } = auditNote({ hint: 'The request: who asked, when, and how you checked their identity.' });
+      const error = el('p', { class: 'error-text', role: 'alert' });
+      const confirm = el('button', { type: 'submit', class: 'button button-primary', text: 'Export' });
+      const cancel = el('button', { type: 'button', class: 'button', text: 'Cancel' });
+      const form = el('form', { class: 'dialog-body', novalidate: true }, [
+        el('h2', { class: 'card-title', id: 'accessTitle', text: `Answer ${name}’s data access request` }),
+        el('p', { class: 'card-description', text: 'Only for a request from the rider whose identity you have checked. Reply within one month of receiving it.' }),
+        items.length
+          ? el('p', { class: 'card-description', text: `The copy includes the wording of ${items.length === 1 ? 'the record' : `all ${items.length} records`} staff wrote about them. Staff names are left out. Remove words or withhold a record only when an exemption covers it, and choose which; the rider is told about removals, except those made to prevent crime.` })
+          : el('p', { class: 'card-description', text: 'Staff haven’t written any records about this rider, so there is nothing to review.' }),
+        items.length ? el('div', { class: 'access-items' }, rows.map((row) => row.box)) : null,
+        noteField,
+        error,
+        el('div', { class: 'actions' }, [cancel, confirm]),
+      ]);
+      const dialog = el('dialog', { class: 'dialog dialog-wide', 'aria-labelledby': 'accessTitle' }, [form]);
+      let result = null;
+      cancel.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => { dialog.remove(); resolve(result); });
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const fail = (message, control) => { error.textContent = message; control.focus(); };
+        const decisions = [];
+        for (const row of rows) {
+          const value = row.decision.value;
+          if (!value) return fail('Choose a decision for each record marked Check.', row.decision);
+          if (value === 'include') { decisions.push({ kind: row.item.kind, id: row.item.id, decision: 'include' }); continue; }
+          if (!row.exemption.value) return fail('Choose the exemption that allows the removal.', row.exemption);
+          if (value === 'edit') {
+            const text = row.edited.value.trim();
+            if (!text) return fail('Write the text to release, or withhold the record instead.', row.edited);
+            if (text === row.item.text.trim()) return fail('Nothing was removed. Choose Include in full, or remove the words.', row.edited);
+            decisions.push({ kind: row.item.kind, id: row.item.id, decision: 'edit', text, exemption: row.exemption.value });
+          } else {
+            decisions.push({ kind: row.item.kind, id: row.item.id, decision: 'withhold', exemption: row.exemption.value });
+          }
+        }
+        if (!note.value.trim()) return fail('Write a reason first. Every staff change is recorded with it.', note);
+        result = { note: note.value.trim(), decisions };
+        dialog.close();
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      (rows[0]?.decision ?? note).focus();
+    });
+  }
+
+  /** Reviews, then downloads, the formal copy of everything held about a rider. */
+  async function answerAccessRequest(rider, name, button) {
+    button.disabled = true;
+    try {
+      const path = `/admin/riders/${encodeURIComponent(rider.riderId)}`;
+      const { items } = await api('GET', `${path}/export-review`);
+      const choice = await accessReviewDialog(name, items);
+      if (!choice) return;
+      const data = await api('POST', `${path}/export`, choice);
+      downloadJson(data, `rider-comms-data-${rider.riderId}-${new Date().toISOString().slice(0, 10)}.json`);
+      flash('Data access copy downloaded. Send it to the rider securely.');
+    } catch (error) {
+      flash(actionErrorMessage(error), 'danger');
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function formatUntil(ms) {
@@ -3113,11 +3552,12 @@
       el('p', { class: 'note-body', text: note.body }),
     ]);
     const list = el('ul', { class: 'note-list' }, notes.map(noteItem));
-    const empty = emptyState('inbox', 'No notes yet', 'Notes are for staff only. The rider never sees them.');
+    const empty = emptyState('inbox', 'No notes yet', 'Notes are for staff, but the rider can ask for a copy. Write only what you’d be happy for them to read.');
     const body = [notes.length ? list : empty];
     if (canAdd) {
-      const input = el('textarea', { class: 'input note-input', rows: 3, maxlength: 2000, 'aria-label': 'New internal note',
-        placeholder: 'Context for whoever helps this rider next. Staff only; never shown to the rider.' });
+      const { field: inputField, input } = auditNote({ label: 'New internal note', requiredText: null, required: false,
+        className: 'input note-input', maxlength: 2000,
+        hint: 'Context for whoever helps this rider next. Keep to facts: the rider can ask for a copy.' });
       const add = el('button', { type: 'button', class: 'button button-primary', text: 'Add note' });
       const error = el('p', { class: 'error-text', role: 'alert' });
       add.addEventListener('click', async () => {
@@ -3135,7 +3575,7 @@
           error.textContent = actionErrorMessage(failure);
         } finally { add.disabled = false; }
       });
-      body.unshift(el('div', { class: 'note-compose' }, [input, el('div', { class: 'note-compose-actions' }, [error, add])]));
+      body.unshift(el('div', { class: 'note-compose' }, [inputField, el('div', { class: 'note-compose-actions' }, [error, add])]));
     }
     return [
       el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-internal-notes', tabindex: '-1', text: 'Internal notes' }),
@@ -3185,9 +3625,10 @@
     const reset = action('Send password reset', { show: allowed('account_help') && Boolean(rider.email) });
     const signOut = action('Sign out everywhere', { show: allowed('account_help') });
     const exportData = action('Export data', { show: allowed('manage_staff') });
+    const deleteAccount = action('Delete account', { danger: true, show: allowed('manage_staff') && !rider.isAdmin && !rider.staffRole && !isSelf });
     const path = (end) => `/moderation/riders/${encodeURIComponent(rider.riderId)}/${end}`;
-    suspend?.addEventListener('click', () => run(suspend, { title: `Suspend ${name}?`, description: 'They are signed out everywhere and can’t sign in until it ends or someone unsuspends them. Open reports against them close as actioned.', confirmLabel: 'Suspend', danger: true, templates: NOTE_TEMPLATES.suspend, withLength: true },
-      ({ note, days }) => api('POST', path('suspend'), days ? { note, days } : { note })));
+    suspend?.addEventListener('click', () => run(suspend, { title: `Suspend ${name}?`, description: 'They are signed out everywhere and can’t sign in until it ends or someone unsuspends them. Open reports against them close as actioned.', confirmLabel: 'Suspend', danger: true, templates: NOTE_TEMPLATES.suspend, withLength: true, decisionGuidelines: me?.decisionForm?.guidelines },
+      ({ note, days, riderDecision }) => api('POST', path('suspend'), { note, riderDecision, ...(days ? { days } : {}) })));
     unsuspend?.addEventListener('click', () => run(unsuspend, { title: `Unsuspend ${name}?`, description: 'They can sign in again straight away.', confirmLabel: 'Unsuspend', templates: ['Appeal accepted.', 'Suspended by mistake.'] },
       ({ note }) => api('POST', path('unsuspend'), { note })));
     verify?.addEventListener('click', () => run(verify, { title: `Mark ${name}’s email verified?`, description: 'Only for riders you have confirmed yourself, for example while verification emails can’t be delivered.', confirmLabel: 'Mark verified', templates: ['Known rider; verification email not delivered.'] },
@@ -3198,9 +3639,33 @@
     signOut?.addEventListener('click', () => run(signOut, { title: `Sign ${name} out on every device?`, description: 'Every app and browser they’re signed in on has to sign in again. Use it for a lost phone or a shared password.', confirmLabel: 'Sign out everywhere', danger: true, templates: ['Lost phone.', 'Password shared with someone else.'] },
       ({ note }) => api('POST', path('sign-out'), { note }),
       (result) => flash(`Signed out of ${result.sessions} ${result.sessions === 1 ? 'device' : 'devices'}.`, 'success')));
-    exportData?.addEventListener('click', () => run(exportData, { title: `Export everything held about ${name}?`, description: 'For a data access request. The file downloads to this computer; keep it safe.', confirmLabel: 'Export' },
-      ({ note }) => api('POST', `/admin/riders/${encodeURIComponent(rider.riderId)}/export`, { note }),
-      (data) => downloadJson(data, `rider-comms-data-${rider.riderId}-${new Date().toISOString().slice(0, 10)}.json`)));
+    exportData?.addEventListener('click', () => void answerAccessRequest(rider, name, exportData));
+    // Right to erasure for a rider who can't delete their own account
+    // (suspended, or locked out). The same deletion as in their Settings.
+    deleteAccount?.addEventListener('click', async () => {
+      const choice = await actionDialog({
+        title: `Delete ${name}’s account?`,
+        description: 'Only at the rider’s own verified request, when they can’t delete it in Settings. If there’s another admin, they approve it first. Then everything is deleted and can’t be undone. Reports and staff decisions about them are kept for 2 years.',
+        confirmLabel: 'Delete account', danger: true,
+        fields: [{ name: 'confirm', label: `Type ${rider.username} to confirm`, maxlength: 40 }],
+      });
+      if (!choice) return;
+      if (choice.fields.confirm !== rider.username) { flash('Not deleted: the username didn’t match.', 'danger'); return; }
+      deleteAccount.disabled = true;
+      try {
+        const result = await api('POST', `/admin/riders/${encodeURIComponent(rider.riderId)}/delete`, { note: choice.note, confirmUsername: choice.fields.confirm });
+        if (result.approval) {
+          deleteAccount.disabled = false;
+          flash(`Sent to another admin to approve. ${name}’s account is deleted once they do.`);
+        } else {
+          location.hash = '#riders';
+          flash(`${name}’s account was deleted.`);
+        }
+      } catch (error) {
+        deleteAccount.disabled = false;
+        flash(actionErrorMessage(error), 'danger');
+      }
+    });
 
     const facts = [
       ['Username', rider.username],
@@ -3255,7 +3720,7 @@
         el('div', { class: 'actions' }, [riderBadges(rider)]),
       ]),
       el('div', { class: 'rider-actions' }, [suspend, unsuspend,
-        dropdownMenu({ label: 'More actions', items: [verify, reset, signOut, exportData] })].filter(Boolean)),
+        dropdownMenu({ label: 'More actions', items: [verify, reset, signOut, exportData, deleteAccount] })].filter(Boolean)),
       recordNavigation,
       el('h2', { class: 'section-title rider-section-heading', id: 'rider-section-account-details', tabindex: '-1', text: 'Account details' }),
       el('section', { class: 'card' }, [el('dl', { class: 'facts' }, facts.map(([label, value]) => el('div', { class: 'fact' }, [el('dt', { text: label }), el('dd', { text: value })])))]),
@@ -3472,9 +3937,16 @@
     return [];
   }
 
+  // Cases and partner applications use the Hub's one pill: statuses and
+  // priorities are dotted status badges, a kind is a plain category label.
   function caseBadge(value, labels, tone) {
-    return el('span', { class: 'case-chip', dataset: { tone: tone ?? 'neutral' }, text: labels[value] || value });
+    return badge(labels[value] || value, tone && tone !== 'neutral' ? tone : null);
   }
+  function categoryBadge(value, labels) {
+    return badge(labels[value] || value, null, true);
+  }
+  const caseStatusTone = (status) => (status === 'closed' || status === 'resolved' ? 'success' : status === 'waiting' ? 'warning' : null);
+  const casePriorityTone = (priority) => (priority === 'urgent' ? 'danger' : priority === 'high' ? 'warning' : null);
 
   // Internal follow-up dates are staff targets, never legal deadlines or
   // customer reply SLAs. Only unresolved cases can be overdue.
@@ -3489,10 +3961,8 @@
     const title = el('a', {
       class: 'case-item-title', href: '#case/' + item.id, text: item.title,
     });
-    const statusTone = item.status === 'closed' || item.status === 'resolved' ? 'success'
-      : item.status === 'waiting' ? 'warning' : 'neutral';
-    const priorityTone = item.priority === 'urgent' ? 'danger'
-      : item.priority === 'high' ? 'warning' : 'neutral';
+    const statusTone = caseStatusTone(item.status);
+    const priorityTone = casePriorityTone(item.priority);
     return el('li', { class: 'case-item', dataset: { caseId: item.id, followUp: overdue ? 'overdue' : 'normal' } }, [
       el('div', { class: 'case-item-main' }, [
         el('div', { class: 'case-item-label', text: CASE_KIND_LABELS[item.kind] || item.kind }),
@@ -3503,7 +3973,7 @@
           el('span', { text: 'Updated ' }),
           timeEl(item.updatedAt),
           item.dueAt ? el('span', { class: 'case-follow-up-target', text:
-            'Internal follow-up ' + new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }) : null,
+            'Internal follow-up ' + formatDateTime(item.dueAt) }) : null,
         ]),
       ]),
       el('div', { class: 'case-item-badges' }, [
@@ -3527,7 +3997,7 @@
     const description = el('textarea', { class: 'input case-description', 'aria-label': 'Internal description',
       maxlength: 2000, rows: 4, placeholder: 'Context for other authorised staff. Do not paste passwords or private ride locations.' });
     const subject = el('input', { type: 'text', class: 'input', 'aria-label': 'Related rider ID',
-      maxlength: 90, placeholder: 'Optional: rider_…' });
+      maxlength: 90, placeholder: 'Optional: rider_…', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' });
     const priority = el('select', { class: 'input', 'aria-label': 'Case priority' },
       CASE_PRIORITIES.map((value) => el('option', { value, text: CASE_PRIORITY_LABELS[value] })));
     priority.value = 'normal';
@@ -3586,24 +4056,15 @@
     if (!isCurrentRender(generation)) return;
     const create = el('button', { type: 'button', class: 'button button-primary', text: 'New case' });
     create.addEventListener('click', () => openNewCaseDialog(available));
-    const caseFilter = (label, options, selected, onChange) => {
-      const select = el('select', { class: 'input case-filter-select', 'aria-label': label },
-        options.map(([value, text]) => el('option', { value, text })));
-      select.value = selected;
-      select.addEventListener('change', () => onChange(select.value));
-      return el('label', { class: 'case-filter-field' }, [
-        el('span', { class: 'case-filter-caption', text: label }),
-        select,
-      ]);
-    };
-    const filters = el('div', { class: 'case-filter-toolbar', role: 'group', 'aria-label': 'Filter cases' }, [
+    const caseFilter = (label, options, selected, onChange) => filterSelect(label, options, selected, onChange);
+    const filters = filterBar([
       caseFilter('Workstream', [['all', 'All permitted'], ...available.map((kind) => [kind, CASE_KIND_LABELS[kind]])],
         caseKind, (next) => { caseKind = next; renderAndFocus('select[aria-label="Workstream"]'); }),
       caseFilter('Status', [['all', 'All statuses'], ...CASE_STATUSES.map((status) => [status, CASE_STATUS_LABELS[status]])],
         caseStatus, (next) => { caseStatus = next; renderAndFocus('select[aria-label="Status"]'); }),
       caseFilter('Ownership', [['all', 'All owners'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned']],
         caseOwner, (next) => { caseOwner = next; renderAndFocus('select[aria-label="Ownership"]'); }),
-    ]);
+    ], { label: 'Filter cases' });
     const metric = (label, value, description) => el('div', { class: 'case-workload-metric' }, [
       el('div', { class: 'case-workload-label', text: label }),
       el('div', { class: 'case-workload-value', text: formatNumber(value) }),
@@ -3646,7 +4107,8 @@
     const note = el('p', { class: 'case-page-note' });
     const updatePageNote = () => {
       const recentCases = loadedCases.filter((item) => inReportingWindow(item.updatedAt)).length;
-      note.textContent = `${recentCases} of ${loadedCases.length} loaded cases updated in the last ${period} days · most recently updated first`;
+      note.hidden = !loadedCases.length;
+      note.textContent = `${shownShare(recentCases, loadedCases.length, ['case', 'cases'], `${recentCases === 1 && loadedCases.length === 1 ? 'was' : 'were'} updated in the last ${period} days`)} Most recently updated first.`;
     };
     updatePageNote();
     const more = el('button', { type: 'button', class: 'button', text: 'Load older cases' });
@@ -3700,7 +4162,7 @@
       throw error;
     }
     if (!isCurrentRender(generation)) return;
-    const { item, events } = payload;
+    const { item, events, decisionAppeal } = payload;
     // Staff and riders show by name, falling back to their ID.
     const staffList = me?.role === 'admin'
       ? await api('GET', '/admin/staff').then((response) => (Array.isArray(response.staff) ? response.staff : [])).catch(() => null)
@@ -3709,8 +4171,8 @@
     if (!isCurrentRender(generation)) return;
     const nameOf = (riderId) => riderLabel(riderId).name;
     const back = crumbs('Case desk', '#cases', item.title, 'case-back');
-    const note = el('textarea', { class: 'input case-description', rows: 4, maxlength: 2000,
-      'aria-label': 'Case update reason', placeholder: 'A concise internal note is required for every update.' });
+    const { field: noteField, input: note } = auditNote({ className: 'input case-description', rows: 4, maxlength: 2000,
+      hint: 'Every update to this case is recorded with a short internal note.' });
     const message = el('p', { class: 'error-text', role: 'alert' });
     const status = el('select', { class: 'input', 'aria-label': 'Case status' },
       CASE_STATUSES.map((v) => el('option', { value: v, text: CASE_STATUS_LABELS[v] })));
@@ -3780,19 +4242,63 @@
     updatePriority.addEventListener('click', () => void commit('priority', { priority: priority.value }));
     assign.addEventListener('click', () => void commit('assign', { assigneeId: isMine ? null : session.riderId }));
     addNote.addEventListener('click', () => void commit('notes', {}));
+    let reviewActions = null;
+    if (decisionAppeal) {
+      const publicMessage = el('textarea', { class: 'note', rows: 3, maxlength: 750, 'aria-label': 'Appeal outcome message to the rider' });
+      const end = el('input', { type: 'datetime-local', class: 'input', 'aria-label': 'New suspension end' });
+      const allowedOutcome = decisionAppeal.kind === 'account_suspended'
+        ? ['upheld', 'reversed', 'partly_reversed'] : ['upheld', 'reversed'];
+      const outcome = el('select', { class: 'input', 'aria-label': 'Appeal outcome' }, [
+        el('option', { value: '', text: 'Choose an outcome' }),
+        ...allowedOutcome.map((value) => el('option', { value, text: ({
+          upheld: 'Uphold the decision', reversed: 'Reverse the decision', partly_reversed: 'Shorten the suspension',
+        })[value] })),
+      ]);
+      const endField = el('label', { class: 'field-label', hidden: true }, ['New suspension end', end]);
+      outcome.addEventListener('change', () => { endField.hidden = outcome.value !== 'partly_reversed'; });
+      const apply = el('button', { type: 'button', class: 'button button-primary', text: 'Record appeal outcome' });
+      actionButtons.push(apply);
+      apply.addEventListener('click', () => {
+        const requiresEnd = outcome.value === 'partly_reversed';
+        const shortenedUntil = Date.parse(end.value);
+        if (!outcome.value || !publicMessage.value.trim() || (requiresEnd && !(shortenedUntil > Date.now()))) {
+          message.textContent = 'Choose the outcome, write the rider’s message, and set a new end if shortening the suspension.';
+          return;
+        }
+        void commit('decision', { outcome: outcome.value, riderMessage: publicMessage.value.trim(),
+          ...(requiresEnd ? { shortenedUntil } : {}) });
+      });
+      reviewActions = el('fieldset', { class: 'card' }, [
+        el('legend', { text: 'Rider appeal decision' }),
+        decisionAppeal.outcome ? el('p', { class: 'case-help', text: 'This appeal already has a recorded outcome.' }) :
+          decisionAppeal.independentReviewerNeeded ? el('p', { class: 'case-help', text: 'You made the original decision. Ask another moderator or administrator to review this appeal.' }) :
+            el('div', {}, [
+              el('label', { class: 'field-label' }, ['Outcome', outcome]),
+              endField,
+              el('label', { class: 'field-label' }, ['What the rider sees', publicMessage]),
+              apply,
+            ]),
+      ]);
+      for (const option of status.options) {
+        if (['resolved', 'closed'].includes(option.value)) option.disabled = true;
+      }
+    }
     const controls = el('section', { class: 'card case-controls', 'aria-label': 'Case actions' }, [
       el('h2', { class: 'card-title', text: 'Manage case' }),
-      el('p', { class: 'case-help', text: 'Every change requires an internal note and a recent password re-check. No message is sent to the rider.' }),
+      el('p', { class: 'case-help', text: decisionAppeal
+        ? 'The audit note stays internal. Only the appeal outcome message is shared with the rider.'
+        : 'Every change requires an internal note and a recent password re-check. No message is sent to the rider.' }),
       el('div', { class: 'case-control-grid' }, [
         el('label', { class: 'case-field' }, [el('span', { text: 'Status' }), status, updateStatus]),
         el('label', { class: 'case-field' }, [el('span', { text: 'Priority' }), priority, updatePriority]),
       ]),
       el('div', { class: 'case-owner-action' }, [assign]),
-      el('label', { class: 'case-field' }, [el('span', { text: 'Update note' }), note]),
+      noteField,
       addNote,
+      reviewActions,
       el('details', { class: 'case-follow-up workspace-disclosure' }, [
         el('summary', { text: item.dueAt
-          ? 'Internal follow-up · ' + new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+          ? 'Internal follow-up · ' + formatDateTime(item.dueAt)
           : 'Internal follow-up · not set' }),
         el('p', { class: 'case-help', text:
           'Optional internal work target only. Not a legal deadline, promised response SLA or automated escalation. An update requires the note above.' }),
@@ -3811,7 +4317,7 @@
           ...members.map((member) => el('option', { value: member.riderId,
             text: `${member.displayName || member.handle || member.riderId} · ${ROLE_LABELS[member.role] ?? member.role}` })),
         ])
-        : el('input', { class: 'input', 'aria-label': 'Assign to staff rider ID', maxlength: 90, placeholder: 'rider_…' });
+        : el('input', { class: 'input', 'aria-label': 'Assign to staff rider ID', maxlength: 90, placeholder: 'rider_…', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' });
       const transfer = el('button', { type: 'button', class: 'button', text: 'Assign', disabled: Boolean(staffList) });
       if (staffList) assignee.addEventListener('change', () => { transfer.disabled = !assignee.value; });
       actionButtons.push(transfer);
@@ -3821,14 +4327,14 @@
       ]));
     }
     const meta = el('div', { class: 'case-detail-meta' }, [
-      caseBadge(item.kind, CASE_KIND_LABELS),
-      caseBadge(item.status, CASE_STATUS_LABELS),
-      caseBadge(item.priority, CASE_PRIORITY_LABELS),
+      categoryBadge(item.kind, CASE_KIND_LABELS),
+      caseBadge(item.status, CASE_STATUS_LABELS, caseStatusTone(item.status)),
+      caseBadge(item.priority, CASE_PRIORITY_LABELS, casePriorityTone(item.priority)),
       el('span', { text: item.assignedTo ? 'Assigned to ' + nameOf(item.assignedTo) : 'Unassigned' }),
       el('span', { text: 'Version ' + item.version }),
       item.dueAt ? el('span', { class: overdueInternalFollowUp(item) ? 'case-detail-overdue-target' : '',
         text: (overdueInternalFollowUp(item) ? 'Internal target overdue · ' : 'Internal target · ') +
-          new Date(item.dueAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }) : null,
+          formatDateTime(item.dueAt) }) : null,
     ]);
     const trail = el('ol', { class: 'case-timeline', 'aria-label': 'Case activity history' },
       events.map((event) => el('li', { class: 'case-event' }, [
@@ -3914,13 +4420,7 @@
     ]);
     if (!isCurrentRender(generation)) return;
     const formLink = el('a', { class: 'button', href: '../partners/', target: '_blank', rel: 'noopener', text: 'Open application form' });
-    const filter = (label, options, selected, onChange) => {
-      const select = el('select', { class: 'input case-filter-select', 'aria-label': label },
-        options.map(([value, text]) => el('option', { value, text })));
-      select.value = selected;
-      select.addEventListener('change', () => { onChange(select.value); void render(); });
-      return el('label', { class: 'case-filter-field' }, [el('span', { class: 'case-filter-caption', text: label }), select]);
-    };
+    const filter = (label, options, selected, onChange) => filterSelect(label, options, selected, (next) => { onChange(next); void render(); });
     const tile = (label, value, description) => el('div', { class: 'case-workload-metric' }, [
       el('div', { class: 'case-workload-label', text: label }),
       el('div', { class: 'case-workload-value', text: formatNumber(value) }),
@@ -3938,10 +4438,10 @@
         tile('Approved sellers', summary.approvedSellers),
         tile('Approved advertisers', summary.approvedAdvertisers),
       ]),
-      el('div', { class: 'case-filter-toolbar', role: 'group', 'aria-label': 'Filter applications' }, [
+      filterBar([
         filter('Status', [['open', 'Needs a decision'], ['all', 'All'], ...Object.entries(PARTNER_STATUS_LABELS)], partnerStatus, (v) => { partnerStatus = v; }),
         filter('Type', [['all', 'Sellers and advertisers'], ['seller', 'Sellers'], ['advertiser', 'Advertisers']], partnerKind, (v) => { partnerKind = v; }),
-      ]),
+      ], { label: 'Filter applications' }),
       items.length
         ? el('ul', { class: 'case-list', 'aria-label': 'Partner applications' }, items.map(partnerRecord))
         : el('div', { class: 'card' }, [emptyState('inbox', 'No applications here', partnerStatus === 'open'
@@ -3968,8 +4468,8 @@
     const finished = item.status === 'approved' || item.status === 'rejected';
     const isMine = item.assignedTo === session.riderId;
     const canAct = me?.role === 'admin' || item.assignedTo === null || isMine;
-    const note = el('textarea', { class: 'input case-description', rows: 3, maxlength: 2000,
-      'aria-label': 'Decision note', placeholder: 'A note is required for every change, including checklist ticks.' });
+    const { field: noteField, input: note } = auditNote({ className: 'input case-description', maxlength: 2000,
+      hint: 'Every change is recorded with a note, including checklist ticks.' });
     const message = el('p', { class: 'error-text', role: 'alert' });
     const buttons = [];
     const commit = async (path, data, done) => {
@@ -4035,7 +4535,7 @@
       crumbs('Partners', '#partners', item.businessName, 'case-back'),
       pageHeader(item.businessName, `${PARTNER_KIND_LABELS[item.kind]} application · ${item.reference}`),
       el('div', { class: 'case-detail-meta' }, [
-        caseBadge(item.kind, PARTNER_KIND_LABELS),
+        categoryBadge(item.kind, PARTNER_KIND_LABELS),
         caseBadge(item.status, PARTNER_STATUS_LABELS, PARTNER_STATUS_TONES[item.status]),
         el('span', { text: item.assignedTo ? 'Owner: ' + item.assignedTo : 'Unassigned' }),
         el('span', { text: 'Submitted ' }), timeEl(item.createdAt),
@@ -4058,7 +4558,7 @@
         ]),
         el('section', { class: 'card case-controls', 'aria-label': 'Review' }, [
           el('h2', { class: 'card-title', text: 'Review' }),
-          el('label', { class: 'case-field' }, [el('span', { text: 'Note' }), note]),
+          noteField,
           el('h3', { class: 'partner-subhead', text: 'Verification checklist' }),
           checklist,
           finished ? el('p', { class: 'case-help', text: item.status === 'approved' ? 'Approved. This decision is final.' : 'Rejected. The review can be reopened.' }) : null,
@@ -4067,6 +4567,157 @@
           message,
         ]),
       ]),
+    );
+  }
+
+  // ----------------------------------------------------------- Approvals
+  const APPROVAL_STATUS = {
+    pending: ['Waiting', 'warning'], approved: ['Approved', 'success'], rejected: ['Refused', 'danger'],
+    cancelled: ['Withdrawn', null], failed: ['Approved, not carried out', 'danger'], expired: ['Lapsed', null],
+  };
+  async function renderApprovals(generation) {
+    const { items } = await api('GET', '/admin/approvals');
+    await loadNames(items.flatMap((item) => [item.requestedBy, item.decidedBy]));
+    if (!isCurrentRender(generation)) return;
+    const waiting = items.filter((item) => item.status === 'pending');
+    const decided = items.filter((item) => item.status !== 'pending');
+    const decide = async (item, step, button) => {
+      const approve = step === 'approve';
+      const choice = await actionDialog({
+        title: approve ? `Approve: ${item.summary}?` : `Refuse: ${item.summary}?`,
+        description: approve
+          ? `${riderLabel(item.requestedBy).name} asked: “${item.requestNote}”. Approving carries it out now, in their name, with your note. ${item.kind === 'account_delete' ? 'The account can’t be restored.' : 'It can’t be unsent.'}`
+          : 'Nothing happens, and the request closes with your note.',
+        confirmLabel: approve ? (item.kind === 'account_delete' ? 'Approve and delete' : 'Approve and send') : 'Refuse',
+        danger: approve,
+      });
+      if (!choice) return;
+      button.disabled = true;
+      try {
+        await api('POST', `/admin/approvals/${encodeURIComponent(item.id)}/${step}`, { note: choice.note });
+        flash(approve ? 'Approved and carried out.' : 'Refused. Nothing was changed.');
+        void render();
+      } catch (error) {
+        button.disabled = false;
+        flash(actionErrorMessage(error), 'danger');
+        void render();
+      }
+    };
+    const withdraw = async (item, button) => {
+      button.disabled = true;
+      try {
+        await api('POST', `/admin/approvals/${encodeURIComponent(item.id)}/cancel`, {});
+        flash('Request withdrawn.');
+        void render();
+      } catch (error) {
+        button.disabled = false;
+        flash(actionErrorMessage(error), 'danger');
+      }
+    };
+    const row = (item) => {
+      const asker = riderLabel(item.requestedBy);
+      const [statusLabel, tone] = APPROVAL_STATUS[item.status] ?? [item.status, null];
+      const actions = [];
+      if (item.status === 'pending') {
+        if (item.requestedBy === session.riderId) {
+          const button = el('button', { type: 'button', class: 'button', text: 'Withdraw' });
+          button.addEventListener('click', () => void withdraw(item, button));
+          actions.push(el('span', { class: 'approval-own', text: 'Waiting for another admin' }), button);
+        } else {
+          const refuse = el('button', { type: 'button', class: 'button', text: 'Refuse' });
+          const approve = el('button', { type: 'button', class: 'button button-primary', text: 'Approve' });
+          refuse.addEventListener('click', () => void decide(item, 'reject', refuse));
+          approve.addEventListener('click', () => void decide(item, 'approve', approve));
+          actions.push(refuse, approve);
+        }
+      }
+      return el('li', { class: 'list-row approval-row', dataset: { approvalId: item.id, status: item.status } }, [
+        el('div', { class: 'approval-main' }, [
+          el('div', { class: 'approval-title' }, [el('strong', { text: item.summary }), badge(statusLabel, tone)]),
+          el('p', { class: 'approval-note' }, [`${asker.name}: “${item.requestNote}”`]),
+          el('p', { class: 'approval-meta' }, [
+            'Asked ', timeEl(item.createdAt),
+            item.status === 'pending' ? ' · lapses ' : null,
+            item.status === 'pending' ? el('time', { datetime: new Date(item.expiresAt).toISOString(), title: formatDateTime(item.expiresAt), text: formatDateTime(item.expiresAt) }) : null,
+            item.decidedBy && item.status !== 'cancelled' ? ` · ${riderLabel(item.decidedBy).name}: “${item.decisionNote}”` : null,
+          ]),
+        ]),
+        actions.length ? el('div', { class: 'actions approval-actions' }, actions) : null,
+      ]);
+    };
+    pageEl.replaceChildren(
+      pageHeader('Approvals', waiting.length ? `${waiting.length} waiting for a second admin` : 'Nothing waiting'),
+      el('h2', { class: 'section-title', text: 'Waiting' }),
+      waiting.length
+        ? el('div', { class: 'card' }, [el('ul', { class: 'list', 'aria-label': 'Waiting for approval' }, waiting.map(row))])
+        : el('div', { class: 'card' }, [emptyState('approved', 'Nothing waiting', 'Requests to delete an account or push to every rider appear here for another admin to approve.')]),
+      el('h2', { class: 'section-title', text: 'Last 30 days' }),
+      decided.length
+        ? el('div', { class: 'card' }, [el('ul', { class: 'list', 'aria-label': 'Decided requests' }, decided.map(row))])
+        : el('div', { class: 'card' }, [emptyState('inbox', 'No decisions yet', 'Approved, refused, withdrawn and lapsed requests from the last 30 days appear here.')]),
+    );
+  }
+
+  // ------------------------------------------------------- Safety report
+  // Reporting periods: the DSA's half-years (this one and the three before),
+  // then the last twelve months.
+  function safetyPeriods() {
+    const now = new Date();
+    const options = [];
+    let year = now.getUTCFullYear();
+    let half = now.getUTCMonth() < 6 ? 1 : 2;
+    for (let i = 0; i < 4; i += 1) {
+      const range = half === 1 ? `Jan–Jun ${year}` : `Jul–Dec ${year}`;
+      options.push([`${year}-H${half}`, i === 0 ? `${range} (so far)` : range]);
+      if (half === 1) { half = 2; year -= 1; } else half = 1;
+    }
+    for (let i = 0; i < 12; i += 1) {
+      const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      const label = date.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+      options.push([date.toISOString().slice(0, 7), i === 0 ? `${label} (so far)` : label]);
+    }
+    return options;
+  }
+
+  async function renderSafetyReport(generation) {
+    const periods = safetyPeriods();
+    if (!periods.some(([value]) => value === safetyPeriod)) safetyPeriod = periods[0][0];
+    const data = await api('GET', `/admin/safety/report?period=${encodeURIComponent(safetyPeriod)}`);
+    if (!isCurrentRender(generation)) return;
+    const label = periods.find(([value]) => value === safetyPeriod)?.[1] ?? safetyPeriod;
+    const exportButton = csvExportButton('Export CSV', () => downloadCsv(`safety-report-${safetyPeriod}`, [
+      ['Period', 'Section', 'Measure', 'DSA code', 'Value'],
+      ...data.rows.map((row) => [safetyPeriod, row.section, row.item, row.code, row.value]),
+    ]));
+    const sections = [];
+    for (const row of data.rows) {
+      let section = sections.find((candidate) => candidate.title === row.section);
+      if (!section) { section = { title: row.section, rows: [] }; sections.push(section); }
+      section.rows.push(row);
+    }
+    const valueCell = (value) => typeof value === 'number'
+      ? el('td', { class: 'num', text: formatNumber(value) })
+      : el('td', { class: 'num safety-not-recorded', text: value });
+    pageEl.replaceChildren(
+      pageHeader('Safety report', `${label} · UTC`, [exportButton]),
+      filterBar([filterSelect('Period', periods, safetyPeriod, (next) => {
+        safetyPeriod = next;
+        renderAndFocus('select[aria-label="Safety report period"]');
+      }, 'Safety report period')]),
+      ...sections.flatMap((section) => [
+        el('h2', { class: 'section-title', text: section.title }),
+        el('div', { class: 'card table-card' }, [el('div', { class: 'table-scroll pin-first', tabindex: '0', role: 'region', 'aria-label': section.title }, [
+          el('table', { class: 'table safety-table' }, [
+            el('thead', {}, [el('tr', {}, [el('th', { text: 'Measure' }), el('th', { text: 'DSA code' }), el('th', { class: 'num', text: 'Value' })])]),
+            el('tbody', {}, section.rows.map((row) => el('tr', {}, [
+              el('td', { text: row.item }),
+              el('td', { class: 'safety-code' }, [row.code ? el('code', { translate: 'no', text: row.code }) : el('span', { class: 'muted', text: '—' })]),
+              valueCell(row.value),
+            ]))),
+          ]),
+        ])]),
+      ]),
+      el('p', { class: 'period-context workspace-notes', text: 'Times run from when a report arrived to when it was decided. Rider reports and Social post reports are counted together under each category. The moderation team is counted as it is today.' }),
     );
   }
 
@@ -4080,30 +4731,25 @@
     const groupActions = group[2] ? actions.filter((action) => group[2].includes(action.action)) : actions;
     const shown = groupActions.filter((action) => inReportingWindow(action.createdAt));
 
-    const filters = segmented(ACTION_GROUPS.map(([id, label]) => [id, label]), auditGroup, (next) => {
-      auditGroup = next;
-      renderAndFocus('[aria-label="Filter the audit log"] [aria-pressed="true"]');
-    }, 'Filter the audit log');
-    const form = el('form', { class: 'toolbar', role: 'search' });
-    const input = el('input', { class: 'input', type: 'search', placeholder: 'Rider ID, e.g. rider_ab12cd34', 'aria-label': 'Show actions for one rider', maxlength: 100, autocomplete: 'off' });
-    input.value = auditRider;
-    form.append(el('div', { class: 'search' }, [icon('search'), input]), el('button', { type: 'submit', class: 'button', text: 'Filter' }));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      auditRider = input.value.trim();
-      renderAndFocus('input[aria-label="Show actions for one rider"]');
-    });
+    // Six groups: a dropdown, not tabs (the standard keeps tabs to five).
+    const filters = filterBar([
+      filterSelect('Actions', ACTION_GROUPS.map(([id, label]) => [id, label]), auditGroup, (next) => {
+        auditGroup = next;
+        renderAndFocus('select[aria-label="Filter the audit log"]');
+      }, 'Filter the audit log'),
+      searchBox({ label: 'Show actions for one rider', placeholder: 'Rider ID, e.g. rider_ab12cd34…', value: auditRider, button: 'Filter',
+        onSubmit: (text) => { auditRider = text; renderAndFocus('input[aria-label="Show actions for one rider"]'); } }),
+    ]);
     const exportButton = el('button', { type: 'button', class: 'button', dataset: { action: 'export' }, disabled: shown.length === 0 }, [icon('download'), el('span', { text: 'Export CSV' })]);
     exportButton.addEventListener('click', () => downloadAuditCsv(shown));
 
     const subtitle = `${shown.length} ${shown.length === 1 ? 'decision' : 'decisions'} in the last ${period} days${auditRider ? ` for ${auditRider}` : ''}`;
     pageEl.replaceChildren(
       pageHeader('Audit log', subtitle, [exportButton], 'Shows matching decisions from the latest 200 returned, not the full history. The CSV contains what is shown.'),
-      el('div', { class: 'audit-filters' }, [filters]),
-      form,
+      filters,
       el('div', { class: 'card reports' }, shown.length
         ? [el('ul', { class: 'list' }, shown.map(actionCard))]
-        : [emptyState('inbox', 'Nothing recorded', auditRider || group[2] ? 'No decisions match these filters and period in the loaded sample.' : 'No matching decisions were returned in this period and bounded sample.')]),
+        : [emptyState('inbox', 'Nothing recorded', auditRider || group[2] ? 'No staff actions match these filters in this period. Try All actions or clear the rider ID.' : 'No staff actions were recorded in this period.')]),
     );
   }
 
@@ -4131,14 +4777,20 @@
   }
 
   function addStaffForm() {
-    const rider = el('input', { class: 'input', name: 'rider', placeholder: 'Handle or rider ID', 'aria-label': 'Handle or rider ID', maxlength: 100, autocomplete: 'off', required: true });
-    const role = roleSelect('moderator', 'Role');
-    const note = el('input', { class: 'input', name: 'note', placeholder: 'Reason (goes in the audit log)', 'aria-label': 'Reason for the audit log', maxlength: MAX_NOTE_LENGTH, autocomplete: 'off', required: true });
+    const rider = el('input', { class: 'input', id: 'staffAddRider', name: 'rider', placeholder: '@maya_moto or rider_ab12cd34…', maxlength: 100, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', required: true });
+    const role = roleSelect('moderator', null);
+    role.id = 'staffAddRole';
+    const { field: noteField, input: note } = auditNote({ multiline: false, className: 'input', hint: 'Why this person needs access.' });
+    note.name = 'note';
     const submit = el('button', { type: 'submit', class: 'button button-primary', text: 'Add to staff' });
     const error = el('p', { class: 'error-text', role: 'alert' });
     const form = el('form', { class: 'card staff-form', id: 'addStaffForm', novalidate: true }, [
       el('div', { class: 'card-header' }, [el('div', {}, [el('h2', { class: 'card-title', text: 'Add a staff member' }), el('p', { class: 'card-description', text: 'They see the pages their role allows the next time they open this dashboard.' })])]),
-      el('div', { class: 'staff-form-fields' }, [rider, role, note, submit]),
+      el('div', { class: 'staff-form-fields' }, [
+        el('div', { class: 'field' }, [el('label', { class: 'field-name', for: 'staffAddRider', text: 'Handle or rider ID' }), rider]),
+        el('div', { class: 'field' }, [el('label', { class: 'field-name', for: 'staffAddRole', text: 'Role' }), role]),
+        noteField, submit,
+      ]),
       error,
     ]);
     form.addEventListener('submit', async (event) => {
@@ -4251,7 +4903,7 @@
     return el('section', { class: 'card table-card' }, [
       el('div', { class: 'card-header' }, [el('div', {}, [el('h2', { class: 'card-title', text: 'What each role can do' }), el('p', { class: 'card-description', text: 'Least privilege: give people the smallest role that covers their work.' })])]),
       el('ul', { class: 'role-list' }, ROLE_SUMMARIES.map(([role, text]) => el('li', {}, [roleBadge(role), el('span', { text })]))),
-      el('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Permissions by role' }, [el('table', { class: 'table matrix' }, [
+      el('div', { class: 'table-scroll pin-first', tabindex: '0', role: 'region', 'aria-label': 'Permissions by role' }, [el('table', { class: 'table matrix' }, [
         el('thead', {}, [el('tr', {}, [el('th', { text: 'Permission' }), ...roles.map((role) => el('th', { class: 'center', text: ROLE_LABELS[role] }))])]),
         el('tbody', {}, PERMISSION_LABELS.map(([permission, label]) => el('tr', {}, [
           el('td', { text: label }),
@@ -4361,9 +5013,10 @@
     const emailState = !email.configured ? 'down' : restricted ? 'warn' : 'ok';
     const emailLabel = !email.configured ? 'Not set up' : restricted ? 'Restricted' : 'Working';
     const emailDesc = !email.configured ? 'Set RESEND_API_KEY and RESEND_FROM_EMAIL on the backend'
-      : restricted ? `Resend refused: ${email.lastRefusal.replace(/^[a-z_]+: /, '')}` : email.lastSentAt ? `Last sent ${new Date(email.lastSentAt).toLocaleString()}` : 'Verification and reset emails';
+      : restricted ? `Resend refused: ${email.lastRefusal.replace(/^[a-z_]+: /, '')}` : email.lastSentAt ? ['Last sent ', timeEl(email.lastSentAt)] : 'Verification and reset emails';
+    // A description is text, or text with live relative times in it.
     const setting = (name, state, label, description) => el('li', { class: 'status-row' }, [
-      el('div', {}, [el('div', { class: 'status-name', text: name }), el('div', { class: 'status-desc', text: description })]),
+      el('div', {}, [el('div', { class: 'status-name', text: name }), el('div', { class: 'status-desc' }, description)]),
       el('span', { class: 'status-value' }, [statusBadge(state, label)]),
     ]);
     return [
@@ -4386,8 +5039,8 @@
   function providerRow(setting, name, purpose, status) {
     if (!status || (status.lastOkAt === null && status.lastErrorAt === null)) return setting(name, 'warn', 'Not used yet', `${purpose}. Not called since the server started.`);
     const failing = status.lastErrorAt !== null && (status.lastOkAt === null || status.lastErrorAt > status.lastOkAt);
-    if (failing) return setting(name, 'down', 'Refusing', `${purpose}. Last refused ${new Date(status.lastErrorAt).toLocaleString()}: ${status.lastError}`);
-    return setting(name, 'ok', 'Working', `${purpose}. Last answered ${new Date(status.lastOkAt).toLocaleString()}.`);
+    if (failing) return setting(name, 'down', 'Refusing', [`${purpose}. Last refused `, timeEl(status.lastErrorAt), `: ${status.lastError}`]);
+    return setting(name, 'ok', 'Working', [`${purpose}. Last answered `, timeEl(status.lastOkAt), '.']);
   }
   function contentCheckSummary(counts) {
     if (!counts) return 'Google SafeSearch checks every photo and Reel';
@@ -4548,7 +5201,7 @@
           ]))),
         ])]),
       ]),
-      el('p', { class: 'page-subtitle', text: 'Limits come from the clean-up code itself. Account deletion removes a rider’s data straight away, except safety reports and moderation decisions, which are kept for 2 years as evidence. Backups keep a copy for 30 days.' }),
+      el('p', { class: 'page-subtitle', text: 'Limits come from the clean-up code itself. Account deletion removes a rider’s data straight away, except safety reports, moderation decisions and closed support cases, which are kept for 2 years as evidence. Backups keep a copy for 30 days.' }),
     ];
   }
 
@@ -4608,7 +5261,7 @@
     const data = await api('GET', '/admin/social/brand');
     if (!isCurrentRender(generation)) return;
     const assets = [['', 'Text only'], ['brand-coast', 'Coastal motorcycle'], ['brand-cars', 'City sports car'], ['brand-cycle', 'Cycling sunrise'], ['brand-gear', 'Motorcycle helmet']];
-    const makeNote = () => el('input', { class: 'input', placeholder: 'Reason for change', 'aria-label': 'Reason for change', required: true, maxlength: MAX_NOTE_LENGTH });
+    const makeNote = () => auditNote({ multiline: false, className: 'input', hint: 'Why you’re changing the official page.' });
     function editor({ title, text, max, path, revision, post, create = false }) {
       const field = el('textarea', { class: 'input', rows: 4, maxlength: max, required: true, 'aria-label': post ? 'Post caption' : 'Official page bio' });
       field.value = text;
@@ -4618,12 +5271,12 @@
         el('option', { value: 'draft', text: 'Draft / unpublished' }), el('option', { value: 'published', text: 'Published' }),
       ]);
       state.value = post?.publishedAt ? 'published' : 'draft';
-      const note = makeNote();
+      const { field: noteField, input: note } = makeNote();
       const result = el('p', { class: 'error-text', role: 'status' });
       const submit = el('button', { type: 'submit', class: 'button button-primary', text: create ? 'Create post' : 'Save changes' });
       const form = el('form', { class: 'card brand-form' }, [
         el('h2', { class: 'card-title', text: title }),
-        field, post ? el('div', { class: 'brand-form-row' }, [asset, state]) : null, note,
+        field, post ? el('div', { class: 'brand-form-row' }, [asset, state]) : null, noteField,
         el('div', { class: 'brand-form-actions' }, [result, submit]),
       ]);
       form.addEventListener('submit', async (event) => {
@@ -4704,6 +5357,8 @@
       else button.removeAttribute('aria-current');
     }
     updateSections();
+    // Settings-style pages are forms: they keep a readable width on wide screens.
+    pageEl.classList.toggle('page-form', FORM_VIEWS.has(view));
     setPageTitle(`${VIEW_TITLES[view]} · Rider Comms Operations Hub`);
     document.getElementById('brandSection').textContent = VIEW_TITLES[parentView(view)];
     document.getElementById('workspaceCurrentSection').textContent = VIEW_TITLES[parentView(view)];
@@ -4712,7 +5367,7 @@
     const refreshing = key === displayedKey ||
       (view === 'inbox' && displayedKey?.startsWith('["inbox",'));
     if (!refreshing) {
-      if (view === 'insights') pageEl.replaceChildren(...skeletonOverview());
+      if (FIGURE_SKELETONS[view]) pageEl.replaceChildren(...skeletonOverview(view));
       else pageEl.replaceChildren(pageHeader(VIEW_TITLES[view], null), ...skeletonList());
     }
     setBusy(true);
@@ -4797,6 +5452,10 @@
         await renderAudit(generation);
       } else if (view === 'quality') {
         await renderDecisionReview(generation);
+      } else if (view === 'safety') {
+        await renderSafetyReport(generation);
+      } else if (view === 'approvals') {
+        await renderApprovals(generation);
       } else if (view === 'revenue') {
         await renderRevenue(generation);
       } else if (view === 'staff') {
@@ -5200,12 +5859,36 @@
   });
 
   refreshMobile.addEventListener('click', () => void confirmLeaveDraft().then((go) => { if (go) void render(); }));
+
+  // Wide tables scroll sideways on small screens. Fade whichever edge has more
+  // columns beyond it, so staff can tell there is more to see.
+  function updateScrollFade(box) {
+    const max = box.scrollWidth - box.clientWidth;
+    box.classList.toggle('fade-end', max > 1 && box.scrollLeft < max - 1);
+    // A pinned first column stays in place, so only the far edge fades.
+    box.classList.toggle('fade-start', max > 1 && box.scrollLeft > 1 && !box.classList.contains('pin-first'));
+  }
+  let fadeFrame = 0;
+  function updateScrollFades() {
+    cancelAnimationFrame(fadeFrame);
+    fadeFrame = requestAnimationFrame(() => {
+      for (const box of pageEl.querySelectorAll('.table-scroll')) updateScrollFade(box);
+    });
+  }
+  new MutationObserver(updateScrollFades).observe(pageEl, { childList: true, subtree: true });
+  pageEl.addEventListener('scroll', (event) => {
+    if (event.target instanceof Element && event.target.classList.contains('table-scroll')) updateScrollFade(event.target);
+  }, true);
+  // Closed <details> report sections don't lay out their tables until opened.
+  pageEl.addEventListener('toggle', updateScrollFades, true);
+
   let resizeTimer;
   window.addEventListener('resize', () => {
     if (innerWidth >= 900 && appEl.classList.contains('menu-open')) setMenu(false);
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.();
+      updateScrollFades();
     }, 150);
   });
 
@@ -5406,7 +6089,7 @@
     document.querySelector('.workspace-toolbar').hidden = true;
     footerEl.replaceChildren();
     const username = el('input', { class: 'input staff-login-field', type: 'text', name: 'username',
-      autocomplete: 'username', maxlength: 100, required: true, 'aria-label': 'Rider Comms username',
+      autocomplete: 'username', maxlength: 100, required: true, 'aria-label': 'Rider Comms username', spellcheck: 'false', autocapitalize: 'off',
       placeholder: 'Your Rider Comms username' });
     const password = el('input', { class: 'input staff-login-field', type: 'password',
       name: 'password', autocomplete: 'current-password', required: true,
@@ -5537,6 +6220,21 @@
   const securityButton = el('button', { type: 'button', class: 'staff-footer-icon-action',
     'aria-label': 'Account security', title: 'Account security' }, [icon('lock'), actionLabel('Account security')]);
   securityButton.addEventListener('click', () => { setAccountMenu(false); void openSecurityDialog(); });
+  // Compact rows: tighter tables and lists for people who scan long queues.
+  // A per-browser preference, like the reporting period.
+  const DENSITY_KEY = 'rider-comms-staff-density';
+  const readDensity = () => { try { return localStorage.getItem(DENSITY_KEY) === 'compact'; } catch { return false; } };
+  const applyDensity = (compact) => { document.documentElement.dataset.density = compact ? 'compact' : 'comfortable'; };
+  applyDensity(readDensity());
+  const densityButton = el('button', { type: 'button', class: 'staff-footer-icon-action account-density',
+    'aria-label': 'Compact rows', 'aria-pressed': String(readDensity()), title: 'Compact rows' }, [icon('rows'), actionLabel('Compact rows')]);
+  densityButton.addEventListener('click', () => {
+    const compact = densityButton.getAttribute('aria-pressed') !== 'true';
+    densityButton.setAttribute('aria-pressed', String(compact));
+    applyDensity(compact);
+    try { localStorage.setItem(DENSITY_KEY, compact ? 'compact' : 'comfortable'); } catch { /* Per-browser preference only. */ }
+    for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.();
+  });
   const shortcutsButton = el('button', { type: 'button', class: 'staff-footer-icon-action account-shortcuts',
     'aria-label': 'Keyboard shortcuts', title: 'Keyboard shortcuts' }, [icon('keyboard'), actionLabel('Keyboard shortcuts')]);
   shortcutsButton.addEventListener('click', () => { setAccountMenu(false); openShortcuts(); });
@@ -5580,7 +6278,7 @@
         el('span', { class: 'staff-footer-meta' }, [footerRole]),
       ]),
     ]),
-    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, shortcutsButton, signOutButton]),
+    el('div', { class: 'staff-footer-actions' }, [IS_STAFF_PWA ? footerInstall : legacyInstallLink, securityButton, densityButton, shortcutsButton, signOutButton]),
     ]),
   );
   signOutButton.addEventListener('click', async () => {

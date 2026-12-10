@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   CURATED_ROUTES,
   googleMapsDirectionsUrl,
+  externalScenicPreview,
   routeMatchesVehicle,
   routeMatchesCategory,
   ROUTE_CATEGORIES,
@@ -43,6 +44,17 @@ describe('curated route launch contracts', () => {
         assert.ok(Number.isFinite(point.lat) && Number.isFinite(point.lon), `${route.id}: invalid itinerary point`);
         assert.ok(point.label.trim(), `${route.id}: unnamed itinerary point`);
       }
+    }
+  });
+
+  it('keeps the optional external preview on Android only', () => {
+    for (const route of CURATED_ROUTES) {
+      assert.equal(externalScenicPreview('ios', route), null);
+      assert.equal(externalScenicPreview('web', route), null);
+      assert.deepEqual(externalScenicPreview('android', route), {
+        url: googleMapsDirectionsUrl(route),
+        mayOmitWaypoints: route.waypoints.length > 3,
+      });
     }
   });
 

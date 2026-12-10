@@ -42,6 +42,7 @@ const PREFERENCE: Record<PushEvent, 'notifyInvites' | 'notifyChat' | 'notifyUpda
 
 /** Devices per push-service batch in a broadcast (Expo accepts 100). */
 const BROADCAST_BATCH = 100;
+const STAFF_TEST_TAG = /^broadcast:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 export interface PushNotifierOptions {
   store: PushStore;
@@ -76,8 +77,9 @@ export class PushNotifier {
       if (devices.length === 0) return;
       const { gone } = await this.deliver(devices, event, content);
       await this.options.store.removeAddresses(gone);
-    } catch (error) {
-      log('error', 'push_failed', { riderId, kind: event, message: error instanceof Error ? error.message : String(error) });
+    } catch {
+      // A rejected request may include the device token or provider response.
+      log('error', 'push_failed', { kind: event });
     }
   }
 
@@ -95,8 +97,8 @@ export class PushNotifier {
         const { gone, accepted } = await this.deliver(batch, 'announcement', content, Boolean(onlyRiderId));
         delivered += accepted;
         await this.options.store.removeAddresses(gone);
-      } catch (error) {
-        log('error', 'push_broadcast_batch_failed', { message: error instanceof Error ? error.message : String(error) });
+      } catch {
+        log('error', 'push_broadcast_batch_failed');
       }
     }
     return { riders: new Set(audience.map((device) => device.riderId)).size, devices: audience.length, delivered };
@@ -137,10 +139,10 @@ export class PushNotifier {
       );
       gone.push(...result.goneTokens);
       accepted += result.accepted;
-      if (staffTest && result.receiptIds.length > 0) {
-        // Keep a trace for the staff member's explicit test only. These are
-        // delivery receipt IDs, not recipient tokens. No timer or extra send.
-        log('info', 'push_staff_test_receipts', { receiptIds: result.receiptIds });
+      const staffTestId = staffTest ? STAFF_TEST_TAG.exec(content.tag)?.[1] : undefined;
+      if (staffTestId && result.receiptIds.length > 0) {
+        // A lookup handle for this explicit test, never the recipient token.
+        log('info', 'push_staff_test_receipts', { testId: staffTestId, receiptIds: result.receiptIds });
       }
       if (Object.keys(result.failures).length) {
         // Log known provider categories only, never tokens, IDs or message text.

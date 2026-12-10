@@ -1,6 +1,7 @@
 import * as React from 'react';
-import { View, Text, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation';
 import { ApiError } from '../api/client';
@@ -23,10 +24,14 @@ export function CreateRideScreen(props: Props): React.JSX.Element {
 function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
   const { startRide } = useRide();
   const { client } = useAuth();
+  const { bottom } = useSafeAreaInsets();
   const [loading, setLoading] = React.useState(false);
+  const createInFlight = React.useRef(false);
   const [error, setError] = React.useState<string | null>(null);
 
   const handleCreate = React.useCallback(async () => {
+    if (createInFlight.current) return;
+    createInFlight.current = true;
     setLoading(true);
     setError(null);
     try {
@@ -41,18 +46,19 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
       await startRide({ rideId, code, isHost: true }, false);
       navigation.goBack();
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 403 ? rideRefusalMessage(err) : userFacingError(err, 'Couldn’t start the ride.'));
+      setError(err instanceof ApiError && err.status === 403 ? rideRefusalMessage(err, 'host') : userFacingError(err, 'Couldn’t start the ride.'));
     } finally {
+      createInFlight.current = false;
       setLoading(false);
     }
   }, [client, navigation, startRide]);
 
   return (
-    <View style={styles.container}>
+    <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.container} contentContainerStyle={[styles.content, { paddingBottom: bottom + spacing.lg }]} testID="host-ride-scroll">
       <View style={styles.iconBadge}>
         <MaterialCommunityIcons name="motorbike" size={32} color={colors.accent} />
       </View>
-      <Text style={styles.title}>Host a ride</Text>
+      <Text accessibilityRole="header" style={styles.title}>Host a ride</Text>
       <Text style={styles.body}>
         You’ll get a code to share with the riders joining you, and can add or remove riders as host. It
         expires automatically after 12 hours of inactivity. You can choose whether to share your live location
@@ -60,7 +66,7 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
       </Text>
 
       {error && (
-        <View style={styles.errorBox} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+        <View style={styles.errorBox} accessible accessibilityRole="alert" accessibilityLiveRegion="assertive">
           <Ionicons name="alert-circle" size={18} color={colors.danger} />
           <Text style={styles.errorText}>{error}</Text>
         </View>
@@ -76,12 +82,13 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
       >
         {loading ? <ActivityIndicator color={colors.accentText} /> : <Text style={styles.buttonText}>Create Ride</Text>}
       </Pressable>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background, padding: spacing.lg, justifyContent: 'center' },
+  container: { flex: 1, backgroundColor: colors.background },
+  content: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
   iconBadge: {
     width: 56,
     height: 56,

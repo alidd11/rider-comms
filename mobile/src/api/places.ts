@@ -9,6 +9,7 @@
 // - Category chips: `/places/nearby`, which returns full places.
 import { haversineMeters } from '@rider-comms/shared';
 import { ApiError } from './client.ts';
+import { placeContact } from '../search/placeContact.ts';
 import type { PlaceSuggestionSummary, PlaceSummary, RiderCommsClient } from './client.ts';
 
 const MAX_QUERY_LENGTH = 200;
@@ -18,6 +19,7 @@ export const PLACE_SEARCH_DEBOUNCE_MS = 500;
  * (the web app waits 220ms). */
 export const PLACE_SUGGEST_DEBOUNCE_MS = 250;
 const NEARBY_RADIUS_METERS = 5_000;
+export const IOS_PETROL_SEARCH_RADIUS_METERS = 10_000;
 /** Searches by name reach further: motorcycle parking is sparse. */
 const QUERY_RADIUS_METERS = 15_000;
 
@@ -29,6 +31,8 @@ export interface PlaceResult {
   lon: number;
   distanceMeters: number;
   appleIdentifier?: string;
+  phone?: string;
+  website?: string;
 }
 
 export type PlaceSearchFailure = 'unavailable' | 'rate-limited' | 'network-error' | 'provider-error';
@@ -46,6 +50,7 @@ export function isSearchQueryValid(query: string): boolean {
 
 export interface PlaceCategory {
   includedTypes: readonly string[];
+  radiusMeters?: number;
   /** For kinds Google has no type for (motorcycle parking): search by name. */
   query?: string;
 }
@@ -86,7 +91,7 @@ export async function searchNearbyPlaces(
     near,
   );
   if (result.status !== 'ok') return result;
-  const radius = query ? QUERY_RADIUS_METERS : NEARBY_RADIUS_METERS;
+  const radius = query ? QUERY_RADIUS_METERS : category.radiusMeters ?? NEARBY_RADIUS_METERS;
   return {
     status: 'ok',
     places: result.places
@@ -132,6 +137,7 @@ function mapPlaces(places: unknown[], near: { lat: number; lon: number }): Place
   return places
     .filter(isPlaceSummary)
     .map((place) => ({
+      ...placeContact(place),
       ...(typeof place.appleIdentifier === 'string' ? { appleIdentifier: place.appleIdentifier } : {}),
       id: place.id,
       name: place.name,
@@ -186,7 +192,7 @@ function validMapCoordinate(value: object): boolean {
 
 export async function suggestPlaces(
   query: string,
-  near: { lat: number; lon: number },
+  near: { lat: number; lon: number } | null,
   sessionToken: string,
   client: PlacesClient,
 ): Promise<PlaceSuggestResult> {
@@ -229,6 +235,7 @@ export async function placeDetails(
   return {
     status: 'ok',
     place: {
+      ...placeContact(place),
       ...(typeof place.appleIdentifier === 'string' ? { appleIdentifier: place.appleIdentifier } : {}),
       id: place.id,
       name: place.name,

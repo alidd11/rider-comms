@@ -29,17 +29,21 @@ export interface RiderProfile {
   /** Rider Comms updates: notifications staff send to every rider. */
   notifyUpdates: boolean;
   shareLocation: boolean;
+  /** Private, account-scoped preference. null means no selection, undefined means an older server. */
+  nearbyRangeMiles?: number | null;
   instagramUsername: string;
   instagramVisibility: SocialVisibility;
   tiktokUsername: string;
   tiktokVisibility: SocialVisibility;
   /** A short public bio, shown on the rider's profile in Rider Comms and Rider Social. */
   bio: string;
+  /** Earliest time to change the public handle again; private profile only. */
+  handleChangeAvailableAt?: number;
   updatedAt: number;
 }
 
 /** The zone tier isn't here: only verified store purchases change it. */
-export type ProfileUpdate = Partial<Omit<RiderProfile, 'riderId' | 'updatedAt' | 'zoneTier'>>;
+export type ProfileUpdate = Partial<Omit<RiderProfile, 'riderId' | 'updatedAt' | 'zoneTier' | 'handleChangeAvailableAt'>>;
 
 export type FriendRequestStatus = 'pending' | 'accepted' | 'declined';
 

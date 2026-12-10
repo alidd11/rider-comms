@@ -46,11 +46,7 @@ async function renderSettings(client: Partial<RiderCommsClient>) {
   });
 }
 
-// The provider's cache-read and server-fetch effects race each other, and
-// the AsyncStorage jest mock consistently resolves after a plain async
-// client mock in this environment -- whichever resolves last wins. Seeding
-// the cache with the same values the server mock returns makes the test
-// deterministic regardless of which side of the race actually wins.
+// Tests can seed an offline profile without changing the remote fixture.
 async function seedCache(profile: Partial<RiderProfile>): Promise<void> {
   const { riderId: _id, updatedAt: _at, ...value } = fakeProfile(profile);
   await AsyncStorage.setItem(`@rider-comms/settings/profile/${RIDER_ID}`, JSON.stringify(value));
@@ -180,7 +176,7 @@ test('doesn’t roll back a field the rider has since changed again', async () =
 test('resetAll clears local state and the server profile', async () => {
   await seedCache({ displayName: 'Custom Name' });
   const client = {
-    getProfile: jest.fn(async () => fakeProfile({ displayName: 'Custom Name' })),
+    getProfile: jest.fn(async () => fakeProfile({ displayName: 'Custom Name', handle: '@my_handle', zoneTier: 'premium', handleChangeAvailableAt: 100 })),
     updateProfile: jest.fn(async () => fakeProfile()),
   };
   const { result } = await renderSettings(client);
@@ -191,7 +187,12 @@ test('resetAll clears local state and the server profile', async () => {
   });
 
   expect(result.current.displayName).toBe('Rider');
+  expect(result.current.handle).toBe('@my_handle');
+  expect(result.current.zoneTier).toBe('premium');
+  expect(result.current.handleChangeAvailableAt).toBe(100);
   await waitFor(() => expect(client.updateProfile).toHaveBeenCalled());
+  expect(client.updateProfile).not.toHaveBeenCalledWith(RIDER_ID, expect.objectContaining({ handle: expect.anything() }));
+  expect(client.updateProfile).not.toHaveBeenCalledWith(RIDER_ID, expect.objectContaining({ zoneTier: expect.anything() }));
   expect(await AsyncStorage.getItem(`@rider-comms/settings/profile/${RIDER_ID}`)).toBeNull();
 });
 
@@ -367,8 +368,8 @@ test('a toll toggle before its saved list loads cannot overwrite stored exemptio
   AsyncStorage.getItem = jest.fn((storageKey: string) => storageKey === key
     ? new Promise<string | null>(resolve => { finishRead = resolve; })
     : originalGet(storageKey));
-  const writeSpy = jest.spyOn(AsyncStorage, 'setItem');
-  // The storage mock is already a jest.fn, so drop the seeding write above.
+  const writeSpy = jest.mocked(AsyncStorage.setItem);
+  // Keep the built-in storage mock installed; only clear its recorded calls.
   writeSpy.mockClear();
   try {
     const { result } = await renderSettings({ getProfile: jest.fn(async () => fakeProfile()) });
@@ -382,7 +383,82 @@ test('a toll toggle before its saved list loads cannot overwrite stored exemptio
     await act(() => { result.current.setTollExemptions(['london_congestion']); });
     await waitFor(() => expect(writeSpy).toHaveBeenCalledWith(key, JSON.stringify(['london_congestion'])));
   } finally {
-    writeSpy.mockRestore();
     AsyncStorage.getItem = originalGet;
   }
+});
+
+test('iPhone keeps a saved small motorcycle restriction and reloads a newly chosen pedal bike', async () => {
+  const key = `@rider-comms/settings/vehicle/${RIDER_ID}`;
+  await AsyncStorage.setItem(key, 'motorcycle_small');
+  const client = { getProfile: jest.fn(async () => fakeProfile()), updateProfile: jest.fn() };
+  const initial = await renderSettings(client);
+  await waitFor(() => expect(initial.result.current.riderVehicleEligibility).toBe('motorcycle_small'));
+  expect(initial.result.current.riderVehicle).toBe('motorcycle');
+  await act(() => initial.result.current.setRiderVehicle('motorcycle'));
+  expect(await AsyncStorage.getItem(key)).toBe('motorcycle_small');
+  await act(() => initial.result.current.setRiderVehicle('pedal_bike'));
+  expect(initial.result.current.riderVehicle).toBe('pedal_bike');
+  expect(initial.result.current.riderVehicleEligibility).toBeNull();
+  expect(await AsyncStorage.getItem(key)).toBe('pedal_bike');
+  expect(client.updateProfile).not.toHaveBeenCalled();
+  await initial.unmount();
+  const reloaded = await renderSettings(client);
+  await waitFor(() => expect(reloaded.result.current.riderVehicle).toBe('pedal_bike'));
+});
+
+test('an older vehicle preference read cannot overwrite a new rider selection', async () => {
+  const key = `@rider-comms/settings/vehicle/${RIDER_ID}`;
+  const originalGet = AsyncStorage.getItem;
+  let finish!: (value: string) => void;
+  AsyncStorage.getItem = jest.fn((storageKey: string) => storageKey === key
+    ? new Promise<string>((resolve) => { finish = resolve; }) : originalGet(storageKey));
+  try {
+    const { result } = await renderSettings({ getProfile: async () => fakeProfile() });
+    await act(() => result.current.setRiderVehicle('moped'));
+    await act(async () => { finish('motorcycle_small'); });
+    expect(result.current.riderVehicle).toBe('moped');
+    expect(result.current.riderVehicleEligibility).toBeNull();
+  } finally {
+    AsyncStorage.getItem = originalGet;
+  }
+});
+
+test('keeps device navigation preferences local and syncs account notification choices', async () => {
+  await seedCache({ notifyUpdates: false });
+  const client = {
+    getProfile: jest.fn(async () => fakeProfile({ notifyUpdates: false })),
+    updateProfile: jest.fn(async (id, changes) => {
+      expect(id).toBe(RIDER_ID);
+      return fakeProfile(changes);
+    }),
+  };
+  const { result } = await renderSettings(client);
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  await act(() => {
+    result.current.setSpokenDirections(false);
+    result.current.setRiderVehicle('car');
+  });
+  expect(result.current.spokenDirections).toBe(false);
+  expect(result.current.riderVehicle).toBe('car');
+  expect(client.updateProfile).not.toHaveBeenCalled();
+  await act(() => result.current.setNotifyInvites(true));
+  await waitFor(() => expect(client.updateProfile).toHaveBeenCalledWith(RIDER_ID, { notifyInvites: true }));
+  await act(() => result.current.setNotifyChat(true));
+  await waitFor(() => expect(client.updateProfile).toHaveBeenCalledWith(RIDER_ID, { notifyChat: true }));
+  await act(() => result.current.setNotifyUpdates(true));
+  await waitFor(() => expect(client.updateProfile).toHaveBeenCalledWith(RIDER_ID, { notifyUpdates: true }));
+});
+
+
+test('a handle change saves cooldown on acknowledgement without overwriting other profile fields', async () => {
+  const until = Date.now() + 60_000;
+  const client = {
+    getProfile: jest.fn(async () => fakeProfile({ handle: '@first', displayName: 'Keep this' })),
+    updateProfile: jest.fn(async () => fakeProfile({ handle: '@second', handleChangeAvailableAt: until })),
+  };
+  const { result } = await renderSettings(client);
+  await waitFor(() => expect(result.current.handle).toBe('@first'));
+  await act(async () => { result.current.setHandle('@second'); });
+  await waitFor(() => expect(result.current.handleChangeAvailableAt).toBe(until));
+  expect(result.current.displayName).toBe('Keep this');
 });

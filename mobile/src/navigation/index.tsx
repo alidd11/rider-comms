@@ -10,7 +10,10 @@ import { withScreenBoundary } from '../errors/ScreenErrorBoundary';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MapScreen } from '../screens/MapScreen';
 import { SettingsPageScreen, SettingsScreen, type SettingsPageKey } from '../screens/SettingsScreen';
+import { DecisionNoticesScreen } from '../screens/DecisionNoticesScreen';
+import { MemberInboxScreen } from '../screens/MemberInboxScreen';
 import { MenuScreen } from '../screens/MenuScreen';
+import { RideHistoryScreen } from '../ride/RecentRides';
 import { CreateRideScreen } from '../screens/CreateRideScreen';
 import { FriendsScreen } from '../screens/FriendsScreen';
 import { FriendChatScreen } from '../screens/FriendChatScreen';
@@ -59,6 +62,9 @@ export type RootStackParamList = {
   Legal: undefined;
   // Opened from the rider's avatar on the map, not tabs.
   Menu: undefined;
+  MemberInbox: undefined;
+  DecisionNotices: undefined;
+  RideHistory: undefined;
   Routes: undefined;
   Settings: undefined;
   SettingsPage: { page: SettingsPageKey };
@@ -129,7 +135,10 @@ function ownSafeArea<P extends object>(Screen: React.ComponentType<P>): (props: 
 const RoutesStackScreen = ownSafeArea(withScreenBoundary('routes', rideSafe(ScenicRoutesScreen)));
 const SettingsStackScreen = ownSafeArea(withScreenBoundary('settings', rideSafe(SettingsScreen)));
 const SettingsPageStackScreen = ownSafeArea(withScreenBoundary('settings-page', rideSafe(SettingsPageScreen)));
+const DecisionNoticesStackScreen = ownSafeArea(withScreenBoundary('decision-notices', rideSafe(DecisionNoticesScreen)));
+const MemberInboxStackScreen = ownSafeArea(withScreenBoundary('member-inbox', rideSafe(MemberInboxScreen)));
 const MenuStackScreen = ownSafeArea(withScreenBoundary('menu', rideSafe(MenuScreen)));
+const RideHistoryStackScreen = ownSafeArea(withScreenBoundary('ride-history', rideSafe(RideHistoryScreen)));
 const BillingStackScreen = ownSafeArea(withScreenBoundary('billing', BillingScreen));
 const LegalStackScreen = ownSafeArea(withScreenBoundary('legal', LegalScreen));
 const FriendsTabScreen = withScreenBoundary('friends', FriendsScreen);
@@ -261,6 +270,9 @@ export function AppNavigator(): React.JSX.Element {
                     component={MenuStackScreen}
                     options={{ headerShown: false, animation: 'slide_from_left', gestureEnabled: false }}
                   />
+                  <Stack.Screen name="DecisionNotices" component={DecisionNoticesStackScreen} options={{ headerShown: false }} />
+                  <Stack.Screen name="MemberInbox" component={MemberInboxStackScreen} options={{ headerShown: false }} />
+                  <Stack.Screen name="RideHistory" component={RideHistoryStackScreen} options={{ headerShown: false }} />
                   <Stack.Screen name="Routes" component={RoutesStackScreen} options={{ headerShown: false }} />
                   <Stack.Screen name="Settings" component={SettingsStackScreen} options={{ headerShown: false }} />
                   <Stack.Screen name="SettingsPage" component={SettingsPageStackScreen} options={{ headerShown: false }} />

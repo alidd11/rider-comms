@@ -22,11 +22,15 @@ export async function handleRiderRoutes(ctx: RouteContext): Promise<unknown> {
         if ('zoneTier' in body) return sendJson(res, 403, { error: 'zone_tier_managed_by_billing' });
         const r = await profileStore.update(actorId, body);
         if (!r.ok) {
+          if (r.error === 'handle_change_cooldown') {
+            return sendJson(res, 409, { error: r.error, handleChangeAvailableAt: r.handleChangeAvailableAt });
+          }
           if (r.error === OBJECTIONABLE_CONTENT) countFilterRejection(adminStatsStore);
           return sendJson(res, 400, { error: r.error });
         }
-        // Turning sharing off takes the rider off the Nearby map straight away.
-        if (body.shareLocation === false) await goOffline(ctx, actorId);
+        // A changed range invalidates existing pairs until the next fresh fix,
+        // as does withdrawing location sharing. Private ride rooms are untouched.
+        if (body.shareLocation === false || typeof body.nearbyRangeMiles === 'number') await goOffline(ctx, actorId);
         return sendJson(res, 200, r.profile);
       }
     }

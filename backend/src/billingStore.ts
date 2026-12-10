@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { log } from './log.ts';
 import type { PoolClient } from 'pg';
-import { higherTier } from '@rider-comms/shared';
+import { higherTier, TIER_RADIUS_MILES } from '@rider-comms/shared';
 import type { BillingPlatform, BillingStatus, BillingSubscription, PaidZoneTier, ZoneTier } from '@rider-comms/shared';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { ProfileStore } from './profileStore.ts';
@@ -65,7 +65,12 @@ export class BillingStore {
   }
 
   get purchasesEnabled(): boolean {
-    return Object.keys(this.verifiers).length > 0;
+    const { apple, google } = this.purchasesEnabledByPlatform;
+    return apple || google;
+  }
+
+  get purchasesEnabledByPlatform(): Record<BillingPlatform, boolean> {
+    return { apple: Boolean(this.verifiers.apple), google: Boolean(this.verifiers.google) };
   }
 
   async status(riderId: string): Promise<BillingStatus> {
@@ -77,13 +82,15 @@ export class BillingStore {
     const now = this.now();
     const subscriptions = rows.map((row) => rowToSubscription(row, now));
     const { tier, expiresAt } = bestTier(subscriptions);
-    return {
+    const status: BillingStatus & { purchasesEnabledByPlatform: Record<BillingPlatform, boolean> } = {
       tier,
       expiresAt,
       appAccountToken: appAccountTokenFor(riderId),
       subscriptions,
       purchasesEnabled: this.purchasesEnabled,
+      purchasesEnabledByPlatform: this.purchasesEnabledByPlatform,
     };
+    return status;
   }
 
   /** Ask the store about a purchase the app just made or restored, link it
@@ -142,12 +149,19 @@ export class BillingStore {
 
   /** Copy the rider's best active subscription onto their profile. */
   private async applyTier(client: PoolClient, riderId: string): Promise<void> {
+    // Share the profile-update lock so a downgrade cannot race a preference save.
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [riderId]);
     const { rows } = await client.query<SubscriptionRow>('SELECT * FROM store_subscriptions WHERE rider_id = $1', [riderId]);
     const now = this.now();
     const { tier, expiresAt } = bestTier(rows.map((row) => rowToSubscription(row, now)));
     await client.query(
-      'UPDATE rider_profiles SET zone_tier = $2, zone_tier_expires_at = $3 WHERE rider_id = $1',
-      [riderId, tier, expiresAt],
+      `UPDATE rider_profiles SET zone_tier = $2, zone_tier_expires_at = $3,
+        nearby_range_miles = CASE WHEN nearby_range_miles IS NULL THEN NULL
+          ELSE LEAST(nearby_range_miles, $4, CASE WHEN zone_tier_expires_at > $5
+            THEN CASE zone_tier WHEN 'premium_plus' THEN $6::double precision WHEN 'premium' THEN $7::double precision ELSE $8::double precision END
+            ELSE $8::double precision END) END
+        WHERE rider_id = $1`,
+      [riderId, tier, expiresAt, TIER_RADIUS_MILES[tier], now, TIER_RADIUS_MILES.premium_plus, TIER_RADIUS_MILES.premium, TIER_RADIUS_MILES.free],
     );
   }
 

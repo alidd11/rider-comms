@@ -1,3 +1,4 @@
+import { suspendedNoticeForProof } from '../decisionNoticeStore.ts';
 import { appSwitches } from '../appSwitches.ts';
 import { appSettings, defaultAppSettings } from '../appSettings.ts';
 import { reportOperationalError } from '../errorAlerts.ts';
@@ -74,6 +75,11 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
       if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('account', body.username.trim().toLowerCase()), 'auth_account'))) return;
     }
     const result = await authStore.logIn(body.username, body.password, body.deviceName);
+    if ('error' in result && result.error === 'account_suspended' && result.provenRiderId) {
+      res.setHeader('Cache-Control', 'no-store');
+      const proof = await suspendedNoticeForProof(result.provenRiderId, Date.now());
+      return sendJson(res, 403, { error: result.error, ...proof });
+    }
     if ('error' in result) return sendJson(res, result.error === 'account_suspended' ? 403 : 401, { error: result.error });
     await profileStore.getOrCreate(result.riderId);
     await socialActivityStore.touch(result.riderId);

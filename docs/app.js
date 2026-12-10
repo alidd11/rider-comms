@@ -3231,7 +3231,7 @@
     blockedRiders: { title: 'Blocked riders', sections: [['', 'blocked']], back: 'privacy' },
     email: { title: 'Email', sections: [['', 'emailStatus']], back: 'account' },
     devices: { title: 'Signed-in devices', sections: [['', 'sessions']], back: 'account' },
-    help: { title: 'Help & Support', sections: [['', 'helpContact'], ['Common questions', 'faq'], ['Riding safely', 'safetyGuidance'], ['Legal', 'legalLinks'], ['About', 'aboutCard']] },
+    help: { title: 'Help & Support', sections: [['', 'helpContact'], ['Common questions', 'faq'], ['Riding safely', 'safetyGuidance'], ['Legal', 'legalLinks'], ['App Information', 'aboutCard']] },
   };
   const SETTINGS_PAGE_FOR_SECTION = {
     profile: 'editProfile', profileView: 'myProfile', plans: 'plan',
@@ -3264,8 +3264,9 @@
     ['I didn’t get the verification email', 'Check your spam folder, then open Settings → Account and login → Email and send a new one.'],
     ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings. On iPhone, add the web app to your Home Screen first.'],
     ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
-    ['My location isn’t showing', 'Location is only shared when you turn it on: Go live for Nearby, or the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
-      ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports and moderation decisions are kept for 2 years after they’re closed. Encrypted backups expire within 30 days.'],
+    ['I can’t see my location on the map', 'Check that location access is allowed for Rider Comms in your device settings. Then tap Re-centre on the map. If the position is still missing or inaccurate, try again somewhere with a clearer view of the sky.'],
+  ['Other riders can’t see my location', 'Location sharing is off until you turn it on. Tap Go live for Nearby, or use the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
+      ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports are kept until closed, then for two years. Moderation decisions are kept for two years. Encrypted backups expire within 30 days.'],
   ];
 
   // Server-validated admin map beta entry. The standalone map reads no
@@ -10450,7 +10451,7 @@
     email_taken: 'That email is already registered.',
     invalid_username: 'Use 3–20 letters, numbers, or underscores.',
     invalid_email: 'Enter a valid email address.',
-    weak_password: 'Use a password between 15 and 128 characters.',
+    weak_password: 'Use a password between 8 and 128 characters, including at least one special character (for example, ! or #).',
     invalid_credentials: 'The username or password is incorrect.',
     account_suspended: 'This account has been suspended for breaking the community rules. Contact support if you think this is a mistake.',
     invalid_token: 'That reset code is invalid or has already been used.',
@@ -10571,7 +10572,7 @@
 
   // Match shared/src/accountPassword.ts: check new passwords only; preserve old sign-ins.
   function isNewPasswordAllowed(password) {
-    return password.length <= 128 && [...password].length >= 15;
+    return password.length <= 128 && [...password].length >= 8 && /[\p{P}\p{S}]/u.test(password);
   }
 
   async function doSignup(username, email, password) {
@@ -11008,7 +11009,7 @@
       event.preventDefault();
       const password = $('#entryResetPassword').value;
       message.hidden = true;
-      if (password.length < 8 || password.length > 128) {
+      if (!isNewPasswordAllowed(password)) {
         message.classList.add('error');
         message.textContent = AUTH_ERROR_MESSAGES.weak_password;
         message.hidden = false;

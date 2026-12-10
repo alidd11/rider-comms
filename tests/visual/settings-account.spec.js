@@ -58,7 +58,28 @@ test('PWA Rider Comms Maps beta requires fresh admin permission at launch', asyn
 });
 
 
+// These checks exercise the real iframe, sandbox and navigation. The
+// opt-in live map suite, not ordinary PR CI, needs the CDN or map tiles.
+async function mockBetaBasemap(page) {
+  await page.route('https://unpkg.com/maplibre-gl@6.17.0/dist/**', (route) => {
+    if (new URL(route.request().url()).pathname.endsWith('.mjs')) {
+      return route.fulfill({
+        contentType: 'text/javascript',
+        headers: { 'access-control-allow-origin': '*' },
+        body: `export class Map {
+          addControl() {}
+          on(event, notify) { if (event === 'idle') queueMicrotask(notify); }
+        }
+        export class NavigationControl {}
+        export class ScaleControl {}`,
+      });
+    }
+    return route.fulfill({ contentType: 'text/css', body: '' });
+  });
+}
+
 test('PWA admin beta stays inside the app and can return to the classic map', async ({ page }) => {
+  await mockBetaBasemap(page);
   let checks = 0;
   await mockAuthenticatedApi(page, 'stationary', ({ url }) => {
     if (url.pathname !== '/admin/me') return null;
@@ -75,6 +96,7 @@ test('PWA admin beta stays inside the app and can return to the classic map', as
   await expect(page.frameLocator('#riderMapBetaFrame').locator('.return-classic')).toBeVisible();
   const mapChild = page.frameLocator('#riderMapBetaFrame').frameLocator('#mapBetaSandbox');
   await expect(mapChild.locator('#map')).toBeVisible();
+  await expect(mapChild.locator('#status')).toHaveAttribute('data-load-state', 'loaded');
   const storageIsolated = await page.frameLocator('#riderMapBetaFrame').locator('body').evaluate(() => {
     try { window.localStorage.getItem('rider-comms-session-v1'); return false; } catch { return true; }
   });
@@ -95,6 +117,7 @@ test('PWA admin beta stays inside the app and can return to the classic map', as
 });
 
 test('direct standalone map URL cannot run third-party code in the top-level Rider Comms origin', async ({ page }) => {
+  await mockBetaBasemap(page);
   await page.goto('/map-beta/');
   await expect(page.locator('.return-classic')).toBeVisible();
   await expect(page.locator('#mapBetaSandbox')).toHaveAttribute('sandbox', 'allow-scripts');
@@ -104,6 +127,7 @@ test('direct standalone map URL cannot run third-party code in the top-level Rid
   expect(topLevelScripts.every((url) => !url || !url.includes('unpkg.com'))).toBe(true);
   const child = page.frameLocator('#mapBetaSandbox');
   await expect(child.locator('#map')).toBeVisible();
+  await expect(child.locator('#status')).toHaveAttribute('data-load-state', 'loaded');
   const denied = await child.locator('body').evaluate(() => {
     try { window.localStorage.getItem('rider-comms-session-v1'); return false; }
     catch { return true; }
@@ -210,6 +234,9 @@ test('PWA admin beta closes on Ride Safe lock or cross-tab session change', asyn
   const entry = page.locator('#openMapBetaPreview');
   const dialog = page.locator('#riderMapBetaDialog');
   await entry.click();
+  // Opening waits for a fresh admin check. Assert the preview is actually
+  // open before locking it, so an empty dialog doesn't pass prematurely.
+  await expect(dialog).toBeVisible();
   await page.evaluate(() => {
     window.RiderMovementSafety.isLockedForSafety = () => true;
   });
@@ -283,7 +310,7 @@ test('PWA Settings is a real settings list matching the native app', async ({ pa
   await expect(page.locator('[data-settings-open="rideSafe"] .settings-row-value')).toHaveText('On');
   await expect(page.locator('[data-settings-open="vehicle"] .settings-row-value')).toHaveText('Motorcycle');
   await expect(page.locator('[data-settings-open="plan"] .settings-row-value')).toHaveText('Free');
-  // The version lives on the About page, not under the list.
+  // The version lives on the App Information section, not under the list.
   await expect(page.locator('#settingsList')).not.toContainText('Version');
   // The whole list fits a phone screen without scrolling: an installed app
   // on an iPhone SE (375 x 667) and on a 6.1-inch iPhone (393 x 852).
@@ -373,9 +400,9 @@ test('PWA Settings is a real settings list matching the native app', async ({ pa
   await expect(page.locator('#sheetBody .settings-row-label')).toHaveText(['Email', 'Signed-in devices', 'Sign out', 'Reset settings', 'Download my data', 'Delete account']);
   await page.locator('#closeSheetAll').click();
 
-  // About is the last section of Help & Support.
+  // App Information is the last section of Help & Support.
   await page.locator('#settingsList [data-settings-open="help"]').click();
-  await expect(page.locator('#sheetBody .settings-page-heading').last()).toHaveText('About');
+  await expect(page.locator('#sheetBody .settings-page-heading').last()).toHaveText('App Information');
   await expect(page.locator('#sheetBody')).toContainText('Version 1.0.0 · Web');
   await page.screenshot({ path: testInfo.outputPath('settings-approved-mockup-parity.png'), fullPage: true });
   await assertNoViewportOverflow(page);
@@ -473,11 +500,18 @@ test('PWA Help & Support leads with contact, then questions, safety and legal pa
   // Emergencies first, then harassment, before account questions.
   await expect(page.locator('.help-emergency')).toContainText('Call the emergency services first');
   const questions = page.locator('.faq-item');
-  await expect(questions).toHaveCount(7);
+  await expect(questions).toHaveCount(8);
   await expect(questions.first().locator('summary')).toHaveText('Someone is bothering me');
   await expect(questions.first().locator('p')).toBeHidden();
   await questions.first().locator('summary').click();
   await expect(questions.first().locator('p')).toBeVisible();
+  const mapLocation = questions.filter({ hasText: 'I can’t see my location on the map' });
+  const sharedLocation = questions.filter({ hasText: 'Other riders can’t see my location' });
+  await mapLocation.locator('summary').click();
+  await expect(mapLocation.locator('p')).toContainText('tap Re-centre on the map');
+  await expect(sharedLocation.locator('p')).toBeHidden();
+  await sharedLocation.locator('summary').click();
+  await expect(sharedLocation.locator('p')).toContainText('Location sharing is off');
   await expect(page.locator('.help-links .settings-row')).toHaveText(['Privacy Policy', 'Terms of Service', 'Community Guidelines']);
   // No browser-only wording on a page the native app mirrors.
   await expect(page.locator('#sheetBody')).not.toContainText('kept in this browser');
@@ -865,6 +899,10 @@ test('PWA terms prompt scrolls on short landscape screens', async ({ page }) => 
 });
 
 test('PWA menu links to Rider Social only for riders the server lets in', async ({ page, context }) => {
+  // Test the popup target without making its availability depend on the
+  // external preview or letting a fixture leave the test browser.
+  await context.route('https://social-web-preview-preview.up.railway.app/', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<title>Social preview fixture</title>' }));
   let allowed = false;
   await mockAuthenticatedApi(page, 'stationary', async ({ url }) => {
     if (url.pathname !== '/social/bootstrap') return null;

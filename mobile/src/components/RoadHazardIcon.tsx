@@ -1,0 +1,11 @@
+import * as React from 'react';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+
+export const ROAD_REPORT_BG = '#F5A524';
+export const ROAD_REPORT_FG = '#1F1300';
+
+/** The report action uses one hazard symbol on the map, riding HUD and guidance. */
+export function RoadHazardIcon({ size }: { size: number }): React.JSX.Element {
+  return <MaterialCommunityIcons name="alert-outline" size={size} color={ROAD_REPORT_FG}
+    accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />;
+}

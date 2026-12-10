@@ -1,7 +1,9 @@
 // The riding HUD (PWA: #ridingHud): with Ride Safe on and moving, the map's
 // controls give way to speed, a group chip and two glove-sized buttons.
 import * as React from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
+import { RoadHazardIcon } from '../components/RoadHazardIcon';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { UnitSystem } from '../settings/SettingsContext';
 import { colors, spacing } from '../theme';
@@ -63,8 +65,8 @@ export function RidingHud({
             accessibilityState={{ selected: voiceMuted }}
             accessibilityLabel={voiceMuted ? 'Unmute your microphone' : 'Mute your microphone'}
           >
-            <Ionicons name={voiceMuted ? 'mic-off' : 'mic'} size={28} color={colors.textPrimary} />
-            <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={styles.hudButtonText}>{voiceMuted ? 'Unmute' : 'Mute'}</Text>
+            <RiderActionGlyph action={voiceMuted ? 'micOff' : 'mic'} size={28} androidName={voiceMuted ? 'mic-off' : 'mic'} />
+            {Platform.OS !== 'ios' && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={styles.hudButtonText}>{voiceMuted ? 'Unmute' : 'Mute'}</Text>}
           </Pressable>
         )}
         <Pressable
@@ -73,8 +75,8 @@ export function RidingHud({
           accessibilityRole="button"
           accessibilityLabel="Report on the road"
         >
-          <MaterialCommunityIcons name="alert-outline" size={28} color="#1F1300" />
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.hudButtonText, styles.hudHazardText]}>Hazard</Text>
+          <RoadHazardIcon size={28} />
+          {Platform.OS !== 'ios' && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.hudButtonText, styles.hudHazardText]}>Hazard</Text>}
         </Pressable>
       </View>
     </>

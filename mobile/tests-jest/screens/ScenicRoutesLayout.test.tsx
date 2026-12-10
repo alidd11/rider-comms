@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Alert, StyleSheet } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import { CURATED_ROUTES } from '../../src/routes/curatedRoutes';
 import type { CuratedRouteBrowser } from '../../src/routes/CuratedRouteBrowser';
@@ -10,22 +10,27 @@ jest.mock('expo-location', () => ({
   getForegroundPermissionsAsync: jest.fn(), requestForegroundPermissionsAsync: jest.fn(),
   getCurrentPositionAsync: jest.fn(), Accuracy: { Balanced: 3 },
 }));
+let mockVehicleEligibility: string | null;
 const mockNavigation = { canGoBack: jest.fn(), goBack: jest.fn(), navigate: jest.fn() };
 let mockBrowser: React.ComponentProps<typeof CuratedRouteBrowser>;
 const position = { coords: { latitude: 51.5, longitude: -0.1 } } as Location.LocationObject;
 beforeEach(() => {
   jest.clearAllMocks();
+  mockVehicleEligibility = 'motorcycle_large';
   mockNavigation.canGoBack.mockReturnValue(false);
   jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValue({ granted: false } as Location.PermissionResponse);
   jest.mocked(Location.requestForegroundPermissionsAsync).mockResolvedValue({ granted: false } as Location.PermissionResponse);
   jest.mocked(Location.getCurrentPositionAsync).mockResolvedValue(position);
 });
-jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) }));
+jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ riderVehicleEligibility: mockVehicleEligibility }) }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 12, right: 14 }) }));
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => mockNavigation }));
 jest.mock('../../src/routes/CuratedRouteBrowser', () => ({ CuratedRouteBrowser: (props: React.ComponentProps<typeof CuratedRouteBrowser>) => { mockBrowser = props; return null; } }));
 
 test('Routes applies safe-area padding once and keeps the last item out of the home indicator', async () => {
   const view = await render(<ScenicRoutesScreen />);
+  const frame = view.getByTestId('scenic-routes-frame');
+  expect(StyleSheet.flatten(frame.props.style)).toMatchObject({ paddingLeft: 12, paddingRight: 14 });
   const outer = view.getByTestId('scenic-routes-scroll');
   const content = StyleSheet.flatten(outer.props.contentContainerStyle);
   expect(outer.props.contentInsetAdjustmentBehavior).toBe('never');
@@ -36,15 +41,18 @@ test('Routes applies safe-area padding once and keeps the last item out of the h
 
 test('opens route search, applies a duration and category, and clears the query', async () => {
   await render(<ScenicRoutesScreen />);
-  await fireEvent.press(screen.getByRole('button', { name: 'Search and filter routes' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Filters' }));
   await fireEvent.changeText(screen.getByLabelText('Search scenic routes'), 'coast');
   await fireEvent.press(screen.getByRole('button', { name: 'Under 90 min' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Coastal' }));
   expect(mockBrowser).toMatchObject({ query: 'coast', rideWindow: 'quick', category: 'coastal' });
   await fireEvent.press(screen.getByRole('button', { name: 'Clear search' }));
   expect(mockBrowser.query).toBe('');
-  await fireEvent.press(screen.getByRole('button', { name: 'Close route search and filters' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Close route filters' }));
   expect(screen.queryByLabelText('Search scenic routes')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Clear route filters' }));
+  expect(mockBrowser).toMatchObject({ query: '', rideWindow: 'all', category: 'all' });
+  expect(screen.queryByRole('button', { name: 'Clear route filters' })).toBeNull();
 });
 
 test('uses an existing location permission and hands route or start to the map', async () => {
@@ -78,6 +86,43 @@ test('handles denied and unavailable location, then lets the rider try again', a
     expect(mockBrowser.category).toBe('all');
     await fireEvent.press(near);
     expect(mockBrowser).toMatchObject({ category: 'near', riderLocation: { lat: 51.5, lon: -0.1 } });
+  } finally {
+    alert.mockRestore();
+  }
+});
+
+
+test('late GPS cannot change a more recently selected route filter', async () => {
+  let resolvePosition!: (result: Location.LocationObject) => void;
+  jest.mocked(Location.requestForegroundPermissionsAsync).mockResolvedValue({ granted: true } as Location.PermissionResponse);
+  jest.mocked(Location.getCurrentPositionAsync).mockImplementationOnce(() => new Promise((resolve) => { resolvePosition = resolve; }));
+  await render(<ScenicRoutesScreen />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Near me' }));
+  expect(screen.getByRole('button', { name: 'Near me', busy: true, disabled: true })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Coastal' }));
+  await act(async () => { resolvePosition(position); });
+  expect(mockBrowser.category).toBe('coastal');
+  expect(screen.getByRole('button', { name: 'Near me', busy: false, disabled: false })).toBeTruthy();
+});
+
+test('failure to read the location permission still shows the normal catalog', async () => {
+  jest.mocked(Location.getForegroundPermissionsAsync).mockRejectedValueOnce(new Error('Unavailable'));
+  await render(<ScenicRoutesScreen />);
+  expect(mockBrowser).toMatchObject({ category: 'all', riderLocation: null });
+  expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+});
+
+test('rechecks the selected vehicle before either route handoff', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    const view = await render(<ScenicRoutesScreen />);
+    const route = CURATED_ROUTES[0]!;
+    mockVehicleEligibility = null;
+    await view.rerender(<ScenicRoutesScreen />);
+    mockBrowser.onNavigateFullRoute(route);
+    mockBrowser.onGuideToStart(route);
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledTimes(2);
   } finally {
     alert.mockRestore();
   }

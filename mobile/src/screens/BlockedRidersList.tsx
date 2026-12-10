@@ -71,9 +71,9 @@ export function BlockedRidersList({ client }: { client: Pick<RiderCommsClient, '
 
 const styles = StyleSheet.create({
   loader: { marginVertical: spacing.lg },
-  state: { paddingVertical: spacing.md, gap: spacing.sm },
+  state: { padding: spacing.md, gap: spacing.sm },
   stateText: { ...type.body, color: colors.textSecondary },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 56 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 56, paddingHorizontal: spacing.md },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   identity: { flex: 1, minWidth: 0 },
   name: { ...type.body, color: colors.textPrimary },

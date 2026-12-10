@@ -49,8 +49,12 @@ Deletion happens in three ways:
 | Message read markers | While their conversation has messages; markers for emptied conversations go after 12 months | 15-minute retention sweep; account deletion | `retentionStore.ts` |
 | Sign-in and security history (device name, sign-in times, events) | 90 days | 15-minute retention sweep; account deletion | `SECURITY_EVENT_RETENTION_MS`, `retentionStore.ts` |
 | Push notification addresses | Until the rider turns notifications off or signs out on that device, or 60 days without the app re-registering it (the apps do at every launch) | User action; sign-in clean-up; 15-minute retention sweep; account deletion | `PUSH_SUBSCRIPTION_IDLE_MS`, `retentionStore.ts` |
+| Rider decision notices and appeal linkage | At most as long as their underlying moderation decision; rider inbox copies are deleted when the rider account is deleted | Foreign-key cascade | `decisionNoticeStore.ts`, `retentionStore.ts` |
+| Suspended rider appeal credential (hash only) | Valid for 15 minutes; removed at the next retention sweep or when its notice is removed | 15-minute retention sweep / foreign-key cascade | `decisionNoticeStore.ts`, `retentionStore.ts` |
 | Second reviews of moderation decisions (agree or disagree, with a note) | As long as the decision they review: 2 years | Deleted with the decision (foreign key), by the 15-minute retention sweep | `decisionReviews.ts`, `retentionStore.ts` |
-| Internal staff notes about a rider (never shown to them) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
+| Support, appeal, privacy and incident cases, with their notes | While open, then 2 years after closing (last update); kept after account deletion, with the rider link removed | 15-minute retention sweep (history by foreign key) | `retentionStore.ts` |
+| Internal staff notes about a rider (in a formal access-request copy) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
+| What was removed from a data access request copy, and the exemption used | As long as the export's audit-log entry: 2 years | Deleted with the audit-log entry (foreign key), by the 15-minute retention sweep | `accessRequest.ts`, `retentionStore.ts` |
 | Subscription records (plan, store purchase reference, renewal date) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
 | Apple sign-in link (Apple user ID, refresh token) | Until account deletion; the token is then revoked with Apple | Account deletion; Apple revocation worker | `apple*` stores |
 | Hideouts | Until deleted by their creator or account deletion | User action / account deletion | `hideoutStore.ts` |

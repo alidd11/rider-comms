@@ -1,9 +1,9 @@
 import * as React from 'react';
-import { act, render } from '@testing-library/react-native';
+import { act, render, renderHook, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { rideHistoryStorageKey } from '@rider-comms/shared';
 import { RecentRides } from '../../src/ride/RecentRides';
-import { recordRideHistory } from '../../src/ride/rideHistory';
+import { recordRideHistory, saveGuidedRideHistory, useRideHistory } from '../../src/ride/rideHistory';
 
 let mockRiderId: string | null = 'me';
 let mockUnit = 'mi';
@@ -57,11 +57,68 @@ test('reads saved rides in the rider\'s units, and none when signed out', async 
 });
 
 test('a storage failure leaves the list empty and recording quiet', async () => {
-  jest.spyOn(AsyncStorage, 'getItem').mockRejectedValue(new Error('disk'));
+  jest.spyOn(AsyncStorage, 'getItem')
+    .mockRejectedValueOnce(new Error('disk')) // initial read
+    .mockRejectedValueOnce(new Error('disk')); // recording read
   const view = await render(<RecentRides />);
   await act(async () => {
     await recordRideHistory('me', { endedAt: Date.now(), durationMs: HOUR, riders: 2, distanceMeters: null });
   });
   expect(view.queryByTestId('recent-rides')).toBeNull();
   jest.restoreAllMocks();
+});
+
+
+test('never exposes old-account history on the first render after a rider switch', async () => {
+  const first = { endedAt: Date.now(), durationMs: HOUR, riders: 2, distanceMeters: null };
+  const second = { ...first, riders: 4 };
+  await AsyncStorage.setItem(rideHistoryStorageKey('first'), JSON.stringify([first]));
+  await AsyncStorage.setItem(rideHistoryStorageKey('second'), JSON.stringify([second]));
+  const rendered: number[][] = [];
+  const view = await renderHook(({ riderId }: { riderId: string }) => {
+    const history = useRideHistory(riderId);
+    if (riderId === 'second') rendered.push(history.map(ride => ride.riders));
+    return history;
+  }, { initialProps: { riderId: 'first' } });
+  await waitFor(() => expect(view.result.current).toEqual([first]));
+  await view.rerender({ riderId: 'second' });
+  expect(rendered[0]).toEqual([]);
+  await waitFor(() => expect(view.result.current).toEqual([second]));
+});
+
+test('a slow initial read cannot replace a newer completed ride', async () => {
+  let finishRead!: (value: string | null) => void;
+  const delayed = new Promise<string | null>(resolve => { finishRead = resolve; });
+  const read = jest.mocked(AsyncStorage.getItem).mockImplementationOnce(() => delayed);
+  const view = await renderHook(() => useRideHistory('me'));
+  const ride = { endedAt: Date.now(), durationMs: HOUR, riders: 3, distanceMeters: null };
+  await waitFor(() => expect(read).toHaveBeenCalledWith(rideHistoryStorageKey('me')));
+  await act(async () => { await recordRideHistory('me', ride); });
+  await waitFor(() => expect(view.result.current).toEqual([ride]));
+  await act(async () => { finishRead(null); });
+  expect(view.result.current).toEqual([ride]);
+});
+
+
+test('saving a guided ride is opt-in, device-local and excludes route labels, points and peer identities', async () => {
+  const arrival = { endedAt: Date.now(), seconds: 600, recordedDistance: 5000,
+    label: 'home', route: [{ lat: 51.5, lon: 0 }], peers: ['another-rider'] };
+  const view = await render(<RecentRides />);
+  expect(view.queryByTestId('recent-rides')).toBeNull();
+  await act(async () => {
+    expect(await saveGuidedRideHistory('me', arrival, true)).toBe(true);
+    expect(await saveGuidedRideHistory('me', arrival, true)).toBe(true); // a retry cannot double count
+  });
+  expect(view.getByText('Today · 10 min · Guided ride with Nearby Voice · 3.1 mi')).toBeTruthy();
+  const saved = await AsyncStorage.getItem(rideHistoryStorageKey('me'));
+  expect(JSON.parse(saved!)).toEqual([{ endedAt: arrival.endedAt, durationMs: 600_000, distanceMeters: 5000, riders: 1, kind: 'guided_nearby' }]);
+  expect(await AsyncStorage.getItem(rideHistoryStorageKey('someone-else'))).toBeNull();
+});
+
+test('declines invalid or accidental short recaps and does not turn a missing distance into zero', async () => {
+  expect(await saveGuidedRideHistory('me', { endedAt: Date.now(), seconds: 20, recordedDistance: 200 }, false)).toBe(false);
+  expect(await saveGuidedRideHistory('me', { endedAt: NaN, seconds: 200, recordedDistance: 200 }, false)).toBe(false);
+  expect(await AsyncStorage.getItem(rideHistoryStorageKey('me'))).toBeNull();
+  expect(await saveGuidedRideHistory('me', { endedAt: Date.now(), seconds: 600, recordedDistance: null }, false)).toBe(true);
+  expect(JSON.parse((await AsyncStorage.getItem(rideHistoryStorageKey('me')))!)?.[0]?.distanceMeters).toBeNull();
 });

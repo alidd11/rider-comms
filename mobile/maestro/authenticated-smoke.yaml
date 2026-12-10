@@ -16,8 +16,14 @@ appId: com.ridercomms.app
     maxRetries: 3
     commands:
       - tapOn:
-          id: auth-username
+          id: "^auth-username(-editing)?$"
       - waitForAnimationToEnd
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - assertVisible:
+                id: auth-username-editing
       - eraseText: 30
       - inputText: ${TEST_USERNAME}
       - assertVisible: ${TEST_USERNAME}
@@ -27,15 +33,23 @@ appId: com.ridercomms.app
     maxRetries: 3
     commands:
       - tapOn:
-          id: auth-password
+          id: "^auth-password(-editing)?$"
       - waitForAnimationToEnd
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - assertVisible:
+                id: auth-password-editing
       - eraseText: 40
       - inputText: ${TEST_PASSWORD}
       - waitForAnimationToEnd
       - assertNotVisible: "•"
+# A missed focus change must be caught before submitting, not reported
+# later as a missing onboarding screen. Do not capture credential entry.
+- assertVisible: "^${TEST_USERNAME}$"
 - hideKeyboard:
     optional: true
-- takeScreenshot: before-submit
 # Hiding the keyboard on iOS can send the password field's Go key, which
 # signs in on its own; tap Sign in only if the form is still showing.
 - runFlow:
@@ -56,8 +70,14 @@ appId: com.ridercomms.app
           maxRetries: 2
           commands:
             - tapOn:
-                id: auth-password
+                id: "^auth-password(-editing)?$"
             - waitForAnimationToEnd
+            - runFlow:
+                when:
+                  platform: iOS
+                commands:
+                  - assertVisible:
+                      id: auth-password-editing
             - eraseText: 40
             - inputText: ${TEST_PASSWORD}
             - waitForAnimationToEnd
@@ -69,34 +89,36 @@ appId: com.ridercomms.app
             - extendedWaitUntil:
                 notVisible: "The username or password is incorrect.*"
                 timeout: 15000
-# A locally signed simulator build can show the system password-save sheet
-# after sign-in. Decline it for the disposable test account; don't save or
-# change device settings. Onboarding and cold relaunch are still required.
+# A locally signed simulator can show the iOS Save Password sheet late,
+# including after our first visibility check (#714). Recheck it while
+# waiting for the welcome action. A missing welcome still fails after the
+# bounded retries; never save the disposable account's credentials.
 - runFlow:
     when:
       platform: iOS
     commands:
-      - waitForAnimationToEnd
-      - runFlow:
-          when:
-            visible: '^Save Password[?]$'
+      - retry:
+          maxRetries: 2
           commands:
-            - tapOn: '^Not Now$'
-# First launch (clearState) shows the two-step onboarding: welcome, then
-# location. iOS adds to labels ("Get started, ", "Group Ride, tab, 2 of 5"),
-# so each match allows a comma and more after the visible text. Sign-in can
-# take a moment, so wait for the welcome step, then retry each tap until the
-# next step shows: the iOS simulator drops taps (see #461, #463), and a
-# dropped "Get started" once left the run on this screen. Only forms used
-# elsewhere in this flow appear here.
-# The buttons are tapped by test ID, after the screen settles: on #564 four
-# taps on the "Get started" text in a row were dropped while the welcome
-# step was still animating in. Check again for the delayed iOS password
-# sheet on each retry; a sheet can cover the next button after Get started.
-- extendedWaitUntil:
-    visible:
-      id: onboarding-get-started
-    timeout: 15000
+            - runFlow:
+                when:
+                  visible: '^Save Password[?](,.*)?$'
+                commands:
+                  - tapOn: '^Not Now(,.*)?$'
+            - extendedWaitUntil:
+                visible:
+                  id: ^onboarding-get-started$
+                timeout: 15000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: ^onboarding-get-started$
+          timeout: 15000
+# Tap only when the welcome action is present. Keep the targeted post-tap
+# checks: iOS can drop a tap or put the password sheet over the next step.
 - retry:
     maxRetries: 4
     commands:
@@ -104,24 +126,24 @@ appId: com.ridercomms.app
       - runFlow:
           when:
             platform: iOS
-            visible: '^Save Password[?]$'
+            visible: '^Save Password[?](,.*)?$'
           commands:
-            - tapOn: '^Not Now$'
+            - tapOn: '^Not Now(,.*)?$'
             - waitForAnimationToEnd
       - runFlow:
           when:
-            visible: "Get started"
+            visible:
+              id: ^onboarding-get-started$
           commands:
-            - tapOn: "Get started"
-      - tapOn:
-          id: onboarding-get-started
-          optional: true
+            - tapOn:
+                id: ^onboarding-get-started$
+                retryTapIfNoChange: false
       - runFlow:
           when:
             platform: iOS
-            visible: '^Save Password[?]$'
+            visible: '^Save Password[?](,.*)?$'
           commands:
-            - tapOn: '^Not Now$'
+            - tapOn: '^Not Now(,.*)?$'
             - waitForAnimationToEnd
       - runFlow:
           when:
@@ -143,24 +165,51 @@ appId: com.ridercomms.app
     when:
       platform: iOS
     commands:
-      - assertVisible: "Find your way"
-      - waitForAnimationToEnd
-      - tapOn:
-          id: ^onboarding-map-next$
-          retryTapIfNoChange: false
-      - extendedWaitUntil:
-          visible: "Ride and talk together"
-          timeout: 15000
-      - assertVisible: "Nearby Voice"
-      - waitForAnimationToEnd
-      - tapOn:
-          id: ^onboarding-ride-next$
-          retryTapIfNoChange: false
-      - extendedWaitUntil:
-          visible: "Your location"
-          timeout: 15000
       - assertVisible:
-          id: ^onboarding-continue$
+          id: ^onboarding-map-title$
+      - waitForAnimationToEnd
+      # A dropped tap may leave us on this page. Never tap the later page
+      # during a retry, even though it has the same visible button label.
+      - retry:
+          maxRetries: 2
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: ^onboarding-map-next$
+                commands:
+                  - tapOn:
+                      id: ^onboarding-map-next$
+                      retryTapIfNoChange: false
+            - extendedWaitUntil:
+                visible:
+                  id: ^onboarding-ride-next$
+                timeout: 15000
+      - assertVisible:
+          id: ^onboarding-ride-title$
+      - assertVisible: '^Nearby Voice(,.*)?$'
+      - assertVisible:
+          id: ^onboarding-tour-back$
+      - takeScreenshot: authenticated-onboarding-ride
+      - waitForAnimationToEnd
+      - retry:
+          maxRetries: 2
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: ^onboarding-ride-next$
+                commands:
+                  - tapOn:
+                      id: ^onboarding-ride-next$
+                      retryTapIfNoChange: false
+            - extendedWaitUntil:
+                visible:
+                  id: ^onboarding-continue$
+                timeout: 25000
+      - assertVisible:
+          id: ^onboarding-location-title$
+      - takeScreenshot: authenticated-onboarding-location
 - retry:
     maxRetries: 4
     commands:
@@ -168,9 +217,9 @@ appId: com.ridercomms.app
       - runFlow:
           when:
             platform: iOS
-            visible: '^Save Password[?]$'
+            visible: '^Save Password[?](,.*)?$'
           commands:
-            - tapOn: '^Not Now$'
+            - tapOn: '^Not Now(,.*)?$'
             - waitForAnimationToEnd
       - runFlow:
           when:
@@ -181,6 +230,7 @@ appId: com.ridercomms.app
                 id: onboarding-continue
       - runFlow:
           when:
+            platform: Android
             visible: "Your location"
           commands:
             - tapOn:
@@ -201,7 +251,8 @@ appId: com.ridercomms.app
 - takeScreenshot: authenticated-map
 # Petrol opens search on nearby petrol stations. The iOS simulator has
 # dropped this first tap and left the map unchanged, so tap until the
-# search page shows.
+# search page shows. The back control is icon-only; native accessibility
+# labels can exist in the tree even when Maestro misses the text selector.
 - retry:
     maxRetries: 3
     commands:
@@ -209,8 +260,16 @@ appId: com.ridercomms.app
           id: drawer-petrol
           optional: true
       - extendedWaitUntil:
-          visible: "Back to map"
-          timeout: 8000
+          visible:
+            id: ^place-search-back-to-map$
+          timeout: 15000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible:
+          id: ^browse-edit-search$
+      - assertNotVisible: "Search for a place"
 - waitForAnimationToEnd
 - takeScreenshot: authenticated-petrol
 # Every tap below that leaves a screen is retried until the next screen
@@ -219,8 +278,12 @@ appId: com.ridercomms.app
     maxRetries: 3
     commands:
       - tapOn:
-          text: "Back to map"
+          id: ^place-search-back-to-map$
           optional: true
+      - extendedWaitUntil:
+          notVisible:
+            id: ^place-search-back-to-map$
+          timeout: 8000
       - extendedWaitUntil:
           visible:
             id: drawer-home
@@ -262,10 +325,18 @@ appId: com.ridercomms.app
           commands:
             - tapOn:
                 id: open-menu
-      - tapOn: "Friends(,.*)?"
+      - runFlow:
+          when:
+            visible:
+              id: close-menu
+          commands:
+            - tapOn: "Friends(,.*)?"
+      # A slow transition may already be underway on retry. Wait for Friends’
+      # menu-specific back control without relying on the exposed label text.
       - extendedWaitUntil:
-          visible: "Back to menu(,.*)?"
-          timeout: 8000
+          visible:
+            id: friends-back-to-menu
+          timeout: 20000
 - takeScreenshot: authenticated-friends
 # Apple's first-launch Intelligence notification sometimes appears directly
 # above the app's top-left back control in iOS 26 simulators. Wait for that
@@ -278,7 +349,7 @@ appId: com.ridercomms.app
     maxRetries: 3
     commands:
       - tapOn:
-          text: "Back to menu(,.*)?"
+          id: friends-back-to-menu
           optional: true
       - extendedWaitUntil:
           visible:
@@ -354,67 +425,104 @@ appId: com.ridercomms.app
           id: close-menu
           optional: true
       - waitForAnimationToEnd
-# The menu opens the read-only profile; editing lives under Account and login.
+# iPhone opens the combined Profile and Recent rides page. Android opens
+# the separate read-only Profile; editing remains under Account and login there.
 - retry:
     maxRetries: 3
     commands:
-      - tapOn:
-          id: open-menu
-          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: open-menu
+          commands:
+            - tapOn:
+                id: open-menu
       - waitForAnimationToEnd
       - runFlow:
           when:
             visible:
               id: close-menu
           commands:
-            - tapOn: "View profile"
-      - extendedWaitUntil:
-          visible: "^Profile$"
-          timeout: 10000
-- assertNotVisible: "^Edit profile$"
-- takeScreenshot: authenticated-profile
-- retry:
-    maxRetries: 3
+            - tapOn:
+                id: menu-profile-card
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: profile-ride-history-screen
+                timeout: 10000
+      - runFlow:
+          when:
+            platform: Android
+          commands:
+            - extendedWaitUntil:
+                visible: "^Profile(,.*)?$"
+                timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
     commands:
-      - tapOn:
-          text: "Go back"
-          optional: true
-      - extendedWaitUntil:
-          visible:
-            id: close-menu
-          timeout: 10000
-# Open the plan only if not already there. On retries the transition may
-# already have completed, so check the screen ID, not changing paywall copy.
+      - assertVisible: "^Profile(,.*)?$"
+      - assertVisible: "^Recent rides(,.*)?$"
+      - assertVisible:
+          id: ^ride-history-edit-profile$
+      - takeScreenshot: authenticated-recent-rides
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertNotVisible: "^Edit profile(,.*)?$"
+- takeScreenshot: authenticated-profile
 - retry:
     maxRetries: 3
     commands:
       - runFlow:
           when:
+            platform: Android
+            visible: "^Profile(,.*)?$"
+          commands:
+            - tapOn: "^Go back(,.*)?$"
+            - waitForAnimationToEnd
+      - runFlow:
+          when:
+            platform: iOS
+            visible:
+              id: ^ride-history-back-to-menu$
+          commands:
+            - tapOn:
+                id: ^ride-history-back-to-menu$
+            - waitForAnimationToEnd
+      - extendedWaitUntil:
+          visible:
+            id: close-menu
+          timeout: 10000
+# Discover the row in the menu before any tap. On a retry never scroll the
+# plan screen itself: a dropped tap and a slow transition are separate cases.
+- scrollUntilVisible:
+    element:
+      id: menu-your-plan
+    direction: DOWN
+- retry:
+    maxRetries: 1
+    commands:
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            visible:
+              id: menu-your-plan
             notVisible:
               id: billing-screen-title
           commands:
-            - runFlow:
-                when:
-                  visible:
-                    id: open-menu
-                commands:
-                  - tapOn:
-                      id: open-menu
-            - extendedWaitUntil:
-                visible:
-                  id: close-menu
-                timeout: 8000
-            - waitForAnimationToEnd
-            - scrollUntilVisible:
-                element:
-                  id: menu-your-plan
-                direction: DOWN
             - tapOn:
                 id: menu-your-plan
       - extendedWaitUntil:
           visible:
             id: billing-screen-title
-          timeout: 10000
+          timeout: 15000
+- assertNotVisible:
+    id: menu-your-plan
 - takeScreenshot: authenticated-billing
 # A real process restart must restore the default Remember me session.
 # Do not clear app state or repeat sign-in for this check.
@@ -426,4 +534,4 @@ appId: com.ridercomms.app
       id: drawer-home
     timeout: 15000
 - assertNotVisible:
-    id: auth-username
+    id: "^auth-username(-editing)?$"

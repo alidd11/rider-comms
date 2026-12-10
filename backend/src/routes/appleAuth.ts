@@ -1,3 +1,4 @@
+import { suspendedNoticeForProof } from '../decisionNoticeStore.ts';
 import type { LoginSession } from '../authStore.ts';
 import { appSwitches } from '../appSwitches.ts';
 import { AppleIdentityError } from '../appleIdentity.ts';
@@ -15,7 +16,7 @@ type Failure = 'signup_required' | 'email_conflict' | 'username_taken' | 'accoun
 /** An implementation must verify provider evidence and account lifecycle before it can issue a session. */
 export interface AppleAuthService {
   issue(purpose: Purpose): Promise<{ challengeId: string; nonce: string }>;
-  complete(input: AppleAuthInput): Promise<LoginSession | { error: Failure }>;
+  complete(input: AppleAuthInput): Promise<LoginSession | { error: Failure; provenRiderId?: string }>;
 }
 
 const wireId = /^[A-Za-z0-9_-]{43}$/;
@@ -75,7 +76,9 @@ export async function handleAppleAuth(ctx: PublicRouteContext, service?: AppleAu
     }
     const result = await service.complete({ purpose, challengeId, identityToken, authorizationCode, ...(signup ? { signup } : {}) });
     if ('error' in result) {
-      sendJson(res, result.error === 'account_suspended' ? 403 : 409, { error: result.error });
+      const proof = result.error === 'account_suspended' && result.provenRiderId
+        ? await suspendedNoticeForProof(result.provenRiderId, Date.now()) : null;
+      sendJson(res, result.error === 'account_suspended' ? 403 : 409, { error: result.error, ...proof });
       return true;
     }
     // The normal profile endpoint initializes profiles on first use. Do not

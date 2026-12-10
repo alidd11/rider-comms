@@ -6,10 +6,10 @@ import type { StaffPermission } from './staffRoles.ts';
  * src/routes is missing here, so the published contract can't drift from
  * the code. Paths are relative to the API root; each also answers under /v1.
  */
-export type Access = 'public' | 'rider' | 'staff';
+export type Access = 'public' | 'rider' | 'staff' | 'appeal';
 
 export interface Endpoint {
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'HEAD';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
   path: string;
   summary: string;
   tag: string;
@@ -43,10 +43,18 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/auth/verify-email', 'Account', 'public', 'Verify an email address with its link token'),
   e('POST', '/auth/password-reset/request', 'Account', 'public', 'Email a password reset link'),
   e('POST', '/auth/password-reset/confirm', 'Account', 'public', 'Set a new password with a reset token'),
+  e('GET', '/auth/appeals/{noticeId}', 'Account', 'appeal', 'Read this suspension notice with its scoped appeal credential'),
+  e('POST', '/auth/appeals/{noticeId}/submit', 'Account', 'appeal', 'Submit an appeal on this suspension with its scoped credential'),
+  e('GET', '/account/decisions', 'Account', 'rider', 'Read your account notices and report outcomes'),
+  e('POST', '/account/decisions/{noticeId}/read', 'Account', 'rider', 'Mark your decision notice as read'),
+  e('POST', '/account/decisions/{noticeId}/appeal', 'Account', 'rider', 'Submit an appeal for one of your eligible decisions'),
   e('GET', '/auth/me', 'Account', 'rider', 'The signed-in account'),
   e('DELETE', '/auth/me', 'Account', 'rider', 'Delete the account and its data'),
   e('POST', '/auth/accept-terms', 'Account', 'rider', 'Accept the current Terms'),
   e('GET', '/announcements/current', 'Account', 'rider', 'The announcement staff scheduled for riders now, if any'),
+  e('GET', '/inbox', 'Account', 'rider', 'Active updates and opted-in offers in your member inbox'),
+  e('PATCH', '/inbox/preferences', 'Account', 'rider', 'Change whether offers appear in your inbox'),
+  e('POST', '/inbox/{id}/read', 'Account', 'rider', 'Record the first time you read an eligible inbox item'),
   e('GET', '/auth/sessions', 'Account', 'rider', 'Signed-in devices'),
   e('DELETE', '/auth/sessions/{sessionId}', 'Account', 'rider', 'Sign out one device'),
   e('POST', '/auth/logout', 'Account', 'rider', 'Sign out this device'),
@@ -172,10 +180,13 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('GET', '/admin/alerts', 'Staff dashboard', 'staff', 'Your own email alert choices'),
   e('POST', '/admin/alerts', 'Staff dashboard', 'staff', 'Turn your morning summary and urgent-case emails on or off'),
   e('GET', '/admin/broadcasts', 'Staff dashboard', 'staff', 'Push notifications sent to riders, and how many riders one would reach now', { permission: 'send_notifications' }),
-  e('POST', '/admin/broadcasts', 'Staff dashboard', 'staff', 'Send a push notification to every rider who allows updates, or a test to yourself', { permission: 'send_notifications', reauth: true }),
+  e('POST', '/admin/broadcasts', 'Staff dashboard', 'staff', 'Send a push notification to every rider who allows updates (waits for a second admin when there is one), or a test to yourself', { permission: 'send_notifications', reauth: true }),
   e('GET', '/admin/announcements', 'Staff dashboard', 'staff', 'In-app announcements, newest first', { permission: 'send_notifications' }),
   e('POST', '/admin/announcements', 'Staff dashboard', 'staff', 'Schedule an in-app announcement riders see on the map, with a note for the audit log', { permission: 'send_notifications', reauth: true }),
   e('POST', '/admin/announcements/{id}/end', 'Staff dashboard', 'staff', 'Take an in-app announcement down early, with a note for the audit log', { permission: 'send_notifications', reauth: true }),
+  e('GET', '/admin/member-inbox', 'Staff dashboard', 'staff', 'List scheduled and recent member inbox items', { permission: 'send_notifications' }),
+  e('POST', '/admin/member-inbox', 'Staff dashboard', 'staff', 'Schedule an inbox-only update or opted-in offer', { permission: 'send_notifications', reauth: true }),
+  e('POST', '/admin/member-inbox/{id}/end', 'Staff dashboard', 'staff', 'Stop an inbox item appearing', { permission: 'send_notifications', reauth: true }),
   e('GET', '/admin/settings', 'Staff dashboard', 'staff', 'App settings (hazard lifetimes, the oldest phone-app version allowed) and who last changed each', { permission: 'manage_switches' }),
   e('POST', '/admin/settings/{key}', 'Staff dashboard', 'staff', 'Change one app setting, with a note for the audit log', { permission: 'manage_switches', reauth: true }),
   e('GET', '/admin/switches', 'Staff dashboard', 'staff', 'Whether sign-ups, Social posting and Nearby Voice are on, and who last changed each', { permission: 'manage_switches' }),
@@ -195,6 +206,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('GET', '/admin/cases/activity', 'Company operations', 'staff', 'Complete role-scoped internal case event activity for the selected 7 or 30 days, independent of bounded queue samples, with median times to first action and to resolve', { permission: 'view_cases' }),
   e('POST', '/admin/cases', 'Company operations', 'staff', 'Create an internal support, appeal, privacy or incident case (type-restricted)', { permission: 'view_cases', reauth: true }),
   e('GET', '/admin/cases/{caseId}', 'Company operations', 'staff', 'Read an authorised internal case and its attributed history', { permission: 'view_cases' }),
+  e('POST', '/admin/cases/{caseId}/decision', 'Company operations', 'staff', 'Decide a moderation appeal as an independent admin or moderator', { permission: 'view_cases', reauth: true }),
   e('POST', '/admin/cases/{caseId}/notes', 'Company operations', 'staff', 'Append an internal-only case note', { permission: 'view_cases', reauth: true }),
   e('POST', '/admin/cases/{caseId}/assign', 'Company operations', 'staff', 'Claim, release or reassign a case', { permission: 'view_cases', reauth: true }),
   e('POST', '/admin/cases/{caseId}/status', 'Company operations', 'staff', 'Change a case workflow status with reason', { permission: 'view_cases', reauth: true }),
@@ -216,7 +228,13 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/admin/riders/{riderId}/notes', 'Staff dashboard', 'staff', 'Add an internal note about a rider (account help or moderate; staff only, deleted with the account)', { permission: 'account_help' }),
   e('GET', '/admin/decision-reviews', 'Staff dashboard', 'staff', 'A random sample of other staff’s recent decisions to review, and the 30-day agreement rate', { permission: 'manage_staff' }),
   e('POST', '/admin/decision-reviews', 'Staff dashboard', 'staff', 'Agree or disagree with a decision (a disagreement needs a note)', { permission: 'manage_staff' }),
+  e('POST', '/admin/riders/{riderId}/delete', 'Staff dashboard', 'staff', 'Delete a rider\'s account at their verified request (waits for a second admin when there is one)', { permission: 'manage_staff', reauth: true }),
+  e('GET', '/admin/approvals', 'Staff dashboard', 'staff', 'Account deletions and pushes to every rider waiting for a second admin, and the last 30 days of decisions', { permission: 'manage_staff' }),
+  e('POST', '/admin/approvals/{id}/approve', 'Staff dashboard', 'staff', 'A second admin approves a waiting request with a note, which carries it out', { permission: 'manage_staff', reauth: true }),
+  e('POST', '/admin/approvals/{id}/reject', 'Staff dashboard', 'staff', 'A second admin refuses a waiting request with a note', { permission: 'manage_staff', reauth: true }),
+  e('POST', '/admin/approvals/{id}/cancel', 'Staff dashboard', 'staff', 'The admin who asked withdraws their waiting request', { permission: 'manage_staff' }),
   e('GET', '/admin/safety/records', 'Staff dashboard', 'staff', 'One month of trust and safety records (counts only) for record keeping', { permission: 'view_audit' }),
+  e('GET', '/admin/safety/report', 'Staff dashboard', 'staff', 'The trust and safety report for a half-year or month, laid out like the DSA transparency template with Statement of Reasons codes (counts only)', { permission: 'view_audit' }),
   e('GET', '/admin/safety/performance', 'Staff dashboard', 'staff', 'Trust and safety volume, time to decision and backlog for 7 or 30 days', { permission: 'view_overview' }),
   e('GET', '/admin/revenue', 'Staff dashboard', 'staff', 'Active subscriptions by plan and store, new and lapsed for 7 or 30 days, and estimated monthly revenue at list price', { permission: 'view_finance' }),
   e('POST', '/admin/riders/{riderId}/export', 'Staff dashboard', 'staff', 'Export a rider\'s data for an access request', { permission: 'manage_staff', reauth: true }),
@@ -230,6 +248,7 @@ const ACCESS_NOTES: Record<Access, string> = {
   public: 'No sign-in needed.',
   rider: 'Signed in.',
   staff: 'Signed in staff.',
+  appeal: 'Uses the short-lived credential for this notice only. Ordinary sessions and appeal credentials are not interchangeable.',
 };
 
 /** Posting content, joining voice and reporting need a verified email (server.ts). */
@@ -269,7 +288,8 @@ export function openApiDocument(serverUrl?: string): Record<string, unknown> {
     if (endpoint.permission) notes.push(`Needs the \`${endpoint.permission}\` permission.`);
     if (endpoint.reauth) notes.push('Needs the password re-entered within 15 minutes (POST /auth/reauthenticate); otherwise 403 `reauth_required`.');
     const responses: Record<string, unknown> = { 200: { description: 'OK' } };
-    if (endpoint.access !== 'public') responses[401] = { description: 'Not signed in' };
+    if (endpoint.access === 'rider' || endpoint.access === 'staff') responses[401] = { description: 'Not signed in' };
+    if (endpoint.access === 'appeal') responses[404] = { description: 'Notice or credential unavailable' };
     if (verified) responses[403] = { description: 'Email not verified, or the current Terms not accepted' };
     if (endpoint.access === 'staff') responses[403] = { description: 'Not staff, missing the permission, or a password re-check is needed' };
     responses[429] = { description: 'Rate limited' };
@@ -280,7 +300,7 @@ export function openApiDocument(serverUrl?: string): Record<string, unknown> {
         description: notes.join(' '),
         tags: [endpoint.tag],
         ...(parameters.length ? { parameters } : {}),
-        ...(endpoint.access === 'public' ? { security: [] } : {}),
+        ...(endpoint.access === 'public' ? { security: [] } : endpoint.access === 'appeal' ? { security: [{ appeal: [] }] } : {}),
         ...(endpoint.permission ? { 'x-permission': endpoint.permission } : {}),
         responses,
       },
@@ -294,7 +314,10 @@ export function openApiDocument(serverUrl?: string): Record<string, unknown> {
       description: 'The backend for Rider Comms and Rider Social. Every path also answers under /v1. Errors are JSON: { "error": "<code>" }. Each response carries an X-Request-Id to quote when reporting a problem.',
     },
     ...(serverUrl ? { servers: [{ url: serverUrl }, { url: `${serverUrl.replace(/\/$/, '')}/v1` }] } : {}),
-    components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
+    components: { securitySchemes: {
+      bearer: { type: 'http', scheme: 'bearer' },
+      appeal: { type: 'apiKey', in: 'header', name: 'Authorization', description: 'Appeal followed by the notice credential.' },
+    } },
     security: [{ bearer: [] }],
     paths,
   };

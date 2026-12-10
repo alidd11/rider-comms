@@ -266,7 +266,11 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
           } : current);
         }
       } catch (error) {
-        if (!cancelled && error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        if (!cancelled && change === localRideChange.current && activeRideId.current === activeRide.rideId
+            && error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+          // A foreground refresh and the periodic roster check can overlap.
+          // A confirmed end invalidates older replies for this membership.
+          localRideChange.current += 1;
           showRideSummary('Your ride has ended');
           setActiveRide(null);
           setRoster([]);

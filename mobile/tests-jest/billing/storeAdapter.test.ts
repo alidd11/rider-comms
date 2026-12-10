@@ -14,6 +14,21 @@ afterEach(() => {
 });
 
 describe('store adapter', () => {
+  it('syncs the App Store only on explicit iOS restore and handles cancellation', async () => {
+    setPlatform('ios');
+    const ios = createStoreAdapter();
+    await ios.availablePurchases();
+    expect(mocked.syncIOS).not.toHaveBeenCalled();
+    expect(await ios.syncForRestore?.()).toBe('synced');
+    mocked.syncIOS.mockResolvedValueOnce(false);
+    await expect(ios.syncForRestore?.()).rejects.toThrow('Purchase sync did not complete');
+    mocked.syncIOS.mockRejectedValueOnce(new Error('cancelled'));
+    mocked.isUserCancelledError.mockReturnValueOnce(true);
+    expect(await ios.syncForRestore?.()).toBe('cancelled');
+    setPlatform('android');
+    expect(createStoreAdapter().syncForRestore).toBeUndefined();
+  });
+
   it('buys on the App Store with the account token and reads transactions by ID', async () => {
     setPlatform('ios');
     const store = createStoreAdapter();

@@ -30,6 +30,7 @@ const ROUTE_CARD_IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "a838-durness-tongue": require('../../assets/routes/cards/a838-durness-tongue.jpg'),
   "causeway-coast": require('../../assets/routes/cards/causeway-coast.jpg'),
   "mourne-coast-a2": require('../../assets/routes/cards/mourne-coast-a2.jpg'),
+  "a7-selkirk-hawick": require('../../assets/routes/cards/a7-selkirk-hawick.jpg'),
 };
 
 export function routeCardImageSource(routeId: string): ImageSourcePropType {

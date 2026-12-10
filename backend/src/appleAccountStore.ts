@@ -1,3 +1,4 @@
+import { riderDecisionsEnabled } from './decisionNoticeStore.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -10,7 +11,7 @@ import { containsObjectionableText } from './contentFilter.ts';
 type Transaction = <T>(run: (db: Pick<PoolClient, 'query'>) => Promise<T>) => Promise<T>;
 type Signup = { username: string; acceptTerms: true; ageConfirmed: true };
 type Failure = 'signup_required' | 'email_conflict' | 'username_taken' | 'account_suspended' | 'email_required' | 'invalid_username';
-type Result = LoginSession | { error: Failure };
+type Result = LoginSession | { error: Failure; provenRiderId?: string };
 type Rider = { id: string; terms_version: string | null; email_verified_at: Date | null; suspended_at: string | null; suspended_until: string | null; revoked_at?: string | null; is_admin: boolean; is_staff: boolean };
 
 export { APPLE_ACCOUNT_SCHEMA } from './appleSchema.ts';
@@ -117,8 +118,12 @@ export function createAppleAccountStore(transaction: Transaction, clientId: stri
             rider = { id, terms_version: TERMS_VERSION, email_verified_at: new Date(now), suspended_at: null, suspended_until: null, is_admin: false, is_staff: false };
           } else {
             // Staff continue through the independent password/MFA flow.
-            if ((rider.revoked_at != null && Number(rider.revoked_at) >= authorizationStarted) || rider.is_admin || rider.is_staff ||
-                (rider.suspended_at !== null && (rider.suspended_until === null || Number(rider.suspended_until) > now))) return { error: 'account_suspended' };
+            if ((rider.revoked_at != null && Number(rider.revoked_at) >= authorizationStarted) || rider.is_admin || rider.is_staff) {
+              return { error: 'account_suspended' };
+            }
+            if (rider.suspended_at !== null && (rider.suspended_until === null || Number(rider.suspended_until) > now)) {
+              return { error: 'account_suspended', ...(riderDecisionsEnabled() ? { provenRiderId: rider.id } : {}) };
+            }
             await db.query(
               `UPDATE apple_account_identities SET sealed_refresh_credential = $3, authorized_at = $4, revoked_at = NULL
                WHERE client_id = $1 AND subject = $2`, [clientId, grant.subject, sealAppleRefreshToken(credentialKey, binding, grant.refreshToken), authorizationStarted],

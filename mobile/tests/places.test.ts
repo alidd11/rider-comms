@@ -263,3 +263,13 @@ describe('search as you type', () => {
     assert.deepEqual(await placeDetails('a', token, near, suggestClient(async () => ({}), async () => null).client), { status: 'provider-error' });
   });
 });
+
+it('recent places omit transient provider contact details', () => {
+  const item = { ...place('station', 51.5, -0.1), distanceMeters: 40, phone: '020 0000 0011',
+    website: 'https://station.example', appleIdentifier: 'existing-map-id' };
+  const [recent] = addRecentPlace([], item);
+  assert.equal(recent?.phone, undefined);
+  assert.equal(recent?.website, undefined);
+  assert.equal(recent?.appleIdentifier, 'existing-map-id');
+  assert.equal(item.phone, '020 0000 0011');
+});

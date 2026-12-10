@@ -140,7 +140,12 @@ nightly GitHub job passes with a warning and takes no copy.
    - Link the app to an Expo project: `cd mobile && npx eas-cli init`,
      then set its project id as the EAS environment variable
      `EAS_PROJECT_ID` (or leave the `extra.eas.projectId` that `eas init`
-     writes into `app.json`).
+     writes into `app.json`). On the iOS production builder, the app can use
+     Expo's own `EAS_BUILD_PROJECT_ID` when neither is set, and rejects a
+     missing, invalid or conflicting ID instead of producing a build that
+     cannot register reliably. It sets the production APNs mode; verify
+     `aps-environment=production` in the exact signed app as well. Neither
+     check verifies the APNs credentials or proves delivery.
    - iOS: `npx eas-cli credentials`, choose iOS, and let it create a push
      key (APNs). Build again so the app has the push entitlement.
    - Android: create a Firebase project for `com.ridercomms.app`, upload its
@@ -149,8 +154,18 @@ nightly GitHub job passes with a warning and takes no copy.
      `google-services.json` to the app config.
    - Optional: if you turn on "enhanced push security" in Expo, set
      `EXPO_ACCESS_TOKEN` on the server (Railway).
-   - Test on a real phone: Settings → Notifications → turn it on, then
-     send yourself a friend request and a message from another account.
+   - Test on a real phone: Settings → Notifications → turn it on. Use
+     Staff Hub’s **Send test to my devices** for a private check, and verify
+     friend request and message pushes separately in the foreground and
+     background. Check that tapping opens the intended destination.
+   - Staff Hub counts accepted push tickets, not delivery. For an existing
+     self-test, use **Copy test reference** in Send history to find its `push_staff_test_receipts`
+     event in the authorised logs. After 15 minutes, submit only those
+     receipt IDs to `node --experimental-strip-types scripts/check-expo-push-receipts.mjs`
+     on stdin in the authorised environment. Do not paste provider IDs or
+     credentials into chat, issues or command arguments. The tool only reads
+     receipts and prints counts. Handoff to Apple or Google is still not
+     proof that the phone received or showed it. [Expo push receipt guide](https://docs.expo.dev/push-notifications/sending-notifications/#check-push-receipts-for-errors).
 5. Create two demo accounts with verified email that are friends with each
    other, for App Review.
 6. Take screenshots from the TestFlight build (6.9" and 6.5" iPhone).
