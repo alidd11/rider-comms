@@ -200,6 +200,9 @@ export class RiderCommsClient {
   getBilling(): Promise<NativeBillingStatus> { return this.request('GET', '/billing'); }
   /** The store can be slow to answer the server, so this waits longer. */
   verifyPurchase(request: VerifyPurchaseRequest): Promise<NativeBillingStatus> { return this.request('POST', '/billing/verify', request, 20_000); }
+  getRideHostAllowance(signal?: AbortSignal): Promise<unknown> {
+    return this.request('GET', '/rides/hosting-allowance', undefined, 6_000, signal);
+  }
   createRide(): Promise<CreateRideResponse> { return this.request('POST', '/rides', {}); }
   joinRide(code: string): Promise<JoinRideResponse> { return this.request('POST', '/rides/join', { code }); }
   getRide(id: string): Promise<RideResponse> { return this.request('GET', `/rides/${encodeURIComponent(id)}`); }

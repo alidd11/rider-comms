@@ -6,6 +6,9 @@ import type { RouteContext } from './context.ts';
 
 export async function handleRideRoutes(ctx: RouteContext): Promise<unknown> {
   const { req, res, url, actorId, s, rideStore, revokeRideVoiceParticipants, visibleRideLocationsFor, adminStatsStore, pushNotifier } = ctx;
+  if (req.method === 'GET' && url.pathname === '/rides/hosting-allowance') {
+    return sendJson(res, 200, await rideStore.getHostAllowance(actorId));
+  }
   if (req.method === 'GET' && url.pathname === '/rides/current') {
     const current = await rideStore.getCurrentRideForMember(actorId);
     return sendJson(res, 200, { ride: current ? {

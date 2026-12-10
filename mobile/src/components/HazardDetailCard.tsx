@@ -1,11 +1,13 @@
+import type { ThemeColors } from '../theme';
+import { useNavigationPalette, typographyForPalette } from '../navigationTone';
 import * as React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { HazardReport } from '@rider-comms/shared';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, elevation, MIN_TOUCH_TARGET, radii, spacing, type } from '../theme';
+import { colors as adaptiveColors, darkColors, elevation, MIN_TOUCH_TARGET, radii, spacing } from '../theme';
 import { HazardMarkerIcon } from './HazardIcon';
 import { HAZARD_TYPE_META } from '../screens/HazardReportSheet';
-import { mapSheetSurface } from '../screens/mapSheetSurface';
+import { useMapSheetSurface } from '../screens/mapSheetSurface';
 
 export function hazardAgeLabel(timestampMs: number, nowMs = Date.now()): string {
   const minutes = Math.max(0, Math.round((nowMs - timestampMs) / 60_000));
@@ -30,6 +32,9 @@ export function HazardDetailCard({
   onDismiss: () => void;
   onVote: (hazardId: string, direction: 'confirm' | 'deny') => void | Promise<void>;
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
+  const mapSheetSurface = useMapSheetSurface();
   const meta = HAZARD_TYPE_META[hazard.type];
   return (
     <View
@@ -94,7 +99,7 @@ export function HazardDetailCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) => StyleSheet.create({
   card: {
     position: 'absolute',
     left: spacing.md,
@@ -169,3 +174,6 @@ const styles = StyleSheet.create({
   denyCount: { backgroundColor: colors.dangerSurface },
   countText: { ...type.caption, color: colors.textSecondary, fontWeight: '800', lineHeight: 17 },
 });
+
+const defaultStyles = makeStyles(adaptiveColors);
+const nightStyles = makeStyles(darkColors);

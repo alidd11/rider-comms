@@ -1,6 +1,7 @@
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { RIDE_LOCATION_LAST_SEEN_MS, RideStore } from '../src/rideStore.ts';
+import { RIDE_LOCATION_LAST_SEEN_MS, RideHostAllowanceError, RideStore } from '../src/rideStore.ts';
+import { ProfileStore } from '../src/profileStore.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
 
 // RideStore is now Postgres-backed (see db.ts) — these tests need
@@ -20,10 +21,75 @@ describe('RideStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Po
 
   beforeEach(async () => {
     await getPool().query('TRUNCATE rides, ride_members, ride_removed_members, ride_codes, ride_locations');
+    await getPool().query('UPDATE rider_profiles SET free_ride_host_month = NULL, free_ride_hosts_used = 0');
   });
 
   after(async () => {
     await resetDbForTests();
+  });
+
+  it('allows only two concurrent Free hosts, and ending rides cannot refund a slot', async () => {
+    const store = new RideStore();
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, () => store.createRide('allowance-racer')),
+    );
+    const rides = results.filter((result) => result.status === 'fulfilled');
+    assert.equal(rides.length, 2);
+    const refused = results.filter((result) => result.status === 'rejected');
+    assert.equal(refused.length, 6);
+    for (const reply of refused) assert.ok(reply.reason instanceof RideHostAllowanceError);
+    assert.equal((await store.endRide(rides[0]!.value.ride.id, 'allowance-racer')).ok, true);
+    await assert.rejects(store.createRide('allowance-racer'), RideHostAllowanceError);
+    const { codeRecord } = await store.createRide('other-allowance-host');
+    assert.equal((await store.joinRide(codeRecord.code, 'allowance-racer')).ok, true);
+  });
+
+  it('reads first-time and exhausted hosting allowances without creating or updating a profile', async () => {
+    let now = Date.parse('2026-12-30T12:00:00.000Z');
+    const store = new RideStore(() => now);
+    const rider = 'allowance-meter';
+    const free = { mode: 'limited', remaining: 2, limit: 2, resetsOn: '2027-01-01' };
+    assert.deepEqual(await store.getHostAllowance(rider), free);
+    assert.equal((await getPool().query('SELECT 1 FROM rider_profiles WHERE rider_id = $1', [rider])).rowCount, 0);
+    await store.createRide(rider);
+    assert.deepEqual(await store.getHostAllowance(rider), { ...free, remaining: 1 });
+    await store.createRide(rider);
+    assert.deepEqual(await store.getHostAllowance(rider), { ...free, remaining: 0 });
+    const expiresAt = now + 1000;
+    await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium_plus', zone_tier_expires_at = $1 WHERE rider_id = $2", [expiresAt, rider]);
+    assert.deepEqual(await store.getHostAllowance(rider), { mode: 'unlimited' });
+    now = expiresAt;
+    assert.deepEqual(await store.getHostAllowance(rider), { ...free, remaining: 0 });
+  });
+
+  it('resets on UK midnight, including British Summer Time', async () => {
+    let now = Date.parse('2026-05-31T22:59:59.999Z');
+    const store = new RideStore(() => now);
+    await store.createRide('allowance-midnight');
+    await store.createRide('allowance-midnight');
+    await assert.rejects(store.createRide('allowance-midnight'), RideHostAllowanceError);
+    assert.deepEqual(await store.getHostAllowance('allowance-midnight'), { mode: 'limited', remaining: 0, limit: 2, resetsOn: '2026-06-01' });
+    now += 1;
+    assert.deepEqual(await store.getHostAllowance('allowance-midnight'), { mode: 'limited', remaining: 2, limit: 2, resetsOn: '2026-07-01' });
+    await store.createRide('allowance-midnight');
+    await store.createRide('allowance-midnight');
+    await assert.rejects(store.createRide('allowance-midnight'), RideHostAllowanceError);
+  });
+
+  it('does not count paid hosting against Free, and checks expiry on each creation', async () => {
+    const rider = 'allowance-paid';
+    let now = Date.parse('2026-07-17T12:00:00Z');
+    const store = new RideStore(() => now);
+    await new ProfileStore().getOrCreate(rider);
+    const expiresAt = now + 1000;
+    for (const tier of ['premium', 'premium_plus']) {
+      await getPool().query('UPDATE rider_profiles SET zone_tier = $1, zone_tier_expires_at = $2 WHERE rider_id = $3', [tier, expiresAt, rider]);
+      for (let index = 0; index < 3; index += 1) await store.createRide(rider);
+    }
+    now = expiresAt;
+    await store.createRide(rider);
+    await store.createRide(rider);
+    await assert.rejects(store.createRide(rider), RideHostAllowanceError);
   });
 
   it('caps a ride at 20 members and returns ride_full past the cap', async () => {

@@ -17,12 +17,13 @@ function contrast(foreground: string, background: string): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-test('billing pairs filled controls, badges and disabled states with the right colour tokens', () => {
+test('billing pairs filled controls, Current markers and disabled states with the right colour tokens', () => {
   assert.match(screen, /primaryButtonText: \{[^}]*color: colors\.accentText/);
   assert.match(screen, /primaryButtonPressed: \{[^}]*backgroundColor: colors\.accentPressed/);
-  assert.match(screen, /statusText: \{[^}]*color: colors\.accentInk/);
+  assert.match(screen, /currentButton: \{ backgroundColor: colors\.accentSoft \}/);
+  assert.match(screen, /currentButtonText: \{[^}]*color: colors\.accentInk/);
   assert.match(screen, /buttonDisabled: \{ backgroundColor: colors\.surfaceRaised \}/);
-  assert.match(screen, /disabled \|\| isManage \? styles\.secondaryButtonText/);
+  assert.match(screen, /disabled \? styles\.secondaryButtonText : styles\.primaryButtonText/);
 });
 
 test('billing text remains legible in light and dark appearance', () => {

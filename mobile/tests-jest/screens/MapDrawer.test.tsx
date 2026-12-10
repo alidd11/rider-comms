@@ -8,6 +8,8 @@ import { recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../../src
 import { savedPlacesStorageKey } from '../../src/search/savedPlaces';
 import { resolveSavedApplePlace } from '../../src/api/nativeMapKitPlaces';
 import { MapDrawer } from '../../src/screens/MapDrawer';
+import { NavigationNightContext } from '../../src/navigationTone';
+import { darkColors } from '../../src/theme';
 import type { MapDrawerProps } from '../../src/screens/MapDrawer';
 
 const SAFE_AREA_METRICS = {
@@ -347,13 +349,18 @@ it('shows a single iPhone discovery/search surface and restores the drawer on cl
   try {
     await render(<Harness />);
     expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
+    expect(screen.queryByText('Discover nearby')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discover nearby' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Where to?' }));
     expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
+    expect(screen.getAllByText('Discover nearby')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Petrol' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Where to?' })).toBeNull();
     expect(screen.queryByTestId('drawer-group-ride')).toBeNull();
     expect(screen.getAllByTestId('place-search-modal')).toHaveLength(1);
     await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
     expect(screen.getByRole('button', { name: 'Where to?' })).toBeTruthy();
+    expect(screen.queryByText('Discover nearby')).toBeNull();
     expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
   } finally { ios.restore(); }
 });
@@ -374,4 +381,23 @@ it('opens the existing search from an explicit route request and does not reopen
   } finally {
     Platform.OS = original;
   }
+});
+
+
+it('switches the drawer and search sheet to the map’s night colours without changing the system theme', async () => {
+  const tree = (night: boolean) => <NavigationNightContext.Provider value={night}><Harness /></NavigationNightContext.Provider>;
+  const { rerender } = await render(tree(false));
+  const day = StyleSheet.flatten(screen.getByTestId('map-drawer').props.style);
+  expect(day.backgroundColor).not.toEqual(darkColors.surface);
+
+  await rerender(tree(true));
+  expect(StyleSheet.flatten(screen.getByTestId('map-drawer').props.style)).toMatchObject({
+    backgroundColor: darkColors.surface,
+    borderColor: darkColors.border,
+  });
+  expect(StyleSheet.flatten(screen.getByText('Where to?').props.style).color).toBe(darkColors.textMuted);
+  await fireEvent.press(screen.getByLabelText('Where to?'));
+  expect(StyleSheet.flatten((await screen.findByTestId('map-search-sheet')).props.style).backgroundColor).toBe(darkColors.background);
+  await rerender(tree(false));
+  expect(StyleSheet.flatten(screen.getByTestId('map-search-sheet').props.style).backgroundColor).not.toBe(darkColors.background);
 });

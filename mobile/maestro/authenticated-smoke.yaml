@@ -498,8 +498,9 @@ appId: com.ridercomms.app
           visible:
             id: close-menu
           timeout: 10000
-# Discover the row in the menu before any tap. On a retry never scroll the
-# plan screen itself: a dropped tap and a slow transition are separate cases.
+# Find the row before tapping. The destination's purchase button can occupy
+# the same coordinates: do not let Maestro replay a tap during navigation.
+# Retry from a fresh menu selector only after allowing the transition to finish.
 - scrollUntilVisible:
     element:
       id: menu-your-plan
@@ -517,12 +518,18 @@ appId: com.ridercomms.app
           commands:
             - tapOn:
                 id: menu-your-plan
+                retryTapIfNoChange: false
       - extendedWaitUntil:
           visible:
             id: billing-screen-title
-          timeout: 15000
+          timeout: 30000
 - assertNotVisible:
     id: menu-your-plan
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertNotVisible: '^Sign in to Apple[\s\p{Zs}]Account(,.*)?$'
 - takeScreenshot: authenticated-billing
 # A real process restart must restore the default Remember me session.
 # Do not clear app state or repeat sign-in for this check.

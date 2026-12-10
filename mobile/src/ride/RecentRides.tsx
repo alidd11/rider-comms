@@ -45,6 +45,16 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
   const [viewportHeight, setViewportHeight] = React.useState(0);
   const [contentHeight, setContentHeight] = React.useState(0);
   const scrolls = viewportHeight > 0 && contentHeight > viewportHeight + 1;
+  const isIOS = Platform.OS === 'ios';
+  const hasConnectedProfiles = Boolean(instagramUsername || tiktokUsername);
+  const editProfile = (
+    <Pressable testID="ride-history-edit-profile" accessibilityRole="button" accessibilityLabel="Edit profile"
+      onPress={() => navigation.navigate('SettingsPage', { page: 'editProfile' })}
+      style={({ pressed }) => [styles.profileAction, isIOS && styles.profileIconAction, pressed && pressedFeedback]}>
+      <RiderActionGlyph action="edit" androidSize={18} />
+      {!isIOS ? <Text style={styles.actionCopy}>Edit profile</Text> : null}
+    </Pressable>
+  );
   return (
     <View testID="profile-ride-history-screen" style={[styles.page, { paddingTop: insets.top + spacing.sm }]}>
       <ScreenHeader title="Profile" backLabel="Back to menu" backTestID="ride-history-back-to-menu" onBack={() => navigation.goBack()} style={styles.pageHeader} />
@@ -54,27 +64,24 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
         onContentSizeChange={(_width, height) => setContentHeight(height)}
         contentContainerStyle={[menuChrome.insetContent, styles.pageContent, { paddingBottom: insets.bottom + spacing.lg }]}>
         <View style={styles.profileHero} testID="ride-history-profile-hero">
-          <View style={styles.identity}>
+          <View style={styles.identity} testID="ride-history-profile-identity">
             <RiderAvatar avatarId={avatarId} size={64} />
             <View style={styles.identityText}>
               <Text accessibilityRole="header" style={styles.profileName}>{displayName}</Text>
               <Text style={menuChrome.profileHandle}>{handle}</Text>
             </View>
+            {isIOS ? editProfile : null}
           </View>
           {bio ? <Text style={styles.row}>{bio}</Text> : null}
-          <View style={styles.profileActions}>
-            <Pressable testID="ride-history-edit-profile" accessibilityRole="button" accessibilityLabel="Edit profile" onPress={() => navigation.navigate('SettingsPage', { page: 'editProfile' })}
-              style={({ pressed }) => [styles.profileAction, Platform.OS === 'ios' && styles.profileIconAction, pressed && pressedFeedback]}>
-              <RiderActionGlyph action="edit" androidSize={18} />
-              {Platform.OS !== 'ios' && <Text style={styles.actionCopy}>Edit profile</Text>}
-            </Pressable>
-            {instagramUsername || tiktokUsername ? (
+          {!isIOS || hasConnectedProfiles ? <View style={styles.profileActions}>
+            {!isIOS ? editProfile : null}
+            {hasConnectedProfiles ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Connected profiles" onPress={() => navigation.navigate('SettingsPage', { page: 'myProfile' })}
                 style={({ pressed }) => [styles.profileAction, pressed && pressedFeedback]}>
                 <Text style={styles.actionCopy}>Connected profiles</Text>
               </Pressable>
             ) : null}
-          </View>
+          </View> : null}
         </View>
         <View style={styles.historySection} testID="profile-ride-history">
           <View style={styles.historyHeading}>
@@ -90,7 +97,7 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
               </View>
             </View>
           ) : (
-            <View style={[menuChrome.card, styles.historyList]}>
+            <View testID="profile-ride-summary-list" style={isIOS ? styles.historyLedger : [menuChrome.card, styles.historyList]}>
               {history.map((entry, index) => (
                 <RideHistoryRow key={`${entry.endedAt}-${index}`} entry={entry} unit={unitSystem} now={now} divided={index > 0} />
               ))}
@@ -115,7 +122,7 @@ function RideHistoryRow({ entry, unit, now, divided }: { entry: RideHistoryEntry
   if (!guided) metrics.push([partyOrType, 'people-outline']);
   return (
     <View style={[styles.historyRow, divided && styles.historyDivider]} testID="profile-ride-row">
-      <View style={[menuChrome.iconTile, styles.rideIcon]}>
+      <View style={Platform.OS === 'ios' ? styles.ledgerIcon : [menuChrome.iconTile, styles.rideIcon]}>
         <Ionicons name={entry.kind === 'guided_nearby' ? 'mic-outline' : guided ? 'navigate-outline' : 'people-outline'} size={20} color={colors.accentInk} accessible={false} />
       </View>
       <View style={styles.identityText}>
@@ -150,10 +157,12 @@ const styles = StyleSheet.create({
   historyHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: spacing.xs },
   sectionTitle: { ...type.heading, color: colors.textPrimary },
   storageLabel: { ...type.caption, color: colors.textSecondary },
+  historyLedger: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   historyList: { paddingHorizontal: spacing.md },
   historyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingVertical: spacing.md },
   historyDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   historyTitle: { ...type.subheading, color: colors.textPrimary },
+  ledgerIcon: { width: 24, minHeight: 24, alignItems: 'center', justifyContent: 'center' },
   rideIcon: { width: 40, height: 40 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm, rowGap: spacing.xs, marginTop: spacing.xs },
   metric: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 4 },

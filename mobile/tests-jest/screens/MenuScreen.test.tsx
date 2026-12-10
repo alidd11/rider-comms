@@ -339,6 +339,10 @@ test('the iPhone profile card opens one compact recent rides destination', async
     const nav = await renderMenu();
     const card = screen.getByRole('button', { name: 'Recent rides, Ali, @ali, Today · 1 min' });
     expect(within(card).getByText('Last ride')).toBeTruthy();
+    const rowStyle = StyleSheet.flatten(within(card).getByTestId('menu-profile-history').props.style);
+    expect(rowStyle.borderTopWidth).toBe(StyleSheet.hairlineWidth);
+    expect(rowStyle.backgroundColor).toBeUndefined();
+    expect(rowStyle.borderRadius).toBeUndefined();
     expect(within(card).getByText('Group ride')).toBeTruthy();
     expect(within(card).getByText('Ali').props.numberOfLines).toBeUndefined();
     expect(within(card).getByText('@ali').props.numberOfLines).toBeUndefined();
@@ -384,7 +388,9 @@ test('profile leads ride history and keeps Edit profile and connected profiles a
     expect(hero.queryByText('Edit profile')).toBeNull();
     expect(hero.getByText('Out for the ride.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'View profile' })).toBeNull();
-    const rows = screen.getAllByTestId('profile-ride-row').map(within);
+    const summary = within(screen.getByTestId('profile-ride-summary-list'));
+    expect(summary.queryByRole('button')).toBeNull();
+    const rows = summary.getAllByTestId('profile-ride-row').map(within);
     expect(rows[0].getByText('Today')).toBeTruthy();
     expect(rows[0].getByText('Just you')).toBeTruthy();
     expect(rows[0].getByText('0 mi')).toBeTruthy();
@@ -394,7 +400,9 @@ test('profile leads ride history and keeps Edit profile and connected profiles a
     expect(rows[2].getByText('<0.1 mi')).toBeTruthy();
     expect(rows[3].getByText('Guided ride')).toBeTruthy();
     expect(rows[3].getByText('1.2 mi')).toBeTruthy();
-    const edit = hero.getByTestId('ride-history-edit-profile');
+    const identity = within(hero.getByTestId('ride-history-profile-identity'));
+    expect(identity.getByText('@ali')).toBeTruthy();
+    const edit = identity.getByTestId('ride-history-edit-profile');
     expect(edit).toBe(hero.getByRole('button', { name: 'Edit profile' }));
     await fireEvent.press(edit);
     expect(nav.navigate).toHaveBeenLastCalledWith('SettingsPage', { page: 'editProfile' });
@@ -423,4 +431,27 @@ test('history describes what will appear when no rides are saved', async () => {
   expect(scroll.props.scrollEnabled).toBe(false);
   await fireEvent(scroll, 'contentSizeChange', 320, 660);
   expect(scroll.props.scrollEnabled).toBe(true);
+});
+
+test('iPhone puts entitled Social. beside Discord without a duplicate menu row', async () => {
+  Platform.OS = 'ios';
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'beta' });
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    await renderMenu();
+    const footer = within(screen.getByTestId('menu-social-footer'));
+    const labels = footer.getAllByRole('link').map(link => link.props.accessibilityLabel);
+    expect(labels).toEqual(['Social., Beta', 'BTS Labs on Discord']);
+    expect(screen.queryByRole('button', { name: 'Social., Beta' })).toBeNull();
+    await fireEvent.press(footer.getByRole('link', { name: 'Social., Beta' }));
+    expect(open).toHaveBeenCalledWith(RIDER_SOCIAL_URL);
+  } finally { open.mockRestore(); }
+});
+
+test('declined Social. entitlement leaves Discord as the only footer link on iPhone', async () => {
+  Platform.OS = 'ios';
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, { error: 'social_beta_not_enabled' }));
+  await renderMenu();
+  const footer = within(screen.getByTestId('menu-social-footer'));
+  expect(footer.getAllByRole('link')).toEqual([footer.getByRole('link', { name: 'BTS Labs on Discord' })]);
 });

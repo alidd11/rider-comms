@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { StyleSheet } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
-import { colors, lightColors, darkColors } from '../../src/theme';
+import { colors, lightColors, darkColors, spacing } from '../../src/theme';
 import { MapHeaderWarning, selectMapNoticeTone } from '../../src/screens/MapHeaderWarning';
 
 test('shows a single wrap-capable map alert between the header buttons without capturing map gestures', async () => {
@@ -13,10 +13,10 @@ test('shows a single wrap-capable map alert between the header buttons without c
   const card = view.getByTestId('map-header-warning');
   expect(glow.props.pointerEvents).toBe('none');
   expect(glow.props.accessibilityElementsHidden).toBe(true);
-  expect(StyleSheet.flatten(glow.props.style)).toMatchObject({ top: 0, left: 0, bottom: 0, right: 0 });
+  expect(StyleSheet.flatten(glow.props.style)).toMatchObject({ top: 6, left: 6, bottom: 6, right: 6 });
   const style = StyleSheet.flatten(card.props.style);
   expect(style).toMatchObject({ top: 67, backgroundColor: lightColors.guidance, borderRadius: 18 });
-  expect(StyleSheet.flatten((glow.children[2] as typeof glow).props.style).borderColor).toBe(colors.danger);
+  expect(StyleSheet.flatten((glow.children[2] as typeof glow).props.style)).toMatchObject({ borderColor: colors.danger, borderRadius: 52, borderWidth: 2 });
   expect(StyleSheet.flatten(view.getByRole('alert').props.style).color).toBe('#FFFFFF');
   expect(style.left).toBeGreaterThan(50);
   expect(style.right).toBe(style.left);
@@ -69,6 +69,7 @@ test('a fused warning shares the iOS navigation footprint without taking over th
   expect(surface.props.pointerEvents).toBe('box-none');
   expect(backdrop.props.pointerEvents).toBe('none');
   expect(row.props.pointerEvents).toBe('box-none');
+  expect(StyleSheet.flatten(row.props.style)).toMatchObject({ paddingTop: spacing.sm, paddingBottom: spacing.xs });
   expect(StyleSheet.flatten(row.props.style).marginHorizontal).toBeGreaterThan(50);
   expect(getByRole('alert').props.numberOfLines).toBeUndefined();
   await fireEvent(row, 'layout', { nativeEvent: { layout: { height: 82.1 } } });
@@ -77,11 +78,13 @@ test('a fused warning shares the iOS navigation footprint without taking over th
   expect(dismiss).toHaveBeenCalledTimes(1);
 });
 
-test('the Nearby route requirement offers a real route search action', async () => {
-  const openSearch = jest.fn();
-  const view = await render(<MapHeaderWarning fused warning message="Start a route to use Nearby Voice."
-    top={67} action="search" onAction={openSearch} onHeight={() => {}} />);
-  expect(view.getByRole('alert').props.children).toBe('Start a route to use Nearby Voice.');
-  await fireEvent.press(view.getByRole('button', { name: 'Find a route' }));
-  expect(openSearch).toHaveBeenCalledTimes(1);
+test('the Nearby route requirement is readable without a duplicate search button', async () => {
+  const message = 'Start navigation to use Nearby Voice.';
+  const view = await render(<MapHeaderWarning fused warning message={message} top={67} onHeight={() => {}} />);
+  const text = view.getByRole('alert');
+  expect(text.props.children).toBe(message);
+  expect(text.props.accessibilityLiveRegion).toBe('polite');
+  expect(StyleSheet.flatten(text.props.style)).toMatchObject({ fontSize: 16, lineHeight: 22 });
+  expect(StyleSheet.flatten(view.getByTestId('map-header-warning').props.style).marginRight).toBe(spacing.lg);
+  expect(view.queryByRole('button')).toBeNull();
 });

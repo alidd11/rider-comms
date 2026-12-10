@@ -22,9 +22,10 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { ApplePlaceResultsMap } from './ApplePlaceResultsMap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, elevation, pressedFeedback } from '../theme';
-import { styles } from './PlaceSearchBar.styles';
-import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from './mapSheetSurface';
+import { spacing, elevation, pressedFeedback } from '../theme';
+import { styles as defaultStyles, nightStyles } from './PlaceSearchBar.styles';
+import { useNavigationPalette } from '../navigationTone';
+import { COMPACT_MAP_SHEET_MIN_HEIGHT, useMapSheetSurface, mapSheetTopInset } from './mapSheetSurface';
 import { isSearchQueryValid, IOS_PETROL_SEARCH_RADIUS_METERS, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
 import type { PlaceResult, PlaceSearchFailure, PlaceSuggestion } from '../api/places';
 import { nearbySearchCacheKey, PlacesCache, wrapPlacesSearchWithCache } from '../api/placesCache';
@@ -80,6 +81,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   showBar?: boolean;
   onMapSearchVisibilityChange?: (visible: boolean) => void;
 }>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true, onMapSearchVisibilityChange }, ref): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
+  const mapSheetSurface = useMapSheetSurface();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const { client, riderId } = useAuth();
@@ -409,7 +413,6 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         >
           <Ionicons name="search" size={19} color={colors.textMuted} />
           <Text style={styles.collapsedText}>Where to?</Text>
-          {presentsOverMap ? <Text style={styles.collapsedDiscover}>Discover nearby</Text> : null}
         </Pressable>
       ) : null}
 
@@ -468,6 +471,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                   onChangeText={updateQuery}
                   placeholder={saveAs ? `Your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
                   placeholderTextColor={colors.textMuted}
+                  keyboardAppearance={night ? 'dark' : 'default'}
                   autoFocus={!appleSearch || focusTypedSearch}
                   returnKeyType="search"
                   autoCorrect={false}
@@ -732,6 +736,8 @@ function SearchState({ icon, title, copy, compact = false, actionLabel, onAction
   actionLabel?: string;
   onAction?: () => void;
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   return (
     <View style={[styles.state, compact && styles.stateCompact]}>
       <View style={styles.stateIcon}><Ionicons name={icon} size={23} color={colors.textSecondary} /></View>

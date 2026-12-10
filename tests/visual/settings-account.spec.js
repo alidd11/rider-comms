@@ -473,13 +473,20 @@ test('PWA plan screen shows every plan and sends buying to the mobile app', asyn
   await expect(planSection).toBeVisible();
   await expect(page.locator('.plan-card')).toHaveCount(3);
   await expect(page.locator('[data-plan-tier="free"]')).toContainText('1 mi Nearby range');
+  await expect(page.locator('[data-plan-tier="free"]')).toContainText('Host 2 group rides per month');
+  await expect(page.locator('[data-plan-tier="free"]')).toContainText('Join friends’ rides by code');
+  await expect(page.locator('[data-plan-tier="premium"]')).toContainText('Unlimited group ride hosting');
+  await expect(page.locator('[data-plan-tier="premium_plus"]')).toContainText('Unlimited group ride hosting');
+  for (const tier of ['free', 'premium', 'premium_plus']) {
+    await expect(page.locator(`[data-plan-tier="${tier}"]`)).toContainText('Up to 20 riders per ride, including the host');
+  }
   // A summary of the current plan first; "Free" isn't repeated as a price.
   await expect(page.locator('.plan-summary')).toContainText('Premium');
   await expect(page.locator('.plan-summary')).toContainText('6 mi Nearby range');
   await expect(page.locator('[data-plan-tier="free"] .plan-price')).toHaveCount(0);
-  await expect(page.locator('[data-plan-tier="premium"]')).toContainText('£4.99 / month');
+  await expect(page.locator('[data-plan-tier="premium"]')).toContainText('See price in app');
   await expect(page.locator('[data-plan-tier="premium_plus"]')).toContainText('20 mi Nearby range');
-  await expect(page.locator('[data-plan-tier="premium_plus"]')).toContainText('£9.99 / month');
+  await expect(page.locator('[data-plan-tier="premium_plus"]')).toContainText('See price in app');
   await expect(page.locator('[data-plan-tier="premium"] .plan-pill')).toHaveText('Current');
   await expect(page.locator('.plan-pill', { hasText: 'Current' })).toHaveCount(1);
   // Nothing is bought, cancelled or changed from the web.

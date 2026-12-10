@@ -56,6 +56,7 @@ Deletion happens in three ways:
 | Internal staff notes about a rider (in a formal access-request copy) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
 | What was removed from a data access request copy, and the exemption used | As long as the export's audit-log entry: 2 years | Deleted with the audit-log entry (foreign key), by the 15-minute retention sweep | `accessRequest.ts`, `retentionStore.ts` |
 | Subscription records (plan, store purchase reference, renewal date) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
+| Free group-ride hosting allowance (month and count only) | The latest recorded hosting month and count remain on the profile until replaced by the next successful Free host in a later month, or account deletion. An older month is not counted toward the current allowance. | Replaced on first successful Free host in a new month; removed with the profile on account deletion | `free_ride_host_month`, `free_ride_hosts_used`, `rideStore.ts`, `accountDeletionStore.ts` |
 | Apple sign-in link (Apple user ID, refresh token) | Until account deletion; the token is then revoked with Apple | Account deletion; Apple revocation worker | `apple*` stores |
 | Hideouts | Until deleted by their creator or account deletion | User action / account deletion | `hideoutStore.ts` |
 | Social realtime events | 7 days | Hourly social sweep | `SOCIAL_EVENT_RETENTION_MS` |

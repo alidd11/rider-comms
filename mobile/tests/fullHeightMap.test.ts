@@ -10,7 +10,8 @@ const [screen, styles] = await Promise.all([
 test('the browsing map reaches behind the status bar without an opaque surface', () => {
   assert.match(styles, /map: \{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 \}/);
   assert.doesNotMatch(screen, /map-status-bar-surface|height:\s*insets\.top,\s*backgroundColor/);
-  assert.match(screen, /useMapStatusBar\([\s\S]*?mapIsDark,\s*colorScheme === 'light'/);
+  assert.match(screen, /mapFocused && mapChromeNight && !\(activeRoute && currentNavigationStep\) \? <StatusBar barStyle="light-content"/);
+  assert.match(screen, /const mapChromeNight = Platform.OS === 'ios' && \(segment === 'public' \|\| lockedForSafety\) && mapIsDark;/);
 });
 
 test('map controls still start below the iPhone top inset', () => {

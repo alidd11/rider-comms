@@ -1,15 +1,21 @@
 import * as React from 'react';
-import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect, usePreventRemove } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RootStackParamList } from '../navigation';
 import { ApiError, type MemberInboxItem, type MemberInboxSnapshot } from '../api/client';
+import { noticeDate, type DecisionNotice } from '../api/decisionNotices';
+import { DecisionNoticeAppeal } from './DecisionNoticeAppeal';
 import { useAuth } from '../auth/AuthContext';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { menuChrome } from '../components/menuChrome';
 import { colors, MIN_TOUCH_TARGET, pressedFeedback, spacing, type } from '../theme';
+
+type InboxEntry = MemberInboxItem | { id: string; title: string; kind: 'decision'; startsAt: number; readAt: number | null; notice: DecisionNotice };
+
+const entryKey = (entry: InboxEntry) => (entry.kind === 'decision' ? 'decision:' : 'message:') + entry.id;
 
 type Props = NativeStackScreenProps<RootStackParamList, 'MemberInbox'>;
 
@@ -22,12 +28,14 @@ function displayDate(ms: number): string | null {
 
 export function MemberInboxScreen({ navigation }: Props): React.JSX.Element {
   const { riderId, client } = useAuth();
-  return <InboxContent key={riderId} riderId={riderId} client={client} onBack={navigation.goBack} onDecisions={() => navigation.navigate('DecisionNotices')} />;
+  return <InboxContent key={riderId} riderId={riderId} client={client} onBack={navigation.goBack} />;
 }
 
-function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: string; client: ReturnType<typeof useAuth>['client']; onBack: () => void; onDecisions: () => void }) {
+function InboxContent({ riderId, client, onBack }: { riderId: string; client: ReturnType<typeof useAuth>['client']; onBack: () => void }) {
   const insets = useSafeAreaInsets();
   const [snapshot, setSnapshot] = React.useState<MemberInboxSnapshot | null>(null);
+  const [decisions, setDecisions] = React.useState<DecisionNotice[] | null>(null);
+  const [decisionError, setDecisionError] = React.useState<string | null>(null);
   const [openId, setOpenId] = React.useState<string | null>(null);
   const [readErrorId, setReadErrorId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -35,10 +43,10 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
   const [now, setNow] = React.useState(Date.now);
   const [viewportHeight, setViewportHeight] = React.useState(0);
   const [contentHeight, setContentHeight] = React.useState(0);
-  const focus = React.useRef<object | null>(null);
+  const focus = React.useRef<AbortController | null>(null);
   const pending = React.useRef<object | null>(null);
 
-  const run = React.useCallback(async (id: string, task: (isCurrent: () => boolean) => Promise<void>, onFailure: () => void) => {
+  const run = React.useCallback(async (id: string, task: (isCurrent: () => boolean, signal: AbortSignal) => Promise<void>, onFailure: () => void) => {
     const visit = focus.current;
     if (!riderId || !visit || pending.current === visit) return;
     const isCurrent = () => focus.current === visit;
@@ -46,7 +54,7 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
     setBusy(id);
     setError(null);
     try {
-      await task(isCurrent);
+      await task(isCurrent, visit.signal);
     } catch {
       if (isCurrent()) onFailure();
     } finally {
@@ -55,37 +63,58 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
     }
   }, [riderId]);
 
-  const reload = React.useCallback(() => run('load', async (isCurrent) => {
-    try {
-      const loaded = await client.getMemberInbox();
-      if (isCurrent()) setSnapshot(loaded);
-    } catch (cause) {
-      if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
-      if (isCurrent()) {
-        // An older service has no inbox endpoint. Keep a retry available for
-        // a rollout, but don't show a stale preference as an actionable one.
-        setSnapshot(null);
-        setError('Inbox isn’t available on this version of the service yet.');
-      }
-    }
+  const reload = React.useCallback(() => run('load', async (isCurrent, signal) => {
+    setDecisionError(null);
+    await Promise.all([
+      (async () => {
+        try {
+          const loaded = await client.getMemberInbox();
+          if (isCurrent()) setSnapshot(loaded);
+        } catch (cause) {
+          if (!isCurrent()) return;
+          if (cause instanceof ApiError && cause.status === 404) {
+            setSnapshot(null);
+            setError('Inbox isn’t available on this version of the service yet.');
+          } else {
+            setError('Couldn’t load your inbox. Try again.');
+          }
+        }
+      })(),
+      (async () => {
+        try {
+          const loaded = await client.getDecisionNotices(signal);
+          if (!isCurrent()) return;
+          setDecisions(loaded);
+          if (loaded === null) setDecisionError('Account decisions aren’t available right now.');
+        } catch {
+          if (isCurrent()) setDecisionError('Couldn’t load account decisions. Try again.');
+        }
+      })(),
+    ]);
   }, () => setError('Couldn’t load your inbox. Try again.')), [client, run]);
 
   useFocusEffect(React.useCallback(() => {
-    focus.current = {};
+    const visit = new AbortController();
+    focus.current = visit;
     setBusy(null);
     setNow(Date.now());
     void reload();
-    return () => { focus.current = null; };
+    return () => { focus.current = null; visit.abort(); };
   }, [reload]));
 
-  const markRead = (item: MemberInboxItem) => run(item.id, async (isCurrent) => {
+  const markRead = (item: InboxEntry) => run(entryKey(item), async (isCurrent, signal) => {
     setReadErrorId(null);
+    if (item.kind === 'decision') {
+      await client.markDecisionRead(item.id, signal);
+      if (isCurrent()) setDecisions((current) => current?.map((entry) => entry.id === item.id ? { ...entry, readAt: Date.now() } : entry) ?? null);
+      return;
+    }
     const receipt = await client.markMemberInboxRead(item.id);
     if (isCurrent()) setSnapshot((current) => current && {
       ...current,
       items: current.items.map((entry) => entry.id === item.id ? { ...entry, readAt: receipt.readAt } : entry),
     });
-  }, () => setReadErrorId(item.id));
+  }, () => setReadErrorId(entryKey(item)));
 
   // Keep cached messages useful offline without showing expired content.
   // A single local timer is enough; no additional requests or polling.
@@ -107,8 +136,11 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
     };
   }, [now, snapshot]);
 
-  const items = snapshot?.items.filter((item) => item.endsAt > now && (item.kind === 'update' || snapshot.offersEnabled)) ?? [];
-  const detail = openId === null ? undefined : items.find((item) => item.id === openId);
+  const items: InboxEntry[] = [
+    ...(snapshot?.items.filter((item) => item.endsAt > now && (item.kind === 'update' || snapshot.offersEnabled)) ?? []),
+    ...(decisions?.map((notice) => ({ id: notice.id, title: notice.title, kind: 'decision' as const, startsAt: notice.createdAt, readAt: notice.readAt, notice })) ?? []),
+  ].sort((left, right) => right.startsAt - left.startsAt || entryKey(left).localeCompare(entryKey(right)));
+  const detail = openId === null ? undefined : items.find((item) => entryKey(item) === openId);
   const closeMessage = React.useCallback(() => {
     setOpenId(null);
     setContentHeight(0);
@@ -119,112 +151,114 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
     if (openId !== null && !detail) closeMessage();
   }, [openId, detail, closeMessage]);
 
-  const openMessage = (item: MemberInboxItem) => {
+  const openMessage = (item: InboxEntry) => {
     setContentHeight(0);
-    setOpenId(item.id);
+    setOpenId(entryKey(item));
     if (item.readAt === null) void markRead(item);
   };
-  const loading = Boolean(riderId) && !snapshot && !error;
+  const loading = Boolean(riderId) && ((!snapshot && !error) || (!decisions && !decisionError));
   // Let native measure the full content, including large text and safe areas.
   const needsScroll = viewportHeight > 0 && contentHeight > viewportHeight + 1;
 
+  const refreshAction = riderId && (snapshot || decisions || error || decisionError) ? (
+    <Pressable accessibilityRole="button" accessibilityLabel="Refresh inbox"
+      accessibilityState={{ busy: busy === 'load', disabled: busy !== null }}
+      disabled={busy !== null} style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}
+      onPress={() => void reload()}>
+      {busy === 'load' ? <ActivityIndicator color={colors.accent} accessible={false} /> :
+        <Ionicons name="refresh" size={20} color={colors.textPrimary} accessible={false} />}
+    </Pressable>
+  ) : undefined;
+
   return (
-    <ScrollView
-      key={detail?.id ?? 'message-list'}
-      testID="member-inbox-scroll"
-      style={styles.screen}
-      contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }]}
-      contentInsetAdjustmentBehavior="never"
-      onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
-      onContentSizeChange={(_width, height) => setContentHeight(height)}
-      scrollEnabled={needsScroll}
-      alwaysBounceVertical={false}
-      alwaysBounceHorizontal={false}
-      overScrollMode="auto"
-    >
-      {detail ? (
-        <>
-          <ScreenHeader title="Message" onBack={closeMessage} backLabel="Back to inbox" />
-          <View style={[menuChrome.card, styles.card]}>
-            <Text style={styles.secondary}>{messageContext(detail)}</Text>
-            <Text accessibilityRole="header" style={styles.messageTitle}>{detail.title}</Text>
-            <Text style={styles.body}>{detail.body}</Text>
-            {readErrorId === detail.id && detail.readAt === null ? (
-              <>
-                <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>Couldn’t mark the message as read.</Text>
-                <Pressable accessibilityRole="button" disabled={busy !== null} style={({ pressed }) => [styles.action, pressed && pressedFeedback]} onPress={() => void markRead(detail)}>
-                  <Text style={styles.actionText}>Retry marking as read</Text>
-                </Pressable>
-              </>
-            ) : null}
-          </View>
-        </>
-      ) : (
-        <>
-          <ScreenHeader title="Inbox" onBack={onBack} backLabel="Back to menu" action={snapshot && !error ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Refresh inbox"
-              accessibilityState={{ busy: busy === 'load', disabled: busy !== null }}
-              disabled={busy !== null}
-              style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}
-              onPress={() => void reload()}
-            >
-              {busy === 'load' ? <ActivityIndicator color={colors.accent} accessible={false} /> : (
-                <Ionicons name="refresh" size={20} color={colors.textPrimary} accessible={false} />
-              )}
-            </Pressable>
-          ) : null} />
-          {riderId ? <Pressable accessibilityRole="button" onPress={onDecisions} style={({ pressed }) => [styles.action, pressed && pressedFeedback]}>
-            <Text style={styles.actionText}>Decisions about your account</Text>
-          </Pressable> : null}
-          {loading ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading inbox" /> : null}
-          {!riderId ? <Text style={styles.secondary}>Sign in to view your inbox.</Text> : null}
-          {error ? (
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' && detail?.kind === 'decision' ? 'padding' : undefined}>
+      <View testID="member-inbox-fixed-header" style={[menuChrome.insetContent, { paddingTop: insets.top + spacing.sm }]}>
+        <ScreenHeader title={detail ? 'Message' : 'Inbox'} onBack={detail ? closeMessage : onBack}
+          backLabel={detail ? 'Back to inbox' : 'Back to menu'} action={detail ? undefined : refreshAction} />
+      </View>
+      <ScrollView
+        key={detail ? entryKey(detail) : 'message-list'}
+        testID="member-inbox-scroll"
+        style={styles.screen}
+        contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
+        contentInsetAdjustmentBehavior="never"
+        onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+        onContentSizeChange={(_width, height) => setContentHeight(height)}
+        scrollEnabled={needsScroll}
+        keyboardShouldPersistTaps="handled"
+        alwaysBounceVertical={false}
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
+      >
+        {detail ? (
+          <>
             <View style={[menuChrome.card, styles.card]}>
-              <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>
-              <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy !== null }} disabled={busy !== null} style={({ pressed }) => [styles.action, pressed && pressedFeedback]} onPress={() => void reload()}>
-                <Text style={styles.actionText}>Refresh inbox</Text>
-              </Pressable>
-            </View>
-          ) : null}
-          {snapshot && items.length === 0 && !error ? (
-            <View style={[menuChrome.card, styles.card]}><Text style={styles.title}>No messages yet.</Text></View>
-          ) : null}
-          {items.length ? (
-            <View style={menuChrome.card}>
-              {items.map((item, index) => {
-                const unread = item.readAt === null;
-                const disabled = unread && busy !== null;
-                const context = messageContext(item);
-                return (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${item.title}, ${context}, ${unread ? 'Unread' : 'Read'}`}
-                    accessibilityState={{ disabled, busy: busy === item.id }}
-                    disabled={disabled}
-                    onPress={() => openMessage(item)}
-                    style={({ pressed }) => [styles.messageRow, index > 0 && styles.rowSeparator, pressed && pressedFeedback]}
-                  >
-                    <View accessible={false} style={[styles.statusDot, unread && styles.unreadDot]} />
-                    <View style={styles.rowCopy}>
-                      <Text style={[styles.title, unread && styles.unreadTitle]}>{item.title}</Text>
-                      <Text style={styles.secondary}>{context}{unread ? ' · Unread' : ''}</Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color={colors.textMuted} accessible={false} />
+              <Text style={styles.secondary}>{messageContext(detail)}</Text>
+              <Text accessibilityRole="header" style={styles.messageTitle}>{detail.title}</Text>
+              {detail.kind === 'decision' ? (
+                <DecisionNoticeAppeal notice={detail.notice} client={client} signal={focus.current?.signal}
+                  onAppealed={() => setDecisions((current) => current?.map((notice) =>
+                    notice.id === detail.id ? { ...notice, appealed: true } : notice) ?? null)} />
+              ) : <Text style={styles.body}>{detail.body}</Text>}
+              {readErrorId === entryKey(detail) && detail.readAt === null ? (
+                <>
+                  <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>Couldn’t mark the message as read.</Text>
+                  <Pressable accessibilityRole="button" disabled={busy !== null} style={({ pressed }) => [styles.action, pressed && pressedFeedback]} onPress={() => void markRead(detail)}>
+                    <Text style={styles.actionText}>Retry marking as read</Text>
                   </Pressable>
-                );
-              })}
+                </>
+              ) : null}
             </View>
-          ) : null}
-        </>
-      )}
-    </ScrollView>
+          </>
+        ) : (
+          <>
+            {loading ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading inbox" /> : null}
+            {!riderId ? <Text style={styles.secondary}>Sign in to view your inbox.</Text> : null}
+            {error || decisionError ? (
+              <View style={[menuChrome.card, styles.card]}>
+                {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+                {decisionError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{decisionError}</Text> : null}
+              </View>
+            ) : null}
+            {snapshot && decisions && items.length === 0 && !error && !decisionError ? (
+              <View style={[menuChrome.card, styles.card]}><Text style={styles.title}>No messages yet.</Text></View>
+            ) : null}
+            {items.length ? (
+              <View style={menuChrome.card}>
+                {items.map((item, index) => {
+                  const unread = item.readAt === null;
+                  const disabled = unread && busy !== null;
+                  const context = messageContext(item);
+                  return (
+                    <Pressable
+                      key={entryKey(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.title}, ${context}, ${unread ? 'Unread' : 'Read'}`}
+                      accessibilityState={{ disabled, busy: busy === entryKey(item) }}
+                      disabled={disabled}
+                      onPress={() => openMessage(item)}
+                      style={({ pressed }) => [styles.messageRow, index > 0 && styles.rowSeparator, pressed && pressedFeedback]}
+                    >
+                      <View accessible={false} style={[styles.statusDot, unread && styles.unreadDot]} />
+                      <View style={styles.rowCopy}>
+                        <Text style={[styles.title, unread && styles.unreadTitle]}>{item.title}</Text>
+                        <Text style={styles.secondary}>{context}{unread ? ' · Unread' : ''}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} accessible={false} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
-function messageContext(item: MemberInboxItem): string {
+function messageContext(item: InboxEntry): string {
+  if (item.kind === 'decision') return `Account decision · ${noticeDate(item.startsAt)}`;
   const kind = item.kind === 'offer' ? 'Offer' : 'Update';
   const date = displayDate(item.startsAt);
   return date ? `${kind} · ${date}` : kind;

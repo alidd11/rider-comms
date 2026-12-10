@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Platform, View } from 'react-native';
-import { act, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { AVATAR_PRESETS, type HazardReport } from '@rider-comms/shared';
 import { makeNavigationPuckGlide } from '../../src/navigationPuckGlide';
 import {
@@ -119,6 +119,9 @@ test('the iPhone puck keeps a compact high contrast location ring centred withou
   const ring = view.getByTestId('navigation-puck-location-ring', { includeHiddenElements: true });
   expect(ring).toHaveStyle({ width: 42, height: 42, borderColor: '#F2FBFF' });
   expect(view.getByTestId('marker').props.anchor).toEqual({ x: 0.5, y: 0.5 });
+  expect(view.getByTestId('marker').props.title).toBeUndefined();
+  expect(view.getByTestId('marker').props.description).toBeUndefined();
+  expect(view.getByTestId('marker').props.accessibilityLabel).toBe('Your location');
   expect(drawing(view)).not.toContain('navigation-puck-cone');
 });
 
@@ -134,9 +137,34 @@ test('the iOS browse-map self marker displays the latest fix without the peer gl
   );
   const view = await render(self(HERE));
   expect(view.getByTestId('marker').props.coordinate).toEqual({ latitude: HERE.lat, longitude: HERE.lon });
+  expect(view.getByTestId('marker').props.title).toBeUndefined();
+  expect(view.getByTestId('marker').props.description).toBeUndefined();
+  expect(view.getByTestId('marker').props.accessibilityLabel).toBe('Your location');
   await view.rerender(self(AHEAD));
   expect(view.getByTestId('marker').props.coordinate).toEqual({ latitude: AHEAD.lat, longitude: AHEAD.lon });
   expect(mockAnimateMarkerToCoordinate).not.toHaveBeenCalled();
+});
+
+test('only a parked iOS browsing puck invokes its card handler and never adds native callout text', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const show = jest.fn();
+  const draw = (onPress?: () => void) => <SmoothSelfMarker location={HERE} avatarId="ember" displayName="Sam"
+    shareRideLocation={false} status="none" approximate selected={Boolean(onPress)} onPress={onPress} />;
+  const view = await render(draw(show));
+  expect(view.getByTestId('marker').props.tappable).toBe(true);
+  expect(view.getByTestId('marker').props.title).toBeUndefined();
+  expect(view.getByTestId('marker').props.description).toBeUndefined();
+  await fireEvent.press(view.getByRole('button', { name: 'Your approximate location' }));
+  expect(show).toHaveBeenCalledTimes(1);
+  await view.rerender(draw());
+  expect(view.getByTestId('marker').props.tappable).toBe(false);
+  expect(view.getByTestId('marker').props.onPress).toBeUndefined();
+  expect(view.queryByRole('button')).toBeNull();
+  jest.replaceProperty(Platform, 'OS', 'android');
+  await view.rerender(draw(show));
+  expect(view.getByTestId('marker').props).toMatchObject({ title: 'Sam' });
+  expect(view.getByTestId('marker').props.onPress).toBeUndefined();
+  platform.restore();
 });
 
 test('Android self and ride-member markers glide to each new fix, not on first draw', async () => {

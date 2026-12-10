@@ -24,6 +24,7 @@ test('the Ride header keeps its heading and full-size back target in one safe-ar
   const app = await render(<HostPanel onBack={back} backToMenu />);
   async function inspect(backLabel: string) {
     const row = screen.getByTestId('ride-header');
+    expect(screen.getByTestId('ride-content-scroll')).not.toContainElement(row);
     const title = within(row).getByRole('header', { name: 'Ride' });
     const backButton = within(row).getByRole('button', { name: backLabel });
     expect(StyleSheet.flatten(row.props.style)).toMatchObject({

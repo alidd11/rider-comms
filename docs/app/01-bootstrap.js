@@ -315,21 +315,21 @@
       price: 'Free',
       blurb: 'Good for riding around town with friends close by.',
       radiusMiles: 1,
-      features: ['1 mi Nearby range', 'Group rides at any distance with a host code', 'Voice chat, navigation and road alerts'],
+      features: ['1 mi Nearby range', 'Host 2 group rides per month', 'Up to 20 riders per ride, including the host', 'Join friends’ rides by code', 'Navigation, road alerts and group voice'],
     },
     premium: {
       name: 'Premium',
-      price: '£4.99 / month',
+      price: 'See price in app',
       blurb: 'A wider range for group rides that spread out on the motorway.',
       radiusMiles: 6,
-      features: ['6 mi Nearby range', 'Everything in Free'],
+      features: ['6 mi Nearby range', 'Unlimited group ride hosting', 'Up to 20 riders per ride, including the host', 'Join friends’ rides by code', 'Navigation, road alerts and group voice'],
     },
     premium_plus: {
       name: 'Premium+',
-      price: '£9.99 / month',
+      price: 'See price in app',
       blurb: 'The widest range, for a long convoy spread over miles.',
       radiusMiles: 20,
-      features: ['20 mi Nearby range', 'Everything in Free'],
+      features: ['20 mi Nearby range', 'Unlimited group ride hosting', 'Up to 20 riders per ride, including the host', 'Join friends’ rides by code', 'Navigation, road alerts and group voice'],
     },
   };
   function planTier(value) {

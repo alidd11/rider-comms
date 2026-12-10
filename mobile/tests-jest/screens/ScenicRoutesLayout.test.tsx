@@ -27,14 +27,22 @@ jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => mockNavigation }));
 jest.mock('../../src/routes/CuratedRouteBrowser', () => ({ CuratedRouteBrowser: (props: React.ComponentProps<typeof CuratedRouteBrowser>) => { mockBrowser = props; return null; } }));
 
-test('Routes applies safe-area padding once and keeps the last item out of the home indicator', async () => {
+test('Routes fixes the title, back, and filter actions outside the scrolling body and respects safe areas', async () => {
+  mockNavigation.canGoBack.mockReturnValue(true);
   const view = await render(<ScenicRoutesScreen />);
   const frame = view.getByTestId('scenic-routes-frame');
   expect(StyleSheet.flatten(frame.props.style)).toMatchObject({ paddingLeft: 12, paddingRight: 14 });
   const outer = view.getByTestId('scenic-routes-scroll');
   const content = StyleSheet.flatten(outer.props.contentContainerStyle);
   expect(outer.props.contentInsetAdjustmentBehavior).toBe('never');
-  expect(content.paddingTop).toBe(59 + 16);
+  const header = view.getByTestId('scenic-routes-header');
+  expect(StyleSheet.flatten(header.props.style)).toMatchObject({ paddingTop: 59 + 16 });
+  expect(content.paddingTop).toBeLessThan(59);
+  for (const action of [view.getByRole('header', { name: 'Routes' }), view.getByRole('button', { name: 'Go back' }), view.getByRole('button', { name: 'Filters' })]) {
+    expect(header).toContainElement(action);
+    expect(outer).not.toContainElement(action);
+  }
+  expect(outer).toContainElement(view.getByRole('button', { name: 'Coastal' }));
   expect(content.paddingBottom).toBeGreaterThan(34);
 });
 

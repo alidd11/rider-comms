@@ -32,6 +32,28 @@ and ride keep working while voice reconnects.
 *Go live* for Nearby, or the location switch in a group ride. Check that
 location access is allowed for Rider Comms.
 
+## Plans and group rides
+
+On the map, tap your avatar, then **Your plan**. The app shows the prices and
+billing periods available from your store. You can compare the plans there
+before opening checkout.
+
+- **Free:** host 2 private group rides each calendar month. The count resets
+  at midnight UK time on the first of the month.
+- **Premium and Premium+:** host group rides without a monthly hosting limit.
+- **All plans:** up to 20 riders per group ride, including the host. Joining
+  with a code doesn't use a hosting slot. Ending a ride you've hosted doesn't
+  give a slot back.
+
+**I already paid.** Sign in to the Rider Comms account you used to subscribe.
+Then open **Your plan → Restore purchases** using the same Apple Account or
+Google Play account you bought with. Check your store's subscriptions rather
+than buying again if the plan still doesn't appear.
+
+**I want to stop renewal.** Use **Manage subscription** on **Your plan** or
+open your store's subscription settings. Deleting Rider Comms or deleting
+your Rider Comms account doesn't cancel a store subscription.
+
 ## Delete your account
 
 In the app, or [on the web](https://alidd11.github.io/rider-comms/) after

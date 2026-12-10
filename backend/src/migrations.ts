@@ -1809,6 +1809,17 @@ export const MIGRATIONS: Migration[] = [
     `,
   },
   {
+    name: '0100_free_group_ride_host_allowance',
+    sql: `
+      ALTER TABLE rider_profiles
+        ADD COLUMN free_ride_host_month TEXT,
+        ADD COLUMN free_ride_hosts_used SMALLINT NOT NULL DEFAULT 0
+          CHECK (free_ride_hosts_used BETWEEN 0 AND 2),
+        ADD CONSTRAINT free_ride_host_month_count_consistent
+          CHECK ((free_ride_host_month IS NULL) = (free_ride_hosts_used = 0));
+    `,
+  },
+  {
     name: '0102_public_support_rate_limits',
     sql: `
       ALTER TABLE rate_limit_events DROP CONSTRAINT rate_limit_events_action_check;

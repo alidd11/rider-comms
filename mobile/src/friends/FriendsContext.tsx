@@ -286,7 +286,8 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
       } catch (err) {
         throw new Error(messageFor(err, 'Couldn’t send that friend request.'));
       } finally {
-        void refreshNetwork();
+        // A follow-up sync must not replace the submitted request outcome.
+        void refreshNetwork().catch(() => undefined);
       }
     },
     [client, refreshNetwork],
@@ -310,7 +311,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
       const setRequests = action === 'cancel' ? setOutgoingRequests : setIncomingRequests;
       setRequests((current) => current.filter((request) => request.id !== requestId));
       setError(null);
-      void refreshNetwork();
+      void refreshNetwork().catch(() => undefined);
     } catch (err) {
       setError(messageFor(err, `Couldn’t ${action} that request.`));
     } finally {
@@ -333,7 +334,8 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
         setError(message);
         throw new Error(message);
       } finally {
-        void Promise.all([refreshNetwork(), refreshMessages()]);
+        // Observe both background rejections and preserve the action result.
+        void Promise.allSettled([refreshNetwork(), refreshMessages()]);
       }
     },
     [ME, client, refreshMessages, refreshNetwork],

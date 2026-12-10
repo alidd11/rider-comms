@@ -5,6 +5,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { HAZARD_AUTO_CLOSE_SECONDS, HazardReportSheet } from '../../src/screens/HazardReportSheet';
 import { VoiceMuteProvider, useVoiceMute } from '../../src/voice/VoiceMuteContext';
 
+import { NavigationNightContext } from '../../src/navigationTone';
+import { darkColors } from '../../src/theme';
 import { mapSheetSurface } from '../../src/screens/mapSheetSurface';
 
 const SAFE_AREA_METRICS = {
@@ -188,4 +190,19 @@ test('iPhone uses the same panel surface as Discover', async () => {
   } finally {
     Platform.OS = savedPlatform;
   }
+});
+
+
+it('uses the map night palette for the parked report picker', async () => {
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <NavigationNightContext.Provider value>
+        <HazardReportSheet visible stayOpenWhileParked onClose={jest.fn()} onReport={jest.fn()} />
+      </NavigationNightContext.Provider>
+    </SafeAreaProvider>,
+  );
+  expect(StyleSheet.flatten(screen.getByTestId('hazard-report-surface').props.style)).toMatchObject({
+    backgroundColor: darkColors.background,
+    borderColor: darkColors.border,
+  });
 });

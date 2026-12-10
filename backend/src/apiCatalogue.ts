@@ -76,6 +76,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/rides', 'Rides', 'rider', 'Start a group ride'),
   e('POST', '/rides/join', 'Rides', 'rider', 'Join a ride by code'),
   e('GET', '/rides/current', 'Rides', 'rider', 'The ride the rider is in'),
+  e('GET', '/rides/hosting-allowance', 'Rides', 'rider', 'Your current group ride hosting allowance'),
   e('GET', '/rides/{rideId}', 'Rides', 'rider', 'A ride and its members'),
   e('DELETE', '/rides/{rideId}', 'Rides', 'rider', 'End a ride (leader)'),
   e('POST', '/rides/{rideId}/leave', 'Rides', 'rider', 'Leave a ride'),

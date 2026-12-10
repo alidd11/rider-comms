@@ -13,12 +13,22 @@ test.beforeEach(async ({ page, baseURL }) => {
 });
 
 test('short-phone Ride keeps Join and Start in the initial viewport', async ({ page }, testInfo) => {
-  await mockAuthenticatedApi(page, 'stationary');
+  let allowanceChecks = 0;
+  await mockAuthenticatedApi(page, 'stationary', ({ url }) => {
+    if (url.pathname !== '/rides/hosting-allowance') return null;
+    allowanceChecks += 1;
+    return allowanceChecks === 1
+      ? { status: 503, body: { error: 'temporarily_unavailable' } }
+      : { body: { mode: 'limited', remaining: 1, limit: 2, resetsOn: '2027-01-01' } };
+  });
   await page.goto('/');
   await openFromMenu(page, 'ride');
 
   const join = page.locator('#joinRideForm button[type="submit"]');
   const start = page.locator('#createRideBtn');
+  await expect(page.locator('#rideHostAllowance')).toContainText('Couldn’t check hosting allowance');
+  await expect(start).toHaveAccessibleDescription(/Couldn’t check hosting allowance/);
+  await expect(page.locator('#rideHostAllowanceRetry')).toBeVisible();
   await expect(join).toBeVisible();
   await expect(start).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('short-phone-ride.png'), animations: 'disabled' });
@@ -28,6 +38,9 @@ test('short-phone Ride keeps Join and Start in the initial viewport', async ({ p
   await expect(join).toBeDisabled();
   await page.locator('#rideCode').fill('ABC234');
   await expect(join).toBeEnabled();
+  await page.locator('#rideHostAllowanceRetry').click();
+  await expect(page.locator('#rideHostAllowance')).toContainText('1 of 2 Free rides left to host');
+  await expect(page.locator('#rideHostAllowanceRetry')).toBeHidden();
 });
 
 test('short-phone menu places destinations before empty ride history', async ({ page }, testInfo) => {

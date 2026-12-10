@@ -2407,6 +2407,11 @@ html.app-menu-open .ride-pill{display:none}
 #rideJoinState .ride-join-button:disabled{opacity:1;background:var(--surface-raised);border-color:var(--border);color:var(--text-muted);box-shadow:none;cursor:not-allowed}
 .ride-start-button{min-height:50px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:800}
 .ride-start-button svg{width:20px;height:20px}
+/* Keep the allowance adjacent to, but out of the space reserved for, Start. */
+.ride-host-allowance{display:grid;gap:4px;padding:0 12px}
+.ride-host-allowance .support-copy{margin:0;line-height:1.35;overflow-wrap:anywhere}
+.ride-host-allowance .button{justify-self:start;min-height:44px}
+.ride-host-allowance .button[hidden]{display:none}
 #rideJoinState .inline-error{margin:10px 0 0}
 
 /* Location sharing, chosen inside the ride. */

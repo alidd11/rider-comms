@@ -1,5 +1,6 @@
 import { StyleSheet } from 'react-native';
-import { colors } from '../theme';
+import { colors, darkColors } from '../theme';
+import { useNavigationPalette } from '../navigationTone';
 
 /** The iPhone map swaps content in an edge-to-edge bottom surface instead
  * of mixing an inset floating card with a flush browsing drawer. */
@@ -16,6 +17,16 @@ export const mapSheetSurface = StyleSheet.create({
   fill: { backgroundColor: colors.background },
   dock: { left: 0, right: 0, bottom: 0 },
 });
+
+const nightSheetSurface = {
+  shape: [mapSheetSurface.shape, { borderColor: darkColors.border }],
+  fill: { backgroundColor: darkColors.background },
+  dock: mapSheetSurface.dock,
+};
+
+export function useMapSheetSurface() {
+  return useNavigationPalette().night ? nightSheetSurface : mapSheetSurface;
+}
 
 export const COMPACT_MAP_SHEET_MIN_HEIGHT = 700;
 

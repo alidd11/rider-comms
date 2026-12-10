@@ -77,6 +77,10 @@ export function HazardMarker({
  * coordinate prop rather than trying to glide a fresh phone fix over the
  * slower peer refresh interval. Keep Android's existing animation.
  */
+export function selfMarkerLocationLabel(approximate: boolean, shareRideLocation: boolean): string {
+  return approximate ? 'Your approximate location' : shareRideLocation ? 'Your live group-ride location' : 'Your location';
+}
+
 export function SmoothSelfMarker({
   location,
   avatarId,
@@ -85,6 +89,8 @@ export function SmoothSelfMarker({
   status,
   approximate = false,
   scale = 1,
+  selected = false,
+  onPress,
 }: {
   location: { lat: number; lon: number };
   avatarId: string;
@@ -93,6 +99,8 @@ export function SmoothSelfMarker({
   status: RiderAvatarStatus;
   approximate?: boolean;
   scale?: number;
+  selected?: boolean;
+  onPress?: () => void;
 }): React.JSX.Element {
   const directCoordinate = Platform.OS === 'ios';
   const [redrawing, setRedrawing] = React.useState(directCoordinate);
@@ -101,7 +109,7 @@ export function SmoothSelfMarker({
     setRedrawing(true);
     const timer = setTimeout(() => setRedrawing(false), 250);
     return () => clearTimeout(timer);
-  }, [approximate, avatarId, directCoordinate, scale, status]);
+  }, [approximate, avatarId, directCoordinate, scale, selected, status]);
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
   const hasMounted = React.useRef(false);
   const [initialCoordinate] = React.useState(() => ({ latitude: location.lat, longitude: location.lon }));
@@ -118,18 +126,24 @@ export function SmoothSelfMarker({
     );
   }, [directCoordinate, location.lat, location.lon]);
 
+  const locationLabel = selfMarkerLocationLabel(approximate, shareRideLocation);
   return (
     <Marker
       ref={markerRef}
       coordinate={directCoordinate ? { latitude: location.lat, longitude: location.lon } : initialCoordinate}
-      title={displayName || 'Your location'}
-      description={approximate ? 'Your approximate location' : shareRideLocation ? 'Your live group-ride location' : 'Your location'}
+      // iOS opens the in-app rider card, not a generic MapKit callout.
+      title={directCoordinate ? undefined : displayName || 'Your location'}
+      description={directCoordinate ? undefined : locationLabel}
+      accessibilityLabel={directCoordinate ? locationLabel : undefined}
+      accessibilityRole={directCoordinate && onPress ? 'button' : undefined}
+      accessibilityHint={directCoordinate && onPress ? 'Opens your rider card' : undefined}
+      {...(directCoordinate ? { accessible: onPress ? true : undefined, tappable: Boolean(onPress), onPress } : {})}
       anchor={{ x: 0.5, y: directCoordinate ? 0.5 : 1 }}
       tracksViewChanges={redrawing}
     >
       {directCoordinate ? (
         <View style={[
-          styles.browsePuck,
+          styles.browsePuck, selected && styles.browsePuckSelected,
           { width: Math.round(45 * scale), height: Math.round(45 * scale), opacity: approximate ? 0.78 : 1 },
         ]}>
           <RiderAvatar avatarId={avatarId} size={Math.round(34 * scale)} selected status={status} />
@@ -227,8 +241,9 @@ export function NavigationPuckMarker({
     <Marker
       ref={markerRef}
       coordinate={coordinate}
-      title={displayName || 'Your location'}
-      description={description}
+      title={isAppleMap ? undefined : displayName || 'Your location'}
+      description={isAppleMap ? undefined : description}
+      accessibilityLabel={isAppleMap ? description : undefined}
       anchor={{ x: 0.5, y: 0.5 }}
       tracksViewChanges={redrawing}
     >
@@ -332,6 +347,7 @@ export function riderMapLabel(displayName: string): string {
 
 const styles = StyleSheet.create({
   browsePuck: { alignItems: 'center', justifyContent: 'center', borderRadius: 999, borderWidth: 1.5, borderColor: 'rgba(96,210,235,0.75)', backgroundColor: 'rgba(31,107,126,0.28)' },
+  browsePuckSelected: { borderColor: '#F2FBFF', borderWidth: 2 },
   navigationPuck: {
     alignItems: 'center',
     justifyContent: 'center',

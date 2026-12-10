@@ -128,16 +128,68 @@
       renderRide();
       const membersChanged = !previous?.members || previous.rideId !== ride?.rideId || !sameMembers(previous.memberIds, ride?.memberIds);
       if (ride && (!poll || membersChanged)) await loadRideRoster();
-      else if (!ride && previous) showToast(`That ride has ended. ${rideEndSummary(previous.rideId)}`.trim());
+      else if (!ride && previous) {
+        void refreshRideHostAllowance();
+        showToast(`That ride has ended. ${rideEndSummary(previous.rideId)}`.trim());
+      }
     } catch {
       // Transient failures leave the last verified state intact. A fresh
       // login starts with no verified ride and can retry from the Ride tab.
     }
   }
 
+  let rideHostAllowance = null;
+  let hostAllowanceRequest = 0;
+  const hostResetDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+  function parseRideHostAllowance(value) {
+    if (!value || typeof value !== 'object') return null;
+    if (value.mode === 'unlimited') return { mode: 'unlimited' };
+    const { mode, remaining, limit, resetsOn } = value;
+    if (mode !== 'limited' || !Number.isSafeInteger(limit) || limit < 1
+      || !Number.isSafeInteger(remaining) || remaining < 0 || remaining > limit
+      || typeof resetsOn !== 'string' || !/^\d{4}-\d{2}-01$/.test(resetsOn) || !Number.isFinite(Date.parse(resetsOn))) return null;
+    return { mode, remaining, limit, resetsOn };
+  }
+
+  function hostAllowanceExhausted() {
+    return rideHostAllowance?.mode === 'limited' && rideHostAllowance.remaining === 0;
+  }
+
+  function renderRideHostAllowance() {
+    const summary = $('#rideHostAllowance');
+    const button = $('#createRideBtn');
+    if (rideHostAllowance === 'checking') summary.textContent = 'Checking hosting allowance…';
+    else if (rideHostAllowance === null) summary.textContent = 'Couldn’t check hosting allowance. You can still try to start a ride or join with a code.';
+    else if (rideHostAllowance.mode === 'unlimited') summary.textContent = 'Your plan has no monthly hosting cap.';
+    else {
+      const reset = hostResetDate.format(new Date(rideHostAllowance.resetsOn));
+      summary.textContent = `${rideHostAllowance.remaining} of ${rideHostAllowance.limit} Free rides left to host. Resets ${reset} (UK time). You can still join with a code.`;
+    }
+    $('#rideHostAllowanceRetry').hidden = rideHostAllowance !== null;
+    if (!button.disabled) button.querySelector('span').textContent = hostAllowanceExhausted() ? 'Check allowance' : 'Start a ride';
+  }
+
+  async function refreshRideHostAllowance() {
+    if (state.screen !== 'ride' || state.activeRide || !session?.token) return;
+    const token = session.token;
+    const request = ++hostAllowanceRequest;
+    rideHostAllowance = 'checking';
+    renderRideHostAllowance();
+    const snapshot = await apiFetch('GET', '/rides/hosting-allowance', undefined, 6000).catch(() => null);
+    if (request !== hostAllowanceRequest || session?.token !== token || state.screen !== 'ride' || state.activeRide) return;
+    rideHostAllowance = parseRideHostAllowance(snapshot);
+    renderRideHostAllowance();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refreshRideHostAllowance();
+  });
+
   const RIDE_ERROR_MESSAGES = {
     invalid_or_expired: 'That code doesn’t match an active ride. Check it with your host.',
     ride_full: 'This ride is full (20 riders max). Ask the host to start another.',
+    free_ride_host_limit_reached: 'You’ve hosted 2 group rides this month. You can still join a friend’s ride. Hosting resets on the 1st (UK time).',
     rate_limited: 'Too many attempts. Wait a moment and try again.',
     email_verification_required: 'Verify your email first: open the link we sent you (Settings → Account and login → Email).',
     terms_acceptance_required: 'Accept the latest Terms in Settings before riding with others.',
@@ -149,6 +201,10 @@
   /** Creates a real private ride (POST /rides) — the backend returns the
    * real ride ID and a fresh six-character share code. */
   async function createRide() {
+    if (hostAllowanceExhausted()) {
+      void refreshRideHostAllowance();
+      return;
+    }
     const button = $('#createRideBtn');
     button.disabled = true;
     button.textContent = 'Starting…';
@@ -169,9 +225,11 @@
       const reason = error instanceof ApiError ? error.body?.error : undefined;
       showToast(RIDE_ERROR_MESSAGES[reason]
         || (error instanceof ApiError && error.status >= 500 ? 'Couldn’t start the ride. Check your connection and try again.' : 'Couldn’t start the ride.'), 'error');
+      if (reason === 'free_ride_host_limit_reached') void refreshRideHostAllowance();
     } finally {
       button.disabled = false;
       button.innerHTML = `${icon('plus')}<span>Start a ride</span>`;
+      renderRideHostAllowance();
     }
   }
 
@@ -228,6 +286,7 @@
       persist();
       renderRide();
       renderMapRiders();
+      void refreshRideHostAllowance();
       showToast(`${ride.isHost ? 'Ride ended.' : 'You left the ride.'} ${rideEndSummary(ride.rideId)}`.trim());
     } catch {
       showToast(ride.isHost ? 'Couldn’t end the ride. Try again.' : 'Couldn’t leave the ride. Try again.');

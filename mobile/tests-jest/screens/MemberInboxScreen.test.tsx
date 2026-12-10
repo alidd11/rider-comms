@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import type { DecisionNotice } from '../../src/api/decisionNotices';
 import { MemberInboxScreen } from '../../src/screens/MemberInboxScreen';
 import { MemberInboxOffersSettings } from '../../src/screens/MemberInboxOffersSettings';
 import { ApiError, type MemberInboxItem, type MemberInboxSnapshot } from '../../src/api/client';
@@ -8,10 +9,14 @@ import { ApiError, type MemberInboxItem, type MemberInboxSnapshot } from '../../
 let mockRiderId = 'rider';
 let mockPreventRemove: (() => void) | undefined;
 const mockClient = {
+  getDecisionNotices: jest.fn<Promise<DecisionNotice[] | null>, [AbortSignal]>(),
+  markDecisionRead: jest.fn<Promise<void>, [string, AbortSignal]>(),
+  submitDecisionAppeal: jest.fn(),
   getMemberInbox: jest.fn<Promise<MemberInboxSnapshot>, []>(),
   setMemberInboxOffers: jest.fn<Promise<{ offersEnabled: boolean }>, [boolean]>(),
   markMemberInboxRead: jest.fn<Promise<{ readAt: number }>, [string]>(),
 };
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: mockRiderId, client: mockClient }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34 }) }));
 jest.mock('@react-navigation/native', () => ({
@@ -31,6 +36,9 @@ function props(goBack = jest.fn()): React.ComponentProps<typeof MemberInboxScree
 beforeEach(() => {
   jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
   mockRiderId = 'rider';
+  mockClient.getDecisionNotices.mockReset().mockResolvedValue([]);
+  mockClient.markDecisionRead.mockReset().mockResolvedValue(undefined);
+  mockClient.submitDecisionAppeal.mockReset().mockResolvedValue('submitted');
   mockClient.getMemberInbox.mockReset().mockResolvedValue({ items: [update], offersEnabled: false });
   mockClient.setMemberInboxOffers.mockReset().mockImplementation(async (offersEnabled) => ({ offersEnabled }));
   mockClient.markMemberInboxRead.mockReset().mockResolvedValue({ readAt: update.startsAt + 1 });
@@ -261,12 +269,94 @@ test('hides stale inbox controls if the server rolls back to a version without I
   expect(screen.queryByLabelText('Show offers')).toBeNull();
 });
 
-test('account decisions open only when explicitly chosen in the signed-in inbox', async () => {
-  const navigate = jest.fn();
-  const inbox = props();
-  await render(<MemberInboxScreen {...inbox} navigation={{ ...inbox.navigation, navigate }} />);
-  expect(navigate).not.toHaveBeenCalled();
-  await fireEvent.press(await screen.findByRole('button', { name: 'Decisions about your account' }));
-  expect(navigate).toHaveBeenCalledTimes(1);
-  expect(navigate).toHaveBeenCalledWith('DecisionNotices');
+const decision: DecisionNotice = { id: update.id, title: 'Post removed', details: ['Rider-facing reason'], createdAt: referenceTime, readAt: null, appealBy: referenceTime + day, appealed: false };
+
+test('shows decisions directly beside messages, with namespaced IDs, fixed header and an inline appeal', async () => {
+  mockClient.getDecisionNotices.mockResolvedValue([decision]);
+  await render(<MemberInboxScreen {...props()} />);
+  const post = await screen.findByRole('button', { name: /Post removed, Account decision.*Unread/ });
+  expect(screen.getByRole('button', { name: /App update,.*Unread/ })).toBeTruthy();
+  expect(screen.queryByText('Decisions about your account')).toBeNull();
+  expect(screen.queryByText('Rider-facing reason')).toBeNull();
+  expect(screen.getByRole('header', { name: 'Inbox' }).parent).not.toBe(screen.getByTestId('member-inbox-scroll'));
+  expect(within(screen.getByTestId('member-inbox-fixed-header')).getByRole('header', { name: 'Inbox' })).toBeTruthy();
+  expect(within(screen.getByTestId('member-inbox-scroll')).queryByRole('header', { name: 'Inbox' })).toBeNull();
+  expect(mockClient.markDecisionRead).not.toHaveBeenCalled();
+
+  await fireEvent.press(post);
+  expect(await screen.findByText('Rider-facing reason')).toBeTruthy();
+  expect(mockClient.markDecisionRead).toHaveBeenCalledWith(decision.id, expect.anything());
+  expect(mockClient.markMemberInboxRead).not.toHaveBeenCalled();
+  await fireEvent.changeText(screen.getByLabelText('Appeal statement'), 'Please review this.');
+  await fireEvent.press(screen.getByRole('button', { name: 'Submit appeal' }));
+  expect(await screen.findByText('Appeal submitted.')).toBeTruthy();
+  expect(mockClient.submitDecisionAppeal).toHaveBeenCalledWith(decision.id, 'Please review this.', expect.anything());
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
+  expect(screen.getByRole('button', { name: /Post removed, Account decision.*Read/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /App update,.*Unread/ })).toBeTruthy();
+});
+
+test.each(['unavailable','offline'])('an unavailable decisions source (%s) does not fabricate an empty inbox', async (scenario) => {
+  mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: false });
+  if (scenario === 'unavailable') mockClient.getDecisionNotices.mockResolvedValueOnce(null);
+  else mockClient.getDecisionNotices.mockRejectedValueOnce(new Error('offline'));
+  await render(<MemberInboxScreen {...props()} />);
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByText('No messages yet.')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh inbox' }));
+  expect(await screen.findByText('No messages yet.')).toBeTruthy();
+});
+
+test('an expired decision stays visible and a failed read remains unread until retry', async () => {
+  mockClient.getDecisionNotices.mockResolvedValue([{ ...decision, appealBy: referenceTime - 10 }]);
+  mockClient.markDecisionRead.mockRejectedValueOnce(new Error('offline'));
+  await render(<MemberInboxScreen {...props()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: /Post removed,.*Unread/ }));
+  expect(await screen.findByText('The deadline to appeal has passed.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Submit appeal' })).toBeNull();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Retry marking as read' }));
+  expect(mockClient.markDecisionRead).toHaveBeenCalledTimes(2);
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
+  expect(screen.getByRole('button', { name: /Post removed,.*Read/ })).toBeTruthy();
+});
+
+test('a late notice from the previous account cannot populate the list', async () => {
+  let resolve!: (decisions: DecisionNotice[]) => void;
+  mockClient.getDecisionNotices.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  const page = await render(<MemberInboxScreen {...props()} />);
+  const signal = mockClient.getDecisionNotices.mock.calls[0]?.[0];
+  mockRiderId = 'new-rider';
+  await page.rerender(<MemberInboxScreen {...props()} />);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => resolve([decision]));
+  expect(screen.queryByText(decision.title)).toBeNull();
+});
+
+test('an appeal that expires while the form is open is not submitted', async () => {
+  const time = jest.spyOn(Date, 'now').mockReturnValue(referenceTime);
+  try {
+    mockClient.getDecisionNotices.mockResolvedValue([{ ...decision, appealBy: referenceTime + 1000 }]);
+    await render(<MemberInboxScreen {...props()} />);
+    await fireEvent.press(await screen.findByRole('button', { name: /Post removed,.*Unread/ }));
+    await fireEvent.changeText(screen.getByLabelText('Appeal statement'), 'Please review this.');
+    const submit = screen.getByRole('button', { name: 'Submit appeal' });
+    time.mockReturnValue(referenceTime + 1001);
+    await fireEvent.press(submit);
+    expect(await screen.findByText('This decision is no longer available to appeal.')).toBeTruthy();
+    expect(mockClient.submitDecisionAppeal).not.toHaveBeenCalled();
+  } finally {
+    time.mockRestore();
+  }
+});
+
+test('a network rejection does not erase the appeal or report success', async () => {
+  mockClient.getDecisionNotices.mockResolvedValue([decision]);
+  mockClient.submitDecisionAppeal.mockRejectedValueOnce(new Error('offline'));
+  await render(<MemberInboxScreen {...props()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: /Post removed,.*Unread/ }));
+  await fireEvent.changeText(screen.getByLabelText('Appeal statement'), 'Please review this.');
+  await fireEvent.press(screen.getByRole('button', { name: 'Submit appeal' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t send your appeal. Check your connection and try again.');
+  expect(screen.getByLabelText('Appeal statement')).toHaveProp('value', 'Please review this.');
+  expect(screen.queryByText('Appeal submitted.')).toBeNull();
 });

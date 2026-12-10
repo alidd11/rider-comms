@@ -91,6 +91,10 @@ describe('BillingScreen', () => {
     expect(screen.getByText('Current')).toBeTruthy();
     expect(screen.getByText(/renews automatically at the same price each month/)).toBeTruthy();
     expect(screen.getByText('Restore purchases')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Manage subscription' })).toBeNull();
+    const free = within(screen.getByTestId('billing-plan-free'));
+    expect(free.queryByRole('button')).toBeNull();
+    expect(free.getByLabelText('Current plan')).toHaveTextContent('Current');
     const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
     await fireEvent.press(screen.getByText('Terms of Use'));
     await fireEvent.press(screen.getByText('Privacy Policy'));
@@ -98,7 +102,7 @@ describe('BillingScreen', () => {
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.privacy);
   });
 
-  it('puts Free first and shows the included benefits inside every card', async () => {
+  it('compares hosting frequency and ride size inside every card', async () => {
     const { store } = fakeStore();
     await renderScreen(store);
     await screen.findByText('£4.49 / month');
@@ -110,11 +114,11 @@ describe('BillingScreen', () => {
       const card = within(cards[index]!);
       expect(card.getByRole('header', { name })).toBeTruthy();
       expect(card.getByText(/^Up to .* mi of Nearby Voice$/)).toBeTruthy();
-      for (const benefit of ['Turn-by-turn navigation', 'Road alerts', 'Group ride voice']) {
+      for (const benefit of ['Up to 20 riders per ride, including the host', index === 0 ? 'Host 2 group rides per month' : 'Unlimited group ride hosting']) {
         expect(card.getByText(benefit, { exact: true })).toBeTruthy();
       }
     }
-    expect(screen.queryByText(/^Every plan includes/)).toBeNull();
+    expect(screen.getByTestId('billing-common-benefits')).toHaveTextContent(/navigation and road alerts.*without using a hosting slot/);
   });
 
   it('keeps the compact iOS Plans page still when it fits and scrollable for overflow', async () => {
@@ -151,13 +155,92 @@ describe('BillingScreen', () => {
     expect(store.purchase).not.toHaveBeenCalled();
     const change = await screen.findByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' });
     expect(screen.queryByText('£39.99 / year')).toBeNull();
-    expect(screen.getByText('Current')).toBeTruthy();
-    expect(screen.getAllByTestId(/^billing-plan-/)[0]?.props.testID).toBe('billing-plan-free');
+    const active = within(screen.getByTestId('billing-current-plan-summary'));
+    expect(active.getByRole('header', { name: 'Premium · Monthly' })).toBeTruthy();
+    expect(active.getByText(/Renews /)).toBeTruthy();
+    expect(active.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(/£3.99 \/ month|£4.99 \/ month/)).toBeNull();
+    expect(screen.queryByText('Current')).toBeNull();
+    expect(screen.queryByTestId('billing-plan-free')).toBeNull();
+    expect(screen.getAllByTestId(/^billing-plan-/).map(card => card.props.testID)).toEqual(['billing-plan-premium']);
     await fireEvent.press(change);
     await waitFor(() => expect(store.purchase).toHaveBeenCalledWith(expect.objectContaining({ id: 'premium_annual' }), expect.objectContaining({ replacing: null, upgrade: false })));
     await act(async () => { fail({ cancelled: true, message: 'Cancelled' }); });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' })).toBeEnabled();
+  });
+
+  it('defaults to the verified annual plan and identifies it separately when comparing monthly offers', async () => {
+    mockClient.getBilling.mockResolvedValue({
+      ...PREMIUM,
+      subscriptions: [{ ...PREMIUM.subscriptions[0]!, productId: 'premium_annual', willRenew: false }],
+    });
+    const { store } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_plus_monthly', displayPrice: '£4.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'main' } },
+      ]),
+    });
+    await renderScreen(store);
+    expect(await screen.findByRole('button', { name: 'Annual', selected: true })).toBeTruthy();
+    expect(within(screen.getByTestId('billing-plan-premium')).getByText('Current')).toBeTruthy();
+    expect(within(screen.getByTestId('billing-plan-premium')).getByLabelText('Current plan')).toHaveTextContent('Current');
+    expect(within(screen.getByTestId('billing-plan-premium')).queryByRole('button')).toBeNull();
+    expect(screen.queryByTestId('billing-current-plan-summary')).toBeNull();
+    expect(screen.queryByTestId('billing-plan-free')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Monthly' }));
+    const active = within(screen.getByTestId('billing-current-plan-summary'));
+    expect(active.getByRole('header', { name: 'Premium · Annual' })).toBeTruthy();
+    expect(active.getByText(/Ends /)).toBeTruthy();
+    expect(active.queryByRole('button')).toBeNull();
+    expect(screen.queryByText('Current')).toBeNull();
+    expect(screen.queryByText('£29.99 / year')).toBeNull();
+    expect(screen.getByTestId('billing-plan-free')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Change billing period to Premium, £3.99 / month' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Manage subscription' }));
+    expect(store.manageSubscriptions).toHaveBeenCalledWith('premium_annual');
+    expect(store.purchase).not.toHaveBeenCalled();
+  });
+
+  it('keeps the monthly default and an annual current-plan summary if checkout is not configured', async () => {
+    mockClient.getBilling.mockResolvedValue({
+      ...PREMIUM,
+      purchasesEnabledByPlatform: { apple: false, google: true },
+      subscriptions: [{ ...PREMIUM.subscriptions[0]!, productId: 'premium_annual' }],
+    });
+    const { store } = fakeStore();
+    await renderScreen(store);
+    const summary = await screen.findByTestId('billing-current-plan-summary');
+    expect(within(summary).getByRole('header', { name: 'Premium · Annual' })).toBeTruthy();
+    expect(screen.getByTestId('billing-plan-free')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Annual' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Subscribe|Upgrade|Change billing period/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
+    expect(store.purchase).not.toHaveBeenCalled();
+  });
+
+  it('lists only annual paid offers on Annual for a Free rider, without a selectable Free offer', async () => {
+    const { store } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_plus_monthly', displayPrice: '£4.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'main' } },
+        { id: 'premium_plus_annual', displayPrice: '£39.99', appleTerms: { period: 'year' as const, groupId: 'main' } },
+      ]),
+    });
+    await renderScreen(store);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Annual' }));
+    expect(screen.getAllByTestId(/^billing-plan-/).map(card => card.props.testID)).toEqual(['billing-plan-premium', 'billing-plan-premium_plus']);
+    expect(screen.queryByText(/£3.99 \/ month|£4.99 \/ month/)).toBeNull();
+    expect(within(screen.getByTestId('billing-current-plan-summary')).getByRole('header', { name: 'Free' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Manage subscription' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Monthly' }));
+    expect(within(screen.getByTestId('billing-plan-free')).getByLabelText('Current plan')).toHaveTextContent('Current');
+    expect(screen.queryByText(/£29.99 \/ year|£39.99 \/ year/)).toBeNull();
+    expect(screen.queryByTestId('billing-current-plan-summary')).toBeNull();
+    expect(store.purchase).not.toHaveBeenCalled();
   });
 
   it('keeps the paywall title accessible and returns with one back tap', async () => {
@@ -354,7 +437,36 @@ describe('BillingScreen', () => {
     await waitFor(() => expect(mockClient.getBilling).toHaveBeenCalledTimes(before + 1));
     expect(store.purchase).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
-    expect(screen.getByText('The store isn’t available right now. Try again in a moment.')).toBeTruthy();
+    expect(screen.getByText(/couldn’t confirm that new purchases are available/)).toBeTruthy();
+  });
+
+  it.each(['offline', 'disabled'] as const)('keeps the paid plan and annual selection but disables checkout after a %s fresh check', async (mode) => {
+    mockClient.getBilling.mockResolvedValue(PREMIUM);
+    const { store } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_plus_monthly', displayPrice: '£4.99', appleTerms: { groupId: 'main' } },
+        { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'main' } },
+      ]),
+    });
+    await renderScreen(store);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Annual' }));
+    const change = () => screen.getByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' });
+    if (mode === 'offline') mockClient.getBilling.mockRejectedValueOnce(new Error('private network detail'));
+    else mockClient.getBilling.mockResolvedValueOnce({ ...PREMIUM, purchasesEnabledByPlatform: { apple: false, google: true } });
+    await fireEvent.press(change());
+    await waitFor(() => expect(change()).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Annual', selected: true })).toBeTruthy();
+    expect(screen.getByText('£29.99 / year')).toBeTruthy();
+    expect(within(screen.getByTestId('billing-current-plan-summary')).getByRole('header', { name: 'Premium · Monthly' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
+    expect(screen.queryByText(/private network detail/)).toBeNull();
+    expect(store.purchase).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Check purchases again' }));
+    await waitFor(() => expect(change()).toBeEnabled());
+    expect(screen.queryByRole('button', { name: 'Check purchases again' })).toBeNull();
+    expect(store.purchase).not.toHaveBeenCalled(); // A check is never consent to open checkout.
   });
 
   it('uses the fresh token and relevant verifier even if the other store is not available', async () => {
@@ -439,7 +551,11 @@ describe('BillingScreen', () => {
     mockClient.getBilling.mockResolvedValue(PREMIUM);
     const { store } = fakeStore();
     await renderScreen(store);
-    await fireEvent.press(await screen.findByLabelText('Return to Free: cancel in subscription settings'));
+    const manage = await screen.findByRole('button', { name: 'Manage subscription' });
+    expect(screen.getAllByRole('button', { name: 'Manage subscription' })).toHaveLength(1);
+    expect(within(screen.getByTestId('billing-plan-free')).queryByRole('button')).toBeNull();
+    expect(screen.queryByText('Cancel in subscription settings')).toBeNull();
+    await fireEvent.press(manage);
     await waitFor(() => expect(store.manageSubscriptions).toHaveBeenCalledWith('premium_monthly'));
     await fireEvent.press(screen.getByText('Manage subscription'));
     expect(screen.getByLabelText('Upgrade to Premium+, £8.99 / month')).toBeTruthy();
@@ -472,7 +588,7 @@ describe('BillingScreen', () => {
     await renderScreen(store);
     await screen.findByText('£4.49 / month');
     await fireEvent.press(screen.getByLabelText('Subscribe to Premium+, £8.99 / month'));
-    expect(await screen.findByText(/store isn’t available right now/)).toBeTruthy();
+    expect(await screen.findByText(/couldn’t open App Store checkout/)).toBeTruthy();
   });
 
   it('is locked while Ride Safe is on', async () => {

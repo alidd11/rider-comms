@@ -241,13 +241,13 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             </View>
           </View>
           {/* Beta access can resolve while the user taps. Never insert the optional row above those controls. */}
-          {socialAllowed ? (
+          {!compactHistory && socialAllowed ? (
             <View style={menuChrome.card}>
               <MenuRow icon="camera-outline" label="Social." stackDetail={stackMenuContent} detail="Beta" onPress={() => void Linking.openURL(RIDER_SOCIAL_URL)} />
             </View>
           ) : null}
         </View>
-        {compactHistory && <MenuSocialFooter />}
+        {compactHistory && <MenuSocialFooter showSocial={socialAllowed} />}
       </ScrollView>
     </View>
   );
@@ -264,8 +264,8 @@ const styles = StyleSheet.create({
   profileName: { fontWeight: '800', fontSize: 21, lineHeight: 26 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', flexGrow: 1 },
   identityRowCompact: { gap: 12 },
-  historyPreview: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, backgroundColor: colors.surfaceRaised, borderRadius: radii.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  lastRideGlyph: { width: 36, height: 36, backgroundColor: colors.accentSoft },
+  historyPreview: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  lastRideGlyph: { backgroundColor: colors.accentSoft },
   history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },
   pastRide: { gap: 3, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   rideDate: { ...type.subheading, color: colors.textPrimary, fontSize: 14, lineHeight: 19 },

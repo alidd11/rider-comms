@@ -8,6 +8,7 @@ import { DirectionsProviderError } from '../src/directionsProvider.ts';
 import { PlacesProviderError } from '../src/placesProvider.ts';
 import type { PlaceSearchRequest } from '../src/placesProvider.ts';
 import { getPool } from '../src/db.ts';
+import { ProfileStore } from '../src/profileStore.ts';
 
 // DELETE /auth/me deletes the rider's rows in one transaction
 // (accountDeletionStore.ts); profileStore/rideStore/presenceStore are now Postgres-backed
@@ -613,7 +614,46 @@ describe('authenticated API', () => {
       await failed.close();
     }
   });
+  it('returns only the signed-in rider’s hosting allowance, without caching or writing it', needsDb, async () => {
+    const path = '/rides/hosting-allowance';
+    assert.equal((await fetch(ctx.baseUrl() + path)).status, 401);
+    const paidRider = 'allowance-endpoint-paid';
+    await new ProfileStore().getOrCreate(paidRider);
+    await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium', zone_tier_expires_at = $1 WHERE rider_id = $2", [Date.now() + 60_000, paidRider]);
+    assert.deepEqual(await (await authenticatedFetch(ctx, paidRider, path)).json(), { mode: 'unlimited' });
+    const rider = 'allowance-endpoint-free';
+    const before = await authenticatedFetch(ctx, rider, path + '?riderId=' + paidRider);
+    assert.equal(before.status, 200);
+    assert.equal(before.headers.get('cache-control'), 'no-store');
+    const snapshot = await before.json() as { mode: string; remaining: number; limit: number; resetsOn: string };
+    assert.equal(snapshot.mode, 'limited');
+    assert.equal(snapshot.remaining, 2);
+    assert.equal(snapshot.limit, 2);
+    assert.match(snapshot.resetsOn, /^\d{4}-\d{2}-01$/);
+    assert.equal((await getPool().query('SELECT 1 FROM rider_profiles WHERE rider_id = $1', [rider])).rowCount, 0);
+    assert.equal((await postJson(ctx, rider, '/rides', {})).status, 201);
+    const after = await authenticatedFetch(ctx, rider, path);
+    assert.deepEqual(await after.json(), { ...snapshot, remaining: 1 });
+  });
+  it('returns a specific Free hosting-limit error without blocking ride invites', needsDb, async () => {
+    const rider = 'monthly-allowance-host';
+    for (let index = 0; index < 2; index += 1) {
+      const created = await postJson(ctx, rider, '/rides', {});
+      assert.equal(created.status, 201);
+      const { rideId } = await created.json() as { rideId: string };
+      assert.equal((await authenticatedFetch(ctx, rider, '/rides/' + rideId, { method: 'DELETE' })).status, 200);
+    }
+    const refused = await postJson(ctx, rider, '/rides', {});
+    assert.equal(refused.status, 403);
+    assert.deepEqual(await refused.json(), { error: 'free_ride_host_limit_reached' });
+    const other = await postJson(ctx, 'monthly-allowance-other', '/rides', {});
+    assert.equal(other.status, 201);
+    const { code } = await other.json() as { code: string };
+    assert.equal((await postJson(ctx, rider, '/rides/join', { code })).status, 200);
+  });
   it('limits how many rides one rider can start in a burst', needsDb, async () => {
+    await new ProfileStore().getOrCreate('ride-spammer');
+    await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium', zone_tier_expires_at = $1 WHERE rider_id = $2", [Date.now() + 60_000, 'ride-spammer']);
     const statuses: number[] = [];
     for (let i = 0; i < 11; i += 1) {
       const made = await postJson(ctx, 'ride-spammer', '/rides', {});
@@ -633,7 +673,7 @@ describe('authenticated API', () => {
   it('supports the private ride lifecycle', needsDb, async () => { const made = await postJson(ctx, 'host', '/rides', {}); const ride = await made.json() as { rideId: string; code: string }; assert.equal((await postJson(ctx, 'member', '/rides/join', { code: ride.code })).status, 200); assert.equal((await authenticatedFetch(ctx, 'member', `/rides/${ride.rideId}/members/host`, { method: 'DELETE' })).status, 403); assert.equal((await authenticatedFetch(ctx, 'host', `/rides/${ride.rideId}`, { method: 'DELETE' })).status, 200); });
   it('reconciles current ride membership and consent after a client restart', needsDb, async () => {
     assert.equal((await authenticatedFetch(ctx, 'member', '/rides/current')).status, 200);
-    const made = await postJson(ctx, 'host', '/rides', {});
+    const made = await postJson(ctx, 'reconcile-ride-host', '/rides', {});
     const { rideId, code } = await made.json() as { rideId: string; code: string };
     await postJson(ctx, 'member', '/rides/join', { code });
     const enabled = await authenticatedFetch(ctx, 'member', `/rides/${rideId}/location-sharing`, {
@@ -645,10 +685,10 @@ describe('authenticated API', () => {
     assert.equal(snapshot.ride.rideId, rideId);
     assert.equal(snapshot.ride.code, code);
     assert.equal(snapshot.ride.shareRideLocation, true);
-    const host = await authenticatedFetch(ctx, 'host', '/rides/current');
+    const host = await authenticatedFetch(ctx, 'reconcile-ride-host', '/rides/current');
     assert.equal((await host.json() as { ride: { shareRideLocation: boolean } }).ride.shareRideLocation, false);
     assert.equal((await authenticatedFetch(ctx, 'outsider', `/rides/${rideId}`)).status, 404);
-    await authenticatedFetch(ctx, 'host', `/rides/${rideId}/members/member`, { method: 'DELETE' });
+    await authenticatedFetch(ctx, 'reconcile-ride-host', `/rides/${rideId}/members/member`, { method: 'DELETE' });
     assert.deepEqual(await (await authenticatedFetch(ctx, 'member', '/rides/current')).json(), { ride: null });
     // The removed rider's copy of the code no longer gets them back in.
     const rejoin = await postJson(ctx, 'member', '/rides/join', { code });
@@ -688,7 +728,7 @@ describe('authenticated API', () => {
     await authenticatedFetch(ctx, 'regroup-host', `/rides/${rideId}`, { method: 'DELETE' });
   });
   it('shares ride-member locations only after explicit ride consent and only with fellow members', needsDb, async () => {
-    const made = await postJson(ctx, 'host', '/rides', {}); const ride = await made.json() as { rideId: string; code: string };
+    const made = await postJson(ctx, 'location-host', '/rides', {}); const ride = await made.json() as { rideId: string; code: string };
     await postJson(ctx, 'member', '/rides/join', { code: ride.code });
     assert.equal(await ctx.profileStore.getOrCreate('member').then((p) => p.shareLocation), false);
     assert.equal((await postJson(ctx, 'member', `/rides/${ride.rideId}/location`, { lat: 51.5, lon: -0.1 })).status, 403);
@@ -702,14 +742,14 @@ describe('authenticated API', () => {
         .map((l) => ({ riderId: l.riderId, lat: l.lat, lon: l.lon })),
       [{ riderId: 'member', lat: 51.5, lon: -0.1 }],
     );
-    const seenByHost = await authenticatedFetch(ctx, 'host', `/rides/${ride.rideId}/locations`);
+    const seenByHost = await authenticatedFetch(ctx, 'location-host', `/rides/${ride.rideId}/locations`);
     assert.deepEqual((await seenByHost.json() as { locations: Array<{ riderId: string; lat: number; lon: number }> }).locations.map((l) => ({ riderId: l.riderId, lat: l.lat, lon: l.lon })), [{ riderId: 'member', lat: 51.5, lon: -0.1 }]);
     assert.equal((await postJson(ctx, 'outsider', `/rides/${ride.rideId}/location`, { lat: 0, lon: 0 })).status, 403);
     assert.equal((await authenticatedFetch(ctx, 'outsider', `/rides/${ride.rideId}/locations`)).status, 403);
     assert.equal((await authenticatedFetch(ctx, 'member', `/rides/${ride.rideId}/location-sharing`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }),
     })).status, 200);
-    const afterWithdrawal = await authenticatedFetch(ctx, 'host', `/rides/${ride.rideId}/locations`);
+    const afterWithdrawal = await authenticatedFetch(ctx, 'location-host', `/rides/${ride.rideId}/locations`);
     assert.deepEqual((await afterWithdrawal.json() as { locations: unknown[] }).locations, []);
   });
   it('passes a rider\'s low battery on to the group with their position', needsDb, async () => {

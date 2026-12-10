@@ -1,11 +1,13 @@
+import type { ThemeColors } from '../theme';
+import { useNavigationPalette, typographyForPalette } from '../navigationTone';
 import * as React from 'react';
 import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StopOnTheWay } from '@rider-comms/shared';
-import { mapSheetSurface } from './mapSheetSurface';
+import { useMapSheetSurface } from './mapSheetSurface';
 import type { PlaceAlongRoute } from '../api/client';
-import { colors, radii, spacing, type, MIN_TOUCH_TARGET } from '../theme';
+import { colors as adaptiveColors, darkColors, radii, spacing, MIN_TOUCH_TARGET } from '../theme';
 import { styles as placeSearchStyles } from './PlaceSearchBar.styles';
 
 /** What can be searched for along the route (PWA: STOP_KINDS). */
@@ -38,6 +40,9 @@ export function StopsOnTheWaySheet({
   onChoose: (place: PlaceAlongRoute) => void;
   onConfirmStop?: (place: PlaceAlongRoute) => Promise<boolean>;
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
+  const mapSheetSurface = useMapSheetSurface();
   const insets = useSafeAreaInsets();
   const [kind, setKind] = React.useState<(typeof STOP_KINDS)[number]['key']>('petrol');
   const [queryText, setQueryText] = React.useState('');
@@ -248,7 +253,7 @@ export function StopsOnTheWaySheet({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) => StyleSheet.create({
   // The modal blocks map interaction; a light scrim keeps guidance visible.
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.22)' },
   sheet: { maxHeight: '70%', gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.md, borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg, backgroundColor: colors.surface },
@@ -276,3 +281,6 @@ const styles = StyleSheet.create({
   rowDetour: { ...type.caption, color: colors.accentInk, fontWeight: '800' },
   rowDetourUnknown: { color: colors.textSecondary, fontWeight: '600' },
 });
+
+const defaultStyles = makeStyles(adaptiveColors);
+const nightStyles = makeStyles(darkColors);

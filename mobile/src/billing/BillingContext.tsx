@@ -29,6 +29,7 @@ interface BillingContextValue {
   appleTerms: Record<string, StoreProduct['appleTerms']>;
   storeAvailable: boolean;
   refreshingProducts: boolean;
+  purchaseCheckFailed: boolean;
   busy: 'purchase' | 'restore' | null;
   message: string | null;
   clearMessage: () => void;
@@ -70,22 +71,32 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   const startingPurchase = React.useRef<object | null>(null);
   const [busy, setBusy] = React.useState<BillingContextValue['busy']>(null);
   const [message, setMessage] = React.useState<string | null>(null);
+  const [purchaseCheckFailed, setPurchaseCheckFailed] = React.useState(false);
+  const purchaseCheckFailedRef = React.useRef(false);
+  const markPurchaseCheckFailed = React.useCallback((failed: boolean) => {
+    purchaseCheckFailedRef.current = failed;
+    setPurchaseCheckFailed(failed);
+  }, []);
 
   const applyStatus = React.useCallback((next: NativeBillingStatus) => {
     statusRevision.current += 1;
     setStatus(next);
+    if (canStartStorePurchase(next, store.platform)) markPurchaseCheckFailed(false);
     void refreshProfile().catch(() => undefined);
-  }, [refreshProfile]);
+  }, [markPurchaseCheckFailed, refreshProfile, store.platform]);
 
   const refresh = React.useCallback(async () => {
     const revision = ++statusRevision.current;
     try {
       const next = await api.getBilling();
-      if (statusRevision.current === revision) setStatus(next);
+      if (statusRevision.current === revision) {
+        setStatus(next);
+        if (canStartStorePurchase(next, store.platform)) markPurchaseCheckFailed(false);
+      }
     } catch {
-      // Offline: the screen keeps the last known plan.
+      // Offline: preserve the known plan and any checkout block.
     }
-  }, [api]);
+  }, [api, markPurchaseCheckFailed, store.platform]);
 
   const handlePurchase = React.useCallback(async (purchase: StorePurchase) => {
     const startedDuringRestore = restoreInFlight.current;
@@ -112,6 +123,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   React.useEffect(() => {
     let cancelled = false;
     setStatus(null);
+    markPurchaseCheckFailed(false);
     void refresh();
     const removePurchase = store.onPurchase((purchase) => { void handlePurchaseRef.current(purchase); });
     const removeError = store.onError((error) => {
@@ -167,17 +179,19 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       startingPurchase.current = null;
       void store.disconnect();
     };
-  }, [store, riderId, refresh]);
+  }, [markPurchaseCheckFailed, store, riderId, refresh]);
 
   const subscribe = React.useCallback(async (tier: PaidZoneTier, period: SubscriptionPeriod = 'month') => {
     if (startingPurchase.current || restoreInFlight.current || busy !== null) return;
-    if (catalogRefresh.current.pending || !connected || (period === 'year' && store.platform !== 'apple')) return;
+    if (purchaseCheckFailedRef.current || catalogRefresh.current.pending || !connected || (period === 'year' && store.platform !== 'apple')) return;
     const attempt = {};
     const catalogRevision = catalogRefresh.current.revision;
     startingPurchase.current = attempt;
     setMessage(null);
     const productId = (period === 'year' ? APPLE_ANNUAL_PRODUCT_IDS : SUBSCRIPTION_PRODUCT_IDS)[tier];
     setBusy('purchase');
+    let step: 'quote' | 'verification' | 'checkout' = 'quote';
+    let verificationRevision: number | undefined;
     try {
       let loaded = products;
       let product = loaded.find((candidate) => candidate.id === productId);
@@ -194,12 +208,17 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       const replacing = store.platform === 'google' ? purchaseToReplace(await store.availablePurchases(), tier) : null;
       // The cached status can be stale if server credentials changed while
       // the Plans page was open. Check again directly before opening the store.
-      const revision = ++statusRevision.current;
+      step = 'verification';
+      verificationRevision = ++statusRevision.current;
       const current = await api.getBilling();
       if (currentVerifier.current !== verify) return;
-      if (statusRevision.current === revision) setStatus(current);
-      if (catalogRevision !== catalogRefresh.current.revision) throw new Error('Storefront changed');
+      if (statusRevision.current !== verificationRevision || catalogRevision !== catalogRefresh.current.revision) {
+        step = 'quote';
+        throw new Error('Purchase readiness or storefront changed');
+      }
+      setStatus(current);
       if (!canStartStorePurchase(current, store.platform)) throw new Error('Store verification unavailable');
+      step = 'checkout';
       await store.purchase(product, {
         appAccountToken: current.appAccountToken,
         replacing,
@@ -209,11 +228,19 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     } catch {
       if (currentVerifier.current !== verify) return;
       setBusy(null);
-      setMessage('The store isn’t available right now. Try again in a moment.');
+      if (step === 'verification') {
+        if (statusRevision.current === verificationRevision) markPurchaseCheckFailed(true);
+      } else if (step === 'quote') {
+        setMessage('We couldn’t confirm this price. Check the plan and try again.');
+      } else {
+        setMessage(store.platform === 'apple'
+          ? 'We couldn’t open App Store checkout. You can try again or check your subscriptions.'
+          : 'We couldn’t open Google Play checkout. You can try again or check your subscriptions.');
+      }
     } finally {
       if (startingPurchase.current === attempt) startingPurchase.current = null;
     }
-  }, [api, busy, connected, products, store, verify]);
+  }, [api, busy, connected, markPurchaseCheckFailed, products, store, verify]);
 
   const restore = React.useCallback(async () => {
     if (restoreInFlight.current || startingPurchase.current || busy !== null) return;
@@ -231,7 +258,9 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   }, [api, applyStatus, busy, store, verify]);
 
   const manage = React.useCallback(async () => {
-    const active = status?.subscriptions.find((subscription) => subscription.active);
+    const active = status?.subscriptions
+      .filter(subscription => subscription.active && subscription.platform === store.platform && subscription.tier === status.tier)
+      .sort((a, b) => b.expiresAt - a.expiresAt)[0];
     try {
       await store.manageSubscriptions(active?.productId);
     } catch {
@@ -250,6 +279,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     appleTerms,
     storeAvailable: connected && canStartStorePurchase(status, store.platform),
     refreshingProducts,
+    purchaseCheckFailed,
     busy,
     message,
     clearMessage: () => setMessage(null),
@@ -257,7 +287,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     restore,
     manage,
     refresh,
-  }), [appleTerms, busy, connected, manage, message, prices, refresh, refreshingProducts, restore, status, store.platform, subscribe]);
+  }), [appleTerms, busy, connected, manage, message, prices, purchaseCheckFailed, refresh, refreshingProducts, restore, status, store.platform, subscribe]);
 
   return <BillingContext.Provider value={value}>{children}</BillingContext.Provider>;
 }

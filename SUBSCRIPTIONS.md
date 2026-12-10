@@ -2,11 +2,27 @@
 
 Rider Comms has two auto-renewing paid tiers. Both stores support monthly products; iOS also supports annual products when available from StoreKit. A plan sets the maximum Nearby range, and the rider can choose a shorter range on a supported iPhone and backend.
 
-| Plan | Product ID (both stores) | Price | Nearby range |
+| Plan | Monthly product ID | UK iOS launch price (monthly / annual) | Nearby range |
 | --- | --- | --- | --- |
 | Free | none | Free | 1 mi |
-| Premium | `premium_monthly` | $4.99 / month | 6 mi |
-| Premium+ | `premium_plus_monthly` | $9.99 / month | 20 mi |
+| Premium | `premium_monthly` | £3.99 / £29.99 | 6 mi |
+| Premium+ | `premium_plus_monthly` | £4.99 / £39.99 | 20 mi |
+
+The UK iOS figures are launch targets, not proof of storefront configuration.
+StoreKit and Google Play Billing supply the live device price; legacy fallback
+figures are not approved pricing. The website refers riders to the app for
+pricing rather than guessing the store, region, or billing period.
+
+Group Ride hosting is separate from Nearby Voice range. Free accounts can
+host 2 private group rides each calendar month (resets at midnight UK time on
+the first). Joining by code, rejoining a ride, and private group voice do not
+use a hosting slot. A slot is used when a Free account successfully creates a
+ride; ending it does not refund that slot. An active Premium or Premium+
+subscription has no monthly hosting cap. All groups still have the existing
+20-rider capacity and request rate limits. On the hosting screen, riders see
+their current server balance and the next reset date. If it cannot be
+checked, no allowance is guessed; the server still checks before a ride
+is created.
 
 How it works:
 
@@ -32,12 +48,14 @@ buying is switched off ("Subscriptions can't be bought right now").
    bank and tax details. Nothing can be sold until this is active.
 2. **Your app → Monetization → Subscriptions:** create a subscription group
    named `Rider Comms plans`.
-3. In that group, create two subscriptions:
+3. In that group, verify the four subscription products:
 
-   | Reference name | Product ID | Duration | Price | Level |
+   | Reference name | Product ID | Duration | UK launch target | Level |
    | --- | --- | --- | --- | --- |
-   | Premium+ monthly | `premium_plus_monthly` | 1 month | $9.99 (tier) | 1 (highest) |
-   | Premium monthly | `premium_monthly` | 1 month | $4.99 (tier) | 2 |
+   | Premium+ monthly | `premium_plus_monthly` | 1 month | £4.99 | 1 (highest) |
+   | Premium+ annual | `premium_plus_annual` | 1 year | £39.99 | 1 (highest) |
+   | Premium monthly | `premium_monthly` | 1 month | £3.99 | 2 |
+   | Premium annual | `premium_annual` | 1 year | £29.99 | 2 |
 
    Put Premium+ above Premium in the group. Apple then treats moving to
    Premium+ as an upgrade (immediate) and moving to Premium as a downgrade
@@ -72,8 +90,8 @@ buying is switched off ("Subscriptions can't be bought right now").
 
    | Product ID | Name | Base plan ID | Billing period | Price |
    | --- | --- | --- | --- | --- |
-   | `premium_monthly` | Premium | `monthly` | 1 month, auto-renewing | $4.99 (set local prices) |
-   | `premium_plus_monthly` | Premium+ | `monthly` | 1 month, auto-renewing | $9.99 (set local prices) |
+   | `premium_monthly` | Premium | `monthly` | 1 month, auto-renewing | Verify in Play Console |
+   | `premium_plus_monthly` | Premium+ | `monthly` | 1 month, auto-renewing | Verify in Play Console |
 
    Activate both base plans. Don't add offers for now. The app buys the
    base plan.

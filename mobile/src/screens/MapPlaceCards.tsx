@@ -8,10 +8,11 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { NavigationTarget } from '../navigationLinks';
 import { formatNavigationDistance, formatNavigationDuration } from '../navigationGuidance';
 import type { UnitSystem } from '../settings/SettingsContext';
-import { colors, MIN_TOUCH_TARGET, pressedFeedback } from '../theme';
+import { MIN_TOUCH_TARGET, pressedFeedback } from '../theme';
 import { haptics } from '../haptics';
 import { routeTrafficDelayText, routeTrafficNote, type RouteStyle } from '@rider-comms/shared';
-import { styles } from './MapScreen.styles';
+import { styles as defaultStyles, nightStyles } from './MapScreen.styles';
+import { useNavigationPalette } from '../navigationTone';
 import type { NavigationArrival, RoutePreview } from './useInAppNavigation';
 import type { RouteAvoidance } from '../routeOptionsPreference';
 import type { HazardReport } from '@rider-comms/shared';
@@ -19,7 +20,7 @@ import { routeHazardStrip, routeHazards, routeHazardsSummary, type RouteHazardMa
 import { HazardNavigationIcon } from '../components/HazardIcon';
 import { placeContact } from '../search/placeContact';
 import { RouteStopList } from './RouteStopList';
-import { mapSheetSurface } from './mapSheetSurface';
+import { useMapSheetSurface } from './mapSheetSurface';
 
 export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }: {
   bottom: number;
@@ -28,6 +29,8 @@ export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }:
   onDone: () => void;
   onSaveRide?: () => Promise<boolean>;
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   const [saveState, setSaveState] = React.useState<'ready' | 'saving' | 'saved' | 'error'>('ready');
   const saving = React.useRef(false);
   async function saveRide() {
@@ -121,6 +124,9 @@ export function DestinationCard({
   onStartRoute: () => void;
   onToggleRegroup: () => void;
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
+  const mapSheetSurface = useMapSheetSurface();
   const name = destination.label ?? 'Selected place';
   const contact = placeContact({ phone, website });
   const directions = routeAction === 'directions';
@@ -201,6 +207,8 @@ export function DestinationCard({
 function PlaceContactActions({ name, phone, website }: {
   name: string; phone?: string; website?: string;
 }): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   const [error, setError] = React.useState('');
   async function open(url: string, failure: string) {
     setError('');
@@ -273,6 +281,8 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
   onAddStop?: () => void;
   allowsMultipleStops?: boolean;
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   const [open, setOpen] = React.useState(false);
   const cycling = preview.mode === 'cycle';
   const avoidChips = [
@@ -391,6 +401,8 @@ const ROUTE_HAZARD_CHIPS_SHOWN = 4;
  * them out (PWA: routeHazardChipsMarkup).
  */
 function RouteHazardChips({ summary }: { summary: NonNullable<ReturnType<typeof routeHazardsSummary>> }): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   const more = summary.groups.length - ROUTE_HAZARD_CHIPS_SHOWN;
   return (
     <View style={[styles.routeHazardChips, styles.routePreviewRowHazards]} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
@@ -416,6 +428,8 @@ function RouteHazardChips({ summary }: { summary: NonNullable<ReturnType<typeof 
  * sentence (PWA: routeHazardStripMarkup).
  */
 function RouteHazardStrip({ markers, label, testID }: { markers: readonly RouteHazardMarker[]; label: string; testID?: string }): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   return (
     <View testID={testID} style={styles.routeHazardStrip} accessible accessibilityRole="image" accessibilityLabel={label}>
       <View style={styles.routeHazardStripLine} />
@@ -466,6 +480,9 @@ export function RoutePreviewSheet({ bottom, fused = false, preview, unitSystem, 
   onRemoveStop?: () => void;
   stopEditor?: { onMove: (index: number, direction: -1 | 1) => void; onRemove: (index: number) => void };
 }): React.JSX.Element {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
+  const mapSheetSurface = useMapSheetSurface();
   const [size, setSize] = React.useState<SheetSize>('peek');
   // Keep the arrival time current while the card is open.
   const [, setClock] = React.useState(0);

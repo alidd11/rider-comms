@@ -25,6 +25,15 @@ test('a link failure has a readable message', async () => {
   expect(alert).toHaveBeenCalledWith('Couldn’t open Discord', 'Try again in a moment.');
 });
 
+test('reports an unavailable Social. link without hiding Discord', async () => {
+  jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('offline'));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await render(<MenuSocialFooter showSocial />);
+  await fireEvent.press(screen.getByRole('link', { name: 'Social., Beta' }));
+  expect(alert).toHaveBeenCalledWith('Couldn’t open Social.', 'Try again in a moment.');
+  expect(screen.getByRole('link', { name: 'BTS Labs on Discord' })).toBeTruthy();
+});
+
 test('iPhone filters and riding controls are icon-only with named actions and visible safety status', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   const onReport = jest.fn();

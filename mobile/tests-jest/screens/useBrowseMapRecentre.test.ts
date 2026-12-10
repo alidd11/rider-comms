@@ -187,3 +187,18 @@ test('a native error waits for a foreground update and centres as soon as it arr
   expect(view.centre.mock.calls).toEqual([[live]]);
   expect(view.result.current.pending).toBe(false);
 });
+
+test.each(['stale', 'unavailable'])('a %s first lookup retries once and centres the new foreground fix', async (outcome) => {
+  const view = await harness();
+  await act(async () => { appStateListener('background'); });
+  jest.setSystemTime(begin + 1_000);
+  await act(async () => { appStateListener('active'); });
+  if (outcome === 'stale') position.mockResolvedValueOnce(sample(51.5, begin));
+  else position.mockRejectedValueOnce(new Error('Location unknown'));
+  position.mockImplementationOnce(async () => sample(53.48, Date.now()));
+  await act(async () => { void view.result.current.recentre(); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(1_000); });
+  expect(position).toHaveBeenCalledTimes(2);
+  expect(view.centre.mock.calls).toEqual([[point(53.48, Date.now())]]);
+  expect(view.failure).not.toHaveBeenCalled();
+});

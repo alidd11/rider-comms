@@ -259,7 +259,10 @@
     if (screen === 'map') { renderMapRiders(); refreshNearbyHazards(); }
     syncHazardRefresh(screen === 'map');
     if (screen === 'friends') loadFriendsData();
-    if (screen === 'ride') refreshActiveRide();
+    if (screen === 'ride') {
+      refreshActiveRide();
+      void refreshRideHostAllowance();
+    }
     if (screen === 'settings') renderSettingsList();
     // Leaving the page another way forgets that it came from the menu.
     if (screenOpenedFromMenu !== null && screen !== screenOpenedFromMenu) setScreenOpenedFromMenu(null);
