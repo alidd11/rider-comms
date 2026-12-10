@@ -170,6 +170,7 @@ test('a failed lookup of the picked suggestion says so and stays on search', asy
 test('the category strip shows the swipe cue only when the chips outgrow it', async () => {
   await renderSearchBar();
   await openSearch();
+  await startTyping();
   const strip = screen.getByTestId('search-category-strip');
   const cue = 'Swipe to browse categories';
 
@@ -402,6 +403,12 @@ test('iOS opens Discover without a keyboard until the rider taps the field', asy
     await renderSearchBar();
     await openSearch();
     await fireEvent(screen.getByTestId('place-search-modal'), 'show');
+    expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
+    expect(screen.getByTestId('nearby-discovery')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bike shops' })).toBeTruthy();
+    expect(screen.queryByTestId('search-category-strip')).toBeNull();
+    expect(mockClient.searchNearbyPlaces).not.toHaveBeenCalled();
+    expect(mockClient.suggestPlaces).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();
     expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
     await startTyping();

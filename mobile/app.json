@@ -79,7 +79,7 @@
       "buildNumber": "1",
       "supportsTablet": false,
       "infoPlist": {
-        "NSAppleMusicUsageDescription": "Rider Comms shows what’s playing and lets you pause or skip tracks when you open Music controls while parked.",
+        "NSAppleMusicUsageDescription": "Rider Comms can show what’s playing and let you play library playlists, pause or skip tracks while parked.",
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
         "NSLocationWhenInUseUsageDescription": "Rider Comms uses your location to show your position on the map and continue directions on an active route with the screen locked. Group sharing and Nearby matching are opt-in.",
         "NSMicrophoneUsageDescription": "Rider Comms uses your microphone when you turn on voice chat or tap to search by voice. Spoken turn directions do not need your microphone.",

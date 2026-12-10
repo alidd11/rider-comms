@@ -58,6 +58,13 @@ const CATEGORIES: readonly { label: SearchCategoryLabel; types: readonly string[
   { label: 'Repair', types: ['car_repair'], icon: 'wrench', badge: 'repair' },
 ];
 
+// Prioritise common stops for all vehicle types, without hiding the
+// motorcycle-specific options behind a horizontal gesture.
+const DISCOVERY_ORDER: readonly SearchCategoryLabel[] = [
+  'Petrol', 'Parking', 'Coffee', 'Restaurants', 'EV charging', 'Repair', 'Bike parking', 'Bike shops',
+];
+const DISCOVERY_CATEGORIES = DISCOVERY_ORDER.map((label) => CATEGORIES.find((category) => category.label === label)!);
+
 /** Opens search from elsewhere: on a category, or to choose Home or Work. */
 export interface PlaceSearchHandle {
   open: (options?: { category?: SearchCategoryLabel; saveAs?: SavedPlaceSlot; current?: PlaceResult; initialQuery?: string }) => void;
@@ -342,6 +349,26 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   const visibleResults = loading || searchError ? [] : activeCategory ? results : suggestions;
   const canShowResultsMap = appleSearch && !saveAs && visibleResults.some((item) => isPlaceResult(item) || Boolean(item.mapCoordinate));
+  const discoveryHeader = (
+    <View style={styles.discoverySection} testID="nearby-discovery">
+      <Text accessibilityRole="header" style={styles.discoveryHeading}>Discover nearby</Text>
+      <View style={styles.discoveryGrid}>
+        {DISCOVERY_CATEGORIES.map((category) => (
+          <Pressable
+            key={category.label}
+            accessibilityRole="button"
+            accessibilityLabel={category.label}
+            onPress={() => chooseCategory(category)}
+            style={({ pressed }) => [styles.discoveryCategory, pressed && styles.resultRowPressed]}
+          >
+            <PlaceBadge kind={category.badge} size={32} />
+            <Text style={styles.discoveryCategoryText}>{category.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+
   const recentPlacesHeader = (
     <View style={styles.resultsHeader}>
       <Text accessibilityRole="header" style={styles.resultsTitle}>Recent places</Text>
@@ -378,9 +405,11 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             if (!near && !appleSearch) void onRequestLocation();
           }}
           accessibilityLabel="Where to?"
+          accessibilityHint={presentsOverMap ? "Find nearby places or search by address" : undefined}
         >
           <Ionicons name="search" size={19} color={colors.textMuted} />
           <Text style={styles.collapsedText}>Where to?</Text>
+          {presentsOverMap ? <Text style={styles.collapsedDiscover}>Discover nearby</Text> : null}
         </Pressable>
       ) : null}
 
@@ -483,15 +512,12 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               </Pressable>
             </View>
           ) : null}
-          {idleDiscovery && (
-            <Text accessibilityRole="header" style={styles.discoveryHeading}>Discover nearby</Text>
-          )}
-          {!saveAs && categoryViewportWidth > 0 && categoryContentWidth > categoryViewportWidth + 1 ? (
+          {!idleDiscovery && !saveAs && categoryViewportWidth > 0 && categoryContentWidth > categoryViewportWidth + 1 ? (
             <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.categoryBrowseHint}>
               Swipe to browse categories
             </Text>
           ) : null}
-          <ScrollView
+          {!idleDiscovery && <ScrollView
             alwaysBounceVertical={false}
             alwaysBounceHorizontal={false}
             overScrollMode="auto"
@@ -501,7 +527,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             keyboardShouldPersistTaps="handled"
             onLayout={(event) => setCategoryViewportWidth(event.nativeEvent.layout.width)}
             onContentSizeChange={(width) => setCategoryContentWidth(width)}
-            contentContainerStyle={[styles.categories, idleDiscovery && styles.discoveryCategories]}
+            contentContainerStyle={styles.categories}
             style={saveAs ? styles.hidden : styles.categoryStrip}
           >
             {CATEGORIES.map((category) => {
@@ -509,7 +535,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               return (
                 <Pressable
                   key={category.label}
-                  style={({ pressed }) => [styles.category, idleDiscovery && styles.discoveryCategory, active && styles.categoryActive, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.category, active && styles.categoryActive, pressed && styles.pressed]}
                   onPress={() => chooseCategory(category)}
                   accessibilityRole="button"
                   accessibilityLabel={category.label}
@@ -520,7 +546,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                 </Pressable>
               );
             })}
-          </ScrollView>
+          </ScrollView>}
 
           {!query && !saveAs && appleSearch && recentQueries.length > 0 ? (
             <FlatList
@@ -532,13 +558,16 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
               ListHeaderComponent={
-                <View style={styles.resultsHeader}>
-                  <Text accessibilityRole="header" style={styles.resultsTitle}>Recent searches</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches" hitSlop={8}
-                    onPress={() => void clearRecentQueries()}>
-                    <Text style={styles.clearRecent}>Clear</Text>
-                  </Pressable>
-                </View>
+                <>
+                  {idleDiscovery ? discoveryHeader : null}
+                  <View style={styles.resultsHeader}>
+                    <Text accessibilityRole="header" style={styles.resultsTitle}>Recent searches</Text>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches" hitSlop={8}
+                      onPress={() => void clearRecentQueries()}>
+                      <Text style={styles.clearRecent}>Clear</Text>
+                    </Pressable>
+                  </View>
+                </>
               }
               ListFooterComponent={recentPlaces.length > 0 ? (
                 <View>{recentPlacesHeader}{recentPlaces.map(recentPlaceRow)}</View>
@@ -562,7 +591,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               keyExtractor={(item) => `recent-${item.id}`}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.resultsContent}
-              ListHeaderComponent={recentPlacesHeader}
+              ListHeaderComponent={<>{idleDiscovery ? discoveryHeader : null}{recentPlacesHeader}</>}
               renderItem={({ item }) => recentPlaceRow(item)}
             />
           ) : locationRequired ? (
@@ -577,7 +606,17 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             saveAs ? (
               <SearchState icon={saveAs === 'home' ? 'home-outline' : 'briefcase-outline'} title={`Search for your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address`} copy={`${SAVED_PLACE_LABELS[saveAs]} stays one tap away in Where to. Press and hold it there to change it.`} />
             ) : (
-              idleDiscovery ? null : <SearchState icon="navigate-outline" title="Where do you want to go?" copy="Search by place or address, or choose a nearby category above." />
+              idleDiscovery ? (
+                <ScrollView
+                  contentContainerStyle={styles.resultsContent}
+                  alwaysBounceVertical={false}
+                  alwaysBounceHorizontal={false}
+                  overScrollMode="never"
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {discoveryHeader}
+                </ScrollView>
+              ) : <SearchState icon="navigate-outline" title="Where do you want to go?" copy="Search by place or address, or choose a nearby category above." />
             )
           ) : (
             <FlatList<PlaceResult | PlaceSuggestion>

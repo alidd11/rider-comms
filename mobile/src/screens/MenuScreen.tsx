@@ -88,7 +88,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const [menuContentHeight, setMenuContentHeight] = React.useState(0);
   // A normal phone should behave as a fixed menu, not a scrolling feed.
   // Re-enable scrolling only if the viewport/font size cannot fit every action.
-  const menuNeedsScroll = menuHeight > 0 && menuContentHeight > menuHeight + 2;
+  const menuNeedsScroll = menuHeight > 0 && menuContentHeight > menuHeight + StyleSheet.hairlineWidth;
   const { avatarId, displayName, handle, zoneTier, unitSystem } = useSettings();
   const { riderId, client } = useAuth();
   const history = useRideHistory(riderId);
@@ -122,7 +122,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.topBar, { paddingTop: insets.top + spacing.sm }]}>
+      <View style={[styles.topBar, { paddingTop: insets.top + (compactHistory ? spacing.xs : spacing.sm) }]}>
         <Text style={styles.pageTitle} accessibilityRole="header">Menu</Text>
         <Pressable
           accessibilityRole="button"
@@ -138,8 +138,10 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
       <ScrollView
         alwaysBounceVertical={false}
         alwaysBounceHorizontal={false}
-        overScrollMode="auto"
-        contentContainerStyle={[menuChrome.insetContent, styles.scroll, { paddingBottom: insets.bottom + spacing.sm }]}
+        overScrollMode="never"
+        automaticallyAdjustContentInsets={false}
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={[menuChrome.insetContent, { paddingBottom: insets.bottom + (compactHistory ? spacing.xs : spacing.sm) }]}
         onLayout={(event) => setMenuHeight(event.nativeEvent.layout.height)}
         onContentSizeChange={(_width, height) => setMenuContentHeight(height)}
         scrollEnabled={menuNeedsScroll}
@@ -163,7 +165,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             style={({ pressed }) => [styles.profileIdentity, compactHistory && styles.profileIdentityCompact, pressed && styles.rowPressed]}
           >
             <View style={[styles.identityRow, compactHistory && styles.identityRowCompact]}>
-              <RiderAvatar avatarId={avatarId} size={compactHistory ? (stackMenuContent ? 48 : 56) : 40} />
+              <RiderAvatar avatarId={avatarId} size={compactHistory ? 48 : 40} />
               <View style={styles.profileCopy}>
                 <Text numberOfLines={compactHistory ? undefined : 1} style={[menuChrome.profileName, compactHistory && styles.profileName]}>{displayName}</Text>
                 <Text numberOfLines={compactHistory ? undefined : 1} style={menuChrome.profileHandle}>{handle}</Text>
@@ -215,7 +217,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           </View>}
         </View>
 
-        <View style={styles.navigationSections}>
+        <View style={[styles.navigationSections, compactHistory && styles.navigationSectionsCompact]}>
           {riderId ? (
             <View style={menuChrome.card}>
               <MenuRow icon="mail-outline" label="Inbox" testID="menu-member-inbox" onPress={() => navigation.navigate('MemberInbox')} />
@@ -256,15 +258,14 @@ const styles = StyleSheet.create({
   topBar: { width: '100%', maxWidth: 560, alignSelf: 'center', minHeight: MIN_TOUCH_TARGET + 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg },
   pageTitle: { ...type.title, fontSize: 26, lineHeight: 32, color: colors.textPrimary },
   headerPressed: { opacity: 0.68 },
-  scroll: { flexGrow: 1 },
   profile: { marginTop: spacing.sm },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 12, paddingHorizontal: 12, paddingVertical: spacing.xs },
-  profileIdentityCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingHorizontal: spacing.md, paddingVertical: spacing.md },
+  profileIdentityCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingHorizontal: 12, paddingVertical: spacing.sm },
   profileName: { fontWeight: '800', fontSize: 21, lineHeight: 26 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', flexGrow: 1 },
-  identityRowCompact: { gap: spacing.md, paddingVertical: spacing.xs },
-  historyPreview: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, padding: spacing.sm, backgroundColor: colors.surfaceRaised, borderRadius: radii.md },
-  lastRideGlyph: { width: 36, height: 36, backgroundColor: colors.surface },
+  identityRowCompact: { gap: 12 },
+  historyPreview: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, backgroundColor: colors.surfaceRaised, borderRadius: radii.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  lastRideGlyph: { width: 36, height: 36, backgroundColor: colors.accentSoft },
   history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },
   pastRide: { gap: 3, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   rideDate: { ...type.subheading, color: colors.textPrimary, fontSize: 14, lineHeight: 19 },
@@ -279,6 +280,7 @@ const styles = StyleSheet.create({
   statValue: { ...type.subheading, color: colors.textPrimary, fontSize: 15, lineHeight: 20, fontWeight: '700' },
   statLabel: { ...type.caption, color: colors.textSecondary, fontSize: 12 },
   navigationSections: { gap: 16, marginTop: 16 },
+  navigationSectionsCompact: { gap: spacing.sm, marginTop: spacing.sm },
   groupTitle: { ...type.subheading, color: colors.textSecondary, fontSize: 14, lineHeight: 20, marginBottom: 6, marginHorizontal: 3 },
   row: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 7 },
   rowDivider: { position: 'absolute', left: 56, right: 12, top: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },

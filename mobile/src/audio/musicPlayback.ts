@@ -6,7 +6,11 @@ export type MusicSnapshot =
   | { status: 'unrequested' | 'denied' | 'empty' }
   | { status: 'ready'; title: string; artist: string; playing: boolean };
 
+export type MusicPlaylist = { id: string; title: string };
+
 export interface MusicPlayerBridge {
+  libraryPlaylists(): Promise<MusicPlaylist[]>;
+  playPlaylist(id: string): Promise<MusicSnapshot>;
   snapshot(): Promise<MusicSnapshot>;
   authorize(): Promise<MusicSnapshot>;
   control(action: MusicAction): Promise<MusicSnapshot>;

@@ -3,7 +3,7 @@ import { AppState, Linking } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import type { NativeBillingStatus } from '../../src/api/client';
 import { BillingProvider } from '../../src/billing/BillingContext';
-import type { StoreAdapter, StoreError, StorePurchase } from '../../src/billing/subscriptionFlow';
+import type { StoreAdapter, StoreError, StoreProduct, StorePurchase } from '../../src/billing/subscriptionFlow';
 import { BillingScreen } from '../../src/screens/BillingScreen';
 import { LEGAL_LINKS } from '../../src/legalLinks';
 
@@ -109,7 +109,10 @@ describe('BillingScreen', () => {
     for (const [index, name] of ['Free', 'Premium', 'Premium+'].entries()) {
       const card = within(cards[index]!);
       expect(card.getByRole('header', { name })).toBeTruthy();
-      expect(card.getByText('Navigation, road alerts and group ride voice')).toBeTruthy();
+      expect(card.getByText(/^Up to .* mi of Nearby Voice$/)).toBeTruthy();
+      for (const benefit of ['Turn-by-turn navigation', 'Road alerts', 'Group ride voice']) {
+        expect(card.getByText(benefit, { exact: true })).toBeTruthy();
+      }
     }
     expect(screen.queryByText(/^Every plan includes/)).toBeNull();
   });
@@ -193,22 +196,113 @@ describe('BillingScreen', () => {
     expect(store.purchase).not.toHaveBeenCalled();
   });
 
-  it('refreshes displayed eligibility on return from the background', async () => {
+  it('keeps selected annual cards and prices stable while StoreKit refreshes after foregrounding', async () => {
+    const initialProducts: StoreProduct[] = [
+      { id: 'premium_monthly', displayPrice: '£4.49', appleTerms: { trialDays: 14, groupId: 'main' } },
+      { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year', groupId: 'main' } },
+      { id: 'premium_plus_monthly', displayPrice: '£4.99', appleTerms: { groupId: 'main' } },
+    ];
+    const refresh: { resolve?: (products: StoreProduct[]) => void } = {};
     const loadProducts = jest.fn()
-      .mockResolvedValueOnce([{ id: 'premium_monthly', displayPrice: '£4.49', appleTerms: { trialDays: 14 } }])
-      .mockResolvedValueOnce([{ id: 'premium_monthly', displayPrice: '£4.49', appleTerms: {} }]);
+      .mockResolvedValueOnce(initialProducts)
+      .mockImplementationOnce(() => new Promise<StoreProduct[]>((resolve) => { refresh.resolve = resolve; }));
     const listener = jest.spyOn(AppState, 'addEventListener');
     try {
       const { store } = fakeStore({ loadProducts });
       await renderScreen(store);
       expect(await screen.findByText('2-week free trial, then £4.49 / month')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Annual' }));
       await act(async () => {
         for (const [event, onStateChange] of listener.mock.calls) {
           if (event === 'change') onStateChange('active');
         }
       });
-      expect(await screen.findByText('£4.49 / month')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Annual', selected: true })).toBeTruthy();
+      expect(screen.getByText('£29.99 / year')).toBeTruthy();
+      const subscribe = screen.getByRole('button', { name: 'Subscribe to Premium Annual, £29.99 / year' });
+      expect(subscribe).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
+      await fireEvent.press(subscribe);
+      expect(store.purchase).not.toHaveBeenCalled();
+      await act(async () => {
+        refresh.resolve?.([
+          { id: 'premium_monthly', displayPrice: '£4.49', appleTerms: { groupId: 'main' } },
+          { ...initialProducts[1]!, displayPrice: '£32.99' },
+          initialProducts[2]!,
+        ]);
+      });
+      expect(screen.getByRole('button', { name: 'Subscribe to Premium Annual, £32.99 / year' })).toBeEnabled();
+      await fireEvent.press(screen.getByRole('button', { name: 'Monthly' }));
+      expect(screen.getByText('£4.49 / month')).toBeTruthy();
       expect(screen.queryByText(/free trial/)).toBeNull();
+    } finally {
+      listener.mockRestore();
+    }
+  });
+
+  it('removes unconfirmed prices if the foreground storefront refresh fails', async () => {
+    const loadProducts = jest.fn()
+      .mockResolvedValueOnce([{ id: 'premium_monthly', displayPrice: '£4.49', appleTerms: {} }])
+      .mockRejectedValueOnce(new Error('store unavailable'));
+    const listener = jest.spyOn(AppState, 'addEventListener');
+    try {
+      const { store } = fakeStore({ loadProducts });
+      await renderScreen(store);
+      expect(await screen.findByText('£4.49 / month')).toBeTruthy();
+      await act(async () => {
+        for (const [event, onStateChange] of listener.mock.calls) {
+          if (event === 'change') onStateChange('active');
+        }
+      });
+      expect(screen.queryByText('£4.49 / month')).toBeNull();
+      expect(screen.queryByRole('button', { name: /Subscribe/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
+    } finally {
+      listener.mockRestore();
+    }
+  });
+
+  it('does not open the store with an earlier quote if foregrounding interrupts purchase preparation', async () => {
+    const listener = jest.spyOn(AppState, 'addEventListener');
+    const readiness: { resolve?: (status: NativeBillingStatus) => void } = {};
+    try {
+      const { store } = fakeStore();
+      await renderScreen(store);
+      const subscribe = await screen.findByRole('button', { name: 'Subscribe to Premium, £4.49 / month' });
+      mockClient.getBilling.mockImplementationOnce(() => new Promise<NativeBillingStatus>((resolve) => { readiness.resolve = resolve; }));
+      await fireEvent.press(subscribe);
+      await act(async () => {
+        for (const [event, onStateChange] of listener.mock.calls) {
+          if (event === 'change') onStateChange('active');
+        }
+      });
+      await act(async () => { readiness.resolve?.(FREE); });
+      expect(store.purchase).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Subscribe to Premium, £4.49 / month' })).toBeEnabled();
+    } finally {
+      listener.mockRestore();
+    }
+  });
+
+  it('does not let a slow foreground status check undo a verified Restore', async () => {
+    const listener = jest.spyOn(AppState, 'addEventListener');
+    const pending: { resolve?: (status: NativeBillingStatus) => void } = {};
+    const owned: StorePurchase = { platform: 'apple', productId: 'premium_monthly', transactionId: '2000', purchaseToken: null, raw: {} };
+    try {
+      const { store } = fakeStore({ availablePurchases: jest.fn(async () => [owned]) });
+      await renderScreen(store);
+      await screen.findByText('£4.49 / month');
+      mockClient.getBilling.mockImplementationOnce(() => new Promise<NativeBillingStatus>((resolve) => { pending.resolve = resolve; }));
+      await act(async () => {
+        for (const [event, onStateChange] of listener.mock.calls) {
+          if (event === 'change') onStateChange('active');
+        }
+      });
+      await fireEvent.press(screen.getByText('Restore purchases'));
+      expect(await screen.findByText('Your subscription is restored.')).toBeTruthy();
+      await act(async () => { pending.resolve?.(FREE); });
+      expect(within(screen.getByTestId('billing-plan-premium')).getByText('Current')).toBeTruthy();
+      expect(store.finish).toHaveBeenCalledTimes(1);
     } finally {
       listener.mockRestore();
     }
@@ -317,7 +411,9 @@ describe('BillingScreen', () => {
     await act(async () => {
       fail({ cancelled: false, message: 'A StoreKit event arrived during Restore' });
     });
-    expect(screen.queryByText('Restore purchases')).toBeNull();
+    const restore = screen.getByRole('button', { name: 'Restore purchases', busy: true });
+    expect(restore).toBeDisabled();
+    expect(within(restore).getByText('Restore purchases')).toHaveStyle({ opacity: 0 });
     expect(screen.queryByRole('alert')).toBeNull();
     await act(async () => {
       finishCheck.resolve?.(PREMIUM);

@@ -91,6 +91,27 @@ it('opens Group Ride and keeps the Home, Work and Petrol shortcuts', async () =>
   expect(screen.queryByTestId('map-drawer-recent')).toBeNull();
 });
 
+it('opens the nearby category grid from the map drawer even with recent searches', async () => {
+  await AsyncStorage.setItem(recentSearchQueriesStorageKey('rider-1'), JSON.stringify(['London Bridge']));
+  await AsyncStorage.setItem(recentPlacesStorageKey('rider-1'), JSON.stringify([ACE]));
+  mockAuth.client.searchNearbyPlaces.mockResolvedValueOnce({ places: [{ ...ACE, id: 'coffee-discovery', lat: 51.501, lon: -0.101 }] });
+  const onSelectPlace = jest.fn();
+  const onRouteToPlace = jest.fn();
+  await render(<Harness onSelectPlace={onSelectPlace} onRouteToPlace={onRouteToPlace} />);
+  const field = screen.getByLabelText('Where to?');
+  expect(field.props.accessibilityHint).toBe('Find nearby places or search by address');
+  await fireEvent.press(field);
+  expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Search again: London Bridge' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Bike shops' })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Coffee' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Ace Cafe London, North Circular Rd' }));
+  expect(onSelectPlace).toHaveBeenCalledTimes(1);
+  expect(onSelectPlace).toHaveBeenCalledWith(expect.objectContaining({ id: 'coffee-discovery' }));
+  expect(onRouteToPlace).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Where to?')).toBeTruthy();
+});
+
 it('chooses Home the first time, then starts the route there in one tap', async () => {
   await AsyncStorage.setItem(recentPlacesStorageKey('rider-1'), JSON.stringify([ACE]));
   const onSelectPlace = jest.fn();

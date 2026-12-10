@@ -229,15 +229,28 @@ test('totals the rides kept on this device once there are some', async () => {
 });
 
 
-test('scroll stays off when the menu fits but enables when content needs it', async () => {
+test('iPhone menu disables native scrolling and insets when fitted, but keeps overflow reachable', async () => {
+  Platform.OS = 'ios';
   mockSocialBootstrap.mockRejectedValue(new Error('no'));
   await renderMenu();
   const content = screen.getByTestId('menu-content');
   expect(content.props.scrollEnabled).toBe(false);
   expect(content.props.showsVerticalScrollIndicator).toBe(false);
+  expect(content.props).toMatchObject({
+    bounces: false,
+    alwaysBounceVertical: false,
+    automaticallyAdjustContentInsets: false,
+    contentInsetAdjustmentBehavior: 'never',
+    overScrollMode: 'never',
+  });
+  expect(StyleSheet.flatten(content.props.contentContainerStyle).flexGrow).toBeUndefined();
+  await fireEvent(content, 'layout', { nativeEvent: { layout: { width: 393, height: 738 } } });
+  await fireEvent(content, 'contentSizeChange', 393, 738);
+  expect(content.props.scrollEnabled).toBe(false);
+  expect(screen.getByRole('link', { name: 'BTS Labs on Discord' })).toBeTruthy();
   await fireEvent(content, 'layout', { nativeEvent: { layout: { width: 320, height: 480 } } });
   await fireEvent(content, 'contentSizeChange', 320, 640);
-  expect(screen.getByTestId('menu-content').props.scrollEnabled).toBe(true);
+  expect(screen.getByTestId('menu-content').props).toMatchObject({ scrollEnabled: true, bounces: true, overScrollMode: 'never' });
   expect(screen.getByTestId('menu-content').props.canCancelContentTouches).toBe(true);
   expect(screen.getByTestId('menu-content').props.showsVerticalScrollIndicator).toBe(true);
   await fireEvent(content, 'contentSizeChange', 320, 450);
