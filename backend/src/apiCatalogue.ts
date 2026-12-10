@@ -31,6 +31,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/client-errors', 'Service', 'public', 'Report an app crash or error'),
 
   e('POST', '/auth/signup', 'Account', 'public', 'Create an account'),
+  e('POST', '/support/contact', 'Support', 'public', 'Send an unverified support request from the BTS Labs site when enabled'),
   e('POST', '/partners/apply', 'Partners', 'public', 'Apply to sell or advertise on Rider Comms; no account needed, rate-limited per address, reviewed by staff'),
   e('POST', '/auth/login', 'Account', 'public', 'Sign in'),
   e('GET', '/auth/apple/availability', 'Account', 'public', 'Whether native Sign in with Apple is available'),
