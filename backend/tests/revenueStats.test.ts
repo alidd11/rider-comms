@@ -73,13 +73,20 @@ describe('revenue figures', { skip: !hasDatabase && 'DATABASE_URL not set' }, ()
     ]);
   });
 
-  it('is for admins only', async () => {
+  it('exposes revenue only to admins and keeps unconfigured stores disconnected', async () => {
+    assert.equal((await fetch(ctx.baseUrl() + '/admin/revenue')).status, 401);
     assert.equal((await authenticatedFetch(ctx, ANALYST, '/admin/revenue')).status, 403);
     const response = await authenticatedFetch(ctx, ADMIN, '/admin/revenue?days=30');
     assert.equal(response.status, 200);
-    const body = await response.json() as { days: number; daily: unknown[] };
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const body = await response.json() as { days: number; daily: unknown[]; finance: Record<string, { status: string; connected: boolean; daily: unknown[] }> };
     assert.equal(body.days, 30);
     assert.equal(body.daily.length, 30);
+    for (const store of ['apple', 'google']) {
+      assert.equal(body.finance[store].status, 'not-connected');
+      assert.equal(body.finance[store].connected, false);
+      assert.deepEqual(body.finance[store].daily, []);
+    }
   });
 
   it('has no churn to report when nobody was subscribed', async () => {

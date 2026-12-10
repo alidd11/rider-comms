@@ -1398,12 +1398,78 @@
   const gbp = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' });
   const productLabel = (row) => `${PLAN_LABELS[row.tier] || row.tier} ${/annual/.test(row.productId) ? 'annual' : 'monthly'}`;
 
+  function storeReportPanel(finance, store, days) {
+    const label = STORE_LABELS[store];
+    const status = finance?.status === 'connected' ? 'Connected'
+      : finance?.status === 'awaiting-reports' ? 'Awaiting reports' : 'Not connected';
+    const byCurrency = finance?.totals?.byCurrency || [];
+    const integer = (value) => typeof value === 'string' && /^-?\d+$/.test(value) ? BigInt(value) : null;
+    const scale = (currency) => new Intl.NumberFormat('en-GB', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
+    const amount = (value, currency) => {
+      const n = integer(value);
+      if (n === null) return '—';
+      const places = scale(currency);
+      const digits = (n < 0n ? -n : n).toString().padStart(places + 1, '0');
+      const decimal = places > 0 ? digits.slice(0, -places) + '.' + digits.slice(-places) : digits;
+      return currency + ' ' + (n < 0n ? '−' : '') + decimal;
+    };
+    const freshness = finance?.latestReportDate
+      ? 'Reports up to ' + formatDay(finance.latestReportDate, 'long')
+      : finance?.latestSettlementPeriod ? 'Latest report period: ' + finance.latestSettlementPeriod : 'No settlement report imported yet';
+    const panel = el('section', { class: 'card', 'aria-label': label + ' store reports' }, [
+      el('div', { class: 'card-header' }, [
+        el('div', {}, [el('h3', { class: 'card-title', text: label }), el('p', { class: 'card-description', text: status + ' · ' + freshness })]),
+      ]),
+    ]);
+    if (!byCurrency.length) return panel;
+    const settlementFields = [
+      ['proceeds_minor', 'Proceeds'], ['refund_minor', 'Refunds'], ['reportedNetMinor', 'Reported net'],
+    ];
+    const columns = [{ label: 'Currency', sort: row => row.currency }, ...settlementFields.map(([key, title]) =>
+      ({ label: title, className: 'num', sort: row => integer(row[key]) }))];
+    panel.append(el('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': label + ' reported proceeds by currency' }, [
+      sortableTable(columns, byCurrency, row => el('tr', {}, [
+        el('td', { text: row.currency }),
+        ...settlementFields.map(([key]) => el('td', { class: 'num', text: amount(row[key], row.currency) })),
+      ])),
+    ]));
+    const exact = finance.totals.exactGbp;
+    panel.append(kpiCard({
+      label: 'Net proceeds in GBP',
+      value: exact ? amount(exact.reportedNetMinor, 'GBP') : '—',
+      foot: exact ? 'As reported by the store, not a bank deposit' : 'No complete provider-reported GBP total for this period',
+    }));
+    panel.append(csvExportButton('Export ' + label + ' reports CSV', () => downloadCsv('store-reports-' + store, [
+      ['Store', 'Currency', 'Proceeds (minor units)', 'Refunds (minor units)', 'Reported net (minor units)'],
+      ...byCurrency.map(row => [label, row.currency, ...settlementFields.map(([key]) => row[key] ?? '')]),
+    ])));
+    if (store === 'google' && !finance.providerAdjustmentsReconciled) {
+      panel.append(el('p', { class: 'card-description', text: 'Separate Google adjustments are not reconciled in these totals.' }));
+    }
+    const chartCurrency = byCurrency.find(row => row.currency === 'GBP')?.currency || byCurrency[0].currency;
+    const daily = new Map();
+    for (const row of finance.daily || []) {
+      if (row.currency !== chartCurrency) continue;
+      const proceeds = integer(row.proceeds_minor);
+      if (proceeds !== null) daily.set(row.day, (daily.get(row.day) || 0n) + proceeds);
+    }
+    const values = days.map(day => {
+      const value = daily.get(day);
+      return value === undefined || !Number.isSafeInteger(Number(value)) ? null : Number(value) / 10 ** scale(chartCurrency);
+    });
+    if (values.some(value => value !== null)) {
+      panel.append(areaChart({ title: label + ' daily proceeds', days, values, previous: null,
+        unit: chartCurrency + ' before refunds; unavailable dates are not zero' }));
+    }
+    return panel;
+  }
+
   /** Subscriptions and estimated revenue (admins only), from purchases the
    *  server verified with Apple and Google. */
   async function renderRevenue(generation) {
     const data = await api('GET', `/admin/revenue?days=${period}`);
     if (!isCurrentRender(generation)) return;
-    const about = 'Counted from purchases the server verified with Apple and Google; store test purchases are left out. Revenue is an estimate at UK list price including VAT, before Apple’s and Google’s commission. Actual payouts, refunds and tax come from the stores’ finance reports.';
+    const about = 'Counted from purchases the server verified with Apple and Google; store test purchases are left out. Revenue is an estimate at UK list price including VAT, before Apple’s and Google’s commission. Store reports show settlement proceeds, not confirmed bank deposits. Daily estimates and monthly reports are not added together.';
     const churn = `${(data.churnRate * 100).toFixed(1)}% churn`;
     const kpis = el('section', { class: 'kpis', 'aria-label': 'Subscriptions' }, [
       kpiCard({ label: 'Active subscriptions', value: formatNumber(data.active),
@@ -1443,9 +1509,12 @@
       charts,
       el('div', { class: 'section-head' }, [el('h2', { class: 'section-title', text: 'By plan and store' }), exportPlans]),
       plans,
+      el('h2', { class: 'section-title', text: 'Store reports' }),
+      storeReportPanel(data.finance?.apple, 'apple', days),
+      storeReportPanel(data.finance?.google, 'google', days),
     );
     // Charts measure their width once they are on the page.
-    requestAnimationFrame(() => { for (const chart of charts.querySelectorAll('.chart-card')) chart.redraw?.(); });
+    requestAnimationFrame(() => { for (const chart of pageEl.querySelectorAll('.chart-card')) chart.redraw?.(); });
   }
 
   async function renderDecisionReview(generation) {

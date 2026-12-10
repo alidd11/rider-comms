@@ -19,6 +19,8 @@ import { RetentionStore } from '../retentionStore.ts';
 import { MAX_RIDER_NOTE_LENGTH, riderNotes } from '../riderNotes.ts';
 import { safetyPerformance } from '../safetyPerformance.ts';
 import { revenueStats } from '../revenueStats.ts';
+import { readStoreFinanceConfig } from '../storeFinanceConfig.ts';
+import { storeFinanceSummary } from '../storeFinanceSummary.ts';
 import { monthBounds, safetyRecords } from '../safetyRecords.ts';
 import { reportPeriod, safetyReport } from '../safetyReport.ts';
 import { decisionReviews, MAX_REVIEW_NOTE_LENGTH } from '../decisionReviews.ts';
@@ -508,11 +510,17 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     if (!bounds) return sendJson(res, 400, { error: 'period must be YYYY-H1, YYYY-H2 or YYYY-MM, started and within the last two years' });
     return sendJson(res, 200, { period, start: bounds.start, end: bounds.end, generatedAt: Date.now(), rows: await safetyReport(getPool(), bounds.start, bounds.end) });
   }
-  // Subscriptions and estimated revenue (admins only).
+  // Subscription estimates and store-reported proceeds (admins only).
   if (req.method === 'GET' && url.pathname === '/admin/revenue') {
     if (lacks('view_finance')) return refuse('view_finance');
     const days = url.searchParams.get('days') === '30' ? 30 : 7;
-    return sendJson(res, 200, await revenueStats(getPool(), days));
+    const pool = getPool();
+    const now = Date.now();
+    const [estimate, finance] = await Promise.all([
+      revenueStats(pool, days, now),
+      storeFinanceSummary(pool, readStoreFinanceConfig(process.env), days, now),
+    ]);
+    return sendJson(res, 200, { ...estimate, finance });
   }
   if (req.method === 'GET' && url.pathname === '/admin/safety/performance') {
     if (lacks('view_overview')) return refuse('view_overview');

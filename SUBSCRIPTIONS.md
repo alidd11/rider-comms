@@ -151,3 +151,48 @@ same tier stays active until the paid-through date if renewal is cancelled.
 Verify Apple server notifications refresh the linked purchase and sandbox
 purchases stay restricted to the authorised test accounts. Repeat until these
 are verified on the exact signed candidate before submitting annual products.
+
+## Finance reports (Staff Hub)
+
+The admin-only Revenue page keeps the list-price estimate separate from the
+stores' reports. Apple Sales and Trends and Google estimated sales are
+operational estimates, not extra revenue to add to monthly settlements.
+Settlement net is the reported ledger total, not a reconciled bank deposit.
+Amounts are grouped by currency and retain exact minor units; a full GBP total
+is shown only when supported by the reported currency. Separate Google
+adjustment files and bank-level FX/withholding are not reconciled here.
+
+The integration is off without dedicated credentials. Set them as server
+secrets, never in chat, source control, a mobile build, the public dashboard,
+or a URL. Check the exact deployment uses Node 22.2 or later before enabling
+Google. Allow the first real report to be reconciled against the portal before
+relying on it.
+
+- **App Store:** In App Store Connect, use a **team Finance** API key,
+  not the In-App Purchase key or an individual key. Set
+  `ASC_FINANCE_ISSUER_ID`, `ASC_FINANCE_KEY_ID`, `ASC_FINANCE_PRIVATE_KEY`
+  and `ASC_VENDOR_NUMBER` (Payments and Financial Reports). Set
+  `ASC_FINANCE_APP_ID` to the numeric app ID and `ASC_FINANCE_APP_SKU` to
+  its exact App Store Connect SKU, to exclude other apps in the team report.
+  The worker requests daily summary sales and subscription snapshots, and
+  monthly detailed financial reports using Apple's fiscal period labels.
+- **Google Play:** Copy the financial reports bucket name into
+  `GOOGLE_PLAY_REPORTS_BUCKET`. Create a separate service account with
+  **View financial data** in Play Console and read-only access used by the
+  financial reporting export; no order or payout management permissions.
+  Set `GOOGLE_PLAY_FINANCE_SERVICE_ACCOUNT_JSON` to its credentials. The
+  importer filters to the existing `GOOGLE_PLAY_PACKAGE_NAME`. The bucket
+  may contain other apps' data; only Rider Comms rows are kept. Earnings
+  files are monthly and estimated sales files are updated on their own
+  posting schedule.
+
+The daily worker rereads recent report files and replaces each successfully
+parsed snapshot atomically. It never treats an unavailable report as a confirmed
+zero. Look for the latest imported settlement date/period in Revenue. A repeated
+failure alerts through operational error notifications without reporting
+credentials or source data. Disable by removing that store's finance settings;
+previous rows are not shown for disabled stores and are not deleted by this step.
+
+Provider references: [Apple finance reports](https://developer.apple.com/help/app-store-connect/getting-paid/download-financial-reports),
+[Apple API key types](https://developer.apple.com/documentation/AppStoreConnectAPI/creating-api-keys-for-app-store-connect-api),
+[Google financial report downloads](https://support.google.com/googleplay/android-developer/answer/6135870?hl=en-GB).

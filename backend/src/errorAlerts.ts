@@ -5,7 +5,7 @@ import { log } from './log.ts';
 // ALERT_INTERVAL_MS is collected into the next email. Nothing is persisted:
 // the buffer lives in memory and is flushed before a crash exit.
 
-export type AlertKind = 'request_failed' | 'client_error' | 'unhandled_rejection' | 'uncaught_exception' | 'web_app_down';
+export type AlertKind = 'request_failed' | 'client_error' | 'unhandled_rejection' | 'uncaught_exception' | 'web_app_down' | 'store_finance_import_failed';
 
 export interface AlertEntry {
   kind: AlertKind;
@@ -35,6 +35,7 @@ const KIND_LABELS: Record<AlertKind, string> = {
   request_failed: 'Backend request failure (HTTP 500)',
   client_error: 'App crash/error report',
   web_app_down: 'Web app or public page unreachable',
+  store_finance_import_failed: 'Store finance report import failed twice',
 };
 
 export class ErrorAlerter {
