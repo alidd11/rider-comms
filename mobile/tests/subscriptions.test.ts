@@ -76,9 +76,9 @@ describe('plan options', () => {
     assert.equal(PLAN_INFO.premium_plus.features[0], '20 mi Nearby range');
   });
 
-  it('offers upgrades, downgrades and cancelling back to Free from a paid plan', () => {
-    assert.deepEqual(planOptions('premium', {}).map((option) => option.action), ['manage', 'current', 'upgrade']);
-    assert.deepEqual(planOptions('premium_plus', {}).map((option) => option.action), ['manage', 'downgrade', 'current']);
+  it('offers paid upgrades and downgrades while keeping the Free option informational', () => {
+    assert.deepEqual(planOptions('premium', {}).map((option) => option.action), ['informational', 'current', 'upgrade']);
+    assert.deepEqual(planOptions('premium_plus', {}).map((option) => option.action), ['informational', 'downgrade', 'current']);
     assert.equal(isPaidTier('free'), false);
     assert.equal(isPaidTier('premium_plus'), true);
   });

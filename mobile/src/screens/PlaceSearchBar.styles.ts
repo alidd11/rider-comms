@@ -8,7 +8,6 @@ export const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
   },
   collapsedText: { ...type.body, color: colors.textMuted, flex: 1, fontSize: 13 },
-  collapsedDiscover: { ...type.caption, color: colors.accentInk, fontWeight: '700', flexShrink: 1 },
   pressed: { opacity: 0.7 },
   micButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   micButtonListening: { backgroundColor: colors.accent },

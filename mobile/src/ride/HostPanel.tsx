@@ -76,9 +76,11 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
   const canSubmit = !loading && complete;
 
   return (
-    <>
+    <View style={styles.joinScreen}>
       <StatusBar barStyle="light-content" />
+      <RideHeader topInset={insets.top} onBack={onBack} backToMenu={backToMenu} />
       <ScrollView
+        testID="ride-content-scroll"
         alwaysBounceVertical={false}
         alwaysBounceHorizontal={false}
         overScrollMode="auto"
@@ -88,7 +90,6 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="never"
       >
-        <RideHeader topInset={insets.top} onBack={onBack} backToMenu={backToMenu} />
         <ImageBackground
           source={RIDE_HERO_IMAGE}
           style={[styles.hero, { height: heroHeight }]}
@@ -196,7 +197,7 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
           <RecentRides />
         </View>
       </ScrollView>
-    </>
+    </View>
   );
 }
 
@@ -356,16 +357,20 @@ export function HostPanel({ inviteCode, onBack, backToMenu }: { inviteCode?: str
 
   if (!activeRide) return <JoinOrHostForm inviteCode={inviteCode} onBack={onBack} backToMenu={backToMenu} />;
   return (
-    <ScrollView
-      alwaysBounceVertical={false}
-      alwaysBounceHorizontal={false}
-      overScrollMode="auto"
-      style={styles.activeScroll}
-      contentContainerStyle={[styles.activePanel, { paddingBottom: insets.bottom + spacing.lg }]}
-    >
+    <View style={styles.joinScreen}>
       <RideHeader topInset={insets.top} onBack={onBack} backToMenu={backToMenu} />
-      <ActiveRide isHost={activeRide.isHost} />
-    </ScrollView>
+      <ScrollView
+        testID="ride-content-scroll"
+        alwaysBounceVertical={false}
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
+        style={styles.activeScroll}
+        contentContainerStyle={[styles.activePanel, { paddingBottom: insets.bottom + spacing.lg }]}
+        contentInsetAdjustmentBehavior="never"
+      >
+        <ActiveRide isHost={activeRide.isHost} />
+      </ScrollView>
+    </View>
   );
 }
 

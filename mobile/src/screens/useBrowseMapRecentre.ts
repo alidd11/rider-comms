@@ -4,6 +4,7 @@ import * as Location from 'expo-location';
 import type { BrowseMapFix } from './useBrowseMapLocation';
 
 const QUICK_FIX_MS = 5_000;
+const RECENTRE_RETRY_MS = 1_000;
 const RECENTRE_TIMEOUT_MS = 10_000;
 
 export function freshBrowseRecentreFix(fix: BrowseMapFix | null, since: number, now: number): fix is BrowseMapFix {
@@ -73,6 +74,7 @@ export function useBrowseMapRecentre(
     const isCurrent = () => run === generation.current && latest.current.enabled;
     inFlight.current = true;
     setPending(true);
+    let retryTimeout: ReturnType<typeof setTimeout> | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       // Prompt only for the user's explicit tap, never on foreground refresh.
@@ -91,18 +93,33 @@ export function useBrowseMapRecentre(
       // unknown while the foreground watch is still acquiring a fix. Only a
       // usable fix wins; neither a stale reading nor a rejection ends the wait.
       const fix = await new Promise<BrowseMapFix | null>(resolve => {
+        let settled = false;
+        const finish = (candidate: BrowseMapFix | null) => {
+          settled = true;
+          resolve(candidate);
+        };
         const accept = (candidate: BrowseMapFix | null) => {
-          if (isCurrent() && freshBrowseRecentreFix(candidate, foregroundSince.current, Date.now())) resolve(candidate);
+          if (!isCurrent() || !freshBrowseRecentreFix(candidate, foregroundSince.current, Date.now())) return false;
+          finish(candidate);
+          return true;
         };
         deliverWatched.current = candidate => {
-          if (candidate === null && !isCurrent()) resolve(null);
+          if (candidate === null && !isCurrent()) finish(null);
           else accept(candidate);
         };
-        timeout = setTimeout(() => resolve(null), RECENTRE_TIMEOUT_MS);
-        void Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).then(sample => {
-          accept({ lat: sample.coords.latitude, lon: sample.coords.longitude,
-            accuracy: sample.coords.accuracy ?? Number.NaN, timestamp: sample.timestamp });
-        }).catch(() => { /* The foreground watch can still deliver a fix. */ });
+        timeout = setTimeout(() => finish(null), RECENTRE_TIMEOUT_MS);
+        const lookup = async (mayRetry: boolean) => {
+          if (!isCurrent() || settled) return;
+          try {
+            const sample = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+            if (settled || accept({ lat: sample.coords.latitude, lon: sample.coords.longitude,
+              accuracy: sample.coords.accuracy ?? Number.NaN, timestamp: sample.timestamp })) return;
+          } catch { /* The native provider can temporarily report an unknown location. */ }
+          // Retry only after an unusable completed lookup; never overlap one-shots
+          // or keep retrying after a fresh watch fix, timeout, or backgrounding.
+          if (mayRetry && !settled && isCurrent()) retryTimeout = setTimeout(() => { void lookup(false); }, RECENTRE_RETRY_MS);
+        };
+        void lookup(true);
       });
       if (!isCurrent()) return;
       if (fix) latest.current.onCentre(fix);
@@ -110,6 +127,7 @@ export function useBrowseMapRecentre(
     } catch {
       if (isCurrent()) latest.current.onFailure('location');
     } finally {
+      if (retryTimeout !== undefined) clearTimeout(retryTimeout);
       if (timeout !== undefined) clearTimeout(timeout);
       if (isCurrent()) {
         deliverWatched.current = null;

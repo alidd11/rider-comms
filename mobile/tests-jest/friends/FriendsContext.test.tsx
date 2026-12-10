@@ -545,3 +545,27 @@ test('stops live updates while the app is in the background, and catches up when
     AppState.currentState = 'active';
   }
 });
+
+test('failed background reconciliation does not turn successful add, cancel or remove into a rejected action', async () => {
+  const { getSocialEvents } = deferredSocialEvents();
+  const request = friendRequest('sent', ME, 'friend-1');
+  const client = baseClient({
+    getSocialEvents,
+    sendFriendRequest: jest.fn().mockResolvedValue(request),
+    cancelFriendRequest: jest.fn().mockResolvedValue({}),
+    removeFriend: jest.fn().mockResolvedValue({}),
+    getFriends: jest.fn().mockResolvedValue({ friends: [friend('friend-1')], nextCursor: null }),
+  });
+  const { result } = await renderFriends(client);
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  (client.getFriends as jest.Mock).mockRejectedValue(new Error('background list unavailable'));
+  (client.getConversations as jest.Mock).mockRejectedValue(new Error('background messages unavailable'));
+
+  await act(async () => { await result.current.sendRequest('friend-1'); });
+  expect(result.current.outgoingRequests).toEqual([request]);
+  await act(async () => { await result.current.cancel(request.id); });
+  expect(result.current.outgoingRequests).toEqual([]);
+  await act(async () => { await result.current.remove('friend-1'); });
+  expect(result.current.friends).toEqual([]);
+  expect(result.current.error).toBeNull();
+});

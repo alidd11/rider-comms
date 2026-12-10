@@ -40,6 +40,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
   const [category, setCategory] = React.useState<RouteCategory>('all');
   const [query, setQuery] = React.useState('');
   const [toolsOpen, setToolsOpen] = React.useState(false);
+  const routeScroll = React.useRef<{ scrollTo: (options: { y: number; animated: boolean }) => void }>(null);
 
   const [nearbyLoading, setNearbyLoading] = React.useState(false);
   const nearbyRequest = React.useRef<{ pending: boolean; version: number }>({ pending: false, version: 0 });
@@ -136,25 +137,30 @@ export function ScenicRoutesScreen(): React.JSX.Element {
 
   return (
     <View testID="scenic-routes-frame" style={[styles.container, { paddingLeft: insets.left, paddingRight: insets.right }]}>
+      <View testID="scenic-routes-header" style={[styles.insetContent, { paddingTop: insets.top + spacing.md }]}>
+        <ScreenHeader
+          title="Routes"
+          onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
+          action={(
+            <ScreenHeaderAction open={toolsOpen} onPress={() => {
+              if (!toolsOpen) routeScroll.current?.scrollTo({ y: 0, animated: false });
+              setToolsOpen(!toolsOpen);
+            }}
+              label="Filters" closeLabel="Close route filters" icon="options-outline" showLabel />
+          )}
+        />
+      </View>
       <ScrollView
+        ref={(node) => { routeScroll.current = node; }}
         alwaysBounceHorizontal={false}
         overScrollMode="auto"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xxl }]}
+        contentContainerStyle={[styles.insetContent, styles.scroll, { paddingTop: 12, paddingBottom: insets.bottom + spacing.xxl }]}
         contentInsetAdjustmentBehavior="never"
         alwaysBounceVertical={false}
         testID="scenic-routes-scroll"
         showsVerticalScrollIndicator={false}
       >
-        <ScreenHeader
-          title="Routes"
-          onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
-          action={(
-            <ScreenHeaderAction open={toolsOpen} onPress={() => setToolsOpen((value) => !value)}
-              label="Filters" closeLabel="Close route filters" icon="options-outline" showLabel />
-          )}
-        />
-
         <ScrollView
           alwaysBounceVertical={false}
           alwaysBounceHorizontal={false}
@@ -229,13 +235,13 @@ const styles = StyleSheet.create({
   // A chip strip takes only its chips' height (see PlaceSearchBar).
   chipStrip: { flexGrow: 0, flexShrink: 0 },
   container: { flex: 1, backgroundColor: colors.background },
-  scroll: {
+  insetContent: {
     width: '100%',
     maxWidth: 760,
     alignSelf: 'center',
     paddingHorizontal: spacing.md,
-    gap: 12,
   },
+  scroll: { gap: 12 },
   filterRow: { gap: 7, paddingRight: spacing.md },
   routeTools: { gap: spacing.sm, padding: spacing.sm, borderRadius: radii.md, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   routeSearch: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, borderRadius: radii.md, backgroundColor: colors.background, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },

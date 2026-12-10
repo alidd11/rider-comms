@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, darkColors, MIN_TOUCH_TARGET, spacing, type } from '../theme';
+import { colors, darkColors, MIN_TOUCH_TARGET, spacing } from '../theme';
 import { navigationGuidancePanelColors } from '../navigationTone';
 import { styles as mapStyles } from './MapScreen.styles';
 
@@ -10,8 +10,8 @@ export const MAP_HEADER_BUTTON_SIZE = 50;
 export function MapHeaderWarning({ message, top, action, onAction, onHeight, warning = false, night = false, showGlow = true, fused = false }: {
   message: string;
   top: number;
-  action: 'retry' | 'dismiss' | 'search';
-  onAction: () => void;
+  action?: 'retry' | 'dismiss';
+  onAction?: () => void;
   onHeight: (height: number) => void;
   warning?: boolean;
   night?: boolean;
@@ -22,14 +22,16 @@ export function MapHeaderWarning({ message, top, action, onAction, onHeight, war
   return (
     <>
       {showGlow && <MapHeaderEdgeGlow tone={tone} testID="map-warning-glow" />}
-      <MapNoticeSurface testID="map-header-warning" top={top} night={night} fused={fused} onHeight={onHeight}>
+      <MapNoticeSurface testID="map-header-warning" top={top} night={night} fused={fused} onHeight={onHeight} reserveTrailing={Boolean(action)}>
         <Ionicons name={warning ? 'warning-outline' : 'alert-circle-outline'} size={18}
           color={navigationGuidancePanelColors.text} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-        <Text accessibilityRole="alert" accessibilityLiveRegion={warning ? 'polite' : 'assertive'} style={styles.message}>{message}</Text>
-        <Pressable onPress={onAction} style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-          accessibilityRole="button" accessibilityLabel={action === 'search' ? 'Find a route' : action === 'retry' ? 'Retry Nearby Voice' : 'Dismiss map message'}>
-          <Ionicons name={action === 'search' ? 'search-outline' : action === 'retry' ? 'refresh' : 'close'} size={20} color={navigationGuidancePanelColors.text} />
-        </Pressable>
+        <Text accessibilityRole="alert" accessibilityLiveRegion={warning ? 'polite' : 'assertive'} style={[mapNoticeTypography.body, styles.message]}>{message}</Text>
+        {action ? (
+          <Pressable onPress={onAction} style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+            accessibilityRole="button" accessibilityLabel={action === 'retry' ? 'Retry Nearby Voice' : 'Dismiss map message'}>
+            <Ionicons name={action === 'retry' ? 'refresh' : 'close'} size={20} color={navigationGuidancePanelColors.text} />
+          </Pressable>
+        ) : null}
       </MapNoticeSurface>
     </>
   );
@@ -63,19 +65,26 @@ export function MapHeaderEdgeGlow({ tone, testID }: { tone: string; testID: stri
 
 const side = spacing.md + MAP_HEADER_BUTTON_SIZE + spacing.sm;
 const screenEdges = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
+export const mapNoticeTypography = StyleSheet.create({
+  title: { color: navigationGuidancePanelColors.text, fontSize: 16, lineHeight: 22, fontWeight: '700' },
+  body: { color: navigationGuidancePanelColors.text, fontSize: 16, lineHeight: 22 },
+});
+
 const styles = StyleSheet.create({
-  glow: { ...screenEdges, zIndex: 25 },
-  halo: { ...screenEdges, borderRadius: 42, borderWidth: 10, opacity: 0.12 },
-  middle: { ...screenEdges, borderRadius: 42, borderWidth: 5, opacity: 0.24 },
-  rim: { ...screenEdges, borderRadius: 42, borderWidth: 2, opacity: 0.8 },
-  message: { ...type.caption, color: navigationGuidancePanelColors.text, flex: 1, paddingVertical: spacing.xs, fontWeight: '700' },
+  // The outer pixels are clipped by the physical screen corners, so keep all
+  // glow layers several points inside the canvas. The overlay never takes taps.
+  glow: { ...screenEdges, top: 6, left: 6, right: 6, bottom: 6, zIndex: 25 },
+  halo: { ...screenEdges, borderRadius: 52, borderWidth: 10, opacity: 0.16 },
+  middle: { ...screenEdges, borderRadius: 52, borderWidth: 5, opacity: 0.30 },
+  rim: { ...screenEdges, borderRadius: 52, borderWidth: 2, opacity: 0.86 },
+  message: { flex: 1, minWidth: 0, paddingVertical: spacing.xs, fontWeight: '600' },
   action: { width: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.65 },
 });
 
 /** When fused, the navigation-panel backdrop spans the safe area. Only the
  * content action receives touches; the avatar and map remain independent. */
-export function MapNoticeSurface({ children, testID, top, night, fused = false, onHeight, announcement = false }: {
+export function MapNoticeSurface({ children, testID, top, night, fused = false, onHeight, announcement = false, reserveTrailing = true }: {
   children: React.ReactNode;
   testID: string;
   top: number;
@@ -83,6 +92,7 @@ export function MapNoticeSurface({ children, testID, top, night, fused = false, 
   fused?: boolean;
   onHeight?: (height: number) => void;
   announcement?: boolean;
+  reserveTrailing?: boolean;
 }): React.JSX.Element {
   React.useEffect(() => () => onHeight?.(0), [onHeight]);
   const color = mapHeaderPanelColor(night);
@@ -99,7 +109,7 @@ export function MapNoticeSurface({ children, testID, top, night, fused = false, 
       <View testID={`${testID}-backdrop`} pointerEvents="none" accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         style={[screenEdges, surface.backdrop, { backgroundColor: color }]} />
-      <View testID={testID} pointerEvents="box-none" onLayout={measure} style={surface.fusedRow}>{children}</View>
+      <View testID={testID} pointerEvents="box-none" onLayout={measure} style={[surface.fusedRow, !reserveTrailing && surface.noTrailingControl]}>{children}</View>
     </View>
   );
 }
@@ -115,6 +125,8 @@ const surface = StyleSheet.create({
   backdrop: { borderBottomLeftRadius: 18, borderBottomRightRadius: 18 },
   fusedRow: {
     marginHorizontal: side, flexDirection: 'row', alignItems: 'center',
-    minHeight: MAP_HEADER_BUTTON_SIZE, paddingLeft: spacing.sm, gap: spacing.xs,
+    minHeight: MAP_HEADER_BUTTON_SIZE, paddingLeft: spacing.sm, gap: spacing.sm,
+    paddingTop: spacing.sm, paddingBottom: spacing.xs,
   },
+  noTrailingControl: { marginRight: spacing.lg },
 });

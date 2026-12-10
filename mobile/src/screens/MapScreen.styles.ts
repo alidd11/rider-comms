@@ -9,6 +9,8 @@ export const NAVIGATION_SUMMARY_BASE_HEIGHT = 104;
 export const BOTTOM_BAR_HEIGHT = 52;
 export const HUD_ACTION_HEIGHT = 76;
 export const MAP_ACTION_SIZE = 52;
+export const NAVIGATION_ACTION_SIZE = 54;
+export const NAVIGATION_SPEED_SIZE = 64;
 
 export const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
@@ -544,15 +546,10 @@ export const styles = StyleSheet.create({
   },
   destinationSecondaryTitle: { ...type.button, color: colors.textPrimary },
   destinationActionError: { ...type.caption, color: colors.danger, marginTop: spacing.xs, textAlign: 'center' },
-  navigationNearbySwitch: {
-    position: 'absolute', left: spacing.md, zIndex: 14, minHeight: MIN_TOUCH_TARGET,
-    flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
-    paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radii.lg,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surfaceRaised,
-    ...elevation.raised,
-  },
-  navigationNearbyLabel: { ...type.caption, fontWeight: '800' },
-  navigationNearbyStatus: { ...type.caption, fontSize: 11 },
+  navigationMusicDock: { position: 'absolute', zIndex: 14 },
+  navigationHazardLeft: { position: 'absolute', left: spacing.md, zIndex: 14 },
+  navigationNearbySwitch: { position: 'absolute', left: spacing.md, zIndex: 14 },
+  navigationNearbyUnavailable: { opacity: 0.6 },
   navigationActions: {
     position: 'absolute',
     right: spacing.md,
@@ -563,9 +560,9 @@ export const styles = StyleSheet.create({
   },
   navigationActionHazard: { backgroundColor: ROAD_REPORT_BG, borderColor: ROAD_REPORT_BG },
   navigationActionButton: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: NAVIGATION_ACTION_SIZE,
+    height: NAVIGATION_ACTION_SIZE,
+    borderRadius: NAVIGATION_ACTION_SIZE / 2,
     backgroundColor: colors.surfaceRaised,
     alignItems: 'center',
     justifyContent: 'center',
@@ -677,9 +674,9 @@ export const styles = StyleSheet.create({
     position: 'absolute',
     left: spacing.md,
     zIndex: 13,
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: NAVIGATION_SPEED_SIZE,
+    height: NAVIGATION_SPEED_SIZE,
+    borderRadius: NAVIGATION_SPEED_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
     // Follows the theme like the banner: a fixed dark disc put the
@@ -746,9 +743,8 @@ export const styles = StyleSheet.create({
     opacity: 0.55,
   },
   navigationSummaryHandleButton: { alignSelf: 'center', paddingHorizontal: spacing.lg, minHeight: 20, justifyContent: 'flex-start' },
-  navigationSummaryDetailsButton: { alignSelf: 'stretch', alignItems: 'center', gap: 4, minHeight: 44, justifyContent: 'center' },
+  navigationSummaryDetailsButton: { alignSelf: 'stretch', alignItems: 'center', gap: spacing.sm, minHeight: MIN_TOUCH_TARGET, paddingHorizontal: 0, paddingTop: spacing.xs, paddingBottom: spacing.sm },
   navigationSummaryGrabber: { marginBottom: 0 },
-  navigationSummaryDetailsButtonText: { ...type.caption, color: colors.textSecondary, fontWeight: '700' },
   navigationTripDetails: { paddingBottom: spacing.md },
   navigationTripActions: { flexDirection: 'row', gap: spacing.sm },
   navigationTripAction: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16, backgroundColor: colors.surfaceRaised },
@@ -767,12 +763,9 @@ export const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   navigationSummaryPrimary: { flex: 1.08, minWidth: 78 },
-  navigationTripGlance: { flex: 1, minWidth: 0, paddingLeft: spacing.xs },
-  navigationSummaryTimeLeft: { ...type.heading, fontSize: 24, lineHeight: 30, color: colors.textPrimary },
-  navigationSummaryDetails: { ...type.caption, color: colors.textSecondary },
-  navigationSummaryDetailsAligned: { textAlign: 'left' },
-  navigationEndButtonLabeled: { width: 'auto', minWidth: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET, height: 'auto', paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', gap: spacing.xs },
-  navigationEndButtonText: { ...type.caption, color: colors.textPrimary, fontWeight: '700' },
+  navigationTripGlance: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  navigationTripTime: { flex: 1.2, minWidth: 0, alignItems: 'center' },
+  navigationSummaryTimeLeft: { ...type.heading, fontSize: 25, lineHeight: 30, color: colors.textPrimary, textAlign: 'center' },
   navigationTraffic: { ...type.caption, color: colors.warning, fontWeight: '800', marginTop: 2, textAlign: 'center' },
   navigationSummaryStat: { flex: 1, minWidth: 0, alignItems: 'center' },
   navigationSummaryDivider: { width: StyleSheet.hairlineWidth, height: 46, backgroundColor: colors.border },

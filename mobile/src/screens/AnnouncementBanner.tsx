@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { Announcement } from '../api/client';
 import { MIN_TOUCH_TARGET, spacing } from '../theme';
 import { navigationGuidancePanelColors } from '../navigationTone';
-import { MapHeaderEdgeGlow, MapNoticeSurface, mapNoticeColor } from './MapHeaderWarning';
+import { MapHeaderEdgeGlow, MapNoticeSurface, mapNoticeColor, mapNoticeTypography } from './MapHeaderWarning';
 
 export const ANNOUNCEMENT_CLOSED_KEY = 'riderComms.announcementClosed';
 export const ANNOUNCEMENT_REFRESH_MS = 5 * 60 * 1000;
@@ -86,8 +86,8 @@ export function AnnouncementBanner({
       <MapNoticeSurface testID="announcement-banner" top={top} night={night} fused={fused} onHeight={onHeight} announcement>
         <Ionicons name={warning ? 'warning-outline' : 'information-circle-outline'} size={20} color={navigationGuidancePanelColors.text} />
         <View style={styles.copy} accessibilityLiveRegion="polite">
-          <Text accessibilityRole="header" style={styles.title}>{announcement.title}</Text>
-          <Text style={styles.body}>{announcement.body}</Text>
+          <Text accessibilityRole="header" style={mapNoticeTypography.title}>{announcement.title}</Text>
+          <Text style={mapNoticeTypography.body}>{announcement.body}</Text>
         </View>
         <Pressable
           testID="announcement-close"
@@ -105,8 +105,6 @@ export function AnnouncementBanner({
 
 const styles = StyleSheet.create({
   copy: { flex: 1, minWidth: 0, gap: 2, paddingVertical: spacing.xs },
-  title: { fontSize: 15, fontWeight: '800', color: navigationGuidancePanelColors.text },
-  body: { fontSize: 14, lineHeight: 19, color: navigationGuidancePanelColors.text },
   close: { width: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.65 },
 });

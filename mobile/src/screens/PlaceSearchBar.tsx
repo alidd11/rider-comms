@@ -409,7 +409,6 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         >
           <Ionicons name="search" size={19} color={colors.textMuted} />
           <Text style={styles.collapsedText}>Where to?</Text>
-          {presentsOverMap ? <Text style={styles.collapsedDiscover}>Discover nearby</Text> : null}
         </Pressable>
       ) : null}
 

@@ -1,10 +1,11 @@
 import * as React from 'react';
 import { PanResponder, Platform, StyleSheet, type PanResponderGestureState } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { NavigationRoadAhead } from '../../src/components/NavigationRoadAhead';
 import { NavigationNightContext } from '../../src/navigationTone';
-import { darkColors, lightColors } from '../../src/theme';
+import { darkColors, lightColors, spacing } from '../../src/theme';
 import { NavigationBanner, NavigationControls, NavigationNearbySwitch, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
+import { MAP_ACTION_SIZE, NAVIGATION_ACTION_SIZE, NAVIGATION_SPEED_SIZE } from '../../src/screens/MapScreen.styles';
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
 const ROUTE_UPDATED_NOTICE = 'Route updated.';
 
@@ -13,7 +14,7 @@ const step = (instruction: string, maneuver?: string) => ({
 }) as never;
 const alert = { hazard: { id: 'a', type: 'camera', lat: 0, lon: 0 }, distanceAheadMeters: 965 } as never;
 
-function screen(night: boolean, notice: string | null, topSafeInset?: number, followingLegMeters = 120) {
+function screen(night: boolean, notice: string | null, topSafeInset?: number, followingLegMeters = 120, nearbyNotice?: string) {
   return (
     <NavigationNightContext.Provider value={night}>
       <NavigationBanner
@@ -28,6 +29,7 @@ function screen(night: boolean, notice: string | null, topSafeInset?: number, fo
         guidanceInstruction="Turn right onto Camden Rd"
         roadAlerts={[alert]}
         notice={notice}
+        nearbyNotice={nearbyNotice}
         onHeight={() => {}}
       />
       <NavigationSpeedBadge bottom={0} navigationSpeedMps={12} unitSystem="mi" />
@@ -43,7 +45,7 @@ test('navigation cards take the dark colours over the night map, whatever the ph
   expect(background(view.getByTestId('navigation-summary'))).toBe(darkColors.surface);
   // The turn banner is the guidance colour day and night, as in Google Maps.
   expect(background(view.getByTestId('navigation-banner'))).toBe(darkColors.guidance);
-  expect(StyleSheet.flatten(view.getByText(Platform.OS === 'ios' ? '29 min left' : '11:08').props.style).color).toBe(Platform.OS === 'ios' ? darkColors.textPrimary : darkColors.success);
+  expect(StyleSheet.flatten(view.getByText(Platform.OS === 'ios' ? '29 min' : '11:08').props.style).color).toBe(Platform.OS === 'ios' ? darkColors.textPrimary : darkColors.success);
   expect(StyleSheet.flatten(view.getByText('Mobile speed camera reported').props.style).color).toBe(darkColors.textPrimary);
   expect(view.getByText('GPS signal lost')).toBeTruthy();
 
@@ -94,7 +96,7 @@ test('by day the cards keep the theme colours', async () => {
   const view = await render(screen(false, ROUTE_UPDATED_NOTICE));
   expect(background(view.getByTestId('navigation-summary'))).not.toBe(darkColors.surface);
   expect(background(view.getByTestId('navigation-banner'))).toBe(lightColors.guidance);
-  expect(StyleSheet.flatten(view.getByText(Platform.OS === 'ios' ? '29 min left' : '11:08').props.style).color).not.toBe(Platform.OS === 'ios' ? darkColors.textPrimary : darkColors.success);
+  expect(StyleSheet.flatten(view.getByText(Platform.OS === 'ios' ? '29 min' : '11:08').props.style).color).not.toBe(Platform.OS === 'ios' ? darkColors.textPrimary : darkColors.success);
 });
 
 test('road ahead outside navigation uses the day look', async () => {
@@ -152,7 +154,7 @@ test('parked riders can swipe the trip handle both ways without stealing taps or
     await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
     expect(view.getByTestId('navigation-trip-details')).toBeTruthy();
     await view.rerender(summary());
-    expect(view.queryByTestId('navigation-trip-swipe')).toBeNull();
+    expect(Boolean(view.queryByTestId('navigation-trip-swipe'))).toBe(Platform.OS === 'ios');
     expect(view.queryByTestId('navigation-trip-details')).toBeNull();
   } finally {
     createResponder.mockRestore();
@@ -180,13 +182,13 @@ test('the trip card opens while parked with the turns left, Add stop, Share ETA 
   expect(onAddStop).toHaveBeenCalledTimes(1);
   expect(view.queryByTestId('navigation-trip-details')).toBeNull();
 
-  // Ride Safe leaves the details out: the handle is no longer a button and the card folds away.
+  // Ride Safe folds full details away; iOS keeps an End-only panel.
   await fireEvent.press(view.getByLabelText('Show trip details'));
   expect(view.getByTestId('navigation-trip-details')).toBeTruthy();
   await view.rerender(summary(undefined));
   expect(view.queryByTestId('navigation-trip-details')).toBeNull();
-  expect(view.queryByLabelText('Show trip details')).toBeNull();
-  expect(view.getAllByRole('button', { name: 'End navigation' })).toHaveLength(1);
+  expect(Boolean(view.queryByLabelText('Show trip details'))).toBe(Platform.OS === 'ios');
+  expect(Boolean(view.queryByRole('button', { name: 'End navigation' }))).toBe(Platform.OS !== 'ios');
   await view.rerender(summary({ ...details, upcomingSteps: [], destinationLabel: '' }));
   await fireEvent.press(view.getByLabelText('Show trip details'));
   expect(view.getByText('Arrive at your destination')).toBeTruthy();
@@ -215,31 +217,38 @@ test('solid guidance reaches the screen edge while instructions stay below the s
 });
 
 
-test('Nearby can join parked, shows pending state, and can leave while moving independently of mute', async () => {
+test('the icon-only Nearby switch exposes status, joins parked and can leave while moving', async () => {
   const onToggle = jest.fn();
   const widget = (live: boolean, canJoin: boolean, pending: string | null = null) => (
     <NavigationNearbySwitch bottom={120} live={live} canJoin={canJoin} pending={pending} onToggle={onToggle} />
   );
   const view = await render(widget(false, false));
   const control = () => view.getByRole('switch', { name: 'Nearby Voice' });
-  expect(view.getByText('Park to join')).toBeTruthy();
+  expect(view.queryByText('Nearby')).toBeNull();
+  expect(view.queryByText('Park to join')).toBeNull();
+  expect(control().props.accessibilityValue.text).toBe('Park to join');
+  expect(control().props.accessibilityState.disabled).toBe(true);
   await fireEvent.press(control());
   expect(onToggle).not.toHaveBeenCalled();
 
   await view.rerender(widget(false, true));
   expect(control().props.accessibilityState.checked).toBe(false);
+  expect(view.queryByText('Off')).toBeNull();
+  expect(control().props.accessibilityValue.text).toBe('Off');
   await fireEvent.press(control());
   expect(onToggle).toHaveBeenCalledTimes(1);
 
   await view.rerender(widget(false, true, 'Getting your location…'));
   expect(control().props.accessibilityState.busy).toBe(true);
+  expect(view.queryByText('Joining…')).toBeNull();
   expect(control().props.accessibilityValue.text).toBe('Getting your location…');
   await fireEvent.press(control());
   expect(onToggle).toHaveBeenCalledTimes(1);
 
   await view.rerender(widget(true, false));
   expect(control().props.accessibilityState.checked).toBe(true);
-  expect(view.getByText('On')).toBeTruthy();
+  expect(view.queryByText('On')).toBeNull();
+  expect(control().props.accessibilityValue.text).toBe('On');
   await fireEvent.press(control());
   expect(onToggle).toHaveBeenCalledTimes(2);
 });
@@ -265,16 +274,20 @@ test('iPhone uses one camera control that changes from Overview to Re-centre', a
   }
 });
 
-test('iPhone trip summary leads with remaining time, groups ETA and distance, and keeps one named End control', async () => {
+test('iPhone trip summary shows End Trip only inside the opened panel', async () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'ios');
   const onEnd = jest.fn();
   const tripDetails = { upcomingSteps: [], destinationLabel: 'Destination', onAddStop: jest.fn(), onShareEta: jest.fn() };
   try {
     const view = await render(<NavigationTripSummary bottomPadding={10} arrivalLabel="19:02" remainingSeconds={300} remainingMeters={1290} unitSystem="mi" onHeight={() => {}} onEnd={onEnd} tripDetails={tripDetails} />);
-    expect(view.getByText('5 min left')).toBeTruthy();
-    expect(view.getByText('0.8 mi · Arrive 19:02')).toBeTruthy();
-    expect(view.getByText('End')).toBeTruthy();
-    expect(view.getByText('Trip details')).toBeTruthy();
+    expect(view.getByText('5 min')).toBeTruthy();
+    expect(view.getByText('19:02')).toBeTruthy();
+    expect(view.getByText('0.8 mi')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Show trip details' }).props.accessibilityValue.text)
+      .toBe('5 min left. Arrival 19:02. 0.8 mi remaining.');
+    expect(view.queryByText('End')).toBeNull();
+    expect(view.queryByRole('button', { name: /end (navigation|trip)/i })).toBeNull();
+    expect(view.getByTestId('navigation-trip-grabber')).toBeTruthy();
     await fireEvent.press(view.getByLabelText('Show trip details'));
     expect(view.queryByRole('button', { name: 'End navigation' })).toBeNull();
     const tripActions = view.getAllByRole('button').map((button) => button.props.accessibilityLabel);
@@ -324,4 +337,78 @@ test('Trip details opens the parked Nearby riders controls and hides the action 
   await view.rerender(<NavigationTripSummary {...base} tripDetails={trip} />);
   await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
   expect(view.queryByRole('button', { name: 'Nearby riders' })).toBeNull();
+});
+
+
+test('iPhone puts Hazard in the left map slot and Nearby Voice above guidance mute', async () => {
+  const onReport = jest.fn();
+  const onToggle = jest.fn();
+  const view = await render(<NavigationControls bottom={110} canReport leftHazard muted={false} following
+    onReport={onReport} onToggleMute={jest.fn()} onOverviewOrFollow={jest.fn()}
+    voice={{ muted: false, onToggleMute: jest.fn(), onMore: jest.fn() }}
+    nearbyControl={<NavigationNearbySwitch live={false} canJoin pending={null} onToggle={onToggle} />} />);
+  const left = view.getByTestId('navigation-hazard-left');
+  expect(StyleSheet.flatten(left.props.style)).toMatchObject({ left: spacing.md, bottom: 110 + NAVIGATION_SPEED_SIZE + spacing.sm });
+  const right = within(view.getByTestId('navigation-actions'));
+  expect(right.queryByRole('button', { name: 'Report on the road' })).toBeNull();
+  const nearby = right.getByRole('switch', { name: 'Nearby Voice' });
+  const mute = right.getByRole('button', { name: 'Mute navigation guidance' });
+  const labels = right.getAllByLabelText(/^(Nearby Voice|Mute navigation guidance)$/);
+  expect(labels).toEqual([nearby, mute]);
+  await fireEvent.press(within(left).getByRole('button', { name: 'Report on the road' }));
+  await fireEvent.press(nearby);
+  expect(onReport).toHaveBeenCalledTimes(1);
+  expect(onToggle).toHaveBeenCalledTimes(1);
+});
+
+test('Music stays directly below speed and above the left Hazard on short screens', async () => {
+  const props = { bottom: 90, navigationSpeedMps: 12, unitSystem: 'mi' as const, leftHazard: true, musicControl: <></> };
+  const view = await render(<NavigationSpeedBadge {...props} top={135} />);
+  const dock = () => StyleSheet.flatten(view.getByTestId('navigation-music-dock').props.style);
+  const speed = () => StyleSheet.flatten(view.getByLabelText(/Current speed/).props.style);
+  expect(dock()).toMatchObject({ top: speed().top! + NAVIGATION_SPEED_SIZE + spacing.sm,
+    right: spacing.md + (NAVIGATION_SPEED_SIZE - MAP_ACTION_SIZE) / 2 });
+  await view.rerender(<NavigationSpeedBadge {...props} />);
+  expect(dock()).toMatchObject({ left: spacing.md + (NAVIGATION_SPEED_SIZE - MAP_ACTION_SIZE) / 2,
+    bottom: props.bottom + NAVIGATION_SPEED_SIZE + NAVIGATION_ACTION_SIZE + 2 * spacing.sm });
+  expect(speed().bottom).toBe(dock().bottom! + MAP_ACTION_SIZE + spacing.sm);
+  await view.rerender(<NavigationSpeedBadge {...props} showSpeed={false} />);
+  expect(view.queryByLabelText(/Current speed/)).toBeNull();
+  expect(view.getByTestId('navigation-music-dock')).toBeTruthy();
+});
+
+
+test('iPhone can end navigation with Ride Safe on without revealing parked actions', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const onEnd = jest.fn();
+  try {
+    const view = await render(<NavigationTripSummary bottomPadding={10} arrivalLabel="19:02"
+      remainingSeconds={300} remainingMeters={7400} unitSystem="mi" onHeight={() => {}} onEnd={onEnd} />);
+    expect(view.queryByRole('button', { name: /end (navigation|trip)/i })).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
+    expect(within(view.getByTestId('navigation-trip-details')).getAllByRole('button'))
+      .toEqual([view.getByRole('button', { name: 'End trip' })]);
+    expect(view.queryByText('Turns')).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'End trip' }));
+    expect(onEnd).toHaveBeenCalledTimes(1);
+  } finally {
+    platform.restore();
+  }
+});
+
+test('blocked Nearby tap explains the GPS wait without triggering join or obscuring turn guidance', async () => {
+  const join = jest.fn();
+  function Scenario() {
+    const [hint, setHint] = React.useState<string>();
+    return <>{screen(false, 'GPS signal lost.', 60, 120, hint)}
+      <NavigationNearbySwitch live={false} canJoin={false} pending={null} onToggle={join}
+        onBlocked={() => setHint('Waiting for GPS to confirm you’re parked.')} /></>;
+  }
+  const view = await render(<Scenario />);
+  expect(view.queryByText('Waiting for GPS to confirm you’re parked.')).toBeNull();
+  await fireEvent.press(view.getByRole('switch', { name: 'Nearby Voice' }));
+  expect(join).not.toHaveBeenCalled();
+  expect(view.getByText('Waiting for GPS to confirm you’re parked.')).toBeTruthy();
+  expect(view.getByText('GPS signal lost.')).toBeTruthy();
+  expect(view.getByTestId('navigation-banner-main')).toBeTruthy();
 });

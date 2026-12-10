@@ -6,7 +6,7 @@ import { colors, MIN_TOUCH_TARGET, radii, spacing, type, pressedFeedback } from 
 import { menuChrome } from '../components/menuChrome';
 import { SettingsHeader } from './SettingsListUi';
 import { useSettings } from '../settings/SettingsContext';
-import { isPaidTier, planOptions, renewalLabel, type PlanOption } from '../settings/plans';
+import { isPaidTier, PLAN_INFO, planOptions, renewalLabel, type PlanOption } from '../settings/plans';
 import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES } from '@rider-comms/shared';
 import type { SubscriptionPeriod } from '@rider-comms/shared';
 import { useBilling } from '../billing/BillingContext';
@@ -20,7 +20,7 @@ const ACTION_LABEL: Record<PlanOption['action'], string> = {
   subscribe: 'Subscribe',
   upgrade: 'Upgrade',
   downgrade: 'Switch plan',
-  manage: 'Cancel in subscription settings',
+  informational: '',
   switch_period: 'Change billing period',
 };
 
@@ -44,19 +44,12 @@ function PlanCard({
   onChoose: () => void;
 }) {
   const current = option.action === 'current';
-  const isManage = option.action === 'manage';
+  const actionable = isPaidTier(option.tier) && !current && !unavailable;
   const ios = Platform.OS === 'ios';
   const terms = trialDays ? `2-week free trial, then ${option.priceLabel}` : option.priceLabel;
   return (
     <View testID={`billing-plan-${option.tier}`} style={[styles.planCard, ios && menuChrome.card, ios && styles.iosPlanCard, current && styles.planCardCurrent]}>
-      <View style={styles.planHeading}>
-        <Text accessibilityRole="header" style={styles.planName}>{option.info.name}</Text>
-        {current ? (
-          <View style={styles.statusBadge}>
-            <Text style={styles.statusText}>Current</Text>
-          </View>
-        ) : null}
-      </View>
+      <Text accessibilityRole="header" style={styles.planName}>{option.info.name}</Text>
       {/* "Free" is already the plan's name; only paid plans show a price. */}
       {isPaidTier(option.tier) && showPrice ? (
         <Text style={styles.planPrice}>{terms}</Text>
@@ -66,25 +59,29 @@ function PlanCard({
       <Text style={styles.planBenefits}>Turn-by-turn navigation</Text>
       <Text style={styles.planBenefits}>Road alerts</Text>
       <Text style={styles.planBenefits}>Group ride voice</Text>
-      {current || unavailable ? null : (
+      {current ? (
+        <View style={[styles.primaryButton, ios && styles.iosPlanButton, styles.currentButton]}>
+          <Text accessibilityLabel="Current plan" style={styles.currentButtonText}>Current</Text>
+        </View>
+      ) : actionable ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={option.action === 'manage' ? 'Return to Free: cancel in subscription settings' : `${ACTION_LABEL[option.action]} to ${option.info.name}, ${terms}`}
+          accessibilityLabel={`${ACTION_LABEL[option.action]} to ${option.info.name}, ${terms}`}
           accessibilityState={{ disabled, busy }}
           disabled={disabled}
           onPress={onChoose}
           style={({ pressed }) => [
-            isManage ? styles.secondaryButton : styles.primaryButton,
+            styles.primaryButton,
             ios && styles.iosPlanButton,
             disabled && styles.buttonDisabled,
-            pressed && !disabled && (isManage ? styles.buttonPressed : styles.primaryButtonPressed),
+            pressed && !disabled && styles.primaryButtonPressed,
           ]}
         >
           {busy ? <ActivityIndicator color={colors.textPrimary} /> : (
-            <Text style={disabled || isManage ? styles.secondaryButtonText : styles.primaryButtonText}>{ACTION_LABEL[option.action]}</Text>
+            <Text style={disabled ? styles.secondaryButtonText : styles.primaryButtonText}>{ACTION_LABEL[option.action]}</Text>
           )}
         </Pressable>
-      )}
+      ) : null}
     </View>
   );
 }
@@ -110,6 +107,17 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   const storeName = Platform.OS === 'android' ? 'Google Play' : 'App Store';
   const accountName = Platform.OS === 'android' ? 'Google Play account' : 'Apple Account';
   const unavailable = !billing.storeAvailable;
+  const showQuotes = !unavailable || billing.purchaseCheckFailed;
+  const [checkingPurchases, setCheckingPurchases] = React.useState(false);
+  const checkPurchasesAgain = async () => {
+    if (checkingPurchases || billing.busy !== null) return;
+    setCheckingPurchases(true);
+    try {
+      await billing.refresh();
+    } finally {
+      setCheckingPurchases(false);
+    }
+  };
   const isAppleStore = billing.platform === 'apple';
   const appleTerms = billing.appleTerms;
   const annualIsAvailable = (productId: string) => isAppleStore && confirmedAnnualProduct(productId, billing.prices, appleTerms);
@@ -132,7 +140,7 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
       period: 'month' as const,
       option: priceUnavailable ? { ...monthlyOption, priceLabel: 'Price unavailable' } : monthlyOption,
       disablePurchase: isAppleStore && priceUnavailable,
-      trialDays: !priceUnavailable && !unavailable && option.action === 'subscribe' ? terms?.trialDays : undefined,
+      trialDays: !priceUnavailable && !unavailable && !billing.purchaseCheckFailed && option.action === 'subscribe' ? terms?.trialDays : undefined,
     };
     if (!annualIsAvailable(annualId) && !currentAnnual) return [monthly];
     return [monthly, {
@@ -147,21 +155,23 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
     }];
   });
   const hasAnnual = options.some(({ period }) => period === 'year');
-  const showPeriodPicker = Platform.OS === 'ios' && isAppleStore && hasAnnual && !unavailable;
+  const showPeriodPicker = Platform.OS === 'ios' && isAppleStore && hasAnnual && showQuotes;
   const currentOption = options.find(({ option }) => option.action === 'current');
   const selectedPeriod = periodChoice ?? currentOption?.period ?? 'month';
-  // Keep the active plan visible when comparing the other billing period, in tier order.
-  const displayedOptions = showPeriodPicker
-    ? options.filter(({ option, period }) => option.action === 'current' || !isPaidTier(option.tier) || period === selectedPeriod)
-    : options;
+  const comparedPeriod = showPeriodPicker ? selectedPeriod : 'month';
+  // A tab is an offer comparison for that billing period only. Free has no annual offer.
+  const displayedOptions = options.filter(({ period }) => period === comparedPeriod);
+  const showCurrentSummary = Boolean(currentOption && currentOption.period !== comparedPeriod);
+  const currentPeriodLabel = isPaidTier(tier) && activeAppleProduct === APPLE_ANNUAL_PRODUCT_IDS[tier] ? 'Annual'
+    : isPaidTier(tier) && activeAppleProduct === SUBSCRIPTION_PRODUCT_IDS[tier] ? 'Monthly' : null;
   const renderOption = ({ option, period, disablePurchase, trialDays }: (typeof options)[number]) => (
     <PlanCard
       key={`${option.tier}:${period}`}
       option={option}
-      disabled={billing.busy !== null || (option.action !== 'manage' && billing.refreshingProducts)}
-      unavailable={option.action !== 'manage' && (unavailable || disablePurchase === true)}
+      disabled={billing.busy !== null || billing.refreshingProducts || billing.purchaseCheckFailed}
+      unavailable={!showQuotes || disablePurchase === true}
       renewal={option.action === 'current' ? renewal : null}
-      showPrice={!unavailable}
+      showPrice={showQuotes}
       trialDays={trialDays}
       busy={billing.busy === 'purchase' && choosing === `${option.tier}:${period}`}
       onChoose={() => choose(option, period)}
@@ -171,10 +181,6 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   React.useEffect(() => { if (billing.busy === null) setChoosing(null); }, [billing.busy]);
 
   const choose = (option: PlanOption, period: SubscriptionPeriod) => {
-    if (option.action === 'manage') {
-      void billing.manage();
-      return;
-    }
     if (!isPaidTier(option.tier)) return;
     setChoosing(`${option.tier}:${period}`);
     if (period === 'year') void billing.subscribe(option.tier, period);
@@ -209,7 +215,23 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
             <Text style={styles.messageText}>{billing.message}</Text>
           </Pressable>
         ) : null}
-        {unavailable ? (
+        {billing.purchaseCheckFailed ? (
+          <View style={styles.purchaseCheckNotice}>
+            <Text accessibilityRole="alert" style={styles.purchaseCheckText}>
+              We couldn’t confirm that new purchases are available. You can still restore purchases.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Check purchases again"
+              accessibilityState={{ disabled: checkingPurchases || billing.busy !== null, busy: checkingPurchases }}
+              disabled={checkingPurchases || billing.busy !== null}
+              onPress={() => void checkPurchasesAgain()}
+              style={({ pressed }) => [styles.purchaseCheckButton, pressed && pressedFeedback]}
+            >
+              <Text style={styles.linkButtonText}>{checkingPurchases ? 'Checking purchases…' : 'Check purchases again'}</Text>
+            </Pressable>
+          </View>
+        ) : unavailable ? (
           <View style={styles.availabilityNotice}>
             <Ionicons name="information-circle-outline" size={20} color={colors.textSecondary} />
             <Text style={styles.messageText}>Subscriptions aren’t available right now. You can still restore purchases.</Text>
@@ -235,6 +257,15 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
                 );
               })}
             </View>
+          </View>
+        ) : null}
+        {showCurrentSummary ? (
+          <View testID="billing-current-plan-summary" style={styles.currentPlanSummary}>
+            <Text style={styles.summaryLabel}>Current plan</Text>
+            <Text accessibilityRole="header" style={styles.planName}>
+              {PLAN_INFO[tier].name}{currentPeriodLabel ? ` · ${currentPeriodLabel}` : ''}
+            </Text>
+            {renewal ? <Text style={styles.renewal}>{renewal}</Text> : null}
           </View>
         ) : null}
         <View style={[styles.plans, ios && styles.iosPlans]}>{displayedOptions.map(renderOption)}</View>
@@ -322,7 +353,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceRaised,
   },
   messageText: { ...type.body, flex: 1 },
+  purchaseCheckNotice: { padding: spacing.md, marginBottom: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
+  purchaseCheckText: { ...type.body, color: colors.textPrimary },
+  purchaseCheckButton: { minHeight: MIN_TOUCH_TARGET, alignSelf: 'flex-start', justifyContent: 'center' },
   availabilityNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, marginBottom: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
+  currentPlanSummary: { padding: spacing.sm, marginBottom: spacing.sm, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
+  summaryLabel: { ...type.caption, color: colors.textSecondary },
   plans: { gap: spacing.md },
   planCard: {
     padding: spacing.md,
@@ -332,11 +368,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   planCardCurrent: { borderWidth: 1, borderColor: colors.accent },
-  planHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
   planName: { ...type.subheading, flexShrink: 1 },
   planPrice: { ...type.body, color: colors.textSecondary, marginTop: 2 },
-  statusBadge: { minHeight: 28, justifyContent: 'center', paddingHorizontal: spacing.sm, borderRadius: radii.pill, backgroundColor: colors.accentSoft },
-  statusText: { ...type.caption, color: colors.accentInk, fontWeight: '800' },
   planRange: { ...type.caption, color: colors.textPrimary, marginTop: 3 },
   planBenefits: { ...type.caption, color: colors.textSecondary, marginTop: 2 },
   renewal: { ...type.caption, color: colors.textSecondary, marginTop: 3 },
@@ -349,15 +382,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   primaryButtonText: { ...type.button, color: colors.accentText, textAlign: 'center' },
+  currentButton: { backgroundColor: colors.accentSoft },
+  currentButtonText: { ...type.button, color: colors.accentInk, textAlign: 'center' },
   primaryButtonPressed: { backgroundColor: colors.accentPressed },
-  secondaryButton: {
-    minHeight: MIN_TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-  },
   secondaryButtonText: { ...type.button, color: colors.textSecondary, textAlign: 'center' },
   buttonDisabled: { backgroundColor: colors.surfaceRaised },
   buttonPressed: { opacity: 0.7 },

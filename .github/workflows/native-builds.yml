@@ -86,6 +86,57 @@ jobs:
           fi
           tail -n 20 build.log
           codesign --verify build/Build/Products/Release-iphonesimulator/RiderComms.app
+      # Only this review branch emits an encrypted Intel simulator preview.
+      # The recipient's public certificate is safe to include; no app signing
+      # key, account credentials or simulator data enter this artifact.
+      - name: Package private Intel simulator preview
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'work/ios-review-preview'
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          app="build/Build/Products/Release-iphonesimulator/RiderComms.app"
+          xcrun lipo -verify_arch x86_64 "$app/RiderComms"
+          codesign --verify "$app"
+          preview="$(mktemp -d)"
+          trap 'rm -rf "$preview"' EXIT
+          cat > "$preview/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMTCCApmgAwIBAgIUK5k+SFrgDPpParNtU2ngskuk/T4wDQYJKoZIhvcNAQEL
+          BQAwKDEmMCQGA1UEAwwdUmlkZXIgQ29tbXMgc2ltdWxhdG9yIHByZXZpZXcwHhcN
+          MjYxMjEwMTQxNjIyWhcNMjYxMjI0MTQxNjIyWjAoMSYwJAYDVQQDDB1SaWRlciBD
+          b21tcyBzaW11bGF0b3IgcHJldmlldzCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCC
+          AYoCggGBANxLxNbA0KQ+out7TGBHy0WpAkGhjRjvOCasJEgIC1hvhOgfKeR3Nbn2
+          3aRkic2qJC56NsCDocIKLlf8dG4zfMTmxJfoVQhcU4eBzDlmVBJzneB15DH7iEsv
+          DA3lll5wc4jb0w2t196SgtIsKrkXDu/AcsKwxcBg2TJ/Ie/WLSf+OcHFxrHL4d4O
+          5dpPEuzb2lKi5qBMRC11HOWUZwjL5DdqlCFfEVsJnEw/WYnENiYwF+KbsWEOz97Y
+          dPZszkYlL4qf6kFf+d2ePKaU8JJi5N7I26AK26Q1giBiXu+7C7eSNmhmZLLP/SNj
+          EPzZHZ+qvgB0XM6vHtyG5dcYL0PVxQsPOGjf9kDXZ0vE5zVQhIlqI4VqVEKbkDgx
+          DkZxhCBjqfrNRuL4YpRmWtlarslVnpv4LCyvJ3mI7SvyRL3Xc9dBfpOTufxh+rJE
+          QE38nlYlnAeJOSGAb8JKs/2jEhDiGV+RPmXh6ogp+HXzAWpzok0tJEAGFYgg2XYb
+          Cg3plWxEZQIDAQABo1MwUTAdBgNVHQ4EFgQUJv9bE1X2lGLhzmYtIAvCj3IIm3ow
+          HwYDVR0jBBgwFoAUJv9bE1X2lGLhzmYtIAvCj3IIm3owDwYDVR0TAQH/BAUwAwEB
+          /zANBgkqhkiG9w0BAQsFAAOCAYEAjiKO2WnKaruj0XnmbHEKTeQb5y2yi4hUe4oW
+          gsqgMmuHAXkwkgCaLWczQSK+sgdzHGOxA0Pcw+dNd31wgFXwQAZsSSYJ696HOPv6
+          PUE2TEhm9yicNtyUxBOsfS5JtRsRDsshhSqO9NaebDTubBQRhk/vB4r6n1dtr35A
+          Z3+NdLqwOnSR5s7k4Qs7fa4VOns1C552kP2+26ELhwOXqDlJ5Nc5lPx9z43/8Hb3
+          bHJsOLJp9n/WvTuPzR8XifGwmZzC4VHh8vSDRtlr4F39REVc+ZSWtTLAbWc953+9
+          zw9njQ3GmakevXqewFRJ+kCHkmE5XPOaS4Fp8JKq/REh4mVfVLnQXgkP8vsgm98b
+          IwW6CleO7VF5clxq8s/ynVoLCXxM5Sc0fNP+AjEzjibq6jO8BqaVlVJgZ0TmBGwO
+          gVKmXy1Yz8XmfmkpF1w9F1+HQRGyzqW0XHf8n3s/gHI4Ke8huSObibtlzQYfuJEb
+          howiH8yrCm5Dxpm9uaqXSAGyoAYd
+          -----END CERTIFICATE-----
+          CERT
+          ditto -c -k --keepParent "$app" "$preview/RiderComms.zip"
+          openssl smime -encrypt -binary -aes256 -in "$preview/RiderComms.zip" -outform DER \
+            -out "$GITHUB_WORKSPACE/ios-simulator-preview.cms" "$preview/recipient.pem"
+      - name: Archive the encrypted simulator preview
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'work/ios-review-preview'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-preview
+          path: ios-simulator-preview.cms
+          retention-days: 3
+          if-no-files-found: error
       # App Store Connect rejects uploads that link a privacy-sensitive
       # framework without its purpose string; catch a new SDK doing that here.
       - name: Check purpose strings for linked frameworks

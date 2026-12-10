@@ -3,14 +3,16 @@ import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { ActivityIndicator, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { iosMusicPlayer, type MusicPlayerBridge, type MusicSnapshot, type MusicPlaylist } from '../audio/musicPlayback';
+import { useParkedMusicAccess } from '../audio/useParkedMusicAccess';
 import { pressedFeedback, spacing } from '../theme';
 import { useNavigationPalette } from '../navigationTone';
 import { mapSheetSurface } from './mapSheetSurface';
 import { styles as mapStyles } from './MapScreen.styles';
 
-export function NavigationMusicControls({ canControl = true }: { canControl?: boolean } = {}): React.JSX.Element | null {
+export function NavigationMusicControls({ canControl = true, verifyParked = true, placement }: { canControl?: boolean; verifyParked?: boolean; placement?: 'upper-right' | 'lower-left' } = {}): React.JSX.Element | null {
   const [bridge] = React.useState(iosMusicPlayer);
   const [open, setOpen] = React.useState(false);
+  const close = React.useCallback(() => setOpen(false), []);
   const { palette } = useNavigationPalette();
   React.useEffect(() => {
     if (!canControl) setOpen(false);
@@ -18,20 +20,33 @@ export function NavigationMusicControls({ canControl = true }: { canControl?: bo
   if (!bridge) return null;
   const expanded = canControl && open;
   return (
-    <View style={styles.dock} pointerEvents="box-none">
+    <View style={[styles.dock, placement === 'upper-right' && styles.dockTop, placement === 'lower-left' && styles.dockLeft]} pointerEvents="box-none">
       {expanded && (
         <View style={[mapSheetSurface.shape, styles.panel, { backgroundColor: palette.surface, borderColor: palette.border }]}>
           <Text accessibilityRole="header" style={[styles.title, { color: palette.textPrimary }]}>Apple Music</Text>
-          <MusicPlayer bridge={bridge} />
+          {verifyParked ? <ParkedMusicPanel bridge={bridge} close={close} /> : <MusicPlayer bridge={bridge} />}
         </View>
       )}
       <Pressable accessibilityRole="button" accessibilityLabel="Apple Music" accessibilityState={{ expanded, disabled: !canControl }}
-        accessibilityHint={canControl ? 'Opens playback controls and your library playlists' : 'Park to use music controls'}
+        accessibilityHint={canControl ? 'Opens playback controls when you’re parked' : 'Park to use music controls'}
         disabled={!canControl} onPress={() => setOpen(value => !value)}
         style={({ pressed }) => [mapStyles.mapActionButton, !canControl && styles.disabled, pressed && pressedFeedback]}>
         <RiderActionGlyph action="music" color={expanded ? palette.accent : palette.textPrimary} />
       </Pressable>
     </View>
+  );
+}
+
+function ParkedMusicPanel({ bridge, close }: { bridge: MusicPlayerBridge; close: () => void }) {
+  const parkedAccess = useParkedMusicAccess(close);
+  const { palette } = useNavigationPalette();
+  return parkedAccess === 'parked' ? <MusicPlayer bridge={bridge} /> : (
+    <Text accessibilityLiveRegion="polite" style={{ color: palette.textSecondary }}>
+      {parkedAccess === 'checking' ? 'Checking that you’re parked…'
+        : parkedAccess === 'permission' ? 'Allow location in iPhone Settings to confirm you’re parked.'
+          : parkedAccess === 'moving' ? 'Park before using music controls.'
+            : 'Can’t confirm you’re parked. Close and reopen Music to try again.'}
+    </Text>
   );
 }
 
@@ -177,6 +192,8 @@ function MusicPlayer({ bridge }: { bridge: MusicPlayerBridge }) {
 
 const styles = StyleSheet.create({
   dock: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm, alignSelf: 'flex-end' },
+  dockTop: { alignItems: 'flex-start' },
+  dockLeft: { flexDirection: 'row-reverse', alignSelf: 'flex-start' },
   panel: { width: 222, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
   body: { gap: spacing.xs },
   trackLabel: { flex: 1 },

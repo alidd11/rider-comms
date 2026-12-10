@@ -347,13 +347,18 @@ it('shows a single iPhone discovery/search surface and restores the drawer on cl
   try {
     await render(<Harness />);
     expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
+    expect(screen.queryByText('Discover nearby')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discover nearby' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Where to?' }));
     expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
+    expect(screen.getAllByText('Discover nearby')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Petrol' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Where to?' })).toBeNull();
     expect(screen.queryByTestId('drawer-group-ride')).toBeNull();
     expect(screen.getAllByTestId('place-search-modal')).toHaveLength(1);
     await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
     expect(screen.getByRole('button', { name: 'Where to?' })).toBeTruthy();
+    expect(screen.queryByText('Discover nearby')).toBeNull();
     expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
   } finally { ios.restore(); }
 });

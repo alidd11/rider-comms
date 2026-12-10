@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { listSignature, useListLayoutAnimation } from '../components/useListLayoutAnimation';
-import { Platform, View, Text, TextInput, Pressable, Alert, ActivityIndicator, Modal, Linking, Share, Animated } from 'react-native';
+import { Platform, View, Text, TextInput, Pressable, Alert, ActivityIndicator, Modal, Linking, Animated } from 'react-native';
+import { shareRiderId, toggleRideLocationSharing } from '../friends/profileActions';
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { CommonActions, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
@@ -368,7 +369,7 @@ function FriendProfileModal({
   ]);
   const safetyActions = () => Alert.alert('More actions', `Manage your connection with ${friend.displayName}.`, [
     { text: 'Share Rider ID', onPress: () => {
-      void Share.share({ message: `${profile?.displayName ?? friend.displayName} on Rider Comms: ${friend.riderId}` });
+      void shareRiderId(profile?.displayName ?? friend.displayName, friend.riderId);
     } },
     { text: 'Remove friend', onPress: confirmRemove },
     { text: 'Report rider', onPress: reportActions },
@@ -442,12 +443,7 @@ function FriendProfileModal({
               onPress={() => {
                 if (!inActiveRide || locationShareBusy) return;
                 setLocationShareBusy(true);
-                void setRideLocationSharing(!shareRideLocation)
-                  .then((ok) => {
-                    if (!ok && !shareRideLocation) {
-                      Alert.alert('Location not shared', 'Couldn’t share your location with this ride. Check location permission and your connection.');
-                    }
-                  })
+                void toggleRideLocationSharing(shareRideLocation, setRideLocationSharing)
                   .finally(() => setLocationShareBusy(false));
               }}
               disabled={!inActiveRide || locationShareBusy}

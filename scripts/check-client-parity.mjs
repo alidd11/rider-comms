@@ -634,13 +634,15 @@ if (!/body:has\(#destinationCard:not\(\[hidden\]\)\) \.screen-map \.map-actions\
 if (!/#destinationCard \.destination-primary-action\{[^\n]*border-radius:14px/.test(pwaCssSource)) {
   throw new Error('PWA destination primary action must align with native navigation button geometry');
 }
-if (!/mapActionButton:\s*\{[\s\S]*?width: 54,[\s\S]*?height: 54,[\s\S]*?borderRadius: 27/.test(nativeMapSource)) {
-  throw new Error('Native map controls must keep the shared 54px circular geometry');
+if (!/export const MAP_ACTION_SIZE = 52;/.test(nativeMapScreenStylesSource)
+  || !/mapActionButton:\s*\{\s*width: MAP_ACTION_SIZE,\s*height: MAP_ACTION_SIZE,\s*borderRadius: 14,/.test(nativeMapScreenStylesSource)) {
+  throw new Error('Native browse-map controls must keep the shared 52px rounded-square geometry');
 }
 if (!/navigationActions:\s*\{[\s\S]*?flexDirection: 'column',[\s\S]*?gap: spacing\.sm/.test(nativeMapSource)) {
   throw new Error('Native navigation actions must stack vertically like the stacked PWA dock');
 }
-if (!/navigationActionButton:\s*\{[\s\S]*?width: 54,[\s\S]*?height: 54,[\s\S]*?borderRadius: 27/.test(nativeMapSource)) {
+if (!/export const NAVIGATION_ACTION_SIZE = 54;/.test(nativeMapScreenStylesSource)
+  || !/navigationActionButton:\s*\{\s*width: NAVIGATION_ACTION_SIZE,\s*height: NAVIGATION_ACTION_SIZE,\s*borderRadius: NAVIGATION_ACTION_SIZE \/ 2,/.test(nativeMapScreenStylesSource)) {
   throw new Error('Native navigation dock controls must keep the shared 54px circular geometry');
 }
 
