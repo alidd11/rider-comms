@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, elevation, MIN_TOUCH_TARGET, radii, spacing, type } from '../theme';
 import { HazardMarkerIcon } from './HazardIcon';
 import { HAZARD_TYPE_META } from '../screens/HazardReportSheet';
+import { mapSheetSurface } from '../screens/mapSheetSurface';
 
 export function hazardAgeLabel(timestampMs: number, nowMs = Date.now()): string {
   const minutes = Math.max(0, Math.round((nowMs - timestampMs) / 60_000));
@@ -15,12 +16,14 @@ export function hazardAgeLabel(timestampMs: number, nowMs = Date.now()): string 
 
 export function HazardDetailCard({
   hazard,
+  fused = false,
   bottomInset,
   onDismiss,
   onVote,
   notice,
 }: {
   hazard: HazardReport;
+  fused?: boolean;
   /** Confirms the rider's own report, e.g. "Accident reported." */
   notice?: string | null;
   bottomInset: number;
@@ -30,7 +33,8 @@ export function HazardDetailCard({
   const meta = HAZARD_TYPE_META[hazard.type];
   return (
     <View
-      style={[styles.card, { bottom: bottomInset }]}
+      testID="map-hazard-panel"
+      style={[styles.card, fused ? [mapSheetSurface.shape, mapSheetSurface.dock, { paddingBottom: bottomInset }] : { bottom: bottomInset }]}
       accessibilityLiveRegion="polite"
       accessibilityLabel={`${meta.label}. Reported ${hazardAgeLabel(hazard.createdAt)}.`}
     >

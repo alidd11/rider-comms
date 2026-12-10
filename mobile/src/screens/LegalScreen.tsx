@@ -39,7 +39,7 @@ function LegalScreenContent({ navigation }: Props): React.JSX.Element {
       <Text accessibilityRole={ios ? 'header' : undefined} style={styles.title}>Privacy, safety & terms</Text>
       <View style={styles.spacer} />
     </View>
-    <ScrollView contentContainerStyle={[styles.content, ios && { paddingBottom: insets.bottom + spacing.xl }]}>
+    <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" contentContainerStyle={[styles.content, ios && { paddingBottom: insets.bottom + spacing.xl }]}>
       {sections.map((section) => <View key={section.title} style={styles.section}><Text accessibilityRole={ios ? 'header' : undefined} style={styles.heading}>{section.title}</Text><Text style={styles.body}>{section.text}</Text></View>)}
       <View style={styles.linkGroup}>
         {links.map((link) => (

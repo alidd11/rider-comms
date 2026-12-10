@@ -1,24 +1,36 @@
 import * as React from 'react';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { iosMusicPlayer, type MusicPlayerBridge, type MusicSnapshot } from '../audio/musicPlayback';
 import { pressedFeedback, spacing } from '../theme';
 import { useNavigationPalette } from '../navigationTone';
+import { mapSheetSurface } from './mapSheetSurface';
+import { styles as mapStyles } from './MapScreen.styles';
 
-export function NavigationMusicControls(): React.JSX.Element | null {
+export function NavigationMusicControls({ canControl = true }: { canControl?: boolean } = {}): React.JSX.Element | null {
   const [bridge] = React.useState(iosMusicPlayer);
   const [open, setOpen] = React.useState(false);
   const { palette } = useNavigationPalette();
+  React.useEffect(() => {
+    if (!canControl) setOpen(false);
+  }, [canControl]);
   if (!bridge) return null;
+  const expanded = canControl && open;
   return (
-    <View style={styles.panel}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Apple Music" accessibilityState={{ expanded: open }} onPress={() => setOpen(value => !value)}
-        style={({ pressed }) => [styles.button, pressed && pressedFeedback]}>
-        <Ionicons name="musical-notes-outline" size={20} color={palette.textPrimary} />
-        <Text style={{ color: palette.textPrimary }}>Apple Music</Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={palette.textSecondary} />
+    <View style={styles.dock} pointerEvents="box-none">
+      {expanded && (
+        <View style={[mapSheetSurface.shape, styles.panel, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+          <Text accessibilityRole="header" style={[styles.title, { color: palette.textPrimary }]}>Apple Music</Text>
+          <MusicPlayer bridge={bridge} />
+        </View>
+      )}
+      <Pressable accessibilityRole="button" accessibilityLabel="Apple Music" accessibilityState={{ expanded, disabled: !canControl }}
+        accessibilityHint={canControl ? 'Shows controls for your current track' : 'Park to use music controls'}
+        disabled={!canControl} onPress={() => setOpen(value => !value)}
+        style={({ pressed }) => [mapStyles.mapActionButton, !canControl && styles.disabled, pressed && pressedFeedback]}>
+        <RiderActionGlyph action="music" color={palette.textPrimary} />
       </Pressable>
-      {open && <MusicPlayer bridge={bridge} />}
     </View>
   );
 }
@@ -79,8 +91,8 @@ function MusicPlayer({ bridge }: { bridge: MusicPlayerBridge }) {
   );
   return (
     <View>
-      <Text accessibilityLiveRegion="polite" style={{ color: palette.textPrimary }}>{snapshot.title}</Text>
-      {snapshot.artist ? <Text style={{ color: palette.textSecondary }}>{snapshot.artist}</Text> : null}
+      <Text numberOfLines={2} accessibilityLiveRegion="polite" style={{ color: palette.textPrimary }}>{snapshot.title}</Text>
+      {snapshot.artist ? <Text numberOfLines={1} style={{ color: palette.textSecondary }}>{snapshot.artist}</Text> : null}
       <View style={styles.controls}>
         {([
           ['previous', 'Previous track', 'play-skip-back'],
@@ -100,7 +112,10 @@ function MusicPlayer({ bridge }: { bridge: MusicPlayerBridge }) {
 }
 
 const styles = StyleSheet.create({
-  panel: { marginBottom: spacing.sm },
+  dock: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm, alignSelf: 'flex-end' },
+  panel: { width: 208, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
+  title: { fontWeight: '600', marginBottom: spacing.xs },
+  disabled: { opacity: 0.65 },
   button: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   controls: { flexDirection: 'row', gap: spacing.sm },
   control: { minWidth: 48, justifyContent: 'center' },

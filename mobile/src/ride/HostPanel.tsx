@@ -4,7 +4,8 @@
 // once this app has a real map SDK behind it, which costs real money per
 // load. One persistent map, switched by a segment, keeps that to one.
 import * as React from 'react';
-import { View, Text, TextInput, Pressable, StyleSheet, ActivityIndicator, ImageBackground, ScrollView, Share, StatusBar, Switch, useWindowDimensions } from 'react-native';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
+import { Platform, View, Text, TextInput, Pressable, StyleSheet, ActivityIndicator, ImageBackground, ScrollView, Share, StatusBar, Switch, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { TextInputInstance } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -78,6 +79,9 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
     <>
       <StatusBar barStyle="light-content" />
       <ScrollView
+        alwaysBounceVertical={false}
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
         style={styles.joinScreen}
         contentContainerStyle={[styles.joinScroll, { paddingBottom: insets.bottom + 20 }]}
         showsVerticalScrollIndicator={false}
@@ -296,8 +300,8 @@ function RideTicket(): React.JSX.Element {
           onPress={() => void copy()}
           style={({ pressed }) => [styles.ticketButton, styles.ticketButtonSecondary, disabled && styles.ticketButtonDisabled, pressed && pressedFeedback]}
         >
-          <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={18} color={colors.textPrimary} />
-          <Text style={styles.ticketButtonSecondaryText}>{copied ? 'Copied' : 'Copy code'}</Text>
+          <RiderActionGlyph action={copied ? 'copied' : 'copy'} androidSize={18} />
+          {Platform.OS !== 'ios' && <Text style={styles.ticketButtonSecondaryText}>{copied ? 'Copied' : 'Copy code'}</Text>}
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -307,8 +311,8 @@ function RideTicket(): React.JSX.Element {
           onPress={() => void share()}
           style={({ pressed }) => [styles.ticketButton, styles.ticketButtonPrimary, disabled && styles.ticketButtonDisabled, pressed && pressedFeedback]}
         >
-          <Ionicons name="share-outline" size={18} color={colors.accentText} />
-          <Text style={styles.primaryButtonText}>Share invite</Text>
+          <RiderActionGlyph action="share" androidSize={18} color={colors.accentText} />
+          {Platform.OS !== 'ios' && <Text style={styles.primaryButtonText}>Share invite</Text>}
         </Pressable>
       </View>
       <Text style={styles.ticketNote}>Only share this invite with riders you want in your group.</Text>
@@ -353,6 +357,9 @@ export function HostPanel({ inviteCode, onBack, backToMenu }: { inviteCode?: str
   if (!activeRide) return <JoinOrHostForm inviteCode={inviteCode} onBack={onBack} backToMenu={backToMenu} />;
   return (
     <ScrollView
+      alwaysBounceVertical={false}
+      alwaysBounceHorizontal={false}
+      overScrollMode="auto"
       style={styles.activeScroll}
       contentContainerStyle={[styles.activePanel, { paddingBottom: insets.bottom + spacing.lg }]}
     >

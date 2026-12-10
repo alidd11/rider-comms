@@ -14,6 +14,7 @@ import type { SavedPlaceSlot } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
 import { colors, MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../theme';
 import { PlaceSearchBar } from './PlaceSearchBar';
+import { mapSheetSurface } from './mapSheetSurface';
 import { PlaceBadge } from '../components/PlaceBadge';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 
@@ -43,6 +44,7 @@ export interface MapDrawerProps {
   /** The drawer's resting height, so the map's controls can sit above it. */
   onPeekHeight: (height: number) => void;
   bottomInset: number;
+  destinationSearchRequest?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -52,13 +54,20 @@ export interface MapDrawerProps {
  * its handle for recent places.
  */
 export function MapDrawer({
-  near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style,
+  near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style, destinationSearchRequest = 0,
 }: MapDrawerProps): React.JSX.Element {
   const { riderId } = useAuth();
   const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
   const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
   const searchRef = React.useRef<PlaceSearchHandle>(null);
+  const [searchShowing, setSearchShowing] = React.useState(false);
+  const handledSearchRequest = React.useRef(destinationSearchRequest);
+  React.useEffect(() => {
+    if (destinationSearchRequest === handledSearchRequest.current) return;
+    handledSearchRequest.current = destinationSearchRequest;
+    searchRef.current?.open();
+  }, [destinationSearchRequest]);
 
   // Home and Work: start the route, or choose the place the first time
   // (they can also be set in Settings, Map & navigation).
@@ -139,7 +148,10 @@ export function MapDrawer({
   React.useEffect(() => {
     const listener = visibleHeight.addListener(({ value }) => { currentHeight.current = value; });
     void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => { reduceMotion.current = enabled; }).catch(() => {});
-    return () => visibleHeight.removeListener(listener);
+    return () => {
+      visibleHeight.stopAnimation();
+      visibleHeight.removeListener(listener);
+    };
   }, [visibleHeight]);
 
   const settleTo = React.useCallback((target: number) => {
@@ -197,21 +209,22 @@ export function MapDrawer({
 
   const measurePeek = React.useCallback((event: LayoutChangeEvent) => {
     // Only the resting drawer sets the controls' height, never one mid-slide.
-    if (!openRef.current && currentHeight.current < 1) {
+    if (!searchShowing && !openRef.current && currentHeight.current < 1) {
       setPeekHeight(event.nativeEvent.layout.height);
       onPeekHeight(event.nativeEvent.layout.height);
     }
-  }, [onPeekHeight]);
+  }, [onPeekHeight, searchShowing]);
 
   return (
     <View
-      style={[styles.drawer, { paddingBottom: bottomPad }, style]}
+      style={[styles.drawer, mapSheetSurface.shape, { paddingBottom: bottomPad }, style, searchShowing && styles.drawerBehindSearch]}
+      pointerEvents={searchShowing ? 'box-none' : 'auto'}
       onLayout={measurePeek}
       testID="map-drawer"
       accessibilityLabel="Where to"
       {...panResponder.panHandlers}
     >
-      <Pressable
+      {!searchShowing && <Pressable
         accessibilityRole="button"
         accessibilityLabel={open ? 'Hide recent places' : 'Show recent places'}
         accessibilityState={{ expanded: open }}
@@ -221,10 +234,12 @@ export function MapDrawer({
         testID="map-drawer-handle"
       >
         <View style={styles.handle} />
-      </Pressable>
+      </Pressable>}
 
-      <PlaceSearchBar ref={searchRef} near={near} onRequestLocation={onRequestLocation} onSelect={onSelectPlace} onSave={saveSavedPlace} />
+      <PlaceSearchBar ref={searchRef} near={near} onRequestLocation={onRequestLocation} onSelect={onSelectPlace} onSave={saveSavedPlace}
+        onMapSearchVisibilityChange={setSearchShowing} />
 
+      {!searchShowing && <>
       <View style={styles.shortcuts}>
         <Pressable accessibilityRole="button" accessibilityLabel="Group Ride"
           onPress={onGroupRide} testID="drawer-group-ride"
@@ -294,7 +309,7 @@ export function MapDrawer({
               <Text style={styles.emptyText}>Use Where to? to look up a destination.</Text>
             </View>
           ) : (
-            <ScrollView style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
+            <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
               <Text style={styles.recentTitle} accessibilityRole="header">Recent</Text>
               {recentQueries.map((query) => (
                 <Pressable
@@ -332,6 +347,7 @@ export function MapDrawer({
           )}
         </View>
       </Animated.View>
+      </>}
     </View>
   );
 }
@@ -345,13 +361,9 @@ const styles = StyleSheet.create({
     zIndex: 12,
     paddingTop: spacing.xs,
     paddingHorizontal: spacing.md,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: 0,
-    borderColor: colors.border,
     backgroundColor: colors.surface,
   },
+  drawerBehindSearch: { borderWidth: 0, backgroundColor: 'transparent' },
   // 32 tall plus the 8pt hit slop on each side meets the 48pt touch minimum.
   handleButton: { alignSelf: 'center', width: 88, height: 32, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xs },
   handle: { width: 40, height: 5, borderRadius: 3, backgroundColor: colors.border },

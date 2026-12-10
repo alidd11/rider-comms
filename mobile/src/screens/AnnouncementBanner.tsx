@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { Announcement } from '../api/client';
 import { MIN_TOUCH_TARGET, spacing } from '../theme';
 import { navigationGuidancePanelColors } from '../navigationTone';
-import { MapHeaderEdgeGlow, mapHeaderMessageStyles, mapHeaderPanelColor, mapNoticeColor } from './MapHeaderWarning';
+import { MapHeaderEdgeGlow, MapNoticeSurface, mapNoticeColor } from './MapHeaderWarning';
 
 export const ANNOUNCEMENT_CLOSED_KEY = 'riderComms.announcementClosed';
 export const ANNOUNCEMENT_REFRESH_MS = 5 * 60 * 1000;
@@ -67,19 +67,23 @@ export function AnnouncementBanner({
   onClose,
   night = false,
   showGlow = true,
+  fused = false,
+  onHeight,
 }: {
   announcement: Announcement;
   top: number;
   onClose: () => void;
   night?: boolean;
   showGlow?: boolean;
+  fused?: boolean;
+  onHeight?: (height: number) => void;
 }): React.JSX.Element {
   const warning = announcement.tone === 'warning';
   const glowTone = mapNoticeColor(warning ? 'warning' : 'positive', night);
   return (
     <>
       {showGlow && <MapHeaderEdgeGlow tone={glowTone} testID="announcement-glow" />}
-      <View testID="announcement-banner" style={[mapHeaderMessageStyles.card, styles.banner, { top, backgroundColor: mapHeaderPanelColor(night) }]}>
+      <MapNoticeSurface testID="announcement-banner" top={top} night={night} fused={fused} onHeight={onHeight} announcement>
         <Ionicons name={warning ? 'warning-outline' : 'information-circle-outline'} size={20} color={navigationGuidancePanelColors.text} />
         <View style={styles.copy} accessibilityLiveRegion="polite">
           <Text accessibilityRole="header" style={styles.title}>{announcement.title}</Text>
@@ -94,13 +98,12 @@ export function AnnouncementBanner({
         >
           <Ionicons name="close" size={20} color={navigationGuidancePanelColors.text} />
         </Pressable>
-      </View>
+      </MapNoticeSurface>
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  banner: { zIndex: 9, gap: spacing.xs },
   copy: { flex: 1, minWidth: 0, gap: 2, paddingVertical: spacing.xs },
   title: { fontSize: 15, fontWeight: '800', color: navigationGuidancePanelColors.text },
   body: { fontSize: 14, lineHeight: 19, color: navigationGuidancePanelColors.text },

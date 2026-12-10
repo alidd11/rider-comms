@@ -39,7 +39,7 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
               <Ionicons name="close" size={22} color={colors.textPrimary} />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={styles.sheetContent}>
+          <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" contentContainerStyle={styles.sheetContent}>
             {voiceStatus}
             {speakerStatus}
             {nearbySummary}

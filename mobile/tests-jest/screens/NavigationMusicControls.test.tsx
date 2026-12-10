@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { MusicSnapshot } from '../../src/audio/musicPlayback';
 import { NavigationMusicControls } from '../../src/screens/NavigationMusicControls';
-import { NavigationTripSummary } from '../../src/screens/NavigationOverlay';
+import { NavigationControls } from '../../src/screens/NavigationOverlay';
 
 const mockRemove = jest.fn();
 const mockAuthorize = jest.fn();
@@ -44,7 +44,7 @@ test('waits for explicit permission, then passes playback instructions to the ph
 test('no Music button on builds without the native module', async () => {
   mockAvailable = false;
   await render(<NavigationMusicControls />);
-  expect(screen.queryByText('Apple Music')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Apple Music' })).toBeNull();
 });
 
 test('explains an empty queue or denied permission without starting music', async () => {
@@ -66,16 +66,20 @@ test('offers a retry if Apple Music cannot be read', async () => {
   await waitFor(() => expect(screen.getByText(/Start a track/)).toBeTruthy());
 });
 
-test('trip details hide Apple Music and end observation when parked eligibility is lost', async () => {
-  const summary = { bottomPadding: 8, arrivalLabel: '12:00', remainingSeconds: 120, remainingMeters: 1000, unitSystem: 'mi' as const, onHeight: jest.fn(), onEnd: jest.fn() };
-  const details = { upcomingSteps: [], destinationLabel: 'Destination', onAddStop: jest.fn(), onShareEta: jest.fn() };
-  const app = await render(<NavigationTripSummary {...summary} tripDetails={{ ...details, allowMusicControls: true }} />);
-  expect(screen.queryByText('Apple Music')).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Show trip details' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Apple Music' }));
-  expect(await screen.findByText('Allow music controls')).toBeTruthy();
-  await app.rerender(<NavigationTripSummary {...summary} tripDetails={{ ...details, allowMusicControls: false }} />);
-  expect(screen.queryByText('Apple Music')).toBeNull();
+test('map dock exposes Apple Music directly and closes controls when parked eligibility is lost', async () => {
+  const controls = { bottom: 80, canReport: true, muted: false, following: true, onReport: jest.fn(), onToggleMute: jest.fn(), onOverviewOrFollow: jest.fn() };
+  const app = await render(<NavigationControls {...controls} musicControl={<NavigationMusicControls />} />);
+  const music = () => screen.getByRole('button', { name: 'Apple Music' });
+  expect(music()).toBeEnabled();
+  expect(mockSnapshot).not.toHaveBeenCalled();
+  await fireEvent.press(music());
+  expect(await screen.findByRole('button', { name: 'Allow music controls' })).toBeTruthy();
+  await app.rerender(<NavigationControls {...controls} musicControl={<NavigationMusicControls canControl={false} />} />);
+  expect(music()).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Allow music controls' })).toBeNull();
   expect(mockRemove).toHaveBeenCalledTimes(1);
   expect(mockAuthorize).not.toHaveBeenCalled();
+  await app.rerender(<NavigationControls {...controls} musicControl={<NavigationMusicControls />} />);
+  expect(music()).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Allow music controls' })).toBeNull();
 });

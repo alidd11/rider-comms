@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { AppState, Linking } from 'react-native';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import type { NativeBillingStatus } from '../../src/api/client';
 import { BillingProvider } from '../../src/billing/BillingContext';
 import type { StoreAdapter, StoreError, StorePurchase } from '../../src/billing/subscriptionFlow';
@@ -98,6 +98,22 @@ describe('BillingScreen', () => {
     expect(open).toHaveBeenCalledWith(LEGAL_LINKS.privacy);
   });
 
+  it('puts Free first and shows the included benefits inside every card', async () => {
+    const { store } = fakeStore();
+    await renderScreen(store);
+    await screen.findByText('£4.49 / month');
+    const cards = screen.getAllByTestId(/^billing-plan-/);
+    expect(cards.map((card) => card.props.testID)).toEqual([
+      'billing-plan-free', 'billing-plan-premium', 'billing-plan-premium_plus',
+    ]);
+    for (const [index, name] of ['Free', 'Premium', 'Premium+'].entries()) {
+      const card = within(cards[index]!);
+      expect(card.getByRole('header', { name })).toBeTruthy();
+      expect(card.getByText('Navigation, road alerts and group ride voice')).toBeTruthy();
+    }
+    expect(screen.queryByText(/^Every plan includes/)).toBeNull();
+  });
+
   it('keeps the compact iOS Plans page still when it fits and scrollable for overflow', async () => {
     const { store } = fakeStore();
     await renderScreen(store);
@@ -133,6 +149,7 @@ describe('BillingScreen', () => {
     const change = await screen.findByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' });
     expect(screen.queryByText('£39.99 / year')).toBeNull();
     expect(screen.getByText('Current')).toBeTruthy();
+    expect(screen.getAllByTestId(/^billing-plan-/)[0]?.props.testID).toBe('billing-plan-free');
     await fireEvent.press(change);
     await waitFor(() => expect(store.purchase).toHaveBeenCalledWith(expect.objectContaining({ id: 'premium_annual' }), expect.objectContaining({ replacing: null, upgrade: false })));
     await act(async () => { fail({ cancelled: true, message: 'Cancelled' }); });

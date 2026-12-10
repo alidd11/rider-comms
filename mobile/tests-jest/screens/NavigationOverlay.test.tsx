@@ -1,10 +1,10 @@
 import * as React from 'react';
-import { Platform, StyleSheet } from 'react-native';
-import { fireEvent, render } from '@testing-library/react-native';
+import { PanResponder, Platform, StyleSheet, type PanResponderGestureState } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { NavigationRoadAhead } from '../../src/components/NavigationRoadAhead';
 import { NavigationNightContext } from '../../src/navigationTone';
 import { darkColors, lightColors } from '../../src/theme';
-import { NavigationBanner, NavigationControls, NavigationNearbySwitch, NavigationRecentreButton, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
+import { NavigationBanner, NavigationControls, NavigationNearbySwitch, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
 const ROUTE_UPDATED_NOTICE = 'Route updated.';
 
@@ -119,17 +119,44 @@ test('the trip card says when traffic adds time', async () => {
   expect(view.queryByTestId('navigation-traffic')).toBeNull();
 });
 
-test('the visible Add stop control shows only where reporting is allowed', async () => {
-  const onFindStops = jest.fn();
-  const controls = (canReport: boolean) => (
-    <NavigationControls bottom={0} canReport={canReport} muted={false} following onReport={() => {}} onToggleMute={() => {}} onOverviewOrFollow={() => {}} onFindStops={onFindStops} />
+test('the parked navigation dock has reporting but no floating Add stop control', async () => {
+  const view = await render(
+    <NavigationControls bottom={0} canReport muted={false} following onReport={() => {}} onToggleMute={() => {}} onOverviewOrFollow={() => {}} />,
   );
-  const view = await render(controls(true));
-  expect(view.getByText('Add stop')).toBeTruthy();
-  await fireEvent.press(view.getByRole('button', { name: 'Add stop' }));
-  expect(onFindStops).toHaveBeenCalled();
-  await view.rerender(controls(false));
+  expect(view.getByRole('button', { name: 'Report on the road' })).toBeTruthy();
   expect(view.queryByRole('button', { name: 'Add stop' })).toBeNull();
+});
+
+test('parked riders can swipe the trip handle both ways without stealing taps or horizontal drags', async () => {
+  const createResponder = jest.spyOn(PanResponder, 'create');
+  const details = { upcomingSteps: [step('Keep left', 'keep-left')], destinationLabel: 'Home', onAddStop: jest.fn(), onShareEta: jest.fn() };
+  const summary = (tripDetails?: typeof details) => (
+    <NavigationTripSummary bottomPadding={0} arrivalLabel="11:08" remainingSeconds={1000} remainingMeters={5000}
+      unitSystem="mi" onHeight={() => {}} onEnd={() => {}} tripDetails={tripDetails} />
+  );
+  try {
+    const view = await render(summary(details));
+    expect(view.getByTestId('navigation-trip-swipe')).toBeTruthy();
+    const gesture = (dx: number, dy: number) => ({ dx, dy }) as PanResponderGestureState;
+    const config = () => createResponder.mock.lastCall![0];
+    expect(config().onMoveShouldSetPanResponder?.({} as never, gesture(42, -10))).toBe(false);
+    expect(config().onMoveShouldSetPanResponder?.({} as never, gesture(1, -6))).toBe(false);
+    expect(config().onMoveShouldSetPanResponder?.({} as never, gesture(0, -45))).toBe(true);
+    const drag = (dx: number, dy: number) => act(() => config().onPanResponderRelease?.({} as never, gesture(dx, dy)));
+    await drag(0, -20);
+    expect(view.queryByTestId('navigation-trip-details')).toBeNull();
+    await drag(1, -55);
+    expect(view.getByTestId('navigation-trip-details')).toBeTruthy();
+    await drag(2, 62);
+    expect(view.queryByTestId('navigation-trip-details')).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
+    expect(view.getByTestId('navigation-trip-details')).toBeTruthy();
+    await view.rerender(summary());
+    expect(view.queryByTestId('navigation-trip-swipe')).toBeNull();
+    expect(view.queryByTestId('navigation-trip-details')).toBeNull();
+  } finally {
+    createResponder.mockRestore();
+  }
 });
 
 test('the trip card opens while parked with the turns left, Add stop, Share ETA and End', async () => {
@@ -147,7 +174,7 @@ test('the trip card opens while parked with the turns left, Add stop, Share ETA 
   expect(view.getByText('Arrive at Home')).toBeTruthy();
   await fireEvent.press(view.getByLabelText('Share ETA'));
   expect(onShareEta).toHaveBeenCalledTimes(1);
-  await fireEvent.press(view.getByLabelText(Platform.OS === 'ios' ? 'End navigation' : 'End navigation from trip details'));
+  await fireEvent.press(view.getByLabelText(Platform.OS === 'ios' ? 'End trip' : 'End navigation from trip details'));
   expect(onEnd).toHaveBeenCalledTimes(1);
   await fireEvent.press(view.getByLabelText('Add stop'));
   expect(onAddStop).toHaveBeenCalledTimes(1);
@@ -159,6 +186,7 @@ test('the trip card opens while parked with the turns left, Add stop, Share ETA 
   await view.rerender(summary(undefined));
   expect(view.queryByTestId('navigation-trip-details')).toBeNull();
   expect(view.queryByLabelText('Show trip details')).toBeNull();
+  expect(view.getAllByRole('button', { name: 'End navigation' })).toHaveLength(1);
   await view.rerender(summary({ ...details, upcomingSteps: [], destinationLabel: '' }));
   await fireEvent.press(view.getByLabelText('Show trip details'));
   expect(view.getByText('Arrive at your destination')).toBeTruthy();
@@ -216,24 +244,25 @@ test('Nearby can join parked, shows pending state, and can leave while moving in
   expect(onToggle).toHaveBeenCalledTimes(2);
 });
 
-test('the iPhone overview dock stays an overview action beside exactly one Re-centre control', async () => {
-  jest.replaceProperty(Platform, 'OS', 'ios');
+test('iPhone uses one camera control that changes from Overview to Re-centre', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
   const onOverviewOrFollow = jest.fn();
-  const onRecentre = jest.fn();
-  const view = await render(
-    <>
-      <NavigationControls bottom={0} canReport={false} muted={false} following={false} onReport={() => {}} onToggleMute={() => {}} onOverviewOrFollow={onOverviewOrFollow} />
-      <NavigationRecentreButton bottom={0} onPress={onRecentre} />
-    </>,
+  const dock = (following: boolean) => (
+    <NavigationControls bottom={0} canReport={false} muted={false} following={following} onReport={() => {}} onToggleMute={() => {}} onOverviewOrFollow={onOverviewOrFollow} />
   );
-
-  expect(view.queryByRole('button', { name: 'Resume navigation follow mode' })).toBeNull();
-  expect(view.getAllByRole('button', { name: 'Re-centre' })).toHaveLength(1);
-  await fireEvent.press(view.getByRole('button', { name: 'Show route overview' }));
-  expect(onOverviewOrFollow).toHaveBeenCalledTimes(1);
-  expect(onRecentre).not.toHaveBeenCalled();
-  await fireEvent.press(view.getByRole('button', { name: 'Re-centre' }));
-  expect(onRecentre).toHaveBeenCalledTimes(1);
+  try {
+    const view = await render(dock(true));
+    expect(view.queryByRole('button', { name: 'Re-centre' })).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Show route overview' }));
+    expect(onOverviewOrFollow).toHaveBeenCalledTimes(1);
+    await view.rerender(dock(false));
+    expect(view.queryByRole('button', { name: 'Show route overview' })).toBeNull();
+    expect(view.getAllByRole('button', { name: 'Re-centre' })).toHaveLength(1);
+    await fireEvent.press(view.getByRole('button', { name: 'Re-centre' }));
+    expect(onOverviewOrFollow).toHaveBeenCalledTimes(2);
+  } finally {
+    platform.restore();
+  }
 });
 
 test('iPhone trip summary leads with remaining time, groups ETA and distance, and keeps one named End control', async () => {
@@ -247,8 +276,15 @@ test('iPhone trip summary leads with remaining time, groups ETA and distance, an
     expect(view.getByText('End')).toBeTruthy();
     expect(view.getByText('Trip details')).toBeTruthy();
     await fireEvent.press(view.getByLabelText('Show trip details'));
-    expect(view.getAllByRole('button', { name: /End navigation/ })).toHaveLength(1);
-    await fireEvent.press(view.getByRole('button', { name: 'End navigation' }));
+    expect(view.queryByRole('button', { name: 'End navigation' })).toBeNull();
+    const tripActions = view.getAllByRole('button').map((button) => button.props.accessibilityLabel);
+    expect(tripActions.indexOf('End trip')).toBe(tripActions.indexOf('Share ETA') + 1);
+    expect(view.queryByText('Share ETA')).toBeNull();
+    expect(view.queryByText('Add stop')).toBeNull();
+    expect(view.getByText('End trip')).toBeTruthy();
+    await fireEvent.press(view.getByRole('button', { name: 'Share ETA' }));
+    expect(tripDetails.onShareEta).toHaveBeenCalledTimes(1);
+    await fireEvent.press(view.getByRole('button', { name: 'End trip' }));
     expect(onEnd).toHaveBeenCalledTimes(1);
   } finally {
     platform.restore();

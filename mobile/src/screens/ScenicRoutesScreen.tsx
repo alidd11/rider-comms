@@ -5,7 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radii, spacing, type } from '../theme';
+import { colors, MIN_TOUCH_TARGET, radii, spacing, type } from '../theme';
 import { CuratedRouteBrowser } from '../routes/CuratedRouteBrowser';
 import { ScreenHeader, ScreenHeaderAction } from '../components/ScreenHeader';
 import { RIDE_WINDOWS, type RideWindow, type RiderCoordinate } from '../routes/routeDiscovery';
@@ -127,12 +127,22 @@ export function ScenicRoutesScreen(): React.JSX.Element {
     });
   }, [canOpenRoute, navigation]);
 
+  const hasFilters = category !== 'all' || rideWindow !== 'all' || Boolean(query.trim()) || nearbyLoading;
+  const clearFilters = () => {
+    setQuery('');
+    setRideWindow('all');
+    void selectCategory('all');
+  };
+
   return (
-    <View style={styles.container}>
+    <View testID="scenic-routes-frame" style={[styles.container, { paddingLeft: insets.left, paddingRight: insets.right }]}>
       <ScrollView
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xxl }]}
         contentInsetAdjustmentBehavior="never"
+        alwaysBounceVertical={false}
         testID="scenic-routes-scroll"
         showsVerticalScrollIndicator={false}
       >
@@ -141,17 +151,20 @@ export function ScenicRoutesScreen(): React.JSX.Element {
           onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
           action={(
             <ScreenHeaderAction open={toolsOpen} onPress={() => setToolsOpen((value) => !value)}
-              label="Search and filter routes" closeLabel="Close route search and filters" icon="search" />
+              label="Filters" closeLabel="Close route filters" icon="options-outline" showLabel />
           )}
         />
 
         <ScrollView
+          alwaysBounceVertical={false}
+          alwaysBounceHorizontal={false}
+          overScrollMode="auto"
           keyboardShouldPersistTaps="handled"
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRow}
           style={styles.chipStrip}
-          accessibilityRole="tablist"
+          accessibilityLabel="Route categories"
         >
           {ROUTE_CATEGORIES.map((filter) => (
             <FilterChip
@@ -166,6 +179,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
 
         {toolsOpen ? (
           <View style={styles.routeTools}>
+            <Text accessibilityRole="header" style={styles.toolsLabel}>Search routes</Text>
             <View style={styles.routeSearch}>
               <Ionicons name="search" size={18} color={colors.textMuted} />
               <TextInput
@@ -180,7 +194,8 @@ export function ScenicRoutesScreen(): React.JSX.Element {
               />
               {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} hitSlop={8}><Ionicons name="close-circle" size={18} color={colors.textMuted} /></Pressable> : null}
             </View>
-            <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.durationRow} style={styles.chipStrip}>
+            <Text accessibilityRole="header" style={styles.toolsLabel}>Duration</Text>
+            <View style={styles.durationRow}>
               {RIDE_WINDOWS.map((filter) => (
                 <FilterChip
                   key={filter.value}
@@ -189,9 +204,13 @@ export function ScenicRoutesScreen(): React.JSX.Element {
                   onPress={() => setRideWindow(filter.value)}
                 />
               ))}
-            </ScrollView>
+            </View>
           </View>
         ) : null}
+
+        {hasFilters ? <Pressable accessibilityRole="button" onPress={clearFilters} style={({ pressed }) => [styles.clearFilters, pressed && styles.chipPressed]}>
+          <Text style={styles.clearLabel}>Clear route filters</Text>
+        </Pressable> : null}
 
         <CuratedRouteBrowser
           rideWindow={rideWindow}
@@ -221,9 +240,12 @@ const styles = StyleSheet.create({
   routeTools: { gap: spacing.sm, padding: spacing.sm, borderRadius: radii.md, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   routeSearch: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, borderRadius: radii.md, backgroundColor: colors.background, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   routeSearchInput: { ...type.body, flex: 1, minHeight: 44, color: colors.textPrimary, fontSize: 14 },
-  durationRow: { gap: spacing.xs, paddingRight: spacing.sm },
+  durationRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  toolsLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '700' },
+  clearFilters: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: MIN_TOUCH_TARGET },
+  clearLabel: { ...type.button, color: colors.accentInk },
   chip: {
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
     flexDirection: 'row',
     gap: spacing.xs,
     paddingHorizontal: 11,

@@ -372,10 +372,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       <View style={styles.backgroundShade} />
       <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
+          alwaysBounceHorizontal={false}
+          overScrollMode="auto"
           testID="auth-scroll"
           // Keep true overflow scrollable for the keyboard and Dynamic Type.
           // When the form fits, don't move the page just because it was dragged.
-          alwaysBounceVertical={ios ? false : undefined}
+          alwaysBounceVertical={false}
           bounces={ios ? false : undefined}
           keyboardShouldPersistTaps="handled"
           contentInsetAdjustmentBehavior="never"

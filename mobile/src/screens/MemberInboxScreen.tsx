@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -30,6 +30,8 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(Date.now);
+  const [viewportHeight, setViewportHeight] = React.useState(0);
+  const [contentHeight, setContentHeight] = React.useState(0);
   const focus = React.useRef<object | null>(null);
   const pending = React.useRef<object | null>(null);
 
@@ -73,23 +75,6 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
     return () => { focus.current = null; };
   }, [reload]));
 
-  const changeOffers = (enabled: boolean) => run('offers', async (isCurrent) => {
-    const saved = await client.setMemberInboxOffers(enabled);
-    if (!isCurrent()) return;
-    setSnapshot((current) => current && {
-      offersEnabled: saved.offersEnabled,
-      items: current.items.filter((item) => saved.offersEnabled || item.kind !== 'offer'),
-    });
-    if (saved.offersEnabled) {
-      try {
-        const loaded = await client.getMemberInbox();
-        if (isCurrent()) setSnapshot(loaded);
-      } catch {
-        if (isCurrent()) setError('Offers are on, but your inbox couldn’t refresh.');
-      }
-    }
-  }, 'Couldn’t update offers. Refresh your inbox to check the current setting.');
-
   const markRead = (item: MemberInboxItem) => run(item.id, async (isCurrent) => {
     const receipt = await client.markMemberInboxRead(item.id);
     if (isCurrent()) setSnapshot((current) => current && {
@@ -120,28 +105,39 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
 
   const items = snapshot?.items.filter((item) => item.endsAt > now && (item.kind === 'update' || snapshot.offersEnabled)) ?? [];
   const loading = Boolean(riderId) && !snapshot && !error;
+  // Let native measure the full content, including large text and safe areas.
+  // Allow for fractional layout rounding; an empty or short inbox stays still.
+  const needsScroll = viewportHeight > 0 && contentHeight > viewportHeight + 1;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }]}>
+    <ScrollView
+      testID="member-inbox-scroll"
+      style={styles.screen}
+      contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }]}
+      contentInsetAdjustmentBehavior="never"
+      onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+      onContentSizeChange={(_width, height) => setContentHeight(height)}
+      scrollEnabled={needsScroll}
+      alwaysBounceVertical={false}
+      alwaysBounceHorizontal={false}
+      overScrollMode="auto"
+    >
       <ScreenHeader title="Inbox" onBack={onBack} backLabel="Back to menu" />
       {riderId ? <Pressable accessibilityRole="button" onPress={onDecisions} style={({ pressed }) => [styles.action, pressed && pressedFeedback]}>
         <Text style={styles.actionText}>Decisions about your account</Text>
       </Pressable> : null}
-      <View style={styles.preference}>
-        <Text style={[styles.secondary, styles.intro]}>Updates from Rider Comms.</Text>
-        {snapshot && !error ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Refresh inbox"
-            accessibilityState={{ busy: busy === 'load', disabled: busy !== null }}
-            disabled={busy !== null}
-            style={({ pressed }) => [styles.action, pressed && pressedFeedback]}
-            onPress={() => void reload()}
-          >
-            <Text style={styles.actionText}>{busy === 'load' ? 'Refreshing…' : 'Refresh'}</Text>
-          </Pressable>
-        ) : null}
-      </View>
+      {snapshot && !error ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Refresh inbox"
+          accessibilityState={{ busy: busy === 'load', disabled: busy !== null }}
+          disabled={busy !== null}
+          style={({ pressed }) => [styles.action, pressed && pressedFeedback]}
+          onPress={() => void reload()}
+        >
+          <Text style={styles.actionText}>{busy === 'load' ? 'Refreshing…' : 'Refresh'}</Text>
+        </Pressable>
+      ) : null}
       {loading ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading inbox" /> : null}
       {!riderId ? <Text style={styles.secondary}>Sign in to view your inbox.</Text> : null}
       {error ? (
@@ -154,7 +150,7 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
       ) : null}
       {snapshot ? (
         <>
-          {items.length === 0 ? <Text style={styles.secondary}>No messages yet.</Text> : null}
+          {items.length === 0 && !error ? <View style={[menuChrome.card, styles.card]}><Text style={styles.title}>No messages yet.</Text></View> : null}
           {items.map((item) => {
             const unread = item.readAt === null;
             const date = displayDate(item.startsAt);
@@ -178,22 +174,6 @@ function InboxContent({ riderId, client, onBack, onDecisions }: { riderId: strin
               </View>
             );
           })}
-          <View style={[menuChrome.card, styles.card]}>
-            <View style={styles.preference}>
-              <Text style={styles.preferenceLabel}>Show offers</Text>
-              <Switch
-                testID="inbox-offers-switch"
-                accessibilityLabel="Show offers"
-                accessibilityHint="Shows offers in your inbox only"
-                accessibilityState={{ busy: busy === 'offers', disabled: busy !== null }}
-                value={snapshot.offersEnabled}
-                disabled={busy !== null}
-                onValueChange={(value) => void changeOffers(value)}
-                trackColor={{ true: colors.accent }}
-              />
-            </View>
-            <Text style={styles.secondary}>{busy === 'offers' ? 'Updating your preference…' : 'Optional. Updates still appear when offers are off.'}</Text>
-          </View>
         </>
       ) : null}
     </ScrollView>
@@ -207,10 +187,7 @@ const styles = StyleSheet.create({
   title: { ...type.subheading, color: colors.textPrimary },
   body: { ...type.body, color: colors.textPrimary },
   secondary: { ...type.caption, color: colors.textSecondary },
-  intro: { flex: 1, minWidth: 0 },
   error: { ...type.body, color: colors.danger },
   action: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: MIN_TOUCH_TARGET },
   actionText: { ...type.button, color: colors.accentInk },
-  preference: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  preferenceLabel: { ...type.subheading, color: colors.textPrimary, flex: 1, minWidth: 0 },
 });

@@ -18,8 +18,9 @@ import Svg, { Circle, Polyline as SvgPolyline } from 'react-native-svg';
 import MapView, { Marker, Polyline as MapPolyline } from 'react-native-maps';
 import { useAuth } from '../auth/AuthContext';
 import type { InAppNavigationRoute } from '../api/directions';
-import { colors, spacing, pressedFeedback } from '../theme';
+import { colors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
 import { styles } from './CuratedRouteBrowser.styles';
+import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from '../screens/mapSheetSurface';
 import { useSettings } from '../settings/SettingsContext';
 import { RouteStopPins } from '../screens/RouteStopPins';
 import {
@@ -112,6 +113,9 @@ function RouteOverview({
   onNavigateFullRoute: (route: CuratedRoute) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const inPanel = Platform.OS === 'ios' && height >= COMPACT_MAP_SHEET_MIN_HEIGHT;
+  const controlsTop = (inPanel ? 0 : insets.top) + spacing.sm;
   const { client } = useAuth();
   const { routeAvoidance: { highways, tolls, ferries } } = useSettings();
   const [roadPreview, setRoadPreview] = React.useState<InAppNavigationRoute | null>(null);
@@ -181,11 +185,28 @@ function RouteOverview({
 
 
   return (
-    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={styles.overviewRoot}>
+    <Modal
+      visible
+      animationType="slide"
+      transparent={inPanel}
+      presentationStyle={inPanel ? 'overFullScreen' : 'fullScreen'}
+      onRequestClose={onClose}
+    >
+      <View
+        testID="scenic-route-overview-panel"
+        accessibilityViewIsModal
+        style={[styles.overviewRoot, inPanel && [
+          styles.overviewPanel, mapSheetSurface.shape, mapSheetSurface.fill,
+          { marginTop: mapSheetTopInset(height, insets.top) },
+        ]]}
+      >
         <ScrollView
+          alwaysBounceHorizontal={false}
+          overScrollMode="auto"
           contentContainerStyle={[styles.overviewScroll, { paddingBottom: insets.bottom + spacing.xxl }]}
-          contentInsetAdjustmentBehavior="automatic"
+          contentInsetAdjustmentBehavior="never"
+          alwaysBounceVertical={false}
+          testID="scenic-route-overview-scroll"
         >
           <View style={styles.overviewHero}>
             {imageFailed ? (
@@ -196,14 +217,21 @@ function RouteOverview({
               <Image source={showHeroImage ? { uri: heroImageUri } : routeCardImageSource(route.id)} style={styles.overviewImage} resizeMode="cover" fadeDuration={0} accessibilityLabel={route.image.alt} onError={() => setImageFailed(true)} />
             )}
             <View style={styles.overviewShade} />
-            <View style={styles.heroCopy}>
+            <View testID="scenic-route-hero-copy" style={[styles.heroCopy, {
+              paddingTop: controlsTop + MIN_TOUCH_TARGET,
+              paddingLeft: insets.left + spacing.lg,
+              paddingRight: insets.right + spacing.lg,
+            }]}>
               <Text style={styles.heroRegion}>{route.region}</Text>
               <Text style={styles.heroTitle}>{route.name}</Text>
               <Text style={styles.heroRoad}>{route.road}</Text>
             </View>
           </View>
 
-          <View style={styles.overviewBody}>
+          <View style={[styles.overviewBody, {
+            paddingLeft: insets.left + spacing.lg,
+            paddingRight: insets.right + spacing.lg,
+          }]}>
             <View style={styles.metaStrip}>
               <MetaItem icon="navigate-outline" value={`${roadEstimate?.miles ?? route.distanceMiles} mi`} label={roadEstimate ? "Route distance" : "Guide distance"} />
               <MetaItem icon="time-outline" value={`${roadEstimate?.minutes ?? route.estimatedDurationMinutes} min`} label={roadEstimate ? "Drive estimate" : "Guide time"} />
@@ -372,7 +400,7 @@ function RouteOverview({
           accessibilityRole="button"
           accessibilityLabel="Close route overview"
           onPress={onClose}
-          style={({ pressed }) => [styles.closeButton, { top: insets.top + spacing.sm }, pressed && pressedFeedback]}
+          style={({ pressed }) => [styles.closeButton, { top: controlsTop, right: insets.right + spacing.md }, pressed && pressedFeedback]}
         >
           <Ionicons name="close" size={22} color="#FFFFFF" />
         </Pressable>

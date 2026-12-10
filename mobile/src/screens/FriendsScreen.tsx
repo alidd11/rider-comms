@@ -1,6 +1,7 @@
 import * as React from 'react';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { listSignature, useListLayoutAnimation } from '../components/useListLayoutAnimation';
-import { View, Text, TextInput, Pressable, ScrollView, Alert, ActivityIndicator, Modal, Linking, RefreshControl, Share, Animated, useWindowDimensions } from 'react-native';
+import { Platform, View, Text, TextInput, Pressable, Alert, ActivityIndicator, Modal, Linking, Share, Animated } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { CommonActions, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
@@ -18,7 +19,8 @@ import { useAuth } from '../auth/AuthContext';
 import { DEFAULT_AVATAR_ID } from '../settings/avatars';
 import { RideBar } from '../ride/RideBar';
 import { useRide } from '../ride/RideContext';
-import { ScreenHeader, ScreenHeaderAction } from '../components/ScreenHeader';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { FriendsListScroll, FriendsSearchTools } from './FriendsListChrome';
 import { RiderAvatar } from '../components/RiderAvatar';
 import { openRiderSafetyMenu } from '../safety/riderSafetyActions';
 import type { PublicRiderProfile, RideMemberLocation } from '../api/client';
@@ -427,8 +429,8 @@ function FriendProfileModal({
               accessibilityRole="button"
               accessibilityLabel="Message rider"
             >
-              <Ionicons name="chatbubble-outline" size={21} color={colors.accent} />
-              <Text style={styles.profileActionText}>Message</Text>
+              <RiderActionGlyph action="message" androidSize={21} color={colors.accent} />
+              {Platform.OS !== 'ios' && <Text style={styles.profileActionText}>Message</Text>}
             </Pressable>
             <Pressable
               style={({ pressed }) => [
@@ -460,7 +462,7 @@ function FriendProfileModal({
               accessibilityState={{ disabled: !inActiveRide || locationShareBusy, selected: shareRideLocation && inActiveRide }}
               accessibilityHint={inActiveRide ? 'Shares your location with everyone in your current group ride, not just this rider.' : 'Available when you are in the same group ride.'}
             >
-              <Ionicons name="navigate-outline" size={21} color={inActiveRide ? colors.accent : colors.textMuted} />
+              {Platform.OS !== 'ios' && <Ionicons name="navigate-outline" size={21} color={inActiveRide ? colors.accent : colors.textMuted} />}
               <Text style={styles.profileActionText}>{inActiveRide && shareRideLocation ? 'Sharing location' : 'Share location'}</Text>
             </Pressable>
             <Pressable
@@ -471,8 +473,8 @@ function FriendProfileModal({
               accessibilityLabel={rideLocation ? 'View rider on map' : 'Rider location not shared'}
               accessibilityState={{ disabled: !rideLocation }}
             >
-              <Ionicons name="location-outline" size={21} color={rideLocation ? colors.accent : colors.textMuted} />
-              <Text style={styles.profileActionText}>Map</Text>
+              <RiderActionGlyph action="location" androidSize={21} color={rideLocation ? colors.accent : colors.textMuted} />
+              {Platform.OS !== 'ios' && <Text style={styles.profileActionText}>Map</Text>}
             </Pressable>
             <Pressable
               style={({ pressed }) => [styles.profileAction, pressed && styles.profileActionPressed]}
@@ -480,8 +482,8 @@ function FriendProfileModal({
               accessibilityRole="button"
               accessibilityLabel="More rider actions"
             >
-              <Ionicons name="ellipsis-horizontal" size={22} color={colors.textSecondary} />
-              <Text style={styles.profileActionText}>More</Text>
+              <RiderActionGlyph action="more" color={colors.textSecondary} />
+              {Platform.OS !== 'ios' && <Text style={styles.profileActionText}>More</Text>}
             </Pressable>
           </View>
 
@@ -562,7 +564,6 @@ export function FriendsScreen(): React.JSX.Element {
   const [query, setQuery] = React.useState('');
   const [selectedProfile, setSelectedProfile] = React.useState<FriendSummary | null>(null);
   const [addOpen, setAddOpen] = React.useState(false);
-  const { fontScale } = useWindowDimensions();
   const { handle: myHandle } = useSettings();
   // Pending requests already fill the screen; the "build your circle"
   // prompt is for a genuinely empty list (and a search still says so).
@@ -600,11 +601,7 @@ export function FriendsScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.md }]}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} tintColor={colors.accent} />}
-      >
+      <FriendsListScroll topInset={insets.top} loading={loading} onRefresh={() => void refresh()}>
         <ScreenHeader
           title="Friends"
           onBack={() => {
@@ -617,26 +614,10 @@ export function FriendsScreen(): React.JSX.Element {
           }}
           backLabel={openedFromMenu ? 'Back to menu' : 'Back to map'}
           backTestID={openedFromMenu ? 'friends-back-to-menu' : undefined}
-          action={(
-            <ScreenHeaderAction open={addOpen} onPress={() => setAddOpen((value) => !value)}
-              label="Add friend" closeLabel="Close add friend" icon="person-add-outline" showLabel={fontScale < 1.35} />
-          )}
         />
 
-        <View style={styles.friendSearchRow}>
-          <Ionicons name="search" size={19} color={colors.textMuted} />
-          <TextInput
-            style={styles.friendSearchInput}
-            accessibilityLabel="Search friends"
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search friends"
-            placeholderTextColor={colors.textMuted}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} hitSlop={8}><Ionicons name="close-circle" size={19} color={colors.textMuted} /></Pressable> : null}
-        </View>
+        <FriendsSearchTools query={query} onChangeQuery={setQuery} addOpen={addOpen}
+          onToggleAdd={() => setAddOpen(value => !value)} />
 
         {addOpen ? (
           <View style={[styles.section, styles.addPanel]}>
@@ -721,7 +702,7 @@ export function FriendsScreen(): React.JSX.Element {
         {friends.length > 0 && friends.length < 4 && !query.trim() ? (
           <FriendInviteCard handle={myHandle} onAdd={() => setAddOpen(true)} />
         ) : null}
-      </ScrollView>
+      </FriendsListScroll>
 
       <View style={{ paddingBottom: insets.bottom }}>
         <RideBar />

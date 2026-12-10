@@ -305,6 +305,10 @@ test('the Petrol shortcut opens directly to nearby search without focusing the k
     expect(focus).not.toHaveBeenCalled();
     expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
     expect(screen.getByRole('button', { name: 'Type a place or address' })).toBeTruthy();
+    const back = screen.getByTestId('place-search-back-to-map');
+    expect(back).toBe(screen.getByRole('button', { name: 'Back to map' }));
+    await fireEvent.press(back);
+    expect(screen.queryByTestId('place-search-back-to-map')).toBeNull();
   } finally {
     dismiss.mockRestore();
     focus.mockRestore();

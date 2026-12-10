@@ -24,6 +24,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, elevation, pressedFeedback } from '../theme';
 import { styles } from './PlaceSearchBar.styles';
+import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from './mapSheetSurface';
 import { isSearchQueryValid, IOS_PETROL_SEARCH_RADIUS_METERS, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../api/places';
 import type { PlaceResult, PlaceSearchFailure, PlaceSuggestion } from '../api/places';
 import { nearbySearchCacheKey, PlacesCache, wrapPlacesSearchWithCache } from '../api/placesCache';
@@ -70,7 +71,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   onSave?: (slot: SavedPlaceSlot, place: PlaceResult | null, riderQuery?: string) => void;
   /** False hides the Where to? bar, for search opened only from code (Settings). */
   showBar?: boolean;
-}>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true }, ref): React.JSX.Element {
+  onMapSearchVisibilityChange?: (visible: boolean) => void;
+}>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true, onMapSearchVisibilityChange }, ref): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const { client, riderId } = useAuth();
@@ -105,9 +107,13 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   // not an interactive area or a second provider search.
   const presentsOverMap = appleSearch && showBar;
   const idleDiscovery = presentsOverMap && !saveAs && !query && !focusTypedSearch;
-  const compactBrowse = presentsOverMap && !saveAs && (activeCategory !== null || idleDiscovery) && windowHeight >= 700;
+  const compactBrowse = presentsOverMap && !saveAs && (activeCategory !== null || idleDiscovery) && windowHeight >= COMPACT_MAP_SHEET_MIN_HEIGHT;
   const typeFromBrowse = appleSearch && (activeCategory !== null || idleDiscovery);
   const locationRequired = !near && (!appleSearch || activeCategory !== null);
+  const mapSearchShowing = presentsOverMap && open;
+  React.useLayoutEffect(() => {
+    onMapSearchVisibilityChange?.(mapSearchShowing);
+  }, [mapSearchShowing, onMapSearchVisibilityChange]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -364,7 +370,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   return (
     <>
-      {showBar ? (
+      {showBar && !mapSearchShowing ? (
         <Pressable accessibilityRole="button"
           style={({ pressed }) => [styles.collapsed, elevation.raised, pressed && styles.pressed]}
           onPress={() => {
@@ -396,14 +402,14 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
           style={[
             styles.screen,
             compactBrowse
-              ? [styles.nearbySheet, { marginTop: Math.max(insets.top + 56, Math.round(windowHeight * 0.22)) }]
+              ? [styles.nearbySheet, mapSheetSurface.shape, mapSheetSurface.fill, { marginTop: mapSheetTopInset(windowHeight, insets.top) }]
               : { paddingTop: insets.top },
           ]}
           accessibilityViewIsModal
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.header}>
-            <Pressable accessibilityRole="button" style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={close} accessibilityLabel="Back to map">
+            <Pressable accessibilityRole="button" style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={close} accessibilityLabel="Back to map" testID="place-search-back-to-map">
               <Ionicons name="chevron-back" size={23} color={colors.textPrimary} />
             </Pressable>
             <View style={styles.inputShell}>
@@ -477,19 +483,25 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               </Pressable>
             </View>
           ) : null}
+          {idleDiscovery && (
+            <Text accessibilityRole="header" style={styles.discoveryHeading}>Discover nearby</Text>
+          )}
           {!saveAs && categoryViewportWidth > 0 && categoryContentWidth > categoryViewportWidth + 1 ? (
             <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.categoryBrowseHint}>
               Swipe to browse categories
             </Text>
           ) : null}
           <ScrollView
+            alwaysBounceVertical={false}
+            alwaysBounceHorizontal={false}
+            overScrollMode="auto"
             horizontal
             testID="search-category-strip"
             showsHorizontalScrollIndicator
             keyboardShouldPersistTaps="handled"
             onLayout={(event) => setCategoryViewportWidth(event.nativeEvent.layout.width)}
             onContentSizeChange={(width) => setCategoryContentWidth(width)}
-            contentContainerStyle={styles.categories}
+            contentContainerStyle={[styles.categories, idleDiscovery && styles.discoveryCategories]}
             style={saveAs ? styles.hidden : styles.categoryStrip}
           >
             {CATEGORIES.map((category) => {
@@ -497,7 +509,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
               return (
                 <Pressable
                   key={category.label}
-                  style={({ pressed }) => [styles.category, active && styles.categoryActive, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.category, idleDiscovery && styles.discoveryCategory, active && styles.categoryActive, pressed && styles.pressed]}
                   onPress={() => chooseCategory(category)}
                   accessibilityRole="button"
                   accessibilityLabel={category.label}
@@ -512,6 +524,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
           {!query && !saveAs && appleSearch && recentQueries.length > 0 ? (
             <FlatList
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
               data={recentQueries}
               keyExtractor={(item) => item}
               keyboardShouldPersistTaps="handled"
@@ -540,6 +555,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             />
           ) : !query && recentPlaces.length > 0 ? (
             <FlatList
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
               data={recentPlaces}
               keyExtractor={(item) => `recent-${item.id}`}
               keyboardShouldPersistTaps="handled"
@@ -559,10 +577,13 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             saveAs ? (
               <SearchState icon={saveAs === 'home' ? 'home-outline' : 'briefcase-outline'} title={`Search for your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address`} copy={`${SAVED_PLACE_LABELS[saveAs]} stays one tap away in Where to. Press and hold it there to change it.`} />
             ) : (
-              <SearchState icon="navigate-outline" title="Where do you want to go?" copy="Search by place or address, or choose a nearby category above." />
+              idleDiscovery ? null : <SearchState icon="navigate-outline" title="Where do you want to go?" copy="Search by place or address, or choose a nearby category above." />
             )
           ) : (
             <FlatList<PlaceResult | PlaceSuggestion>
+              alwaysBounceVertical={false}
+              alwaysBounceHorizontal={false}
+              overScrollMode="auto"
               data={visibleResults}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"

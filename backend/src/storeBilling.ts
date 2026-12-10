@@ -85,6 +85,7 @@ const APPLE_PRODUCTION = 'https://api.storekit.apple.com';
 const APPLE_SANDBOX = 'https://api.storekit-sandbox.apple.com';
 const APPLE_REQUEST_TIMEOUT_MS = 8_000;
 const APPLE_TRANSACTION_NOT_FOUND = 4040010;
+const APPLE_PRODUCTION_UNAUTHORIZED = Symbol('apple_production_unauthorized');
 // App Store Server API subscription status values.
 const APPLE_STATUS_ACTIVE = 1;
 const APPLE_STATUS_GRACE_PERIOD = 4;
@@ -145,6 +146,7 @@ export class AppleStoreVerifier implements StoreVerifier {
         environment,
         upstreamStatus: response.status,
       });
+      if (host === APPLE_PRODUCTION && response.status === 401) return APPLE_PRODUCTION_UNAUTHORIZED;
       throw new StoreVerificationError('store_unavailable', 502);
     }
     try {
@@ -161,15 +163,21 @@ export class AppleStoreVerifier implements StoreVerifier {
 
   async verify(transactionId: string): Promise<StoreSubscriptionState> {
     if (!/^\d{1,32}$/.test(transactionId)) throw new StoreVerificationError('invalid_transaction');
-    // App Review and TestFlight buy in the sandbox with release builds, so a
-    // transaction the production API doesn't know is looked up there too.
+    // App Review and TestFlight buy in the sandbox. Until the first public
+    // release Apple can deny production access even with a working key.
     let environment: StoreSubscriptionState['environment'] = 'production';
     let body = await this.statuses(APPLE_PRODUCTION, transactionId);
-    if (body === null) {
+    const productionUnauthorized = body === APPLE_PRODUCTION_UNAUTHORIZED;
+    if (body === null || productionUnauthorized) {
       environment = 'sandbox';
       body = await this.statuses(APPLE_SANDBOX, transactionId);
     }
-    if (body === null) throw new StoreVerificationError('transaction_not_found', 404);
+    if (body === null) {
+      // An unavailable production lookup must not be reported as an empty
+      // restore just because the transaction wasn't in the sandbox.
+      if (productionUnauthorized) throw new StoreVerificationError('store_unavailable', 502);
+      throw new StoreVerificationError('transaction_not_found', 404);
+    }
     const { bundleId, data } = body as { bundleId?: unknown; data?: unknown };
     if (bundleId !== this.credentials.bundleId || !Array.isArray(data)) throw new StoreVerificationError('invalid_transaction');
 
@@ -185,6 +193,11 @@ export class AppleStoreVerifier implements StoreVerifier {
         const productId = String(transaction.productId ?? '');
         const tier = tierForProductId(productId, 'apple');
         if (!tier || transaction.bundleId !== this.credentials.bundleId) continue;
+        const accountToken = typeof transaction.appAccountToken === 'string' ? transaction.appAccountToken.toLowerCase() : null;
+        // A positive sandbox response is sufficient after a production 401
+        // only for an Apple-reported sandbox transaction tied to an account.
+        if (productionUnauthorized && (transaction.environment !== 'Sandbox'
+          || !accountToken || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(accountToken))) continue;
         const originalId = String(transaction.originalTransactionId ?? '');
         const expiration = Number(transaction.expiresDate);
         if (!/^\d{1,32}$/.test(originalId) || !Number.isSafeInteger(expiration) || expiration <= 0) {
@@ -204,13 +217,16 @@ export class AppleStoreVerifier implements StoreVerifier {
           expiresAt,
           active: statusActive && !revoked && expiresAt > this.now(),
           willRenew: renewal.autoRenewStatus === 1,
-          accountToken: typeof transaction.appAccountToken === 'string' ? transaction.appAccountToken.toLowerCase() : null,
+          accountToken,
           environment,
         });
       }
     }
     const best = candidates.find((candidate) => candidate.active) ?? candidates[0];
-    if (!best || !best.originalId) throw new StoreVerificationError('transaction_not_found', 404);
+    if (!best || !best.originalId) {
+      if (productionUnauthorized) throw new StoreVerificationError('store_unavailable', 502);
+      throw new StoreVerificationError('transaction_not_found', 404);
+    }
     return best;
   }
 }

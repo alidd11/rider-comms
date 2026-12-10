@@ -437,6 +437,9 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       )}
 
       <FlatList
+        alwaysBounceVertical={false}
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
         ref={listRef}
         data={messages}
         keyExtractor={(m) => m.id}

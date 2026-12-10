@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { RiderActionGlyph } from './RiderActionGlyph';
 import { View, Text, StyleSheet, Pressable, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { StyleProp, ViewStyle } from 'react-native';
@@ -22,7 +23,7 @@ export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go bac
     <View style={[styles.header, ios && styles.iosHeader, style]}>
       {onBack ? (
         <Pressable testID={backTestID} accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={ios ? undefined : 8} style={({ pressed }) => [styles.back, ios && styles.iosBack, pressed && pressedFeedback]}>
-          <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
+          <RiderActionGlyph action="back" size={24} androidSize={26} />
         </Pressable>
       ) : null}
       <View style={styles.copy}>
@@ -44,16 +45,17 @@ type ScreenHeaderActionProps = {
 
 /** A tool toggle is not a primary button, even while its panel is open. */
 export function ScreenHeaderAction({ open, onPress, label, closeLabel, icon, showLabel = false }: ScreenHeaderActionProps) {
+  const showText = Platform.OS !== 'ios' && showLabel && !open;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={open ? closeLabel : label}
       accessibilityState={{ expanded: open }}
       onPress={onPress}
-      style={({ pressed }) => [styles.toolButton, showLabel && !open && styles.labelledToolButton, open && styles.toolButtonOpen, pressed && pressedFeedback]}
+      style={({ pressed }) => [styles.toolButton, showText && styles.labelledToolButton, open && styles.toolButtonOpen, pressed && pressedFeedback]}
     >
-      <Ionicons name={open ? 'close' : icon} size={showLabel && !open ? 17 : 21} color={colors.textPrimary} />
-      {showLabel && !open ? <Text style={styles.toolLabel}>{label}</Text> : null}
+      {open ? <RiderActionGlyph action="close" androidSize={21} /> : <Ionicons name={icon} size={showText ? 17 : 22} color={colors.textPrimary} accessible={false} />}
+      {showText ? <Text style={styles.toolLabel}>{label}</Text> : null}
     </Pressable>
   );
 }

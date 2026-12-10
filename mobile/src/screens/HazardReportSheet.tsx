@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { View, Text, Pressable, Modal, StyleSheet, Animated, ScrollView, useWindowDimensions } from 'react-native';
+import { View, Text, Pressable, Modal, Platform, StyleSheet, Animated, ScrollView, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { HazardType } from '@rider-comms/shared';
+import { mapSheetSurface } from './mapSheetSurface';
 import { colors, spacing, radii, type, pressedFeedback, MIN_TOUCH_TARGET } from '../theme';
 import { HazardIcon } from '../components/HazardIcon';
 import { SHEET_GRAB_ZONE, useDragToDismiss } from '../components/useDragToDismiss';
@@ -93,7 +94,7 @@ export function HazardReportSheet({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable accessible={false} style={styles.backdrop} onPress={onClose}>
         <Animated.View style={{ transform: [{ translateY: sheetDrag.translateY }] }}>
-        <Pressable accessible={false} style={[styles.sheet, { maxHeight: height - insets.top, paddingBottom: insets.bottom + spacing.md }]} onPress={(e) => e.stopPropagation()}>
+        <Pressable testID="hazard-report-surface" accessible={false} style={[styles.sheet, Platform.OS === 'ios' && [mapSheetSurface.shape, mapSheetSurface.fill], { maxHeight: height - insets.top, paddingBottom: insets.bottom + spacing.md }]} onPress={(e) => e.stopPropagation()}>
           <View {...sheetDrag.panHandlers} style={SHEET_GRAB_ZONE}><View style={styles.handle} /></View>
           <View style={styles.header}>
             <View style={styles.headerCopy}>
@@ -126,7 +127,7 @@ export function HazardReportSheet({
                   <Text style={styles.categoryBackLabel}>All report types</Text>
                 </Pressable>
               ) : null}
-              <ScrollView style={styles.gridScroll} contentContainerStyle={styles.grid}>
+              <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={styles.gridScroll} contentContainerStyle={styles.grid}>
                 {choices.map((type) => {
                   const meta = HAZARD_TYPE_META[type];
                   const opensPoliceTypes = confirmBeforeSending && !showPoliceTypes && type === 'police';

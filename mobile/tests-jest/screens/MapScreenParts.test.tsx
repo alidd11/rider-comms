@@ -5,6 +5,7 @@ import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { RidingHud } from '../../src/screens/RidingHud';
 import { NavigationBanner, NavigationControls, NavigationRecentreButton, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
 import { ArrivalCard, DestinationCard, RoutePreviewSheet, RoutePreviewTopBar } from '../../src/screens/MapPlaceCards';
+import { mapSheetSurface } from '../../src/screens/mapSheetSurface';
 import { ROUTE_UPDATED_NOTICE } from '../../src/screens/useInAppNavigation';
 
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
@@ -182,6 +183,21 @@ const PREVIEW = {
   ],
   index: 0,
 };
+
+test('can dock the route preview in the same frame as map search while clearing the home indicator', async () => {
+  const onStart = jest.fn();
+  const view = await render(
+    <RoutePreviewSheet fused bottom={42} preview={PREVIEW} unitSystem="mi" onChoose={jest.fn()} onStart={onStart} onShare={jest.fn()} />,
+  );
+  expect(StyleSheet.flatten(view.getByTestId('route-preview').props.style)).toMatchObject({
+    ...StyleSheet.flatten(mapSheetSurface.shape),
+    ...StyleSheet.flatten(mapSheetSurface.fill),
+    ...StyleSheet.flatten(mapSheetSurface.dock),
+    paddingBottom: 42,
+  });
+  await fireEvent.press(view.getByTestId('route-preview-start'));
+  expect(onStart).toHaveBeenCalledTimes(1);
+});
 
 test('the route preview card: the chosen way, Start, Share, the other ways, and three sizes', async () => {
   const onChoose = jest.fn();
