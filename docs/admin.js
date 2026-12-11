@@ -139,6 +139,11 @@
   let chartSeq = 0;
   // Ignore responses from a section or filter the staff member has already left.
   let renderGeneration = 0;
+  let resetPrivateCaseFollowUps = null;
+  function clearPrivateCaseFollowUps() {
+    resetPrivateCaseFollowUps?.();
+    resetPrivateCaseFollowUps = null;
+  }
   const isCurrentRender = (generation) => generation === renderGeneration;
   let displayedKey = null;
   /** Inbox items on screen, so a background check can offer the new ones. */
@@ -196,7 +201,7 @@
     }
   }
 
-  async function request(method, path, body) {
+  async function request(method, path, body, signal) {
     const headers = { Authorization: `Bearer ${session.token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -205,6 +210,7 @@
       credentials: 'omit',
       redirect: 'error',
       cache: 'no-store',
+      signal,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await response.json().catch(() => ({}));
@@ -323,6 +329,62 @@
     ]);
   }
 
+  const staffPasskeysSupported = () => location.origin === 'https://staff.btslabs.co.uk'
+    && typeof globalThis.PublicKeyCredential?.parseCreationOptionsFromJSON === 'function'
+    && typeof globalThis.PublicKeyCredential?.parseRequestOptionsFromJSON === 'function'
+    && typeof globalThis.PublicKeyCredential?.prototype?.toJSON === 'function'
+    && !!navigator.credentials;
+
+  function passkeySection(dialog) {
+    const status = el('p', { class: 'card-description', role: 'status', text: 'Loading your passkeys…' });
+    const list = el('div');
+    const add = el('button', { type: 'button', class: 'button', text: 'Add a passkey', disabled: true });
+    const section = el('fieldset', { class: 'alert-prefs', hidden: true }, [
+      el('legend', { text: 'Passkeys' }),
+      el('p', { class: 'card-description', text: 'Use a passkey instead of an authenticator code after entering your password. Keep a backup passkey or your existing recovery codes.' }),
+      list, status, add,
+    ]);
+    async function refresh() {
+      const result = await api('GET', '/admin/passkeys');
+      if (!dialog.open) return;
+      section.hidden = false;
+      status.textContent = result.passkeys.length ? '' : 'No passkeys added.';
+      list.replaceChildren(...result.passkeys.map((key, index) => {
+        const label = `Passkey ${index + 1} · ${new Date(key.createdAt).toLocaleDateString()}`;
+        const remove = el('button', { type: 'button', class: 'button', text: 'Remove', 'aria-label': `Remove ${label}` });
+        remove.addEventListener('click', async () => {
+          if (!window.confirm(`Remove ${label}? Your other sign-in methods will still work.`)) return;
+          remove.disabled = true;
+          try { await api('POST', '/admin/passkeys/remove', { id: key.id }); await refresh(); }
+          catch { status.textContent = 'The passkey couldn’t be removed. Try again.'; remove.disabled = false; }
+        });
+        return el('p', {}, [el('span', { text: label + ' ' }), remove]);
+      }));
+      add.disabled = result.passkeys.length >= 5;
+    }
+    add.addEventListener('click', async () => {
+      add.disabled = true;
+      status.textContent = 'Waiting for your device…';
+      try {
+        const { options } = await api('POST', '/admin/passkeys/begin', {});
+        if (!dialog.open) return;
+        const key = await navigator.credentials.create({
+          publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options),
+        });
+        if (!dialog.open) return;
+        if (!key) throw new Error('Passkey was cancelled.');
+        await api('POST', '/admin/passkeys/verify', { credential: key.toJSON() });
+        await refresh();
+        status.textContent = 'Passkey added.';
+      } catch {
+        status.textContent = 'Passkey setup wasn’t completed. Your authenticator codes still work.';
+        add.disabled = false;
+      }
+    });
+    void refresh().catch(() => {}); // Disabled feature is not shown.
+    return section;
+  }
+
   /** Account security: turn two-step sign-in on (with recovery codes) or off. */
   async function openSecurityDialog() {
     const body = el('div', { class: 'dialog-body' }, [el('h2', { class: 'card-title', id: 'securityTitle', text: 'Account security' })]);
@@ -354,6 +416,7 @@
         el('p', { class: 'card-description', text: `Two-step sign-in is on. ${status.recoveryCodesLeft} recovery ${status.recoveryCodesLeft === 1 ? 'code' : 'codes'} left.` }),
         el('label', { class: 'case-field' }, [el('span', { text: 'To turn it off, enter a current code' }), code]),
         off,
+        staffPasskeysSupported() ? passkeySection(dialog) : null,
       );
       return;
     }
@@ -387,15 +450,17 @@
   }
 
   /** A password dialog; resolves true once the backend accepts it, false if closed. */
-  function confirmPassword() {
+  function confirmPassword(signal, privateRead = false) {
     return new Promise((resolve) => {
+      if (signal?.aborted) { resolve(false); return; }
       const input = el('input', { class: 'input', type: 'password', id: 'reauthPassword', autocomplete: 'current-password', 'aria-label': 'Password', required: true });
       const error = el('p', { class: 'error-text', role: 'alert' });
       const submit = el('button', { type: 'submit', class: 'button button-primary', text: 'Confirm' });
       const cancel = el('button', { type: 'button', class: 'button', value: 'cancel', text: 'Cancel' });
       const form = el('form', { class: 'dialog-body', novalidate: true }, [
         el('h2', { class: 'card-title', id: 'reauthTitle', text: 'Confirm it’s you' }),
-        el('p', { class: 'card-description', text: 'Enter your Rider Comms password to make staff changes for the next 15 minutes.' }),
+        el('p', { class: 'card-description', text: privateRead ? 'Enter your Rider Comms password to read these private messages.'
+          : 'Enter your Rider Comms password to make staff changes for the next 15 minutes.' }),
         input,
         error,
         el('div', { class: 'actions' }, [cancel, submit]),
@@ -403,7 +468,13 @@
       const dialog = el('dialog', { class: 'dialog', 'aria-labelledby': 'reauthTitle' }, [form]);
       let accepted = false;
       cancel.addEventListener('click', () => dialog.close());
-      dialog.addEventListener('close', () => { dialog.remove(); resolve(accepted); });
+      const abort = () => dialog.close();
+      signal?.addEventListener('abort', abort, { once: true });
+      dialog.addEventListener('close', () => {
+        signal?.removeEventListener('abort', abort);
+        dialog.remove();
+        resolve(accepted && !signal?.aborted);
+      });
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         if (!input.value) {
@@ -413,10 +484,11 @@
         submit.disabled = true;
         error.textContent = '';
         try {
-          await request('POST', '/auth/reauthenticate', { password: input.value });
+          await request('POST', '/auth/reauthenticate', { password: input.value }, signal);
           accepted = true;
           dialog.close();
         } catch (failure) {
+          if (signal?.aborted) return;
           submit.disabled = false;
           input.value = '';
           input.focus();
@@ -1405,6 +1477,13 @@
     if (!isCurrentRender(generation)) return;
     const about = 'Counted from purchases the server verified with Apple and Google; store test purchases are left out. Revenue is an estimate at UK list price including VAT, before Apple’s and Google’s commission. Actual payouts, refunds and tax come from the stores’ finance reports.';
     const churn = `${(data.churnRate * 100).toFixed(1)}% churn`;
+    // Keep the previous estimate readable during a staggered backend/dashboard roll-out.
+    const estimateForPlan = (row) => row.estimatedMonthlyPence !== undefined ? row.estimatedMonthlyPence
+      : (row.monthlyPence === null ? null : row.monthlyPence * row.active);
+    const estimateText = (row, display) => {
+      const pence = estimateForPlan(row);
+      return pence === null ? (display ? '—' : '') : (display ? gbp.format(pence / 100) : (pence / 100).toFixed(2));
+    };
     const kpis = el('section', { class: 'kpis', 'aria-label': 'Subscriptions' }, [
       kpiCard({ label: 'Active subscriptions', value: formatNumber(data.active),
         foot: data.cancelling ? `${formatNumber(data.cancelling)} set to end at renewal` : 'None set to end' }),
@@ -1420,7 +1499,7 @@
     const exportPlans = csvExportButton('Export CSV', () => downloadCsv('revenue-by-plan', [
       ['Plan', 'Store', 'Active', 'Set to end', 'Monthly value (GBP, list price)', 'Estimated monthly revenue (GBP)'],
       ...data.byProduct.map((row) => [productLabel(row), STORE_LABELS[row.platform] || row.platform, row.active, row.cancelling,
-        row.monthlyPence === null ? '' : (row.monthlyPence / 100).toFixed(2), row.monthlyPence === null ? '' : (row.monthlyPence * row.active / 100).toFixed(2)]),
+        row.monthlyPence === null ? '' : (row.monthlyPence / 100).toFixed(2), estimateText(row, false)]),
     ]), data.byProduct.length === 0);
     const plans = data.byProduct.length
       ? el('div', { class: 'card table-card' }, [el('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Subscriptions by plan and store' }, [el('table', { class: 'table revenue-plans' }, [
@@ -1432,13 +1511,14 @@
           el('td', { class: 'num', text: formatNumber(row.active) }),
           el('td', { class: 'num', text: formatNumber(row.cancelling) }),
           el('td', { class: 'num', text: row.monthlyPence === null ? '—' : gbp.format(row.monthlyPence / 100) }),
-          el('td', { class: 'num', text: row.monthlyPence === null ? '—' : gbp.format(row.monthlyPence * row.active / 100) }),
+          el('td', { class: 'num', text: estimateText(row, true) }),
         ]))),
       ])])])
       : el('div', { class: 'card' }, [emptyState('inbox', 'No paid subscriptions yet', 'Subscriptions appear here once riders buy Premium or Premium+ in the app.')]);
     pageEl.replaceChildren(
       pageHeader('Revenue', snapshotTimestamp(data.generatedAt), [], about),
       kpis,
+      el('p', { class: 'muted', text: 'Store finance reports are not connected. This page does not show payouts, refunds or tax.' }),
       el('h2', { class: 'section-title', text: 'Trend' }),
       charts,
       el('div', { class: 'section-head' }, [el('h2', { class: 'section-title', text: 'By plan and store' }), exportPlans]),
@@ -2294,12 +2374,17 @@
     const visibleItems = validItems.filter((item) => inboxOwnerFilter === 'all' ||
       (item.type === 'rider_report' && (inboxOwnerFilter === 'mine'
         ? item.assignedTo === session.riderId : item.assignedTo == null)));
-    const ownershipTabs = filter === 'social_post' ? null : segmented([
-      ['all', 'All owners'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned'],
-    ], inboxOwnerFilter, (next) => {
+    const selectOwner = (next) => {
       inboxOwnerFilter = next;
       renderAndFocus('[aria-label="Action inbox ownership"] [aria-pressed="true"]');
-    }, 'Action inbox ownership');
+    };
+    const ownershipTabs = filter === 'social_post' ? null : segmented([
+      ['all', 'All owners'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned'],
+    ], inboxOwnerFilter, selectOwner, 'Action inbox ownership');
+    const ownerFilteredOut = ownershipTabs && inboxOwnerFilter !== 'all' && validItems.length > 0 && !visibleItems.length;
+    const clearOwnerFilter = ownerFilteredOut
+      ? el('button', { type: 'button', class: 'button', text: 'Clear owner filter' }) : null;
+    clearOwnerFilter?.addEventListener('click', () => selectOwner('all'));
 
     shownInboxIds = new Set(validItems.map((item) => item.id));
     const content = visibleItems.length
@@ -2307,8 +2392,10 @@
       : el('div', { class: 'card' }, [emptyState('inbox', validItems.length
         ? 'No matching work in this sample' : 'Nothing waiting in this view',
         validItems.length
-          ? 'Try All owners or another source. Ownership filters only apply to the items returned in this snapshot.'
-          : 'No open reports or reported Social posts were returned for this source. Refresh to check again.')]);
+          ? 'None of the items returned for this source match the selected owner.'
+          : 'No open reports or reported Social posts were returned for this source. Refresh to check again.'),
+        clearOwnerFilter ? el('div', { class: 'retry-action' }, [clearOwnerFilter]) : null,
+      ]);
 
     const recentItems = validItems.filter((item) => inReportingWindow(item.eventAt, 7)).length;
     const sampleText = validItems.length
@@ -3996,6 +4083,13 @@
       caseFilter('Ownership', [['all', 'All owners'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned']],
         caseOwner, (next) => { caseOwner = next; renderAndFocus('select[aria-label="Ownership"]'); }),
     ], { label: 'Filter cases' });
+    const hasFilters = caseKind !== 'all' || caseStatus !== 'all' || caseOwner !== 'all';
+    const clearFilters = !result.items.length && hasFilters
+      ? el('button', { type: 'button', class: 'button', text: 'Clear filters' }) : null;
+    clearFilters?.addEventListener('click', () => {
+      caseKind = caseStatus = caseOwner = 'all';
+      renderAndFocus('select[aria-label="Workstream"]');
+    });
     const metric = (label, value, description) => el('div', { class: 'case-workload-metric' }, [
       el('div', { class: 'case-workload-label', text: label }),
       el('div', { class: 'case-workload-value', text: formatNumber(value) }),
@@ -4072,11 +4166,281 @@
         caseActivity,
         filters,
         result.items.length ? list : el('div', { class: 'card case-empty' }, [
-          emptyState('inbox', 'No cases in this view', 'Create an internal case to start tracking this workstream.'),
+          hasFilters
+            ? emptyState('inbox', 'No cases match these filters', 'Clear the filters to see cases in all workstreams you can access.')
+            : emptyState('inbox', 'No cases in this view', 'No cases have been opened in workstreams you can access.'),
+          clearFilters ? el('div', { class: 'retry-action' }, [clearFilters]) : null,
         ]),
         more, note,
       ]),
     );
+  }
+
+  const SUPPORT_REPLY_ACTIVITY = {
+    prepared_not_sent: ['Prepared, not sent', 'neutral', 'The reply was reviewed and prepared. No email was sent.'],
+    claimed: ['Send status pending', 'warning', 'An attempt was recorded, but the email service has not confirmed acceptance.'],
+    not_attempted: ['Not attempted', 'neutral', 'The request stopped before contacting the email service.'],
+    provider_accepted: ['Accepted by email service', 'accent', 'The email service accepted the reply. Delivery is not confirmed.'],
+    provider_refused: ['Rejected by email service', 'danger', 'The email service refused this reply.'],
+    unknown: ['Send status unknown', 'warning', 'The result couldn’t be confirmed. Check the existing attempt before doing anything else.'],
+  };
+
+  function supportReplyActivity(item, generation) {
+    if (item.kind !== 'support' || !item.subjectRiderId || !['admin', 'support'].includes(me?.role) ||
+      (item.assignedTo && item.assignedTo !== session.riderId)) return null;
+    const host = el('div', { hidden: true });
+    // Load independently so a missing endpoint on an older deployment or a
+    // temporarily unavailable history never blocks the existing Case Desk.
+    void api('GET', '/admin/cases/' + encodeURIComponent(item.id) + '/reply-status').then((payload) => {
+      if (!isCurrentRender(generation) || !Array.isArray(payload.items)) return;
+      const rows = payload.items.slice(0, 20).flatMap((entry) => {
+        if (!entry || !Object.hasOwn(SUPPORT_REPLY_ACTIVITY, entry.state)) return [];
+        const [label, tone, description] = SUPPORT_REPLY_ACTIVITY[entry.state];
+        const stamp = entry.finishedAt ?? entry.preparedAt;
+        return [el('li', { class: 'case-event' }, [
+          el('div', { class: 'case-event-meta' }, [
+            badge(label, tone),
+            Number.isFinite(stamp) && stamp > 0 ? timeEl(stamp) : null,
+          ]),
+          el('p', { class: 'case-event-note', text: description }),
+        ])];
+      });
+      if (!rows.length) return;
+      host.replaceWith(el('details', { class: 'card workspace-disclosure' }, [
+        el('summary', { text: 'Rider reply activity' }),
+        el('p', { class: 'case-help', text: 'Latest reply records for this case. This list does not confirm delivery.' }),
+        el('ol', { class: 'case-timeline', 'aria-label': 'Rider reply records' }, rows),
+      ]));
+    }).catch(() => {
+      // A missing, unauthorised or unavailable history isn't evidence of a send.
+    });
+    return host;
+  }
+
+  function privateCaseFollowUps(item, generation, available) {
+    // Only the authorized case response can advertise this control.
+    if (available !== true || item.kind !== 'support' || !item.subjectRiderId ||
+      !['admin', 'support'].includes(me?.role) || (item.assignedTo && item.assignedTo !== session.riderId)) return null;
+    const body = el('div');
+    const panel = el('details', { class: 'card workspace-disclosure' }, [
+      el('summary', { text: 'Rider follow-ups' }),
+      el('p', { class: 'case-help', text: 'Private messages the rider added to this case. They are separate from staff notes.' }),
+      body,
+    ]);
+    let active = null;
+    const reset = () => {
+      active?.abort();
+      active = null;
+      body.replaceChildren();
+    };
+    resetPrivateCaseFollowUps = () => { reset(); panel.open = false; };
+    const present = () => panel.open && panel.isConnected && isCurrentRender(generation);
+    async function load() {
+      reset();
+      if (!present()) return;
+      const controller = new AbortController();
+      active = controller;
+      const showing = () => active === controller && !controller.signal.aborted && present();
+      body.replaceChildren(el('p', { class: 'case-help', role: 'status', text: 'Loading rider follow-ups…' }));
+      try {
+        // Avoid the shared-read cache and automatic prompts on a closed case.
+        const payload = await request('GET', '/admin/cases/' + encodeURIComponent(item.id) + '/rider-follow-ups',
+          undefined, controller.signal);
+        if (!showing()) return;
+        if (!Array.isArray(payload.items) || payload.items.length > 20 || payload.items.some((entry) =>
+          !entry || typeof entry.message !== 'string' || !entry.message.trim() || entry.message.length > 1600 ||
+          !Number.isSafeInteger(entry.createdAt) || entry.createdAt <= 0 || entry.createdAt > 8_640_000_000_000_000)) {
+          throw new Error('Invalid follow-ups');
+        }
+        const rows = payload.items.map(({ message, createdAt }) => el('li', { class: 'case-event' }, [
+          el('div', { class: 'case-event-meta' }, [timeEl(createdAt)]),
+          el('p', { class: 'case-body-text', text: message }),
+        ]));
+        body.replaceChildren(rows.length
+          ? el('ol', { class: 'case-timeline', 'aria-label': 'Rider follow-up messages' }, rows)
+          : el('p', { class: 'case-help', role: 'status', text: 'No rider follow-ups yet.' }));
+      } catch (error) {
+        if (!showing()) return;
+        if (error instanceof ApiError && error.code === 'reauth_required') {
+          const verify = el('button', { class: 'button', type: 'button', text: 'Confirm password' });
+          verify.addEventListener('click', async () => {
+            verify.disabled = true;
+            const verified = await confirmPassword(controller.signal, true);
+            if (!showing()) return;
+            if (verified) void load();
+            else verify.disabled = false;
+          });
+          body.replaceChildren(el('p', { class: 'case-help', role: 'status',
+            text: 'Confirm your password to read these private messages.' }), verify);
+        } else if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+          body.replaceChildren(el('p', { class: 'case-help', role: 'status', text: 'Rider follow-ups are unavailable for this case.' }));
+        } else {
+          const retry = el('button', { class: 'button', type: 'button', text: 'Retry' });
+          retry.addEventListener('click', () => void load());
+          body.replaceChildren(el('p', { class: 'case-help', role: 'status', text: 'Rider follow-ups could not be loaded.' }), retry);
+        }
+      }
+    }
+    panel.addEventListener('toggle', () => { if (panel.open) void load(); else reset(); });
+    return panel;
+  }
+
+  function privateCaseSharing(item, generation, mode) {
+    if (!['unshared', 'shared', 'withdrawn'].includes(mode) || item.kind !== 'support' ||
+      !item.subjectRiderId || !['admin', 'support'].includes(me?.role) ||
+      (item.assignedTo && item.assignedTo !== session.riderId)) return null;
+    const shared = mode === 'shared';
+    const instructions = mode === 'withdrawn' ? 'Private access has been withdrawn for this case.'
+      : shared ? 'Private replies are available to the linked rider. Internal notes are never shared.'
+        : 'Enable private replies for the linked verified rider. This does not send a notice or share staff notes.';
+    const help = el('p', { class: 'case-help', text: instructions });
+    const output = el('p', { class: 'case-help', role: 'status' });
+    const text = shared ? 'Withdraw private case access' : 'Enable private case replies';
+    const button = ((!shared && ['closed', 'resolved'].includes(item.status)) || mode === 'withdrawn') ? null
+      : el('button', { type: 'button', class: 'button', text });
+    button?.addEventListener('click', async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      const agrees = await confirmAction({ title: text + '?',
+        description: shared ? 'The rider will lose access to this private thread.' : instructions,
+        confirmLabel: text });
+      if (!isCurrentRender(generation)) return;
+      if (!agrees) { button.disabled = false; return; }
+      try {
+        const command = shared ? 'rider-withdraw' : 'rider-share';
+        const result = await api('POST', '/admin/cases/' + encodeURIComponent(item.id) + '/' + command,
+          { expectedVersion: item.version, confirmed: true });
+        if (!isCurrentRender(generation)) return;
+        if (result.state !== (shared ? 'withdrawn' : 'shared')) throw new Error('Unexpected sharing outcome');
+        await render();
+      } catch {
+        if (isCurrentRender(generation)) {
+          output.textContent = 'Couldn’t confirm the access change. Reopen the case to check its status.';
+        }
+      }
+    });
+    return el('section', { class: 'card workspace-disclosure', 'aria-label': 'Private case access' }, [
+      el('h2', { class: 'card-title', text: 'Private case access' }), help, button, output,
+    ]);
+  }
+
+  function supportReplyPreview(item, generation) {
+    if (item.kind !== 'support' || !['admin', 'support'].includes(me?.role) ||
+      ['closed', 'resolved'].includes(item.status) ||
+      (item.assignedTo && item.assignedTo !== session.riderId)) return null;
+    if (!item.subjectRiderId) return el('p', { class: 'case-help',
+      text: 'Reply preview requires a verified rider account. A contact-form address alone does not verify identity.' });
+
+    const draft = el('textarea', { class: 'input case-description', rows: 4, maxlength: 1600, required: true, autocomplete: 'off' });
+    const previewButton = el('button', { type: 'submit', class: 'button', text: 'Preview reply' });
+    const feedback = el('p', { class: 'case-help', role: 'status' });
+    const preview = el('div', { hidden: true });
+    let busy = false;
+    let revision = 0;
+    draft.addEventListener('input', () => {
+      revision++;
+      preview.hidden = true;
+      preview.replaceChildren();
+      feedback.textContent = '';
+    });
+    const form = el('form', { class: 'case-field' }, [
+      el('label', { class: 'case-field' }, [el('span', { text: 'Message to the rider' }), draft]),
+      el('p', { class: 'case-help', text: 'Write only what the rider should see. Internal notes are not included. This preview does not save or send an email.' }),
+      previewButton, feedback, preview,
+    ]);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      const message = draft.value.trim();
+      if (!message) { feedback.textContent = 'Enter a message to preview.'; return; }
+      const submitted = revision;
+      busy = true;
+      previewButton.disabled = true;
+      preview.hidden = true;
+      preview.replaceChildren();
+      feedback.textContent = 'Checking the case and rider…';
+      try {
+        const payload = await api('POST', '/admin/cases/' + encodeURIComponent(item.id) + '/reply-preview',
+          { expectedVersion: item.version, message });
+        if (!isCurrentRender(generation) || submitted !== revision) return;
+        if (payload.delivery !== 'preview_only' || typeof payload.subject !== 'string' || typeof payload.message !== 'string') {
+          throw new Error('Invalid preview');
+        }
+        preview.replaceChildren(el('strong', { text: payload.subject }),
+          el('p', { class: 'case-body-text', text: payload.message }));
+        if (payload.publishAvailable === true && typeof payload.reviewToken === 'string') {
+          const publish = el('button', { type: 'button', class: 'button', text: 'Publish private reply' });
+          publish.addEventListener('click', async () => {
+            if (publish.disabled) return;
+            publish.disabled = true;
+            const agreed = await confirmAction({ title: 'Publish private reply?',
+              description: 'Only the verified rider can see the reply after signing in. Their email notice will not contain the message.',
+              confirmLabel: 'Publish private reply' });
+            if (!isCurrentRender(generation) || revision !== submitted) return;
+            if (!agreed) { publish.disabled = false; return; }
+            try {
+              const result = await api('POST', '/admin/cases/' + encodeURIComponent(item.id) + '/reply-publish', {
+                expectedVersion: item.version, message: payload.message, reviewToken: payload.reviewToken, confirmed: true,
+              });
+              if (!isCurrentRender(generation) || revision !== submitted) return;
+              if (result.state === 'already_published') {
+                feedback.textContent = 'This reply is already published. No new notice was sent.';
+              } else if (result.state === 'published') {
+                feedback.textContent = result.notice === 'accepted'
+                  ? 'Private reply published. The email provider accepted the notice.'
+                  : 'Private reply published. Email delivery was not confirmed. Do not resend this reply.';
+              } else {
+                throw new Error('Invalid publication outcome');
+              }
+            } catch {
+              if (isCurrentRender(generation) && revision === submitted) {
+                feedback.textContent = 'Publication outcome could not be confirmed. Check the case before attempting another reply.';
+              }
+            }
+          });
+          preview.append(publish);
+        } else if (payload.localConfirmationAvailable === true && typeof payload.reviewToken === 'string') {
+          const confirm = el('button', { type: 'button', class: 'button', text: 'Confirm test reply' });
+          confirm.addEventListener('click', async () => {
+            if (confirm.disabled) return;
+            confirm.disabled = true;
+            const agreed = await confirmAction({ title: 'Confirm test reply',
+              description: 'This rehearsal records an outcome from a test service. It does not send email to the rider.',
+              confirmLabel: 'Run test confirmation' });
+            if (!isCurrentRender(generation) || revision !== submitted) return;
+            if (!agreed) { confirm.disabled = false; return; }
+            try {
+              const result = await api('POST', '/admin/cases/' + encodeURIComponent(item.id) + '/reply-confirm-test', {
+                expectedVersion: item.version, message: payload.message, reviewToken: payload.reviewToken, confirmed: true,
+              });
+              if (!isCurrentRender(generation) || revision !== submitted) return;
+              if (result.testOnly !== true || !Object.hasOwn(SUPPORT_REPLY_ACTIVITY, result.state)) throw new Error('Invalid test outcome');
+              feedback.textContent = 'Test outcome (simulated): ' + SUPPORT_REPLY_ACTIVITY[result.state][0] + '. No email was sent.';
+            } catch {
+              if (isCurrentRender(generation) && revision === submitted) {
+                feedback.textContent = 'Test outcome unavailable. No live email was sent.';
+              }
+            }
+          });
+          preview.append(confirm);
+        }
+        preview.hidden = false;
+        feedback.textContent = 'Preview ready. No email was sent.';
+      } catch (error) {
+        if (!isCurrentRender(generation) || submitted !== revision) return;
+        feedback.textContent = error instanceof ApiError && error.code === 'reply_preview_unavailable'
+          ? 'This case has no eligible verified rider recipient, or is no longer assigned to you.'
+          : error instanceof ApiError && error.code === 'stale_case'
+            ? 'This case has changed. Reopen it before previewing a reply.'
+            : 'Couldn’t preview the reply. Your draft is still here.';
+      } finally {
+        busy = false;
+        previewButton.disabled = false;
+      }
+    });
+    return el('details', { class: 'card workspace-disclosure' }, [
+      el('summary', { text: 'Rider reply preview' }), form,
+    ]);
   }
 
   async function renderCaseDetail(generation) {
@@ -4293,6 +4657,10 @@
               el('a', { href: '#rider/' + encodeURIComponent(item.subjectRiderId), text: nameOf(item.subjectRiderId) }),
             ]) : null,
           ]),
+          privateCaseSharing(item, generation, payload.privateSharingStatus),
+          privateCaseFollowUps(item, generation, payload.privateFollowUpAvailable === true || payload.localFixtureFollowUpReaderAvailable === true),
+          supportReplyPreview(item, generation),
+          supportReplyActivity(item, generation),
           el('section', { class: 'card case-history' }, [
             el('h2', { class: 'card-title', text: 'Activity history' }),
             el('p', { class: 'case-help', text: 'Time-ordered staff changes. The latest 200 events are returned; earlier events remain in the database.' }),
@@ -5279,6 +5647,7 @@
   }
 
   async function render() {
+    clearPrivateCaseFollowUps();
     const generation = ++renderGeneration;
     const key = renderKey();
     const focusHeading = focusHeadingOnNextRender;
@@ -5553,13 +5922,27 @@
   const menuToggle = document.getElementById('menuToggle');
   const menuBackdrop = document.getElementById('menuBackdrop');
   const drawerClose = document.getElementById('drawerClose');
+  const drawerPanel = document.getElementById('sidebarPanel');
+  const drawerBackground = [appEl.querySelector('.brand'), appEl.querySelector('.main')];
   function setMenu(open) {
     appEl.classList.toggle('menu-open', open);
     document.body.classList.toggle('menu-visible', open);
     menuBackdrop.hidden = !open;
     menuToggle.setAttribute('aria-expanded', String(open));
     menuToggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-    if (open) (navEl.querySelector('[aria-current="page"]') || navEl.querySelector('[data-view]:not([hidden])'))?.focus();
+    if (open) {
+      drawerPanel.setAttribute('role', 'dialog');
+      drawerPanel.setAttribute('aria-modal', 'true');
+      drawerPanel.setAttribute('aria-label', 'Staff operations');
+      (navEl.querySelector('[aria-current="page"]')
+        || navEl.querySelector('[data-view]:not([hidden])')
+        || drawerClose).focus();
+    } else {
+      drawerPanel.removeAttribute('role');
+      drawerPanel.removeAttribute('aria-modal');
+      drawerPanel.removeAttribute('aria-label');
+    }
+    for (const background of drawerBackground) background.inert = open;
   }
   menuToggle.addEventListener('click', () => {
     const open = !appEl.classList.contains('menu-open');
@@ -6001,6 +6384,7 @@
     return button;
   }
   function clearStaffSession() {
+    clearPrivateCaseFollowUps();
     // Invalidate any in-flight queue/profile render before hiding staff data.
     ++renderGeneration;
     displayedKey = null;
@@ -6031,12 +6415,14 @@
     const code = el('input', { class: 'input staff-login-field', type: 'text', name: 'code', inputmode: 'numeric',
       autocomplete: 'one-time-code', maxlength: 20, 'aria-label': 'Authenticator or recovery code', placeholder: '6-digit code' });
     const codeLabel = el('label', { class: 'staff-login-label', hidden: true }, ['Authenticator code', code]);
+    const passkey = el('button', { type: 'submit', class: 'button', text: 'Use a passkey instead', hidden: true });
     const form = el('form', { class: 'staff-login-form', novalidate: true }, [
       el('label', { class: 'staff-login-label' }, ['Username', username]),
       el('label', { class: 'staff-login-label' }, ['Password', password]),
       codeLabel,
       error,
       submit,
+      passkey,
     ]);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -6044,16 +6430,29 @@
         error.textContent = 'Enter your username and password.';
         return;
       }
-      submit.disabled = true;
+      const usePasskey = event.submitter === passkey && !passkey.hidden;
+      submit.disabled = passkey.disabled = true;
       error.textContent = '';
       try {
-        const login = await fetch(`${API_BASE_URL}/auth/staff-login`, {
+        const base = { username: username.value.trim(), password: password.value, deviceName: 'Rider Comms Staff PWA' };
+        const loginRequest = extra => fetch(`${API_BASE_URL}/auth/staff-login`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           credentials: 'omit', redirect: 'error', cache: 'no-store',
-          body: JSON.stringify({ username: username.value.trim(), password: password.value,
-            deviceName: 'Rider Comms Staff PWA', ...(codeLabel.hidden ? {} : { code: code.value.trim() }) }),
+          body: JSON.stringify({ ...base, ...extra }),
         });
+        let login;
+        if (usePasskey) {
+          const begin = await loginRequest({ passkey: 'begin' });
+          if (!begin.ok) throw new ApiError(begin.status, 'passkey_unavailable');
+          const { options } = await begin.json();
+          const key = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) });
+          if (!key) throw new Error('Passkey was cancelled.');
+          login = await loginRequest({ passkey: 'verify', credential: key.toJSON() });
+        } else {
+          login = await loginRequest(codeLabel.hidden ? {} : { code: code.value.trim() });
+        }
         const body = await login.json().catch(() => ({}));
+        if (body.error === 'mfa_required') passkey.hidden = !(body.passkeyAvailable === true && staffPasskeysSupported());
         if (!login.ok) throw new ApiError(login.status, body.error);
         if (typeof body.token !== 'string' || typeof body.riderId !== 'string') {
           throw new Error('Invalid staff login response');
@@ -6089,25 +6488,31 @@
         if (failure instanceof ApiError && failure.status === 429) error.textContent = 'Too many attempts. Try again later.';
         else if (failure instanceof ApiError && failure.code === 'staff_only') error.textContent = 'This account does not have staff access.';
         else if (failure instanceof ApiError && failure.code === 'account_suspended') error.textContent = 'This account is suspended.';
+        else if (usePasskey) {
+          error.textContent = 'Passkey sign-in didn’t complete. Try again or enter an authenticator or recovery code.';
+          submit.disabled = passkey.disabled = false;
+          passkey.focus();
+          return;
+        }
         else if (failure instanceof ApiError && failure.code === 'mfa_required') {
           // Password accepted; this account also needs its authenticator code.
           codeLabel.hidden = false;
           error.textContent = 'Enter the code from your authenticator app.';
-          submit.disabled = false;
+          submit.disabled = passkey.disabled = false;
           code.focus();
           return;
         }
         else if (failure instanceof ApiError && failure.code === 'invalid_code') {
           error.textContent = 'That code isn’t right, or was already used. Try the next one.';
           code.value = '';
-          submit.disabled = false;
+          submit.disabled = passkey.disabled = false;
           code.focus();
           return;
         }
         else if (failure instanceof ApiError && failure.status === 401) error.textContent = 'The username or password is incorrect.';
         else error.textContent = 'Sign-in could not complete. Check your connection and try again.';
         password.value = '';
-        submit.disabled = false;
+        submit.disabled = passkey.disabled = false;
         password.focus();
       }
     });

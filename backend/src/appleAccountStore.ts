@@ -16,6 +16,25 @@ type Rider = { id: string; terms_version: string | null; email_verified_at: Date
 
 export { APPLE_ACCOUNT_SCHEMA } from './appleSchema.ts';
 
+const LINK_REAUTH_MS = 5 * 60_000;
+type LinkScope = { riderId: string; sessionId: string };
+
+async function eligibleForLink(db: Pick<PoolClient, 'query'>, scope: LinkScope, lock = false) {
+  const { rowCount } = await db.query(
+    `SELECT 1 FROM users u JOIN account_sessions s ON s.user_id = u.id
+     WHERE u.id = $1 AND s.id = $2 AND s.sign_in_method = 'password'
+       AND s.expires_at > clock_timestamp()
+       AND s.reauthenticated_at >= clock_timestamp() - ($3::bigint * interval '1 millisecond')
+       AND (u.suspended_at IS NULL OR (u.suspended_until IS NOT NULL AND u.suspended_until <= $4))
+       AND u.is_admin IS NOT TRUE
+       AND NOT EXISTS (SELECT 1 FROM staff_roles WHERE rider_id = u.id)
+       AND NOT EXISTS (SELECT 1 FROM apple_account_identities WHERE rider_id = u.id)
+     ${lock ? 'FOR UPDATE OF u, s' : ''}`,
+    [scope.riderId, scope.sessionId, LINK_REAUTH_MS, Date.now()],
+  );
+  return rowCount === 1;
+}
+
 const USERNAME = /^[A-Za-z0-9_]{3,20}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -42,13 +61,47 @@ async function findBoundRider(db: Pick<PoolClient, 'query'>, clientId: string, s
  */
 export function createAppleAccountStore(transaction: Transaction, clientId: string, credentialKey: KeyObject) {
   return {
+    async linkStatus(scope: LinkScope): Promise<'ready' | 'connected' | 'unavailable'> {
+      return transaction(async (db) => {
+        const { rows } = await db.query<{ linked: boolean; method: string }>(
+          `SELECT s.sign_in_method AS method,
+             EXISTS (SELECT 1 FROM apple_account_identities WHERE rider_id = u.id AND revoked_at IS NULL) AS linked
+           FROM users u JOIN account_sessions s ON s.user_id = u.id
+           WHERE s.id = $2 AND u.id = $1 AND s.expires_at > now()
+             AND (u.suspended_at IS NULL OR (u.suspended_until IS NOT NULL AND u.suspended_until <= $3))
+             AND u.is_admin IS NOT TRUE
+             AND NOT EXISTS (SELECT 1 FROM staff_roles WHERE rider_id = u.id)
+             AND NOT EXISTS (SELECT 1 FROM apple_account_identities WHERE rider_id = u.id AND revoked_at IS NOT NULL)`,
+          [scope.riderId, scope.sessionId, Date.now()],
+        );
+        return rows[0]?.linked ? 'connected' : rows[0]?.method === 'password' ? 'ready' : 'unavailable';
+      });
+    },
+    canLink: (scope: LinkScope) => transaction(db => eligibleForLink(db, scope)),
+    async link(grant: AppleGrant, scope: LinkScope): Promise<boolean> {
+      return transaction(async (db) => {
+        // Recheck the durable session after the provider request: revoking
+        // the session or aging out its password proof must abort the write.
+        if (!await eligibleForLink(db, scope, true)) return false;
+        const binding = { clientId, subject: grant.subject };
+        const result = await db.query(
+          `INSERT INTO apple_account_identities (client_id, subject, rider_id, sealed_refresh_credential, authorized_at)
+           SELECT $1, $2, $3, $4, $5
+           WHERE NOT EXISTS (SELECT 1 FROM apple_revocation_outbox WHERE client_id = $1 AND subject = $2)
+           ON CONFLICT DO NOTHING`,
+          [clientId, grant.subject, scope.riderId, sealAppleRefreshToken(credentialKey, binding, grant.refreshToken), Date.now()],
+        );
+        return result.rowCount === 1;
+      });
+    },
     async sessionMethod({ riderId, sessionId }: { riderId: string; sessionId: string }): Promise<'apple' | 'password' | null> {
       return transaction(async (db) => {
-        const { rows } = await db.query<{ sign_in_method: 'apple' | 'password' }>(
+        const { rows } = await db.query<{ sign_in_method: 'apple' | 'password' | 'passkey' }>(
           'SELECT sign_in_method FROM account_sessions WHERE id = $1 AND user_id = $2 AND expires_at > now()',
           [sessionId, riderId],
         );
-        return rows[0]?.sign_in_method ?? null;
+        const method = rows[0]?.sign_in_method;
+        return method === 'passkey' ? 'password' : method ?? null;
       });
     },
     async recentlyConfirmed({ riderId, sessionId }: { riderId: string; sessionId: string }, windowMs: number): Promise<boolean> {

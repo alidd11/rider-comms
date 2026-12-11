@@ -18,6 +18,7 @@ test('opens the configured BTS Labs invite and shows no unconfigured networks', 
 });
 
 test('a link failure has a readable message', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('offline'));
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   await render(<MenuSocialFooter />);
@@ -26,6 +27,7 @@ test('a link failure has a readable message', async () => {
 });
 
 test('reports an unavailable Social. link without hiding Discord', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('offline'));
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   await render(<MenuSocialFooter showSocial />);

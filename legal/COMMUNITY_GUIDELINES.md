@@ -51,7 +51,7 @@ a guarantee, which is why reporting matters.
 Our moderators review reports within 24 hours. We may remove content,
 restrict features, or suspend accounts, straight away where someone's safety
 is at risk. Suspended riders are signed out everywhere. If you think we got it
-wrong, contact [support email] and someone who wasn't involved will review
+wrong, use the [BTS Labs support form](https://btslabs.co.uk/support/#help-contact-title) and someone who wasn't involved will review
 the decision.
 
 If someone is in immediate danger, contact the emergency services first.

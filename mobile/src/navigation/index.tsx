@@ -32,6 +32,7 @@ import { MovementSafetyProvider, useMovementSafety } from '../safety/MovementSaf
 import { VoiceMuteProvider } from '../voice/VoiceMuteContext';
 import { PushNotificationRouter } from '../notifications/PushNotificationRouter';
 import { RideSafeSurface } from '../safety/RideSafeSurface';
+import { SupportInboxLinkProvider } from './SupportInboxLink';
 
 export type TabParamList = {
   // `at` is a change nonce, not app state — it exists only so tapping
@@ -61,7 +62,7 @@ export type RootStackParamList = {
   Legal: undefined;
   // Opened from the rider's avatar on the map, not tabs.
   Menu: undefined;
-  MemberInbox: undefined;
+  MemberInbox: { fromSupportLink?: true } | undefined;
   RideHistory: undefined;
   Routes: undefined;
   Settings: undefined;
@@ -218,6 +219,7 @@ export function AppNavigator(): React.JSX.Element {
     // padding) return real numbers instead of all zeros.
     <SafeAreaProvider>
       <UpdateGate>
+      <SupportInboxLinkProvider>
       <AuthProvider>
        <SettingsProvider>
         <BillingProvider>
@@ -239,7 +241,7 @@ export function AppNavigator(): React.JSX.Element {
                   <Stack.Screen
                     name="CreateRide"
                     component={CreateRideStackScreen}
-                    options={{ title: 'Start a ride', presentation: 'modal' }}
+                    options={{ presentation: 'modal', headerShown: false }}
                   />
                   {/* A normal push, not a modal — this is primary navigation from
                       the Friends list, not a transient action sheet. This app
@@ -260,7 +262,7 @@ export function AppNavigator(): React.JSX.Element {
                   <Stack.Screen name="Legal" component={LegalStackScreen} options={{ headerShown: false }} />
                   {/* A page, not a full-screen modal: each menu row replaces
                       the menu with its page, and on iOS replacing a modal
-                      with a page could leave the map showing (Your plan
+                      with a page could leave the map showing (Store
                       never opened). The X closes it. */}
                   <Stack.Screen
                     name="Menu"
@@ -284,6 +286,7 @@ export function AppNavigator(): React.JSX.Element {
         </BillingProvider>
        </SettingsProvider>
       </AuthProvider>
+      </SupportInboxLinkProvider>
       </UpdateGate>
     </SafeAreaProvider>
   );

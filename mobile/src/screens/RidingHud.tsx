@@ -4,11 +4,12 @@ import * as React from 'react';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { RoadHazardIcon } from '../components/RoadHazardIcon';
 import { Platform, Pressable, Text, View } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import type { UnitSystem } from '../settings/SettingsContext';
-import { colors, spacing } from '../theme';
-import { HUD_ACTION_HEIGHT, styles } from './MapScreen.styles';
-import { GLANCE_TEXT_MAX_SCALE } from '../navigationTone';
+import { spacing } from '../theme';
+import { HUD_ACTION_HEIGHT, nightStyles, styles as dayStyles } from './MapScreen.styles';
+import { GLANCE_TEXT_MAX_SCALE, useMapAttachedPalette } from '../navigationTone';
 
 export function RidingHud({
   top,
@@ -33,6 +34,8 @@ export function RidingHud({
   onToggleMute: () => void;
   onReport: () => void;
 }): React.JSX.Element {
+  const { night, palette: colors } = useMapAttachedPalette();
+  const styles = night ? nightStyles : dayStyles;
   return (
     <>
       <View style={[styles.hudChips, { top }]} pointerEvents="none">
@@ -65,7 +68,7 @@ export function RidingHud({
             accessibilityState={{ selected: voiceMuted }}
             accessibilityLabel={voiceMuted ? 'Unmute your microphone' : 'Mute your microphone'}
           >
-            <RiderActionGlyph action={voiceMuted ? 'micOff' : 'mic'} size={28} androidName={voiceMuted ? 'mic-off' : 'mic'} />
+            <RiderActionGlyph action={voiceMuted ? 'micOff' : 'mic'} size={28} color={colors.textPrimary} androidName={voiceMuted ? 'mic-off' : 'mic'} />
             {Platform.OS !== 'ios' && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={styles.hudButtonText}>{voiceMuted ? 'Unmute' : 'Mute'}</Text>}
           </Pressable>
         )}

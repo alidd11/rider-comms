@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { Alert, Linking } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
+import { RiderStatusBanner } from '../components/RiderStatusBanner';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSettings } from '../settings/SettingsContext';
 import { useAuth } from '../auth/AuthContext';
@@ -14,6 +15,7 @@ export function NotificationsPage(): React.JSX.Element {
   const { client, riderId } = useAuth();
   const [deviceOn, setDeviceOn] = React.useState<boolean | null>(null);
   const [readFailed, setReadFailed] = React.useState(false);
+  const [phoneSettingsFailed, setPhoneSettingsFailed] = React.useState(false);
   const [permission, setPermission] = React.useState<PushPermission>('undetermined');
   const changingDevice = React.useRef(false);
   const [deviceChange, setDeviceChange] = React.useState<boolean | null>(null);
@@ -35,8 +37,10 @@ export function NotificationsPage(): React.JSX.Element {
   }, [riderId]));
 
   function openPhoneSettings() {
+    setPhoneSettingsFailed(false);
     void Linking.openSettings().catch(() => {
-      Alert.alert('Couldn’t open Settings', 'Open your phone’s Settings and find Notifications for Rider Comms.');
+      if (Platform.OS === 'ios') setPhoneSettingsFailed(true);
+      else Alert.alert('Couldn’t open Settings', 'Open your phone’s Settings and find Notifications for Rider Comms.');
     });
   }
 
@@ -100,6 +104,10 @@ export function NotificationsPage(): React.JSX.Element {
         {deviceChange === null && !readFailed && permission === 'denied' ? (
           <PlainRow title="Open phone settings" onPress={openPhoneSettings} />
         ) : null}
+        {phoneSettingsFailed && (
+          <RiderStatusBanner tone="error" message="Couldn’t open Settings. Open your phone’s Settings and find Notifications for Rider Comms."
+            action={{ text: 'Dismiss', label: 'Dismiss phone settings message', onPress: () => setPhoneSettingsFailed(false) }} />
+        )}
       </SettingsGroup>
       <SettingsGroup title="Notify me about" note="These apply on every device where notifications are on. Updates are occasional news from the Rider Comms team.">
         <SwitchRow first title="Friend requests" value={notifyInvites} onValueChange={setNotifyInvites} />

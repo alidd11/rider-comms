@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { SUBSCRIPTION_FALLBACK_PRICES, SUBSCRIPTION_PRODUCT_IDS, compareTiers, higherTier, tierForProductId } from '../src/billing.ts';
+import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_FALLBACK_PRICES, SUBSCRIPTION_PRODUCT_IDS, compareTiers, higherTier, tierForProductId } from '../src/billing.ts';
 
 describe('subscription plans', () => {
   it('maps store product IDs to tiers and nothing else', () => {
@@ -8,6 +8,13 @@ describe('subscription plans', () => {
     assert.equal(tierForProductId(SUBSCRIPTION_PRODUCT_IDS.premium_plus), 'premium_plus');
     assert.equal(tierForProductId('premium_yearly'), null);
     assert.deepEqual(SUBSCRIPTION_FALLBACK_PRICES, { premium: '£4.99', premium_plus: '£9.99' });
+  });
+
+  it('grants annual product tiers only for Apple and never accepts an unknown Apple product', () => {
+    assert.equal(tierForProductId(APPLE_ANNUAL_PRODUCT_IDS.premium, 'apple'), 'premium');
+    assert.equal(tierForProductId(APPLE_ANNUAL_PRODUCT_IDS.premium_plus, 'apple'), 'premium_plus');
+    assert.equal(tierForProductId(APPLE_ANNUAL_PRODUCT_IDS.premium, 'google'), null);
+    assert.equal(tierForProductId('unknown_annual', 'apple'), null);
   });
 
   it('orders tiers Free < Premium < Premium+', () => {

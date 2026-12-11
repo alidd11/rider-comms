@@ -5,7 +5,7 @@
 The Case desk is role-gated and accessible inside both entry points after staff login. Support staff can see support cases, moderators can see internally opened appeals, administrators can see every case type including privacy requests and incidents, and analysts cannot access case details. Every staff change requires a reason and a recent password re-check. The cases are **not** external email, billing reconciliation, legal request fulfilment or live incident automation; none of those is implied by the UI.
 
 ## Entry point and installation
-The **Rider Comms Staff** app is a separate installable web application at `/staff/`, using the same Origin and secured Operations Hub UI as `/admin.html` but a distinct manifest ID, URL scope, service worker and branded app name. The original rider PWA keeps its own `/` manifest and functionality.
+The **Rider Comms Staff** app is a separate installable web application at `/staff/`, using the same secured Operations Hub UI as `/admin.html` but a distinct manifest ID, URL scope, service worker and branded app name. On the legacy host both entry points share an origin; the branded host is a separate origin and requires fresh sign-in. The rider browser app is retired separately and does not supply a staff session.
 
 - **iPhone/iPad:** open the staff URL in Safari, tap Share > Add to Home Screen. Open the installed app and sign in directly.
 - **Android/desktop:** open the staff URL in a supporting browser and choose Install app. If `beforeinstallprompt` is supported, the staff UI exposes an install button after the browser determines it is eligible.
@@ -19,7 +19,7 @@ The client checks `GET /admin/me` before persisting its bearer token under `ride
 The existing `/admin` and `/moderation` endpoints still enforce current staff roles and recent reauthentication for sensitive actions. Staff removal, account suspension and session revocation remain server-controlled. No staff account or role is created at installation.
 
 ## Offline and deployment safety
-The Staff worker caches **only static, public shell assets** and handles its own `/staff/` navigations. It never caches API responses, token storage, rider records, audit logs, sensitive report details or cross-origin traffic. Offline mode can render the shell, but cannot display authenticated data without a current backend response. The main rider worker no longer evicts the Staff worker's cache or falls back to the rider UI when navigating offline to `/staff/`.
+The Staff worker caches **only static, public shell assets** and handles its own `/staff/` navigations. It never caches API responses, token storage, rider records, audit logs, sensitive report details or cross-origin traffic. Offline mode can render the shell, but cannot display authenticated data without a current backend response. The rider retirement worker does not evict the Staff worker's cache or claim Staff navigations.
 
 The Pages build copies `docs/staff/` to `dist/pwa/staff/`, versions the worker cache when shell files change, and the lint command runs `scripts/check-staff-pwa.mjs`. `staff/index.html` keeps a restrictive CSP with explicit `worker-src 'self'` and `manifest-src 'self'`.
 
@@ -42,3 +42,20 @@ The Playwright configuration blocks real service workers to keep API mocks deter
 
 ## Further improvements (not included in this increment)
 Formal support tickets/appeals, cursor-paginated moderation work, provider-verified billing operations, staff MFA, device revocation UI and production operational switches all require separately scoped backend contracts and security/privacy reviews. These features are not yet represented as live.
+
+## Rider browser app retirement
+
+The public Pages artifact keeps Staff, legal/support, partner applications and the
+isolated native map-beta launcher. Its rider root is a script-free link and
+redirect to the official Rider Comms mobile app page. No rider install manifest,
+JavaScript shell, browser maps key or rider assets ship in `dist/pwa`.
+
+Old rider installations clean up on their next online worker update. The
+retirement script at the old `sw.js` URL deletes only Rider web cache versions
+and unregisters that worker. It does not claim windows, touch Staff caches or
+delete private browser storage. An already open offline installation cannot
+receive the update until it reconnects.
+
+`npm run build:web` validates the publishable artifact. `npm run build:web:test`
+writes the legacy source only to `dist/pwa-test` for the internal Playwright
+fixtures; the Pages workflow never uploads that directory.

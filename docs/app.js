@@ -3269,13 +3269,13 @@
   // Each Settings option is its own full page with everything for it on the
   // page, not a sheet holding another list of sheets. Every control lives in
   // exactly one place: your public profile (View profile) and editing it are
-  // their own pages, the plan is only under "Your plan", and Account is
+  // their own pages, the plan is only under "Store", and Account is
   // sign-in, devices and data. The older per-topic keys (profile, plans,
   // navigation…) still work: they open the page that now holds them.
   const SETTINGS_PAGES = {
     myProfile: { title: 'Profile', sections: [['', 'profileView']], fullBleed: true },
     editProfile: { title: 'Edit profile', sections: [['', 'profile']], back: 'myProfile' },
-    plan: { title: 'Your plan', sections: [['', 'plans']] },
+    plan: { title: 'Store', sections: [['', 'plans']] },
     // The Settings list holds the switches itself; these are the choices
     // and lists it opens.
     // The Settings root lists categories, each its own page.
@@ -3574,10 +3574,10 @@
           ? `${state.billing?.willRenew ? 'Renews' : 'Ends'} ${expiresAt.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`
           : '';
         const storeNote = state.billing?.purchasesEnabled
-          ? 'Subscriptions are purchased and managed in the native app. Your plan works here when you sign in.'
+          ? 'Subscriptions are purchased and managed in the native app. Your subscription works here when you sign in.'
           : 'Subscriptions are purchased in the native app. This browser shows your current plan and range.';
         return {
-          title: 'Your plan',
+          title: 'Store',
           body: `<div class="plan-summary"><span>You’re on</span><strong>${escapeHtml(PLAN_INFO[currentTier].name)}</strong><small>${PLAN_INFO[currentTier].radiusMiles} mi Nearby range${expiryLabel ? ` · ${escapeHtml(expiryLabel)}` : ''}</small></div>
             <p class="billing-intro">Plans change how far Nearby reaches and how many rides you can host each month. Every plan includes joining group rides, voice chat, navigation and road alerts.</p>
             <div class="plan-list">${Object.entries(PLAN_INFO).map(([tier, plan]) => `<article class="plan-card${tier === currentTier ? ' current' : ''}" data-plan-tier="${tier}">
@@ -4195,7 +4195,7 @@
     // scrolling. About sits at the bottom of Help & Support.
     ['', [['general', 'settings', 'General', '#1fb6d9'], ['mapNavigation', 'map', 'Map & navigation', '#2fb35f'], ['voiceSound', 'volume', 'Voice and sound', '#3478f6'], ['notifications', 'bell', 'Notifications', '#ef4444']]],
     ['Riding', [['rideSafe', 'shield', 'Ride Safe', '#f2802a'], ['vehicle', 'bike', 'Vehicle details', '#8e5cf6']]],
-    ['Account', [['account', 'user', 'Account and login', '#2a8196'], ['privacy', 'lock', 'Privacy', '#1e95e8'], ['plan', 'card', 'Your plan', '#e0a100']]],
+    ['Account', [['account', 'user', 'Account and login', '#2a8196'], ['privacy', 'lock', 'Privacy', '#1e95e8'], ['plan', 'card', 'Store', '#e0a100']]],
     ['', [['help', 'help', 'Help & Support', '#5e6ad2']]],
   ];
   function settingsCategoryValue(page) {
@@ -6254,7 +6254,11 @@
     renderMapStatus();
     if (locked && !['map', 'ride'].includes(state.screen)) navigate(state.activeRide ? 'ride' : 'map', false);
     if (locked && activeChat) closeChat({ restoreFocus: false });
-    if (locked) closeAppMenu({ restoreFocus: false });
+    if (locked) {
+      closeAppMenu({ restoreFocus: false });
+      if (!$('#searchScreen').hidden) closeSearchScreen({ restoreSettings: false });
+      if ($('#mapDrawer')?.dataset.state === 'open') setMapDrawerOpen(false);
+    }
     if (locked) setNavTripDetailsOpen(false);
     // The stops list is a list to read and choose from: not while moving
     // (native: StopsOnTheWaySheet's visible needs !lockedForSafety).
@@ -6583,6 +6587,7 @@
   let searchSessionToken;
   let searchDebounceTimer;
   let searchRequestToken = 0;
+  let searchSurfaceEpoch = 0;
   let searchScreenPosition;
   let activePoiType;
   let nearbySearchResults = [];
@@ -6748,7 +6753,9 @@
   }
 
   function openSearchScreen(options = {}) {
-    if ($('#mapSearchSlot')?.classList.contains('offline')) return;
+    if ($('#mapSearchSlot')?.classList.contains('offline') || syncMovementSafetyBanner()) return;
+    searchSurfaceEpoch += 1;
+    searchRequestToken += 1;
     savingPlaceSlot = SAVED_PLACE_LABELS[options.saveAs] ? options.saveAs : null;
     savingFromSettingsPage = savingPlaceSlot && typeof options.fromSettingsPage === 'string' ? options.fromSettingsPage : null;
     const current = savingPlaceSlot ? loadSavedPlaces()[savingPlaceSlot] : null;
@@ -6773,9 +6780,10 @@
       button.setAttribute('aria-pressed', 'false');
     });
     renderRecentOrHint();
-    input.focus();
+    if (options.focus === false) $('#searchScreenBack').focus();
+    else input.focus();
     searchScreenPosition = undefined;
-    void acquireSearchPosition();
+    if (options.acquirePosition !== false) void acquireSearchPosition();
     $('#searchScreenVoice').hidden = !voiceSearchSupported();
   }
 
@@ -6846,11 +6854,12 @@
     }
   }
 
-  function closeSearchScreen() {
+  function closeSearchScreen({ restoreSettings = true } = {}) {
+    searchSurfaceEpoch += 1;
     savingPlaceSlot = null;
     const returnTo = savingFromSettingsPage;
     savingFromSettingsPage = null;
-    if (returnTo) queueMicrotask(() => openSheet(returnTo));
+    if (returnTo && restoreSettings) queueMicrotask(() => openSheet(returnTo));
     searchRequestToken += 1;
     clearTimeout(searchDebounceTimer);
     stopVoiceSearch();
@@ -6930,13 +6939,15 @@
   }
 
   async function acquireSearchPosition(showLoading = false) {
+    const origin = searchSurfaceEpoch;
     if (showLoading) renderSearchLoading('Finding your location', 'Nearby');
     try {
       const position = await currentPosition();
+      if (origin !== searchSurfaceEpoch) return;
       searchScreenPosition = { lat: position.coords.latitude, lng: position.coords.longitude };
       if (!$('#searchScreenInput').value.trim() && !activePoiType) renderRecentOrHint();
     } catch (error) {
-      if (!$('#searchScreenInput').value.trim() && !activePoiType) {
+      if (origin === searchSurfaceEpoch && !$('#searchScreenInput').value.trim() && !activePoiType) {
         renderSearchLocationError(error, 'search nearby');
       }
     }
@@ -6984,8 +6995,15 @@
     $$('.search-result-row', results).forEach((row) => row.addEventListener('click', () => void selectSearchResult(row.dataset.placeId)));
   }
 
-  // The Where to drawer on the map: search and shortcuts at rest, recent
-  // places once it is slid up.
+  // Nearby discovery and recents share the same drawer. Only choosing a
+  // category starts the existing search; expanding the drawer is local.
+  function openDrawerCategory(type) {
+    const chip = $$('.poi-chip').find((candidate) => candidate.dataset.poiType === type);
+    if (!chip || syncMovementSafetyBanner()) return;
+    openSearchScreen({ focus: false, acquirePosition: false });
+    if (!$('#searchScreen').hidden) chip.click();
+  }
+
   function renderDrawerRecent() {
     const list = $('#mapDrawerRecent');
     if (!list) return;
@@ -6994,15 +7012,26 @@
       return;
     }
     const recent = loadRecentSearches();
-    if (!recent.length) {
-      list.innerHTML = '<p class="map-drawer-empty">Places you search for show up here.</p>';
-      return;
-    }
-    list.innerHTML = `<div class="search-results-heading"><div><strong>Recent</strong></div></div>${recent.map((item, index) => `
+    list.innerHTML = `
+      <section class="map-drawer-discovery" aria-labelledby="mapDrawerDiscoveryTitle">
+        <h2 id="mapDrawerDiscoveryTitle">Discover nearby</h2>
+        <div class="map-discovery-grid">${DRAWER_DISCOVERY.map(([type, badge]) => {
+          const category = POI_CATEGORIES[type];
+          return `<button class="map-discovery-category" type="button" data-discover-poi="${type}">
+            <span class="map-discovery-art" style="--discover-colour:var(--place-${badge},var(--accent-ink))" aria-hidden="true"><svg><use href="#${category.icon}"/></svg></span>
+            <span>${category.label}</span>
+          </button>`;
+        }).join('')}</div>
+      </section>
+      ${recent.length ? '<div class="search-results-heading"><div><strong>Recent</strong></div></div>' : '<p class="map-drawer-empty">Places you search for show up here.</p>'}
+      ${recent.map((item, index) => `
         <button class="search-result-row" type="button" data-drawer-recent="${index}">
           <span class="place-badge place-badge-recent" aria-hidden="true"><svg><use href="#i-recent-fill"/></svg></span>
           <span class="search-result-copy"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.secondary || '')}</span></span>
         </button>`).join('')}`;
+    $$('[data-discover-poi]', list).forEach((tile) => tile.addEventListener('click', () => {
+      openDrawerCategory(tile.dataset.discoverPoi);
+    }));
     $$('[data-drawer-recent]', list).forEach((row) => row.addEventListener('click', () => {
       setMapDrawerOpen(false);
       selectRecentSearch(recent[Number(row.dataset.drawerRecent)]);
@@ -7011,7 +7040,7 @@
 
   function setMapDrawerOpen(open) {
     const drawer = $('#mapDrawer');
-    if (!drawer) return;
+    if (!drawer || (open && syncMovementSafetyBanner())) return;
     if (open && drawer.dataset.state !== 'open') pushOverlayGuard();
     drawer.dataset.state = open ? 'open' : 'peek';
     $('#mapDrawerRecent').hidden = !open;
@@ -7063,6 +7092,7 @@
     const list = $('#mapDrawerRecent');
     if (!list) return;
     clearTimeout(drawerSettleTimer);
+    if (syncMovementSafetyBanner()) open = false;
     if (open) setMapDrawerOpen(true);
     const clear = () => {
       list.style.height = '';
@@ -7106,7 +7136,7 @@
     // own edge, and capturing the pointer would steal plain taps from its
     // buttons.
     const onMove = (event) => {
-      if (!drag) return;
+      if (!drag || syncMovementSafetyBanner()) return;
       const dy = event.clientY - drag.startY;
       if (!dragged) {
         if (Math.abs(dy) <= 8) return;
@@ -7141,7 +7171,7 @@
       settleMapDrawer(open, current.height ?? current.startHeight);
     };
     drawer.addEventListener('pointerdown', (event) => {
-      if (event.target.closest('#mapDrawerRecent')) return;
+      if (event.target.closest('#mapDrawerRecent') || syncMovementSafetyBanner()) return;
       const wasOpen = drawer.dataset.state === 'open';
       drag = { startY: event.clientY, wasOpen, startHeight: wasOpen ? drawerListVisibleHeight() : 0 };
       dragged = false;
@@ -7192,8 +7222,7 @@
     });
     $('#drawerPetrol').addEventListener('click', () => {
       setMapDrawerOpen(false);
-      openSearchScreen();
-      $('.poi-chip[data-poi-type="gas_station"]')?.click();
+      openDrawerCategory('gas_station');
     });
     renderSavedPlaceShortcuts();
     drawer.addEventListener('keydown', (event) => {
@@ -7249,6 +7278,8 @@
   }
 
   async function selectSearchResult(placeId) {
+    if ($('#searchScreen').hidden || syncMovementSafetyBanner()) return;
+    const request = ++searchRequestToken;
     // The pick ends this billing session; the next search starts a new one.
     const sessionToken = searchSessionToken || newPlaceSearchSession();
     searchSessionToken = null;
@@ -7258,6 +7289,7 @@
     } catch {
       place = null;
     }
+    if (request !== searchRequestToken || $('#searchScreen').hidden || syncMovementSafetyBanner()) return;
     if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lon)) {
       showToast('Couldn’t open that place. Try again.');
       return;
@@ -7348,6 +7380,11 @@
     moto_shop: { label: 'Bike shops', plural: 'motorcycle shops', icon: 'i-motorbike', query: 'motorcycle shop' },
     ev_charging: { label: 'EV charging', plural: 'charging points', icon: 'i-ev', types: ['electric_vehicle_charging_station'] },
   };
+  // Match the native Discover order and use the same place badge palette.
+  const DRAWER_DISCOVERY = [
+    ['gas_station', 'fuel'], ['parking', 'parking'], ['cafe', 'coffee'], ['restaurant', 'food'],
+    ['ev_charging', 'ev'], ['car_repair', 'repair'], ['moto_parking', 'moto'], ['moto_shop', 'moto'],
+  ];
   const POI_RADIUS_M = 5000;
   const POI_QUERY_RADIUS_M = 15000;
   let poiMarkers = [];
@@ -10065,8 +10102,10 @@
         requestAnimationFrame(syncAppMenuScrollability);
       }
     } catch (error) {
-      // A refusal from the server hides it; a lost connection keeps the last answer.
-      if (check === socialAccessCheck && error instanceof ApiError && error.status > 0) {
+      // A refusal hides the shortcut. Timeout, throttling and outages preserve
+      // only this session's last answer; Social still enforces access itself.
+      if (check === socialAccessCheck && session?.token === token && error instanceof ApiError
+          && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
         socialAllowedToken = null;
         entry.hidden = true;
         requestAnimationFrame(syncAppMenuScrollability);

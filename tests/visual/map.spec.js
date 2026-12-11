@@ -752,3 +752,102 @@ test('PWA ignores a press and hold on the map while the rider is moving', async 
   await page.evaluate(() => window.__riderCommsTestMap.trigger('contextmenu', { latLng: new window.google.maps.LatLng(51.5, -0.1) }));
   await expect(page.locator('#destinationCard')).toBeHidden();
 });
+
+test('PWA Map Discover appears on the first swipe without requesting places or focusing search', async ({ page }) => {
+  let nearbyCalls = 0;
+  let suggestions = 0;
+  await mockAuthenticatedApi(page, 'stationary', async ({ request, url }) => {
+    if (url.pathname === '/places/autocomplete') suggestions += 1;
+    if (url.pathname !== '/places/nearby') return null;
+    nearbyCalls += 1;
+    expect(request.postDataJSON().includedTypes).toEqual(['cafe', 'coffee_shop']);
+    return { body: { places: [{ id: 'discovery-coffee', name: 'Canal Coffee', address: 'Canal Road', lat: 51.508, lon: -0.1278 }] } };
+  });
+  await page.goto('/');
+  const drawer = page.locator('#mapDrawer');
+  const handle = page.locator('#mapDrawerHandle');
+  await expect(drawer).toBeVisible();
+  const beforeGps = await page.evaluate(() => window.__riderCommsGetCurrentPositionCalls);
+  const start = await handle.boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + start.width / 2, start.y - 120, { steps: 6 });
+  await page.mouse.up();
+  await expect(drawer.getByRole('heading', { name: 'Discover nearby' })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Bike shops', exact: true })).toBeVisible();
+  await expect(page.locator('#searchScreen')).toBeHidden();
+  expect(nearbyCalls).toBe(0);
+  expect(suggestions).toBe(0);
+  expect(await page.evaluate(() => window.__riderCommsGetCurrentPositionCalls)).toBe(beforeGps);
+
+  await drawer.getByRole('button', { name: 'Coffee', exact: true }).click();
+  const results = page.locator('#searchScreen');
+  await expect(results).toBeVisible();
+  await expect(results.getByText('Canal Coffee')).toBeVisible();
+  await expect(results.getByRole('heading', { name: 'Discover nearby' })).toHaveCount(0);
+  await expect(page.locator('#searchScreenInput')).not.toBeFocused();
+  expect(nearbyCalls).toBe(1);
+  expect(suggestions).toBe(0);
+  await page.locator('#searchScreenBack').click();
+  await expect(results).toBeHidden();
+  await expect(drawer.getByRole('heading', { name: 'Discover nearby' })).toBeVisible();
+});
+
+test('PWA movement closes Discover and discards a late place selection without locking unknown GPS', async ({ page }) => {
+  let releaseDetails;
+  const deferred = new Promise((resolve) => { releaseDetails = resolve; });
+  await mockAuthenticatedApi(page, 'recovering', async ({ url }) => {
+    if (url.pathname === '/places/autocomplete') {
+      return { body: { suggestions: [{ id: 'late-place', name: 'Parkside Coffee', address: 'Parkside Road' }] } };
+    }
+    if (url.pathname !== '/places/details') return null;
+    await deferred;
+    return { body: { place: { id: 'late-place', name: 'Delayed fixture only', address: 'Parkside Road', lat: 51.509, lon: -0.1278 } } };
+  });
+  try {
+    await page.goto('/');
+    const drawer = page.locator('#mapDrawer');
+    const handle = page.locator('#mapDrawerHandle');
+    await expect(drawer).toBeVisible();
+    await expect.poll(() => page.evaluate(() => typeof window.gpsTest?.success)).toBe('function');
+    await page.evaluate(() => {
+      const base = Date.now() - 125000;
+      for (let i = 0; i <= 7; i++) window.gpsTest.success({
+        timestamp: base + i * 1000,
+        coords: { latitude: 51.5074, longitude: -0.1278, accuracy: 5, speed: 0 },
+      });
+    });
+    await expect(drawer).toBeVisible();
+    await handle.click();
+    await expect(drawer.getByRole('heading', { name: 'Discover nearby' })).toBeVisible();
+    await page.locator('#mapSearchSlot').click();
+    await page.locator('#searchScreenInput').fill('Parkside');
+    const searchScreen = page.locator('#searchScreen');
+    await expect(searchScreen).toBeVisible();
+    const requested = page.waitForRequest((request) => new URL(request.url()).pathname === '/places/details' && request.method() === 'POST');
+    await searchScreen.getByRole('button', { name: /Parkside Coffee/ }).click();
+    await requested;
+
+    await page.evaluate(() => {
+      const base = Date.now() - 7000;
+      for (let i = 0; i <= 7; i++) window.gpsTest.success({
+        timestamp: base + i * 1000,
+        coords: { latitude: 51.5074 + i * 0.0012, longitude: -0.1278, accuracy: 5, speed: 12 },
+      });
+    });
+    await expect(page.locator('#app')).toHaveClass(/safety-locked/);
+    await expect(drawer).toBeHidden();
+    await expect(handle).toHaveAttribute('aria-expanded', 'false');
+    await expect(searchScreen).toBeHidden();
+
+    const arrived = page.waitForResponse((response) => new URL(response.url()).pathname === '/places/details' && response.request().method() === 'POST');
+    releaseDetails();
+    await (await arrived).finished();
+    await expect(page.locator('#destinationCard')).toBeHidden();
+    await expect(searchScreen).toBeHidden();
+    expect(await page.evaluate(() => window.__riderCommsTestMarkers?.some(({ title }) => title === 'Delayed fixture only') ?? false)).toBe(false);
+    expect(await page.evaluate((rider) => localStorage.getItem(`riderComms.recentSearches:${rider}`) || '', RIDER_ID)).not.toContain('late-place');
+  } finally {
+    releaseDetails();
+  }
+});

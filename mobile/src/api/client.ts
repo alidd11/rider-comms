@@ -1,3 +1,4 @@
+import type { PasskeyCredential, PasskeyOptions } from '../auth/nativeRiderPasskeys';
 import { DECISION_ID, parseDecisionNotices, type DecisionNotice } from './decisionNotices.ts';
 import { APPEAL_STATEMENT_LIMIT, type AppealResult, suspensionAppealFromResponse } from './suspensionAppeal.ts';
 import type {
@@ -45,6 +46,13 @@ export interface MemberInboxSnapshot {
   items: MemberInboxItem[];
   offersEnabled: boolean;
 }
+
+export type PrivateSupportCaseSummary = { reference: string; updatedAt: number };
+export type PrivateSupportCase = {
+  case: { reference: string; availableSince: number; messageContentAvailable: boolean; followUpAvailable: boolean };
+  messages: Array<{ publishedAt: number; message: string }>;
+};
+const SUPPORT_CASE_REFERENCE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type VerifyPurchaseRequest =
   | { platform: 'apple'; transactionId: string }
@@ -161,6 +169,27 @@ export class RiderCommsClient {
   }
   signUp(username: string, email: string, password: string, deviceName = 'Rider Comms mobile'): Promise<SignUpSession> { return this.request('POST', '/auth/signup', { username, email, password, deviceName, acceptTerms: true }); }
   logIn(username: string, password: string, deviceName = 'Rider Comms mobile'): Promise<LoginSession> { return this.request('POST', '/auth/login', { username, password, deviceName }); }
+  passkeyAvailability(signal: AbortSignal): Promise<{ enabled: boolean }> {
+    return this.request('GET', '/auth/passkeys/availability', undefined, 10_000, signal);
+  }
+  beginPasskeySignIn(signal: AbortSignal): Promise<{ options: PasskeyOptions }> {
+    return this.request('POST', '/auth/passkeys/sign-in/challenge', {}, 10_000, signal);
+  }
+  completePasskeySignIn(challenge: string, credential: PasskeyCredential, signal: AbortSignal): Promise<LoginSession> {
+    return this.request('POST', '/auth/passkeys/sign-in/complete', { challenge, credential }, 10_000, signal);
+  }
+  listPasskeys(signal: AbortSignal): Promise<{ passkeys: Array<{ id: string; createdAt: string; lastUsedAt: string | null }> }> {
+    return this.request('GET', '/auth/passkeys', undefined, 10_000, signal);
+  }
+  beginPasskeyEnrollment(signal: AbortSignal): Promise<{ options: PasskeyOptions }> {
+    return this.request('POST', '/auth/passkeys/enrol/challenge', {}, 10_000, signal);
+  }
+  completePasskeyEnrollment(credential: PasskeyCredential, signal: AbortSignal): Promise<{ registered: true }> {
+    return this.request('POST', '/auth/passkeys/enrol/complete', { credential }, 10_000, signal);
+  }
+  removePasskey(id: string, signal: AbortSignal): Promise<{ removed: true }> {
+    return this.request('POST', '/auth/passkeys/remove', { id }, 10_000, signal);
+  }
   appleAvailability(): Promise<{ enabled: boolean }> { return this.request('GET', '/auth/apple/availability'); }
   issueAppleChallenge(purpose: 'login' | 'signup', signal: AbortSignal): Promise<{ challengeId: string; nonce: string }> {
     return this.request('POST', '/auth/apple/challenge', { purpose }, 10_000, signal);
@@ -176,6 +205,17 @@ export class RiderCommsClient {
       ...(purpose === 'signup' && signup ? { username: signup.username, acceptTerms: true, ageConfirmed: true } : {}),
       deviceName: 'Rider Comms mobile',
     }, 25_000, signal);
+  }
+  appleLinkStatus(signal: AbortSignal): Promise<{ status: 'ready' | 'connected' | 'unavailable' }> {
+    return this.request('GET', '/auth/apple/link/status', undefined, 10_000, signal);
+  }
+  issueAppleLink(signal: AbortSignal): Promise<{ challengeId: string; nonce: string }> {
+    return this.request('POST', '/auth/apple/link/challenge', {}, 10_000, signal);
+  }
+  completeAppleLink(
+    { challengeId, identityToken, authorizationCode }: { challengeId: string; identityToken: string; authorizationCode: string }, signal: AbortSignal,
+  ): Promise<{ connected: true }> {
+    return this.request('POST', '/auth/apple/link/complete', { challengeId, identityToken, authorizationCode }, 25_000, signal);
   }
   issueAppleStepUp(signal: AbortSignal): Promise<{ challengeId: string; nonce: string }> {
     return this.request('POST', '/auth/apple/step-up/challenge', {}, 10_000, signal);
@@ -194,7 +234,7 @@ export class RiderCommsClient {
   acceptTerms(version: string): Promise<{ accepted: true }> { return this.request('POST', '/auth/accept-terms', { version }); }
   getSessions(): Promise<{ sessions: AccountSessionSummary[] }> { return this.request('GET', '/auth/sessions'); }
   revokeSession(id: string): Promise<void> { return this.request('DELETE', `/auth/sessions/${encodeURIComponent(id)}`); }
-  reauthenticate(password: string): Promise<{ reauthenticated: true; validForMs: number }> { return this.request('POST', '/auth/reauthenticate', { password }); }
+  reauthenticate(password: string, signal?: AbortSignal): Promise<{ reauthenticated: true; validForMs: number }> { return this.request('POST', '/auth/reauthenticate', { password }, 10_000, signal); }
   exportAccountData(): Promise<Record<string, unknown>> { return this.request('GET', '/auth/export'); }
   deleteAccount(): Promise<Record<string, never>> { return this.request('DELETE', '/auth/me'); }
   getBilling(): Promise<NativeBillingStatus> { return this.request('GET', '/billing'); }
@@ -350,6 +390,29 @@ export class RiderCommsClient {
     return this.sendAppeal(`/account/decisions/${id}/appeal`, trimmed, signal);
   }
   getMemberInbox(): Promise<MemberInboxSnapshot> { return this.request('GET', '/inbox'); }
+  async getPrivateSupportCases(signal: AbortSignal): Promise<PrivateSupportCaseSummary[]> {
+    try {
+      const result = await this.request<{ items: PrivateSupportCaseSummary[] }>('GET', '/account/support/cases', undefined, 10_000, signal);
+      return result.items.filter(({ reference, updatedAt }) => SUPPORT_CASE_REFERENCE.test(reference) && Number.isSafeInteger(updatedAt));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return [];
+      throw error;
+    }
+  }
+
+  getPrivateSupportCase(reference: string, signal: AbortSignal): Promise<PrivateSupportCase> {
+    if (!SUPPORT_CASE_REFERENCE.test(reference)) throw new Error('Invalid support case reference');
+    return this.request('GET', '/account/support/cases/' + reference, undefined, 10_000, signal);
+  }
+
+  submitPrivateSupportFollowUp(reference: string, submissionId: string, message: string, signal: AbortSignal):
+    Promise<{ state: 'submitted' | 'already_submitted' }> {
+    if (!SUPPORT_CASE_REFERENCE.test(reference) || !SUPPORT_CASE_REFERENCE.test(submissionId) ||
+        !message.trim() || message.length > 1600) throw new Error('Invalid support follow-up');
+    return this.request('POST', '/account/support/cases/' + reference + '/follow-up',
+      { submissionId, message }, 10_000, signal);
+  }
+
   setMemberInboxOffers(offersEnabled: boolean): Promise<{ offersEnabled: boolean }> {
     return this.request('PATCH', '/inbox/preferences', { offersEnabled });
   }

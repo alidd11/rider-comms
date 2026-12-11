@@ -17,8 +17,9 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import type { TextInputInstance } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import type { ModalProps, TextInputInstance } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { ApplePlaceResultsMap } from './ApplePlaceResultsMap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,6 +34,7 @@ import { useAuth } from '../auth/AuthContext';
 import { addRecentPlace, addRecentSearchQuery, parseRecentPlaces, parseRecentSearchQueries, recentPlacesStorageKey, recentSearchQueriesStorageKey } from '../search/recentPlaces';
 import { normalizeSavedPostcode, SAVED_PLACE_LABELS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
+import { RiderStatusBanner } from '../components/RiderStatusBanner';
 import { PLACE_BADGES, PlaceBadge } from '../components/PlaceBadge';
 import { useVoiceSearch } from '../search/voiceSearch';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
@@ -66,8 +68,49 @@ const DISCOVERY_ORDER: readonly SearchCategoryLabel[] = [
 ];
 const DISCOVERY_CATEGORIES = DISCOVERY_ORDER.map((label) => CATEGORIES.find((category) => category.label === label)!);
 
+/** The category artwork uses the existing place glyphs plus a local accent.
+ * It neither loads maps nor requests the rider's position. */
+export function NearbyDiscovery({ onChoose }: { onChoose: (label: SearchCategoryLabel) => void }): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const { width, fontScale } = useWindowDimensions();
+  const styles = night ? nightStyles : defaultStyles;
+  const singleColumn = width < 340 || fontScale >= 1.45;
+  return (
+    <View style={styles.discoverySection} testID="nearby-discovery">
+      <Text accessibilityRole="header" style={styles.discoveryHeading}>Discover nearby</Text>
+      <View style={styles.discoveryGrid}>
+        {DISCOVERY_CATEGORIES.map((category) => (
+          <Pressable
+            key={category.label}
+            accessibilityRole="button"
+            accessibilityLabel={category.label}
+            onPress={() => onChoose(category.label)}
+            style={({ pressed }) => [
+              styles.discoveryCategory, singleColumn && styles.discoveryCategoryWide, pressed && styles.resultRowPressed,
+            ]}
+          >
+            <View style={styles.discoveryArtwork} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none">
+              <View style={[styles.discoveryAccent, { borderColor: PLACE_BADGES[category.badge].color }]} />
+              <PlaceBadge kind={category.badge} size={32} />
+            </View>
+            <Text style={styles.discoveryCategoryText}>{category.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function PlaceSearchPresentation({ inline, visible, children, ...modalProps }: ModalProps & {
+  inline: boolean;
+}): React.JSX.Element | null {
+  if (inline) return visible ? <>{children}</> : null;
+  return <Modal visible={visible} {...modalProps}>{children}</Modal>;
+}
+
 /** Opens search from elsewhere: on a category, or to choose Home or Work. */
 export interface PlaceSearchHandle {
+  closeInlineSearch: () => boolean;
   open: (options?: { category?: SearchCategoryLabel; saveAs?: SavedPlaceSlot; current?: PlaceResult; initialQuery?: string }) => void;
 }
 
@@ -80,7 +123,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   /** False hides the Where to? bar, for search opened only from code (Settings). */
   showBar?: boolean;
   onMapSearchVisibilityChange?: (visible: boolean) => void;
-}>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true, onMapSearchVisibilityChange }, ref): React.JSX.Element {
+  /** The map drawer already owns Discover; this surface is only for results or typing. */
+  discoveryInDrawer?: boolean;
+}>(function PlaceSearchBar({ near, onSelect, onRequestLocation, onSave, showBar = true, onMapSearchVisibilityChange, discoveryInDrawer = false }, ref): React.JSX.Element {
   const { night, palette: colors } = useNavigationPalette();
   const styles = night ? nightStyles : defaultStyles;
   const mapSheetSurface = useMapSheetSurface();
@@ -94,6 +139,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const [categoryContentWidth, setCategoryContentWidth] = React.useState(0);
   const [focusTypedSearch, setFocusTypedSearch] = React.useState(false);
   const searchInputRef = React.useRef<TextInputInstance>(null);
+  const [saveIssue, setSaveIssue] = React.useState<string | null>(null);
   const [saveAs, setSaveAs] = React.useState<SavedPlaceSlot | null>(null);
   const [savedCurrent, setSavedCurrent] = React.useState<PlaceResult | null>(null);
   const [results, setResults] = React.useState<PlaceResult[]>([]);
@@ -113,18 +159,25 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestRef = React.useRef(0);
   const appleSearch = Platform.OS === 'ios';
-  // Keep the same presentation while switching between browsing and typing.
-  // The native modal still owns focus; the map visible above it is contextual,
-  // not an interactive area or a second provider search.
-  const presentsOverMap = appleSearch && showBar;
-  const idleDiscovery = presentsOverMap && !saveAs && !query && !focusTypedSearch;
+  // The map owns ordinary search in its drawer on both platforms. Keep the
+  // standalone Settings picker and Android's Home/Work modal separate.
+  const inlineMapSearch = showBar && discoveryInDrawer && (appleSearch || !saveAs);
+  const presentsOverMap = (appleSearch && showBar) || inlineMapSearch;
+  const idleDiscovery = presentsOverMap && !discoveryInDrawer && !saveAs && !query && !focusTypedSearch;
   const compactBrowse = presentsOverMap && !saveAs && (activeCategory !== null || idleDiscovery) && windowHeight >= COMPACT_MAP_SHEET_MIN_HEIGHT;
-  const typeFromBrowse = appleSearch && (activeCategory !== null || idleDiscovery);
+  const typeFromBrowse = (appleSearch || inlineMapSearch) && (activeCategory !== null || idleDiscovery);
   const locationRequired = !near && (!appleSearch || activeCategory !== null);
   const mapSearchShowing = presentsOverMap && open;
   React.useLayoutEffect(() => {
     onMapSearchVisibilityChange?.(mapSearchShowing);
   }, [mapSearchShowing, onMapSearchVisibilityChange]);
+  // Confirmed movement or navigation can remove the drawer without using its
+  // Back control. Late suggestions and details must never select from it.
+  React.useLayoutEffect(() => () => {
+    requestRef.current += 1;
+    pickRef.current += 1;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+  }, []);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -237,15 +290,41 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     setResults([]);
     setSuggestions([]);
     setSearchError(null);
+    setSaveIssue(null);
     setMapPreviewOpen(false);
   }, []);
 
+  const close = React.useCallback((): void => {
+    if (inlineMapSearch) Keyboard.dismiss();
+    requestRef.current += 1;
+    setOpen(false);
+    setMapPreviewOpen(false);
+    setSaveAs(null);
+    setSavedCurrent(null);
+    setQuery('');
+    setActiveCategory(null);
+    setFocusTypedSearch(false);
+    setResults([]);
+    setSuggestions([]);
+    setPickingId(null);
+    sessionRef.current = null;
+    pickRef.current += 1;
+    setSearchError(null);
+    setLoading(false);
+  }, [inlineMapSearch]);
+
   React.useImperativeHandle(ref, () => ({
+    closeInlineSearch: () => {
+      if (!inlineMapSearch || !open) return false;
+      close();
+      return true;
+    },
     open: (options) => {
+      setSaveIssue(null);
       setSaveAs(options?.saveAs ?? null);
       setSavedCurrent(options?.saveAs ? options.current ?? null : null);
       if (options?.category) {
-        if (appleSearch) Keyboard.dismiss();
+        if (appleSearch || (showBar && discoveryInDrawer)) Keyboard.dismiss();
         setFocusTypedSearch(false);
         if (activeCategory !== options.category) invalidateSearch();
         setActiveCategory(options.category);
@@ -255,10 +334,11 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         setActiveCategory(null);
         setQuery(options.initialQuery);
       }
+      if (discoveryInDrawer && !options?.category) setFocusTypedSearch(true);
       setOpen(true);
       if (!near && (!appleSearch || options?.category)) void onRequestLocation();
     },
-  }), [activeCategory, appleSearch, invalidateSearch, near, onRequestLocation]);
+  }), [activeCategory, appleSearch, close, discoveryInDrawer, inlineMapSearch, invalidateSearch, near, onRequestLocation, open, showBar]);
 
   async function chooseSuggestion(suggestion: PlaceSuggestion): Promise<void> {
     if (pickingId) return;
@@ -283,7 +363,9 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     if (saveAs && place.id.startsWith('apple:') && (!place.appleIdentifier || place.appleIdentifier.length > 512)) {
       const postcode = normalizeSavedPostcode(query);
       if (!postcode || normalizeSavedPostcode(place.name) !== postcode) {
-        Alert.alert('Can’t save this place', 'Try searching for a full UK postcode or choose a different address. You can still use this result for a trip.');
+        const detail = 'Try searching for a full UK postcode or choose a different address. You can still use this result for a trip.';
+        if (Platform.OS === 'ios') setSaveIssue(`Can’t save this place. ${detail}`);
+        else Alert.alert('Can’t save this place', detail);
         return;
       }
       onSave?.(saveAs, place, postcode);
@@ -295,24 +377,6 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     close();
   }
 
-  function close(): void {
-    requestRef.current += 1;
-    setOpen(false);
-    setMapPreviewOpen(false);
-    setSaveAs(null);
-    setSavedCurrent(null);
-    setQuery('');
-    setActiveCategory(null);
-    setFocusTypedSearch(false);
-    setResults([]);
-    setSuggestions([]);
-    setPickingId(null);
-    sessionRef.current = null;
-    pickRef.current += 1;
-    setSearchError(null);
-    setLoading(false);
-  }
-
   function chooseCategory(category: (typeof CATEGORIES)[number]): void {
     invalidateSearch();
     setFocusTypedSearch(false);
@@ -321,10 +385,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
       setQuery('');
       return;
     }
-    if (appleSearch) {
-      Keyboard.dismiss();
-      if (!near) void onRequestLocation();
-    }
+    if (appleSearch || inlineMapSearch) Keyboard.dismiss();
+    if (appleSearch && !near) void onRequestLocation();
     setActiveCategory(category.label);
     setQuery(category.label);
   }
@@ -353,25 +415,12 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   const visibleResults = loading || searchError ? [] : activeCategory ? results : suggestions;
   const canShowResultsMap = appleSearch && !saveAs && visibleResults.some((item) => isPlaceResult(item) || Boolean(item.mapCoordinate));
-  const discoveryHeader = (
-    <View style={styles.discoverySection} testID="nearby-discovery">
-      <Text accessibilityRole="header" style={styles.discoveryHeading}>Discover nearby</Text>
-      <View style={styles.discoveryGrid}>
-        {DISCOVERY_CATEGORIES.map((category) => (
-          <Pressable
-            key={category.label}
-            accessibilityRole="button"
-            accessibilityLabel={category.label}
-            onPress={() => chooseCategory(category)}
-            style={({ pressed }) => [styles.discoveryCategory, pressed && styles.resultRowPressed]}
-          >
-            <PlaceBadge kind={category.badge} size={32} />
-            <Text style={styles.discoveryCategoryText}>{category.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-    </View>
-  );
+  const discoveryHeader = idleDiscovery
+    ? <NearbyDiscovery onChoose={(label) => {
+      const category = DISCOVERY_CATEGORIES.find((item) => item.label === label);
+      if (category) chooseCategory(category);
+    }} />
+    : null;
 
   const recentPlacesHeader = (
     <View style={styles.resultsHeader}>
@@ -405,18 +454,22 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         <Pressable accessibilityRole="button"
           style={({ pressed }) => [styles.collapsed, elevation.raised, pressed && styles.pressed]}
           onPress={() => {
+            if (discoveryInDrawer) setFocusTypedSearch(true);
             setOpen(true);
             if (!near && !appleSearch) void onRequestLocation();
           }}
           accessibilityLabel="Where to?"
-          accessibilityHint={presentsOverMap ? "Find nearby places or search by address" : undefined}
+          accessibilityHint={presentsOverMap
+            ? discoveryInDrawer ? 'Search for a place or address' : 'Find nearby places or search by address'
+            : undefined}
         >
           <Ionicons name="search" size={19} color={colors.textMuted} />
           <Text style={styles.collapsedText}>Where to?</Text>
         </Pressable>
       ) : null}
 
-      <Modal
+      <PlaceSearchPresentation
+        inline={inlineMapSearch}
         testID="place-search-modal"
         visible={open}
         animationType="slide"
@@ -430,12 +483,13 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         }}
       >
         <KeyboardAvoidingView
-          testID={compactBrowse ? 'map-search-sheet' : 'full-place-search'}
+          testID={inlineMapSearch ? 'map-drawer-search-panel' : compactBrowse ? 'map-search-sheet' : 'full-place-search'}
           style={[
             styles.screen,
-            compactBrowse
-              ? [styles.nearbySheet, mapSheetSurface.shape, mapSheetSurface.fill, { marginTop: mapSheetTopInset(windowHeight, insets.top) }]
-              : { paddingTop: insets.top },
+            inlineMapSearch || compactBrowse ? [styles.nearbySheet, mapSheetSurface.shape, mapSheetSurface.fill] : { paddingTop: insets.top },
+            inlineMapSearch
+              ? { flex: 0, height: Math.max(0, windowHeight - mapSheetTopInset(windowHeight, insets.top)) }
+              : compactBrowse && { marginTop: mapSheetTopInset(windowHeight, insets.top) },
           ]}
           accessibilityViewIsModal
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -472,7 +526,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                   placeholder={saveAs ? `Your ${SAVED_PLACE_LABELS[saveAs].toLowerCase()} address` : 'Search for a place'}
                   placeholderTextColor={colors.textMuted}
                   keyboardAppearance={night ? 'dark' : 'default'}
-                  autoFocus={!appleSearch || focusTypedSearch}
+                  autoFocus={(!appleSearch && !inlineMapSearch) || focusTypedSearch}
                   returnKeyType="search"
                   autoCorrect={false}
                   clearButtonMode="while-editing"
@@ -503,6 +557,10 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
           {saveAs ? (
             <Text style={styles.saveBanner} accessibilityRole="header">Choose your {SAVED_PLACE_LABELS[saveAs]}</Text>
           ) : null}
+          {saveAs && saveIssue && (
+            <RiderStatusBanner tone="error" message={saveIssue}
+              action={{ text: 'Dismiss', label: 'Dismiss saved place message', onPress: () => setSaveIssue(null) }} />
+          )}
           {saveAs && savedCurrent ? (
             <View style={styles.saveCurrent}>
               <Text style={styles.saveCurrentText} numberOfLines={1}>Now: {savedCurrent.name}</Text>
@@ -705,7 +763,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
           <Text style={[styles.attribution, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>{Platform.OS === 'ios' ? 'Place data from Apple Maps' : 'Place data from Google Maps'}</Text>
         </KeyboardAvoidingView>
-      </Modal>
+      </PlaceSearchPresentation>
     </>
   );
 });

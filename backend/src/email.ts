@@ -1,3 +1,4 @@
+import { SUPPORT_INBOX_NOTICE_SUBJECT, supportInboxNoticeText } from '@rider-comms/shared';
 /**
  * Sends the "verify your email" message via Resend (https://resend.com).
  *
@@ -13,6 +14,7 @@
 import { createHash } from 'node:crypto';
 import { errorFields, log } from './log.ts';
 import { accountEmail, passwordChangedEmail } from './accountEmail.ts';
+import { takeSupportReplyDispatchGrant, type SupportReplyDispatchGrant } from './supportReplyDispatchGrant.ts';
 import { brandedAccountLink } from './accountWebLinks.ts';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
@@ -104,7 +106,10 @@ async function sendEmail(
   try {
     const response = await fetchImpl(RESEND_API_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
       body: JSON.stringify({ from, to: email, subject, text, html }),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -125,6 +130,17 @@ async function sendEmail(
   }
 }
 
+function accountDeliveryLink(kind: 'verify' | 'reset', token: string): { url: string; manualCode?: string } {
+  const branded = brandedAccountLink(kind, token);
+  if (branded) return { url: branded };
+
+  // Only the legacy path depends on the legacy application base URL.
+  const url = new URL(process.env.PUBLIC_APP_URL ?? DEFAULT_PUBLIC_APP_URL);
+  if (url.protocol !== 'https:') throw new Error('PUBLIC_APP_URL must use HTTPS');
+  url.searchParams.set(kind === 'verify' ? 'verifyToken' : 'resetToken', token);
+  return { url: url.toString(), manualCode: token };
+}
+
 /**
  * Never throws — returns whether the email was actually sent. Callers
  * (authStore.ts) treat a `false` the same as `true` for the purposes of
@@ -136,18 +152,14 @@ export async function sendVerificationEmail(
   token: string,
   { fetchImpl = fetch, timeoutMs = RESEND_TIMEOUT_MS }: SendVerificationEmailOptions = {}
 ): Promise<boolean> {
-  const brandedUrl = brandedAccountLink('verify', token);
-  let verifyUrlString: string;
+  let link: ReturnType<typeof accountDeliveryLink>;
   try {
-    const verifyUrl = new URL(process.env.PUBLIC_APP_URL ?? DEFAULT_PUBLIC_APP_URL);
-    if (verifyUrl.protocol !== 'https:') throw new Error('PUBLIC_APP_URL must use HTTPS');
-    verifyUrl.searchParams.set('verifyToken', token);
-    verifyUrlString = brandedUrl ?? verifyUrl.toString();
+    link = accountDeliveryLink('verify', token);
   } catch (error) {
     log('error', 'email_link_invalid', { kind: 'verification', ...errorFields(error) });
     return false;
   }
-  const { subject, text, html } = accountEmail('verify', verifyUrlString, brandedUrl ? undefined : token);
+  const { subject, text, html } = accountEmail('verify', link.url, link.manualCode);
   return sendEmail(email, subject, text, html, fetchImpl, 'account', timeoutMs);
 }
 
@@ -156,18 +168,14 @@ export async function sendPasswordResetEmail(
   token: string,
   { fetchImpl = fetch }: SendVerificationEmailOptions = {}
 ): Promise<boolean> {
-  const brandedUrl = brandedAccountLink('reset', token);
-  let resetUrlString: string;
+  let link: ReturnType<typeof accountDeliveryLink>;
   try {
-    const resetUrl = new URL(process.env.PUBLIC_APP_URL ?? DEFAULT_PUBLIC_APP_URL);
-    if (resetUrl.protocol !== 'https:') throw new Error('PUBLIC_APP_URL must use HTTPS');
-    resetUrl.searchParams.set('resetToken', token);
-    resetUrlString = brandedUrl ?? resetUrl.toString();
+    link = accountDeliveryLink('reset', token);
   } catch (error) {
     log('error', 'email_link_invalid', { kind: 'password_reset', ...errorFields(error) });
     return false;
   }
-  const { subject, text, html } = accountEmail('reset', resetUrlString, brandedUrl ? undefined : token);
+  const { subject, text, html } = accountEmail('reset', link.url, link.manualCode);
   return sendEmail(email, subject, text, html, fetchImpl, 'account');
 }
 
@@ -191,4 +199,89 @@ export async function sendOperationalEmail(
   fetchImpl: typeof fetch = fetch
 ): Promise<boolean> {
   return sendEmail(to, subject, text, `<pre style="white-space:pre-wrap;font-family:monospace">${escapeHtml(text)}</pre>`, fetchImpl, 'operational');
+}
+
+export function supportReplySubject(caseReference: string): string {
+  return `BTS Labs support · ${caseReference}`;
+}
+
+export type SupportReplyTransportResult =
+  | { state: 'not_attempted'; reason: 'review_grant_missing' | 'disabled' | 'not_configured' }
+  | { state: 'provider_accepted'; providerId: string }
+  | { state: 'provider_refused' }
+  | { state: 'unknown' };
+
+const SUPPORT_PROVIDER_REFUSAL_STATUSES = new Set([400, 401, 403, 422]);
+const SUPPORT_PROVIDER_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Support-specific provider adapter, deliberately separate from signup and
+ * reset health. The only accepted input is the ephemeral durable-claim
+ * grant; there is no runtime call site and no automatic provider retry. */
+export async function sendSupportReplyEmail(
+  grant: SupportReplyDispatchGrant,
+  { fetchImpl = fetch, timeoutMs = RESEND_TIMEOUT_MS }: SendVerificationEmailOptions = {},
+): Promise<SupportReplyTransportResult> {
+  const payload = takeSupportReplyDispatchGrant(grant, Date.now());
+  if (!payload) return { state: 'not_attempted', reason: 'review_grant_missing' };
+  if (process.env.BTS_SUPPORT_REPLY_DELIVERY_ENABLED !== 'true') {
+    return { state: 'not_attempted', reason: 'disabled' };
+  }
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.RESEND_FROM_EMAIL;
+  const replyTo = process.env.BTS_SUPPORT_REPLY_TO?.trim() ?? '';
+  if (!apiKey || !from || !/^[a-z0-9._+-]+@btslabs\.co\.uk$/i.test(replyTo) || /^no-?reply[+@]/i.test(replyTo)) {
+    return { state: 'not_attempted', reason: 'not_configured' };
+  }
+  try {
+    const response = await fetchImpl(RESEND_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+        'Idempotency-Key': `support-reply/${payload.attemptId}` },
+      body: JSON.stringify({ from, to: payload.recipient, subject: supportReplySubject(payload.caseReference),
+        text: payload.message, html: `<p style="white-space:pre-wrap">${escapeHtml(payload.message)}</p>`, reply_to: replyTo }),
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error',
+    });
+    // Conflict/rate limiting/server failures and malformed success do not
+    // establish whether the provider accepted the request. Never retry here.
+    if (!response.ok) return { state: SUPPORT_PROVIDER_REFUSAL_STATUSES.has(response.status) ? 'provider_refused' : 'unknown' };
+    const result: unknown = await response.json();
+    const id = result && typeof result === 'object' && 'id' in result ? result.id : undefined;
+    return typeof id === 'string' && SUPPORT_PROVIDER_ID.test(id)
+      ? { state: 'provider_accepted', providerId: id } : { state: 'unknown' };
+  } catch {
+    return { state: 'unknown' };
+  }
+}
+
+
+/** Separate outbound-only notice. No reply-to, case text, or delivery retry. */
+export function createPrivateSupportNoticeTransport(
+  config: Readonly<{ apiKey: string; from: string; caseOrigin: string }>,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const { apiKey, from, caseOrigin } = config;
+  return async (payload: Readonly<{ to: string; subject: string; text: string; idempotencyKey: string }>):
+    Promise<'accepted' | 'refused' | 'unknown'> => {
+    const attempt = payload.idempotencyKey.slice('private-support-notice:'.length);
+    if (payload.subject !== SUPPORT_INBOX_NOTICE_SUBJECT || payload.text !== supportInboxNoticeText(caseOrigin) ||
+        !payload.idempotencyKey.startsWith('private-support-notice:') || !SUPPORT_PROVIDER_ID.test(attempt) ||
+        !/^[^\s@<>]+@[^\s@<>]+$/.test(payload.to)) return 'refused';
+    try {
+      const response = await fetchImpl(RESEND_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+          'Idempotency-Key': payload.idempotencyKey },
+        body: JSON.stringify({ from, to: payload.to, subject: payload.subject, text: payload.text }),
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
+        redirect: 'error',
+      });
+      if (!response.ok) return SUPPORT_PROVIDER_REFUSAL_STATUSES.has(response.status) ? 'refused' : 'unknown';
+      const data: unknown = await response.json();
+      return data && typeof data === 'object' && 'id' in data && typeof data.id === 'string' &&
+        SUPPORT_PROVIDER_ID.test(data.id) ? 'accepted' : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  };
 }

@@ -5,7 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import { PlanHideoutModal } from '../../src/screens/PlanHideoutModal';
 
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons/Ionicons', () => () => null);
 
 jest.mock('react-native-maps', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');

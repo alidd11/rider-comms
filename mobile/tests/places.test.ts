@@ -273,3 +273,16 @@ it('recent places omit transient provider contact details', () => {
   assert.equal(recent?.appleIdentifier, 'existing-map-id');
   assert.equal(item.phone, '020 0000 0011');
 });
+
+it('keeps valid provider preview pins and discards out-of-range or non-finite coordinates', async () => {
+  const candidate = { id: 'fixture', name: 'Test stop', address: 'Example road' };
+  const pin = { lat: 51.5, lon: -0.12 };
+  const { client } = suggestClient(async () => ({ suggestions: [
+    { ...candidate, mapCoordinate: pin },
+    { ...candidate, id: 'out-of-range', mapCoordinate: { lat: 91, lon: -0.12 } },
+    { ...candidate, id: 'not-finite', mapCoordinate: { lat: 51.5, lon: Number.NaN } },
+  ] }));
+  const result = await suggestPlaces('test stop', pin, 'rc' + '3'.repeat(30), client);
+  assert.equal(result.status, 'ok');
+  assert.deepEqual(result.suggestions, [{ ...candidate, mapCoordinate: pin }]);
+});

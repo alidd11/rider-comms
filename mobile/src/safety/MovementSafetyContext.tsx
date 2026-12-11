@@ -44,6 +44,8 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
 
   React.useEffect(() => {
     let mounted = true;
+    // AppState can be unknown until React Native reads the launch state.
+    let foreground = AppState.currentState == null || AppState.currentState === 'active';
     let generation = 0;
     let subscription: Location.LocationSubscription | null = null;
 
@@ -54,9 +56,10 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
     };
 
     const start = async () => {
+      if (!mounted || !foreground) return;
       stop();
       const requestGeneration = generation;
-      const isCurrent = () => mounted && requestGeneration === generation;
+      const isCurrent = () => mounted && foreground && requestGeneration === generation;
       try {
         const servicesEnabled = await Location.hasServicesEnabledAsync();
         if (!isCurrent()) return;
@@ -105,9 +108,10 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
     };
     startRef.current = start;
     requestRef.current = async () => {
+      if (!mounted || !foreground) return;
       try {
         const permission = await Location.requestForegroundPermissionsAsync();
-        if (!mounted) return;
+        if (!mounted || !foreground) return;
         if (!permission.granted) {
           setLocationAccess(permission.canAskAgain ? 'promptable' : 'blocked');
           setTrackingError(permission.canAskAgain ? 'Location access wasn’t granted.' : 'Location access is blocked in device settings.');
@@ -116,7 +120,7 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
         }
         await start();
       } catch {
-        if (!mounted) return;
+        if (!mounted || !foreground) return;
         setLocationAccess('unavailable');
         setTrackingError('Location permission couldn’t be requested.');
         setMovementState(tracker.markUnavailable());
@@ -138,7 +142,8 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
       if (mounted) setMovementState(tracker.stateAt(Date.now()));
     }, 2_000);
     const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void start();
+      foreground = state === 'active';
+      if (foreground) void start();
       else {
         stop();
         setMovementState(tracker.markUnavailable());

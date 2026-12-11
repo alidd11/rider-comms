@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Alert, type AlertButton } from 'react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { Alert, Platform, type AlertButton } from 'react-native';
 import { BlockedRidersList } from '../../src/screens/BlockedRidersList';
 
 const MAYA = { riderId: 'rider-2', displayName: 'Maya', handle: '@maya_moto', blockedAt: 1 };
@@ -61,7 +61,8 @@ test('a load failure offers retry', async () => {
   expect(screen.getByText('Maya')).toBeTruthy();
 });
 
-test('a failed unblock keeps the rider listed', async () => {
+test('an Android unblock failure still shows its native alert and keeps the rider listed', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   const api = client();
   api.unblockRider.mockRejectedValueOnce(new Error('offline'));
   await renderList(api);
@@ -69,4 +70,30 @@ test('a failed unblock keeps the rider listed', async () => {
   await act(async () => { pressAlertButton('Unblock'); });
   expect(screen.getByText('Jay')).toBeTruthy();
   expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t unblock', expect.any(String));
+});
+
+test('iOS keeps confirmation, but unblock failure only highlights the affected rider action', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const api = client();
+  api.unblockRider.mockRejectedValueOnce(new Error('offline'));
+  await renderList(api);
+  const jay = () => screen.getByRole('button', { name: 'Unblock Jay' });
+  const maya = () => screen.getByRole('button', { name: 'Unblock Maya' });
+  await fireEvent.press(jay());
+  expect(Alert.alert).toHaveBeenLastCalledWith('Unblock Jay?', expect.stringContaining('previous friendship isn’t restored'), expect.any(Array));
+  await act(async () => { pressAlertButton('Cancel'); });
+  expect(api.unblockRider).not.toHaveBeenCalled();
+  await fireEvent.press(jay());
+  await act(async () => { pressAlertButton('Unblock'); });
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn’t unblock Jay/);
+  expect(Alert.alert).toHaveBeenCalledTimes(2);
+  const hidden = { includeHiddenElements: true };
+  expect(within(jay()).getByTestId('blocked-rider-action-glow', hidden)).toBeTruthy();
+  expect(within(maya()).queryByTestId('blocked-rider-action-glow', hidden)).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Dismiss unblock message' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  await fireEvent.press(jay());
+  await act(async () => { pressAlertButton('Unblock'); });
+  expect(screen.queryByText('Jay')).toBeNull();
+  expect(screen.getByText('Maya')).toBeTruthy();
 });

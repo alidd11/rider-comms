@@ -12,11 +12,14 @@ const mockClient = {
   getDecisionNotices: jest.fn<Promise<DecisionNotice[] | null>, [AbortSignal]>(),
   markDecisionRead: jest.fn<Promise<void>, [string, AbortSignal]>(),
   submitDecisionAppeal: jest.fn(),
+  getPrivateSupportCases: jest.fn(),
+  getPrivateSupportCase: jest.fn(),
+  submitPrivateSupportFollowUp: jest.fn(),
   getMemberInbox: jest.fn<Promise<MemberInboxSnapshot>, []>(),
   setMemberInboxOffers: jest.fn<Promise<{ offersEnabled: boolean }>, [boolean]>(),
   markMemberInboxRead: jest.fn<Promise<{ readAt: number }>, [string]>(),
 };
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons/Ionicons', () => () => null);
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: mockRiderId, client: mockClient }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34 }) }));
 jest.mock('@react-navigation/native', () => ({
@@ -138,13 +141,13 @@ test('load failure is retryable, with a compact empty state and an invalid date 
   expect(screen.getByRole('button', { name: 'App update, Update, Read' })).toBeTruthy();
   expect(screen.queryByText(/Invalid Date/)).toBeNull();
   mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: true });
-  await fireEvent.press(await screen.findByRole('button', { name: 'Refresh inbox' }));
+  await act(() => screen.getByTestId('member-inbox-scroll').props.refreshControl.props.onRefresh());
   expect(await screen.findByText('No messages yet.')).toBeTruthy();
-  expect(screen.getByTestId('member-inbox-scroll').props.alwaysBounceVertical).toBe(false);
 });
 
-test('only scrolls when measured inbox contents need more room and tracks changes in either direction', async () => {
+test('only scrolls a message detail when it overflows its measured viewport', async () => {
   await render(<MemberInboxScreen {...props()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: /App update,.*Unread/ }));
   const view = () => screen.getByTestId('member-inbox-scroll');
   expect(view().props.scrollEnabled).toBe(false);
   await fireEvent(view(), 'layout', { nativeEvent: { layout: { height: 640 } } });
@@ -179,14 +182,14 @@ test('manual refresh reconciles withdrawn messages without polling or overlappin
   await render(<MemberInboxScreen {...props()} />);
   expect(await screen.findByText('App update')).toBeTruthy();
   expect(mockClient.getMemberInbox).toHaveBeenCalledTimes(1);
-  const refresh = screen.getByRole('button', { name: 'Refresh inbox' });
-  await fireEvent.press(refresh);
-  await fireEvent.press(refresh);
-  expect(screen.getByRole('button', { name: 'Refresh inbox', disabled: true })).toBeTruthy();
+  const refresh = () => screen.getByTestId('member-inbox-scroll').props.refreshControl;
+  await act(() => refresh().props.onRefresh());
+  await act(() => refresh().props.onRefresh());
+  expect(refresh().props.refreshing).toBe(true);
   expect(mockClient.getMemberInbox).toHaveBeenCalledTimes(2);
   expect(screen.getByText('App update')).toBeTruthy();
   await act(async () => { finish({ items: [], offersEnabled: false }); });
-  expect(screen.getByRole('button', { name: 'Refresh inbox', disabled: false })).toBeTruthy();
+  expect(refresh().props.refreshing).toBe(false);
   expect(screen.queryByText('App update')).toBeNull();
   expect(screen.getByText('No messages yet.')).toBeTruthy();
 });
@@ -263,7 +266,7 @@ test('hides stale inbox controls if the server rolls back to a version without I
     .mockRejectedValueOnce(new ApiError(404, { error: 'not_found' }));
   await render(<MemberInboxScreen {...props()} />);
   expect(await screen.findByText('App update')).toBeTruthy();
-  await fireEvent.press(screen.getByRole('button', { name: 'Refresh inbox' }));
+  await act(() => screen.getByTestId('member-inbox-scroll').props.refreshControl.props.onRefresh());
   expect(await screen.findByText('Inbox isn’t available on this version of the service yet.')).toBeTruthy();
   expect(screen.queryByText('App update')).toBeNull();
   expect(screen.queryByLabelText('Show offers')).toBeNull();
@@ -296,10 +299,9 @@ test('shows decisions directly beside messages, with namespaced IDs, fixed heade
   expect(screen.getByRole('button', { name: /App update,.*Unread/ })).toBeTruthy();
 });
 
-test.each(['unavailable','offline'])('an unavailable decisions source (%s) does not fabricate an empty inbox', async (scenario) => {
+test('an offline decisions source does not fabricate an empty inbox', async () => {
   mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: false });
-  if (scenario === 'unavailable') mockClient.getDecisionNotices.mockResolvedValueOnce(null);
-  else mockClient.getDecisionNotices.mockRejectedValueOnce(new Error('offline'));
+  mockClient.getDecisionNotices.mockRejectedValueOnce(new Error('offline'));
   await render(<MemberInboxScreen {...props()} />);
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.queryByText('No messages yet.')).toBeNull();
@@ -359,4 +361,105 @@ test('a network rejection does not erase the appeal or report success', async ()
   expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t send your appeal. Check your connection and try again.');
   expect(screen.getByLabelText('Appeal statement')).toHaveProp('value', 'Please review this.');
   expect(screen.queryByText('Appeal submitted.')).toBeNull();
+});
+
+test('pull refresh works before an empty inbox fills with messages, but not within message details', async () => {
+  mockClient.getMemberInbox
+    .mockResolvedValueOnce({ items: [], offersEnabled: false })
+    .mockResolvedValueOnce({ items: [update], offersEnabled: false });
+  await render(<MemberInboxScreen {...props()} />);
+  expect(screen.getByText('No messages yet.')).toBeTruthy();
+  const view = () => screen.getByTestId('member-inbox-scroll');
+  expect(view().props.alwaysBounceVertical).toBe(true);
+  expect(view().props.scrollEnabled).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Refresh inbox' })).toBeNull();
+  await act(() => view().props.refreshControl.props.onRefresh());
+  await fireEvent.press(await screen.findByRole('button', { name: /App update,.*Unread/ }));
+  expect(view().props.refreshControl).toBeUndefined();
+  expect(view().props.alwaysBounceVertical).toBe(false);
+});
+
+test('a legacy decisions endpoint does not make an otherwise empty Inbox report an error', async () => {
+  mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: false });
+  mockClient.getDecisionNotices.mockResolvedValueOnce(null);
+  await render(<MemberInboxScreen {...props()} />);
+  expect(screen.getByText('No messages yet.')).toBeTruthy();
+  expect(screen.getByText('Updates and account messages will appear here.')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+
+test('private support is feature-gated, shows only signed-in cases, and safely retries an unchanged follow-up', async () => {
+  const flag = process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED;
+  const reference = '10000000-0000-4000-8000-000000000001';
+  const message = 'Only shown in the private case <b>literal</b>.';
+  mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: false });
+  mockClient.getPrivateSupportCases.mockResolvedValue([{ reference, updatedAt: referenceTime }]);
+  mockClient.getPrivateSupportCase.mockResolvedValue({ case: { reference, availableSince: referenceTime,
+    messageContentAvailable: true, followUpAvailable: true }, messages: [{ publishedAt: referenceTime, message }] });
+  mockClient.submitPrivateSupportFollowUp.mockRejectedValueOnce(new ApiError(503, {}))
+    .mockResolvedValueOnce({ state: 'already_submitted' });
+  try {
+    delete process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED;
+    const disabled = await render(<MemberInboxScreen {...props()} />);
+    await screen.findByText('No messages yet.');
+    expect(mockClient.getPrivateSupportCases).not.toHaveBeenCalled();
+    await disabled.unmount();
+    process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED = 'true';
+    await render(<MemberInboxScreen {...props()} />);
+    const support = await screen.findByRole('button', { name: /Support update/ });
+    expect(screen.queryByText(message)).toBeNull();
+    expect(screen.queryByText('No messages yet.')).toBeNull();
+    await fireEvent.press(support);
+    expect(await screen.findByText(message)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Private support follow-up'), 'My private reply');
+    await fireEvent.press(screen.getByRole('button', { name: 'Submit follow-up' }));
+    expect(await screen.findByText(/Your draft is still here/)).toBeTruthy();
+    const first = mockClient.submitPrivateSupportFollowUp.mock.calls[0];
+    expect(first?.[0]).toBe(reference);
+    expect(first?.[2]).toBe('My private reply');
+    await fireEvent.press(screen.getByRole('button', { name: 'Submit follow-up' }));
+    expect(await screen.findByText('Your follow-up was submitted.')).toBeTruthy();
+    expect(mockClient.submitPrivateSupportFollowUp.mock.calls[1]?.[1]).toBe(first?.[1]);
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
+    expect(screen.queryByText(message)).toBeNull();
+  } finally {
+    if (flag === undefined) delete process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED;
+    else process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED = flag;
+    mockClient.getPrivateSupportCases.mockReset();
+    mockClient.getPrivateSupportCase.mockReset();
+    mockClient.submitPrivateSupportFollowUp.mockReset();
+  }
+});
+
+test('private support list failure is not presented as an empty Inbox and retries in place', async () => {
+  const key = 'EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED';
+  const previous = process.env[key];
+  process.env[key] = 'true';
+  mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: false });
+  mockClient.getPrivateSupportCases.mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce([{ reference: '10000000-0000-4000-8000-000000000001', updatedAt: referenceTime }]);
+  try {
+    await render(<MemberInboxScreen {...props()} />);
+    expect(await screen.findByText('Couldn’t load private support updates. Try again.')).toBeTruthy();
+    expect(screen.queryByText('No messages yet.')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh inbox' }));
+    expect(await screen.findByRole('button', { name: /Support update/ })).toBeTruthy();
+    expect(screen.queryByText('Couldn’t load private support updates. Try again.')).toBeNull();
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+    mockClient.getPrivateSupportCases.mockReset();
+  }
+});
+
+
+test('opening the existing Inbox from the support link uses the current map as its back destination', async () => {
+  const goBack = jest.fn();
+  const testProps = props(goBack);
+  testProps.route = { ...testProps.route, params: { fromSupportLink: true } };
+  await render(<MemberInboxScreen {...testProps} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
+  expect(goBack).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Back to menu' })).toBeNull();
 });

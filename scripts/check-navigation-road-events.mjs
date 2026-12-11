@@ -152,8 +152,19 @@ for (const phrase of ['Mobile speed camera reported', 'Police reported', 'Hidden
 
 assert.match(
   nativeMapScreenSource,
-  /currentLocationAccuracyRef\.current,\s*\);/,
+  /useNavigationSummary\([\s\S]*?currentLocation,\s*navigationNotice,\s*hazards,\s*currentLocationAccuracy,\s*\);/,
   'native road-ahead alerts must pass the OS-reported GPS accuracy into useNavigationSummary',
+);
+const nativeMapDeviceLocationSource = await readFile(new URL('../mobile/src/screens/useMapDeviceLocation.ts', import.meta.url), 'utf8');
+assert.match(
+  nativeMapDeviceLocationSource,
+  /setLocation\(\{ coordinates, accuracy: fix\.accuracyMeters \}\)/,
+  'iPhone location and accuracy must come from the same accepted GPS fix',
+);
+assert.match(
+  nativeMapDeviceLocationSource,
+  /const currentLocationAccuracy = Platform\.OS === 'ios' \? location\?\.accuracy \?\? null : currentLocationAccuracyRef\.current;/,
+  'iPhone route alerts must use paired fix accuracy without changing Android accuracy',
 );
 assert.match(
   nativeNavigationSummarySource,

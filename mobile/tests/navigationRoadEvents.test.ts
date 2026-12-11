@@ -18,6 +18,7 @@ const route = [
 
 const mapScreenSource = await readFile(new URL('../src/screens/MapScreen.tsx', import.meta.url), 'utf8');
 const navigationOverlaySource = await readFile(new URL('../src/screens/NavigationOverlay.tsx', import.meta.url), 'utf8');
+const deviceLocationHookSource = await readFile(new URL('../src/screens/useMapDeviceLocation.ts', import.meta.url), 'utf8');
 const hazardReportsHookSource = await readFile(new URL('../src/screens/useHazardReports.ts', import.meta.url), 'utf8');
 const navigationSummaryHookSource = await readFile(new URL('../src/screens/useNavigationSummary.ts', import.meta.url), 'utf8');
 const inAppNavigationHookSource = await readFile(new URL('../src/screens/useInAppNavigation.ts', import.meta.url), 'utf8');
@@ -241,7 +242,8 @@ describe('route-ahead navigation hazard selection', () => {
   });
 
   it('doesn’t turn the high-frequency navigation GPS watcher into a hazard API poll', () => {
-    assert.match(mapScreenSource, /const currentLocationRef = React\.useRef/);
+    assert.match(deviceLocationHookSource, /const currentLocationRef = React\.useRef/);
+    assert.match(mapScreenSource, /useHazardReports\(client, hasCurrentLocation, currentLocationRef,/);
     assert.match(hazardReportsHookSource, /const HAZARD_REFRESH_INTERVAL_MS = 60_000/);
     assert.match(hazardReportsHookSource, /client\.getNearbyHazards\(location\.lat, location\.lon\)/);
     assert.match(hazardReportsHookSource, /setInterval\(\(\) => void fetchHazards\(\), HAZARD_REFRESH_INTERVAL_MS\)/);

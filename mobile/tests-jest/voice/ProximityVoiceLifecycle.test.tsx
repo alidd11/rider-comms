@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ProximityVoiceResponse } from '../../src/api/client';
 import { ConnectionState } from 'livekit-client';
 import { ProximityVoice } from '../../src/voice/ProximityVoice';
+import { NavigationNightContext } from '../../src/navigationTone';
+import { colors, darkColors } from '../../src/theme';
 import { VoiceMuteProvider } from '../../src/voice/VoiceMuteContext';
 
 type Room = {
@@ -281,4 +283,18 @@ test('Trip details opens the report controls without covering the map header and
   expect(mockSheet?.visible).toBe(false);
   expect(mockSheet?.canReport?.('A')).toBe(false);
   expect(report('A')).toBe(false);
+});
+
+test('the Nearby Voice map control tracks iPhone night appearance without remounting voice', async () => {
+  function withNight(night: boolean) {
+    return <NavigationNightContext.Provider value={night}>{tree({ showHeaderDetails: true })}</NavigationNightContext.Provider>;
+  }
+  const app = await render(withNight(false));
+  await flush();
+  const details = () => screen.getByRole('button', { name: 'Nearby riders and voice controls' });
+  expect(details()).toHaveStyle({ backgroundColor: colors.surface });
+  const tokenRequests = mockClient.getChannelVoiceToken.mock.calls.length;
+  await app.rerender(withNight(true));
+  expect(details()).toHaveStyle({ backgroundColor: darkColors.surface });
+  expect(mockClient.getChannelVoiceToken).toHaveBeenCalledTimes(tokenRequests);
 });

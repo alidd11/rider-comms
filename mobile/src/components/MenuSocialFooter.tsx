@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { RIDER_SOCIAL_URL } from '@rider-comms/shared';
+import { RiderActionGlow, RiderStatusBanner } from './RiderStatusBanner';
 import { menuChrome } from './menuChrome';
 import { colors, pressedFeedback, spacing, type } from '../theme';
 
@@ -10,6 +11,19 @@ const DISCORD_SYMBOL = 'M40.575 0C39.9562 1.09866 39.4006 2.2352 38.8954 3.397C3
 const DISCORD_INVITE = 'https://discord.gg/fh2DnjpQEj';
 
 export function MenuSocialFooter({ showSocial = false }: { showSocial?: boolean } = {}) {
+  const [failedLink, setFailedLink] = React.useState<'social' | 'discord' | null>(null);
+  const attempt = React.useRef(0);
+  const visibleFailure = failedLink === 'social' && !showSocial ? null : failedLink;
+  const failureTitle = (target: 'social' | 'discord') => target === 'social' ? 'Couldn’t open Social.' : 'Couldn’t open Discord';
+  function openLink(target: 'social' | 'discord') {
+    const version = ++attempt.current;
+    setFailedLink(null);
+    void Linking.openURL(target === 'social' ? RIDER_SOCIAL_URL : DISCORD_INVITE).catch(() => {
+      if (Platform.OS !== 'ios') Alert.alert(failureTitle(target), 'Try again in a moment.');
+      else if (version === attempt.current) setFailedLink(target);
+    });
+  }
+
   return (
     <View style={styles.footer} testID="menu-social-footer">
       <View style={styles.heading}>
@@ -21,7 +35,8 @@ export function MenuSocialFooter({ showSocial = false }: { showSocial?: boolean 
         {showSocial ? (
           <Pressable accessibilityRole="link" accessibilityLabel="Social., Beta"
             style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}
-            onPress={() => void Linking.openURL(RIDER_SOCIAL_URL).catch(() => Alert.alert('Couldn’t open Social.', 'Try again in a moment.'))}>
+            onPress={() => openLink('social')}>
+            {visibleFailure === 'social' && <RiderActionGlow tone="error" testID="menu-social-link-glow" />}
             {/* First-party mark matches Social.’s app artwork. */}
             <Svg width={28} height={28} viewBox="0 0 512 512" accessible={false}>
               <Rect width={512} height={512} rx={112} fill="#080D13" />
@@ -33,7 +48,8 @@ export function MenuSocialFooter({ showSocial = false }: { showSocial?: boolean 
         ) : null}
         <Pressable accessibilityRole="link" accessibilityLabel="BTS Labs on Discord"
           style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}
-          onPress={() => void Linking.openURL(DISCORD_INVITE).catch(() => Alert.alert('Couldn’t open Discord', 'Try again in a moment.'))}>
+          onPress={() => openLink('discord')}>
+          {visibleFailure === 'discord' && <RiderActionGlow tone="error" testID="menu-social-link-glow" />}
           <View style={styles.discordTile}>
             <Svg width={17} height={13} viewBox="0 0 64 48" accessible={false}>
               <Path d={DISCORD_SYMBOL} fill="#FFFFFF" />
@@ -41,6 +57,10 @@ export function MenuSocialFooter({ showSocial = false }: { showSocial?: boolean 
           </View>
         </Pressable>
       </View>
+      {visibleFailure && (
+        <RiderStatusBanner tone="error" message={visibleFailure === 'social' ? 'Couldn’t open Social. Try again in a moment.' : 'Couldn’t open Discord. Try again in a moment.'}
+          action={{ text: 'Dismiss', label: 'Dismiss social link message', onPress: () => setFailedLink(null) }} />
+      )}
     </View>
   );
 }

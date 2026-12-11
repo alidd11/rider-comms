@@ -23,6 +23,7 @@ import { monthBounds, safetyRecords } from '../safetyRecords.ts';
 import { reportPeriod, safetyReport } from '../safetyReport.ts';
 import { decisionReviews, MAX_REVIEW_NOTE_LENGTH } from '../decisionReviews.ts';
 import { staffMfa } from '../staffMfa.ts';
+import { staffPasskeys, staffPasskeysAvailable } from '../staffPasskeys.ts';
 import { getStaffAlertPrefs, setStaffAlertPrefs } from '../staffAlerts.ts';
 import { BROADCAST_COOLDOWN_MS, broadcastStore, parseBroadcast } from '../staffBroadcasts.ts';
 import { CONTENT_KINDS, ROUTE_DESCRIPTION_MAX, ROUTE_NAME_MAX, staffContentStore } from '../staffContentStore.ts';
@@ -31,7 +32,8 @@ import { announcementStore, parseAnnouncement } from '../announcements.ts';
 import { handleStaffMemberInbox } from './memberInbox.ts';
 import { appSettings, isAppSettingKey, parseAppSetting } from '../appSettings.ts';
 import type { ContentKind } from '../staffContentStore.ts';
-import { handleCompanyCaseRoutes } from './adminCases.ts';
+import type { PrivateSupportWorkflow } from '../privateSupportWorkflow.ts';
+import { handleCompanyCaseRoutes, type FixtureStaffReadFollowUps } from './adminCases.ts';
 import { handlePartnerRoutes } from './adminPartners.ts';
 import { handleBrandAdminRoutes } from './socialBrand.ts';
 import { parseOperationsWindow, socialSafetyActivityReport } from '../operationsReports.ts';
@@ -100,7 +102,7 @@ async function carryOutApproval(ctx: RouteContext, approval: Approval, deciderId
 
 
 /** Staff dashboard. The caller's role is re-read from Postgres on every request. */
-export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
+export async function handleAdminRoutes(ctx: RouteContext, fixtureStaffReadFollowUps?: FixtureStaffReadFollowUps, privateSupport?: PrivateSupportWorkflow): Promise<unknown> {
   const { req, res, url, actorId, s, authStore, adminStatsStore, moderationStore, profileStore } = ctx;
   if (s[0] !== 'admin') return NOT_HANDLED;
   const role = await authStore.staffRole(actorId);
@@ -143,13 +145,38 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     return sendJson(res, 404, { error: 'not_found' });
   }
   if (await refuseWithoutStaffCode(ctx)) return;
+  if (s[1] === 'passkeys') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!staffPasskeysAvailable(req.headers.origin)) return sendJson(res, 404, { error: 'not_found' });
+    if (!(await staffMfa.status(actorId)).enabled) return sendJson(res, 403, { error: 'mfa_setup_required' });
+    if (req.method === 'GET' && s.length === 2) return sendJson(res, 200, { passkeys: await staffPasskeys.list(actorId) });
+    if (req.method !== 'POST' || s.length !== 3) return sendJson(res, 404, { error: 'not_found' });
+    if (await refuseWithoutRecentReauth(ctx)) return;
+    if (!(await consumeRateLimit(res, ctx.rateLimitStore, rateLimitSubject('rider', actorId), 'auth'))) return;
+    const token = bearerToken(req);
+    if (s[2] === 'begin') {
+      const options = await staffPasskeys.beginEnrolment(actorId, token);
+      return options ? sendJson(res, 200, { options }) : sendJson(res, 409, { error: 'passkey_unavailable' });
+    }
+    const body = await readJsonBody(req);
+    if (s[2] === 'verify') {
+      return await staffPasskeys.completeEnrolment(actorId, token, body.credential)
+        ? sendJson(res, 201, { registered: true }) : sendJson(res, 400, { error: 'invalid_passkey' });
+    }
+    if (s[2] === 'remove' && typeof body.id === 'string' && /^[A-Za-z0-9_-]{1,1400}$/.test(body.id)) {
+      return await staffPasskeys.remove(actorId, body.id)
+        ? sendJson(res, 200, { removed: true }) : sendJson(res, 404, { error: 'not_found' });
+    }
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+
 
   if (s[1] === 'member-inbox') {
     if (lacks('send_notifications')) return refuse('send_notifications');
     return handleStaffMemberInbox(ctx);
   }
 
-  if (s[1] === 'cases') return handleCompanyCaseRoutes(ctx, role);
+  if (s[1] === 'cases') return handleCompanyCaseRoutes(ctx, role, fixtureStaffReadFollowUps, privateSupport);
   if (s[1] === 'partners') return handlePartnerRoutes(ctx, role);
   if (s[1] === 'social' && s[2] === 'brand') return handleBrandAdminRoutes(ctx, role);
 

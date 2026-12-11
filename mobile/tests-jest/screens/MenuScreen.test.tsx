@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { Dimensions, Linking, Platform, StyleSheet } from 'react-native';
+import { Alert, Dimensions, Linking, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { MenuSocialFooter } from '../../src/components/MenuSocialFooter';
 import { MenuScreen } from '../../src/screens/MenuScreen';
 import { RideHistoryScreen } from '../../src/ride/RecentRides';
 import { ApiError } from '../../src/api/client';
@@ -138,7 +139,7 @@ test('the rows go where they say, with Live and new counts', async () => {
     // Pushed over the menu, so their back arrow returns to it.
     expect(nav.navigate).toHaveBeenCalledWith(target);
   }
-  await fireEvent.press(screen.getByLabelText(/^Your plan/));
+  await fireEvent.press(screen.getByLabelText(/^Store/));
   expect(nav.navigate).toHaveBeenCalledWith('Billing');
   await fireEvent.press(screen.getByLabelText('Help & Support'));
   expect(nav.navigate).toHaveBeenCalledWith('SettingsPage', { page: 'help' });
@@ -179,7 +180,7 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
   // No rides on this device yet: a line saying what will show, not a row of zeros.
   expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
   expect(screen.getByText('No recent rides yet.')).toBeTruthy();
-  for (const name of ['Ride', 'Friends', 'Routes', 'Social.', 'Your plan', 'Settings', 'Help & Support']) {
+  for (const name of ['Ride', 'Friends', 'Routes', 'Social.', 'Store', 'Settings', 'Help & Support']) {
     expect(screen.getByLabelText(new RegExp(`^${name}(?:,|$)`))).toBeTruthy();
   }
 });
@@ -276,7 +277,7 @@ test('stacks visible ride totals at accessibility text sizes instead of shrinkin
   }
 });
 
-test('Your plan navigates on the first tap even while another menu request is pending', async () => {
+test('Store navigates on the first tap even while another menu request is pending', async () => {
   mockSocialBootstrap.mockReturnValue(new Promise(() => {}));
   const nav = await renderMenu();
   const entry = screen.getByTestId('menu-your-plan');
@@ -307,7 +308,7 @@ test.each([[320, 1], [402, 1.6]])('puts detail under the destination label witho
     const live = within(screen.getByRole('button', { name: 'Ride, Live' })).getByText('Live');
     expect(live.props.numberOfLines).toBeUndefined();
     expect(StyleSheet.flatten(live.parent?.parent?.props.style)).toMatchObject({ flexDirection: 'column', alignItems: 'flex-start' });
-    for (const [name, detail] of [['Friends, 99+ new', '99+ new'], ['Your plan, Free', 'Free'], ['Social., Beta', 'Beta']]) {
+    for (const [name, detail] of [['Friends, 99+ new', '99+ new'], ['Store, Free', 'Free'], ['Social., Beta', 'Beta']]) {
       expect(within(screen.getByRole('button', { name })).getByText(detail).props.numberOfLines).toBeUndefined();
     }
   } finally {
@@ -454,4 +455,87 @@ test('declined Social. entitlement leaves Discord as the only footer link on iPh
   await renderMenu();
   const footer = within(screen.getByTestId('menu-social-footer'));
   expect(footer.getAllByRole('link')).toEqual([footer.getByRole('link', { name: 'BTS Labs on Discord' })]);
+});
+test('a temporary HTTP failure does not flicker a previously allowed Social shortcut', async () => {
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'pilot' });
+  await renderMenu();
+  expect(screen.getByLabelText('Social., Beta')).toBeTruthy();
+  await act(async () => { screen.unmount(); });
+  mockSocialBootstrap.mockRejectedValue(new ApiError(503, { error: 'temporarily_unavailable' }));
+  await renderMenu();
+  expect(screen.getByLabelText('Social., Beta')).toBeTruthy();
+});
+
+test('a late old allow cannot undo a newer refusal after reopening the menu', async () => {
+  let stale!: (value: { entitlement: string }) => void;
+  mockSocialBootstrap.mockImplementationOnce(() => new Promise(resolve => { stale = resolve; }));
+  await renderMenu();
+  await act(async () => { screen.unmount(); });
+  mockSocialBootstrap.mockRejectedValueOnce(new ApiError(403, { error: 'social_beta_not_enabled' }));
+  await renderMenu();
+  await act(async () => { stale({ entitlement: 'pilot' }); });
+  await act(async () => { screen.unmount(); });
+  mockSocialBootstrap.mockReturnValue(new Promise(() => {}));
+  await renderMenu();
+  expect(screen.queryByLabelText('Social., Beta')).toBeNull();
+});
+
+
+test('the Store is directly below Inbox in the menu', async () => {
+  mockSocialBootstrap.mockRejectedValue(new Error('offline'));
+  const nav = await renderMenu();
+  const buttons = screen.getAllByRole('button');
+  const inbox = screen.getByTestId('menu-member-inbox');
+  const store = screen.getByRole('button', { name: 'Store, Free' });
+  expect(buttons[buttons.indexOf(inbox) + 1]).toBe(store);
+  await fireEvent.press(store);
+  expect(nav.navigate).toHaveBeenCalledWith('Billing');
+});
+
+test('iPhone Menu uses the shared profile identity above its quiet ride preview', async () => {
+  Platform.OS = 'ios';
+  mockSocialBootstrap.mockRejectedValue(new ApiError(403, {}));
+  await renderMenu();
+  const profile = within(screen.getByTestId('menu-profile-card'));
+  expect(within(profile.getByTestId('menu-profile-identity')).getByText('Ali')).toBeTruthy();
+  expect(within(profile.getByTestId('menu-profile-identity')).getByText('@ali')).toBeTruthy();
+  expect(profile.getByTestId('menu-profile-history')).toBeTruthy();
+  expect(profile.queryByRole('button', { name: 'Edit profile' })).toBeNull();
+});
+
+test('iOS footer link failure highlights only its own icon and does not use a modal', async () => {
+  Platform.OS = 'ios';
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'beta' });
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const open = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+  try {
+    await renderMenu();
+    const footer = within(screen.getByTestId('menu-social-footer'));
+    const discord = footer.getByRole('link', { name: 'BTS Labs on Discord' });
+    const social = footer.getByRole('link', { name: 'Social., Beta' });
+    const hidden = { includeHiddenElements: true };
+    await fireEvent.press(discord);
+    expect(await footer.findByRole('alert')).toHaveTextContent(/Couldn’t open Discord/);
+    expect(within(discord).getByTestId('menu-social-link-glow', hidden)).toBeTruthy();
+    await fireEvent.press(social);
+    expect(await footer.findByRole('alert')).toHaveTextContent(/Couldn’t open Social\./);
+    expect(within(social).getByTestId('menu-social-link-glow', hidden)).toBeTruthy();
+    expect(footer.getAllByTestId('menu-social-link-glow', hidden)).toHaveLength(1);
+    expect(alert).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledWith(RIDER_SOCIAL_URL);
+    await fireEvent.press(footer.getByRole('button', { name: 'Dismiss social link message' }));
+    expect(footer.queryByRole('alert')).toBeNull();
+  } finally { alert.mockRestore(); open.mockRestore(); }
+});
+
+test('Android footer link failure retains its native alert', async () => {
+  Platform.OS = 'android';
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const open = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('offline'));
+  try {
+    await render(<MenuSocialFooter />);
+    await fireEvent.press(screen.getByRole('link', { name: 'BTS Labs on Discord' }));
+    expect(alert).toHaveBeenCalledWith('Couldn’t open Discord', 'Try again in a moment.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  } finally { alert.mockRestore(); open.mockRestore(); }
 });

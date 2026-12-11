@@ -412,3 +412,24 @@ test('blocked Nearby tap explains the GPS wait without triggering join or obscur
   expect(view.getByText('GPS signal lost.')).toBeTruthy();
   expect(view.getByTestId('navigation-banner-main')).toBeTruthy();
 });
+
+test('guidance status halos belong to the affected controls and can be suppressed while riding', async () => {
+  const press = jest.fn();
+  const renderControls = (showStatusGlow: boolean, hazardQueued: boolean) => (
+    <NavigationNightContext.Provider value>
+      <NavigationControls bottom={110} canReport muted={false} following onReport={press}
+        onToggleMute={press} onOverviewOrFollow={press} hazardQueued={hazardQueued}
+        nearbyControl={<NavigationNearbySwitch live canJoin pending="Reconnecting" onToggle={press}
+          issueTone="error" showStatusGlow={showStatusGlow} />} />
+    </NavigationNightContext.Provider>
+  );
+  const view = await render(renderControls(true, false));
+  const find = (id: string) => view.queryByTestId(id, { includeHiddenElements: true });
+  expect(StyleSheet.flatten(find('navigation-nearby-glow-rim')?.props.style).borderColor).toBe(darkColors.danger);
+  expect(find('navigation-hazard-glow')).toBeNull();
+  await view.rerender(renderControls(false, true));
+  expect(find('navigation-nearby-glow')).toBeNull();
+  expect(StyleSheet.flatten(find('navigation-hazard-glow-rim')?.props.style).borderColor).toBe(darkColors.warning);
+  await fireEvent.press(view.getByRole('button', { name: 'Report on the road' }));
+  expect(press).toHaveBeenCalledTimes(1);
+});

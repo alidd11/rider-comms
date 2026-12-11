@@ -1,12 +1,13 @@
 import * as React from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import * as Location from 'expo-location';
 import { useNavigation } from '@react-navigation/native';
 import type { NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors, MIN_TOUCH_TARGET, radii, spacing, type } from '../theme';
 import { CuratedRouteBrowser } from '../routes/CuratedRouteBrowser';
+import { RiderActionGlow, RiderStatusBanner, type RiderStatusTone } from '../components/RiderStatusBanner';
 import { ScreenHeader, ScreenHeaderAction } from '../components/ScreenHeader';
 import { RIDE_WINDOWS, type RideWindow, type RiderCoordinate } from '../routes/routeDiscovery';
 import { useSettings } from '../settings/SettingsContext';
@@ -15,7 +16,9 @@ import type { RootStackParamList } from '../navigation';
 
 export type { RouteCategory };
 
-function FilterChip({ label, active, busy = false, onPress }: { label: string; active: boolean; busy?: boolean; onPress: () => void }) {
+function FilterChip({ label, caption = label, widthMode, active, busy = false, tone, onPress }: {
+  label: string; caption?: string; widthMode?: 'quarter' | 'half'; active: boolean; busy?: boolean; tone?: RiderStatusTone; onPress: () => void;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -23,9 +26,10 @@ function FilterChip({ label, active, busy = false, onPress }: { label: string; a
       accessibilityState={{ selected: active, busy, disabled: busy }}
       disabled={busy}
       onPress={onPress}
-      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && styles.chipPressed]}
+      style={({ pressed }) => [styles.chip, widthMode === 'quarter' && styles.chipQuarter, widthMode === 'half' && styles.chipHalf, active && styles.chipActive, pressed && styles.chipPressed]}
     >
-      <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+      <Text style={[styles.chipText, widthMode && styles.durationChipText, active && styles.chipTextActive]}>{caption}</Text>
+      {tone ? <RiderActionGlow tone={tone} testID="scenic-nearby-status-glow" /> : null}
       {busy ? <ActivityIndicator accessible={false} size="small" color={colors.accentInk} /> : null}
     </Pressable>
   );
@@ -33,6 +37,9 @@ function FilterChip({ label, active, busy = false, onPress }: { label: string; a
 
 export function ScenicRoutesScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  const twoDurationRows = fontScale > 1.4 || width - insets.left - insets.right < 300;
+  const durationCaption: Record<RideWindow, string> = { all: 'All', quick: '<90 min', half_day: '90 min–3 hr', day_trip: '3+ hr' };
   const { riderVehicleEligibility } = useSettings();
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const [rideWindow, setRideWindow] = React.useState<RideWindow>('all');
@@ -43,6 +50,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
   const routeScroll = React.useRef<{ scrollTo: (options: { y: number; animated: boolean }) => void }>(null);
 
   const [nearbyLoading, setNearbyLoading] = React.useState(false);
+  const [nearbyStatus, setNearbyStatus] = React.useState<{ message: string; tone: RiderStatusTone } | null>(null);
   const nearbyRequest = React.useRef<{ pending: boolean; version: number }>({ pending: false, version: 0 });
 
   React.useEffect(() => {
@@ -68,6 +76,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
   const selectCategory = React.useCallback(async (value: RouteCategory) => {
     if (value === 'near' && nearbyRequest.current.pending) return;
     const version = nearbyRequest.current.version + 1;
+    setNearbyStatus(null);
     if (value !== 'near' || riderLocation) {
       nearbyRequest.current = { pending: false, version };
       setNearbyLoading(false);
@@ -81,7 +90,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
       const permission = await Location.requestForegroundPermissionsAsync();
       if (version !== nearbyRequest.current.version) return;
       if (!permission.granted) {
-        Alert.alert('Location needed', 'Allow location to sort curated rides by distance from you.');
+        setNearbyStatus({ tone: 'warning', message: 'Allow location to sort curated rides by distance from you.' });
         return;
       }
       const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
@@ -89,7 +98,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
       setRiderLocation({ lat: position.coords.latitude, lon: position.coords.longitude });
       setCategory('near');
     } catch {
-      if (version === nearbyRequest.current.version) Alert.alert('Location unavailable', 'Couldn’t find your current location.');
+      if (version === nearbyRequest.current.version) setNearbyStatus({ tone: 'error', message: 'Couldn’t find your current location.' });
     } finally {
       if (version === nearbyRequest.current.version) {
         nearbyRequest.current.pending = false;
@@ -137,7 +146,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
 
   return (
     <View testID="scenic-routes-frame" style={[styles.container, { paddingLeft: insets.left, paddingRight: insets.right }]}>
-      <View testID="scenic-routes-header" style={[styles.insetContent, { paddingTop: insets.top + spacing.md }]}>
+      <View testID="scenic-routes-header" style={[styles.contentWidth, styles.insetControls, { paddingTop: insets.top + spacing.md }]}>
         <ScreenHeader
           title="Routes"
           onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
@@ -155,7 +164,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
         alwaysBounceHorizontal={false}
         overScrollMode="auto"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.insetContent, styles.scroll, { paddingTop: 12, paddingBottom: insets.bottom + spacing.xxl }]}
+        contentContainerStyle={[styles.contentWidth, styles.scroll, { paddingTop: 12, paddingBottom: insets.bottom + spacing.xxl }]}
         contentInsetAdjustmentBehavior="never"
         alwaysBounceVertical={false}
         testID="scenic-routes-scroll"
@@ -169,7 +178,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRow}
-          style={styles.chipStrip}
+          style={[styles.chipStrip, styles.controlMargins]}
           accessibilityLabel="Route categories"
         >
           {ROUTE_CATEGORIES.map((filter) => (
@@ -178,13 +187,17 @@ export function ScenicRoutesScreen(): React.JSX.Element {
               label={filter.label}
               active={category === filter.value}
               busy={nearbyLoading && filter.value === 'near'}
+              tone={filter.value === 'near' ? nearbyLoading ? 'warning' : nearbyStatus?.tone : undefined}
               onPress={() => void selectCategory(filter.value)}
             />
           ))}
         </ScrollView>
 
+        {nearbyStatus ? <View style={styles.controlMargins}>
+          <RiderStatusBanner {...nearbyStatus} />
+        </View> : null}
         {toolsOpen ? (
-          <View style={styles.routeTools}>
+          <View style={[styles.routeTools, styles.controlMargins]}>
             <Text accessibilityRole="header" style={styles.toolsLabel}>Search routes</Text>
             <View style={styles.routeSearch}>
               <Ionicons name="search" size={18} color={colors.textMuted} />
@@ -201,11 +214,13 @@ export function ScenicRoutesScreen(): React.JSX.Element {
               {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} hitSlop={8}><Ionicons name="close-circle" size={18} color={colors.textMuted} /></Pressable> : null}
             </View>
             <Text accessibilityRole="header" style={styles.toolsLabel}>Duration</Text>
-            <View style={styles.durationRow}>
+            <View testID="scenic-routes-durations" style={[styles.durationRow, twoDurationRows && styles.durationRowsExpanded]}>
               {RIDE_WINDOWS.map((filter) => (
                 <FilterChip
                   key={filter.value}
                   label={filter.label}
+                  caption={durationCaption[filter.value]}
+                  widthMode={twoDurationRows ? 'half' : 'quarter'}
                   active={rideWindow === filter.value}
                   onPress={() => setRideWindow(filter.value)}
                 />
@@ -214,7 +229,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
           </View>
         ) : null}
 
-        {hasFilters ? <Pressable accessibilityRole="button" onPress={clearFilters} style={({ pressed }) => [styles.clearFilters, pressed && styles.chipPressed]}>
+        {hasFilters ? <Pressable accessibilityRole="button" onPress={clearFilters} style={({ pressed }) => [styles.clearFilters, styles.controlMargins, pressed && styles.chipPressed]}>
           <Text style={styles.clearLabel}>Clear route filters</Text>
         </Pressable> : null}
 
@@ -235,18 +250,20 @@ const styles = StyleSheet.create({
   // A chip strip takes only its chips' height (see PlaceSearchBar).
   chipStrip: { flexGrow: 0, flexShrink: 0 },
   container: { flex: 1, backgroundColor: colors.background },
-  insetContent: {
+  contentWidth: {
     width: '100%',
     maxWidth: 760,
     alignSelf: 'center',
-    paddingHorizontal: spacing.md,
   },
+  insetControls: { paddingHorizontal: spacing.md },
+  controlMargins: { marginHorizontal: spacing.md },
   scroll: { gap: 12 },
   filterRow: { gap: 7, paddingRight: spacing.md },
   routeTools: { gap: spacing.sm, padding: spacing.sm, borderRadius: radii.md, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   routeSearch: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, borderRadius: radii.md, backgroundColor: colors.background, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   routeSearchInput: { ...type.body, flex: 1, minHeight: 44, color: colors.textPrimary, fontSize: 14 },
-  durationRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  durationRow: { flexDirection: 'row', flexWrap: 'nowrap', gap: spacing.xs },
+  durationRowsExpanded: { flexWrap: 'wrap', justifyContent: 'space-between' },
   toolsLabel: { ...type.caption, color: colors.textPrimary, fontWeight: '700' },
   clearFilters: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: MIN_TOUCH_TARGET },
   clearLabel: { ...type.button, color: colors.accentInk },
@@ -260,6 +277,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  chipQuarter: { flex: 1, minWidth: 0, paddingHorizontal: 3 },
+  chipHalf: { width: '48%', minWidth: 0, paddingHorizontal: 3 },
+  durationChipText: { textAlign: 'center' },
   chipActive: { backgroundColor: colors.accent },
   chipPressed: { opacity: 0.7 },
   chipText: { ...type.body, color: colors.textSecondary, fontSize: 13, fontWeight: '700' },

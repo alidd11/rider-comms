@@ -276,3 +276,13 @@ test('traffic on the route line: ignores missing traffic, bad stretches and a li
   const doubled = [east(0), east(0), east(100)];
   assert.equal(routeTrafficLines(doubled, [{ startIndex: 0, endIndex: 2, speed: 'slow' }], 0)[0]!.coordinates.length, 3);
 });
+
+test('an unsnapped GPS fix stays put when stationary or when its heading is unknown', () => {
+  const point = at(100, 200);
+  const match = matchFixToPath(index, { ...point, accuracyMeters: 8, speedMps: 12 });
+  assert.equal(match.snapped, false);
+  assert.deepEqual(predictNavigationPuck(index, { ...match, bearingDegrees: 90 }, 0, 2),
+    { ...point, bearingDegrees: 90 });
+  assert.deepEqual(predictNavigationPuck(index, { ...match, bearingDegrees: null }, 12, 2),
+    { ...point, bearingDegrees: null });
+});

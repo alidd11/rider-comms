@@ -4,7 +4,8 @@
 import * as React from 'react';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { Linking, PanResponder, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import type { NavigationTarget } from '../navigationLinks';
 import { formatNavigationDistance, formatNavigationDuration } from '../navigationGuidance';
 import type { UnitSystem } from '../settings/SettingsContext';
@@ -13,7 +14,7 @@ import { haptics } from '../haptics';
 import { routeTrafficDelayText, routeTrafficNote, type RouteStyle } from '@rider-comms/shared';
 import { styles as defaultStyles, nightStyles } from './MapScreen.styles';
 import { useNavigationPalette } from '../navigationTone';
-import type { NavigationArrival, RoutePreview } from './useInAppNavigation';
+import type { NavigationArrival, RoutePreview, RoutePreviewStopIssue } from './useInAppNavigation';
 import type { RouteAvoidance } from '../routeOptionsPreference';
 import type { HazardReport } from '@rider-comms/shared';
 import { routeHazardStrip, routeHazards, routeHazardsSummary, type RouteHazardMarker } from '../navigationRoadEvents';
@@ -21,6 +22,8 @@ import { HazardNavigationIcon } from '../components/HazardIcon';
 import { placeContact } from '../search/placeContact';
 import { RouteStopList } from './RouteStopList';
 import { useMapSheetSurface } from './mapSheetSurface';
+import { MapControlGlow } from './MapHeaderWarning';
+import { RiderStatusBanner } from '../components/RiderStatusBanner';
 
 export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }: {
   bottom: number;
@@ -100,6 +103,8 @@ export function DestinationCard({
   regroupSaving,
   regroupError,
   onDismiss,
+  directionsIssue,
+  onDismissDirectionsIssue,
   onStartRoute,
   onToggleRegroup,
 }: {
@@ -121,6 +126,8 @@ export function DestinationCard({
   regroupSaving: boolean;
   regroupError: boolean;
   onDismiss: () => void;
+  directionsIssue?: string;
+  onDismissDirectionsIssue?: () => void;
   onStartRoute: () => void;
   onToggleRegroup: () => void;
 }): React.JSX.Element {
@@ -170,11 +177,14 @@ export function DestinationCard({
         disabled={loading}
       >
         <Ionicons name="navigate" size={18} color={colors.accentText} />
+        <MapControlGlow tone={directionsIssue ? 'error' : null} night={night} testID="map-directions-glow" />
         <View>
           <Text style={styles.destinationPrimaryTitle}>{actionText}</Text>
           <Text style={styles.destinationPrimarySubtitle}>{providerLabel}</Text>
         </View>
       </Pressable>
+      {directionsIssue && <RiderStatusBanner tone="error" message={directionsIssue}
+        action={onDismissDirectionsIssue && { label: 'Dismiss directions message', text: 'Dismiss', onPress: onDismissDirectionsIssue }} />}
       {contact.phone || contact.website ? (
         <PlaceContactActions
           key={JSON.stringify([name, destination.lat, destination.lon, contact.phone, contact.website])}
@@ -275,8 +285,8 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
   replanning?: boolean;
   onBack: () => void;
   onChangeDestination: () => void;
-  onStyle: (style: RouteStyle) => void;
-  onToggleAvoid: (key: keyof RouteAvoidance) => void;
+  onStyle: (style: RouteStyle) => void | Promise<string | null>;
+  onToggleAvoid: (key: keyof RouteAvoidance) => void | Promise<string | null>;
   /** Petrol, a café or food on the way (StopsOnTheWaySheet); one stop. */
   onAddStop?: () => void;
   allowsMultipleStops?: boolean;
@@ -284,6 +294,25 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
   const { night, palette: colors } = useNavigationPalette();
   const styles = night ? nightStyles : defaultStyles;
   const [open, setOpen] = React.useState(false);
+  const [issue, setIssue] = React.useState<string | null>(null);
+  const optionAttempt = React.useRef<symbol | null>(null);
+  React.useLayoutEffect(() => () => { optionAttempt.current = null; }, []);
+  function checkOption(change: () => void | Promise<string | null>) {
+    if (optionAttempt.current) return;
+    const attempt = Symbol('route-options');
+    optionAttempt.current = attempt;
+    setIssue(null);
+    const result = change();
+    if (!result) {
+      optionAttempt.current = null;
+      return;
+    }
+    void result.catch(() => 'Couldn’t check that route option. Try again.').then(message => {
+      if (optionAttempt.current !== attempt) return;
+      optionAttempt.current = null;
+      if (message && Platform.OS === 'ios') setIssue(message);
+    });
+  }
   const cycling = preview.mode === 'cycle';
   const avoidChips = [
     ...(motorwayAvoidanceSupported ? [{ key: 'highways' as const, label: 'Motorways' }] : []),
@@ -338,9 +367,14 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
           >
             <Ionicons name="options-outline" size={21} color={colors.textPrimary} />
             {changed ? <Text style={styles.routePreviewAvoidCount}>{changed}</Text> : null}
+            {Platform.OS === 'ios' && (
+              <MapControlGlow tone={issue ? 'error' : null} night={night} testID="route-preview-options-glow" />
+            )}
           </Pressable>}
         </View>
       </View>
+      {issue && <RiderStatusBanner tone="error" message={issue}
+        action={{ label: 'Dismiss route options message', text: 'Dismiss', onPress: () => setIssue(null) }} />}
       {open && !cycling ? (
         <View testID="route-preview-options-menu" style={[styles.routePreviewOptions, replanning && styles.routePreviewBusy]} accessibilityLabel="Route options">
           <Text style={styles.routePreviewOptionsTitle}>How to get there</Text>
@@ -359,7 +393,7 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
                     if (on) return;
                     haptics.select();
                     setOpen(false);
-                    onStyle(style);
+                    checkOption(() => onStyle(style));
                   }}
                   style={({ pressed }) => [styles.routePreviewOption, on && styles.routePreviewOptionOn, pressed && pressedFeedback]}
                 >
@@ -380,7 +414,7 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
                 accessibilityLabel={`Avoid ${label.toLowerCase()}`}
                 accessibilityState={{ checked: avoidance[key], disabled: replanning }}
                 disabled={replanning}
-                onPress={() => { haptics.select(); onToggleAvoid(key); }}
+                onPress={() => { haptics.select(); checkOption(() => onToggleAvoid(key)); }}
                 style={({ pressed }) => [styles.routePreviewChip, styles.routePreviewAvoidChip, avoidance[key] && styles.routePreviewChipOn, pressed && pressedFeedback]}
               >
                 <Text style={[styles.routePreviewChipText, avoidance[key] && styles.routePreviewChipTextOn]}>{avoidance[key] ? `✓ ${label}` : label}</Text>
@@ -478,7 +512,7 @@ export function RoutePreviewSheet({ bottom, fused = false, preview, unitSystem, 
   onShare: () => void;
   /** Takes out the stop added from the top bar's Add stop. */
   onRemoveStop?: () => void;
-  stopEditor?: { onMove: (index: number, direction: -1 | 1) => void; onRemove: (index: number) => void };
+  stopEditor?: { issue?: RoutePreviewStopIssue | null; onDismiss?: () => void; onMove: (index: number, direction: -1 | 1) => void; onRemove: (index: number) => void };
 }): React.JSX.Element {
   const { night, palette: colors } = useNavigationPalette();
   const styles = night ? nightStyles : defaultStyles;
@@ -615,9 +649,11 @@ export function RoutePreviewSheet({ bottom, fused = false, preview, unitSystem, 
         )}
       </View>
       {nativeRouteChoices}
+      {stopEditor?.issue && <RiderStatusBanner tone="error" message={stopEditor.issue.message}
+        action={stopEditor.onDismiss ? { label: 'Dismiss stop update message', text: 'Dismiss', onPress: stopEditor.onDismiss } : undefined} />}
       <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" testID="route-preview-scroll" style={routesOpen ? styles.routePreviewScrollOpen : stopEditor && (preview.stops?.length ?? 0) > 0 ? { maxHeight: 148 } : undefined} scrollEnabled={routesOpen || Boolean(stopEditor)} showsVerticalScrollIndicator={false}>
         {stopEditor && !small ? (
-          <RouteStopList stops={preview.stops ?? []} busy={replanning} onMove={stopEditor.onMove} onRemove={stopEditor.onRemove} />
+          <RouteStopList stops={preview.stops ?? []} busy={replanning} issue={stopEditor.issue} onMove={stopEditor.onMove} onRemove={stopEditor.onRemove} />
         ) : preview.stop && !small ? (
           <View testID="route-preview-stop" style={styles.routePreviewRide}>
             <Ionicons name="flag-outline" size={18} color={colors.accentInk} />

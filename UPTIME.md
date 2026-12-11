@@ -19,7 +19,7 @@ A check counts as down only after three failed attempts 20 seconds apart, so a d
 Then:
 1. Open the run linked in the issue to see which check failed.
 2. **API or Database:** in Railway, open the `rider-comms-backend` project and check the latest `backend` deployment and its logs, then the `Postgres` service. Roll back to the previous deployment if a deploy caused it.
-3. **Web app:** check the latest "Deploy PWA" run on GitHub Actions and https://www.githubstatus.com.
+3. **Staff and public Pages:** check the latest "Deploy staff and public Pages" run on GitHub Actions and https://www.githubstatus.com.
 
 You can run the check by hand at any time: Actions, then **Uptime**, then **Run workflow**.
 

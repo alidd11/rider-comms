@@ -110,7 +110,7 @@ function assertSameOrder(labels, pwaSource, nativeSource, where) {
   }
 }
 assertSameOrder(
-  ['General', 'Map & navigation', 'Voice and sound', 'Notifications', 'Riding', 'Ride Safe', 'Vehicle details', 'Account', 'Account and login', 'Privacy', 'Your plan', 'Help & Support'],
+  ['General', 'Map & navigation', 'Voice and sound', 'Notifications', 'Riding', 'Ride Safe', 'Vehicle details', 'Account', 'Account and login', 'Privacy', 'Store', 'Help & Support'],
   pwaSettingsList,
   nativeSettingsRoot,
   'Settings root',
@@ -231,14 +231,14 @@ for (const token of ['myProfile', 'editProfile', 'help']) {
 if (!pwaMapSource.includes("openSheet('myProfile')") || !nativeMenuSource.includes("page: 'myProfile'")) {
   throw new Error('View profile must open the profile page on both clients, not Account settings');
 }
-// The Settings root links to Your plan and Help & Support (the same pages
+// The Settings root links to Store and Help & Support (the same pages
 // the menu opens); the profile card stays in the menu only.
 if (/settings-profile-row/.test(pwaIndexSource) || /styles\.profileCard/.test(nativeSettingsSource)) {
   throw new Error('Settings root must not repeat the profile card from the menu');
 }
-if (!pwaSettingsList.includes("['plan', 'card', 'Your plan'") || !nativeSettingsRoot.includes("navigation.push('Billing')")
+if (!pwaSettingsList.includes("['plan', 'card', 'Store'") || !nativeSettingsRoot.includes("navigation.push('Billing')")
   || !pwaSettingsList.includes("['help', 'help', 'Help & Support'") || !nativeSettingsRoot.includes("openPage('help')")) {
-  throw new Error('Settings root must open Your plan and Help & Support on both clients');
+  throw new Error('Settings root must open Store and Help & Support on both clients');
 }
 if (/<h2 class="group-title">(?:Account|Preferences|Privacy and safety)<\/h2>/.test(pwaIndexSource)) {
   throw new Error('PWA Settings must not expose the legacy section-heavy root');
@@ -395,7 +395,9 @@ for (const [label, source, patterns] of [
     /showsTraffic=\{Boolean\(activeRoute\)\}/,
     /fitRoute\(activeRoute\)/,
     /rideLocations[\s\S]*Private ride member · live location/,
-    /RideBar controlsVisible=\{!activeRoute\}/,
+    /const iosControlRail = iosBrowseControls \|\| iosGuidanceControls;/,
+    /const showIosGroupTile = Boolean\(iosControlRail && activeRide\);/,
+    /<RideBar controlsVisible=\{!activeRoute && !showIosGroupTile\}[^>]*mapVoiceTile=\{showIosGroupTile \? iosMapTilePosition\(/,
     /tabBarStyle:\s*activeRoute\s*\?\s*\{\s*display:\s*'none'/,
   ]],
 ]) {

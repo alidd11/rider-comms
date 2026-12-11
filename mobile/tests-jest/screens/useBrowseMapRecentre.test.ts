@@ -1,8 +1,9 @@
 import { act, renderHook } from '@testing-library/react-native';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import * as Location from 'expo-location';
 import type { BrowseMapFix } from '../../src/screens/useBrowseMapLocation';
 import { freshBrowseRecentreFix, useBrowseMapRecentre } from '../../src/screens/useBrowseMapRecentre';
+import { useMapDeviceLocation } from '../../src/screens/useMapDeviceLocation';
 
 jest.mock('expo-location', () => ({
   requestForegroundPermissionsAsync: jest.fn(),
@@ -201,4 +202,28 @@ test.each(['stale', 'unavailable'])('a %s first lookup retries once and centres 
   expect(position).toHaveBeenCalledTimes(2);
   expect(view.centre.mock.calls).toEqual([[point(53.48, Date.now())]]);
   expect(view.failure).not.toHaveBeenCalled();
+});
+
+test('an actual recenter uses the newer shared device fix and a late permission reading cannot overwrite it', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const centre = jest.fn();
+  const failure = jest.fn();
+  const watchFix = { ...point(53.8, begin), accuracy: 8 };
+  const { result } = await renderHook(() => {
+    const device = useMapDeviceLocation();
+    const recenter = useBrowseMapRecentre(true, watchFix, (fix) => {
+      centre(device.publishFix({ lat: fix.lat, lon: fix.lon, recordedAt: fix.timestamp, accuracyMeters: fix.accuracy }));
+    }, failure);
+    return { device, recenter };
+  });
+  const run = result.current.device.beginRequest();
+  let release!: () => void;
+  const initial = new Promise<void>(resolve => { release = resolve; }).then(() =>
+    result.current.device.publishRequestedFix({ lat: 51.5, lon: -1, accuracyMeters: 90, recordedAt: begin - 1 }, run));
+  await act(async () => { await result.current.recenter.recentre(); });
+  expect(centre).toHaveBeenCalledWith({ lat: watchFix.lat, lon: watchFix.lon, recordedAt: begin, accuracyMeters: 8 });
+  await act(async () => { release(); await initial; });
+  expect(result.current.device.currentLocation).toEqual({ lat: watchFix.lat, lon: watchFix.lon });
+  expect(result.current.device.currentLocationAccuracyRef.current).toBe(8);
+  expect(failure).not.toHaveBeenCalled();
 });

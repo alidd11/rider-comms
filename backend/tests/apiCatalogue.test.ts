@@ -24,11 +24,17 @@ describe('API catalogue', () => {
     assert.deepEqual(missing, []);
   });
 
-  it('documents Apple sign-in separately from protected identity confirmation', () => {
+  it('documents Apple sign-in separately from protected identity confirmation and account linking', () => {
     const apple = API_ENDPOINTS.filter(({ path }) => path.startsWith('/auth/apple/'));
-    assert.equal(apple.length, 6);
-    const protectedPaths = apple.filter(({ access }) => access === 'rider').map(({ path }) => path);
-    assert.deepEqual(protectedPaths, ['/auth/apple/step-up/challenge', '/auth/apple/step-up/complete']);
+    assert.equal(apple.length, 9);
+    const protectedEndpoints = apple.filter(({ access }) => access === 'rider').map(({ method, path }) => method + ' ' + path);
+    assert.deepEqual(protectedEndpoints, [
+      'POST /auth/apple/step-up/challenge',
+      'POST /auth/apple/step-up/complete',
+      'GET /auth/apple/link/status',
+      'POST /auth/apple/link/challenge',
+      'POST /auth/apple/link/complete',
+    ]);
   });
 
   it('documents scoped appeals separately from signed-in rider and staff operations', () => {
@@ -42,6 +48,19 @@ describe('API catalogue', () => {
     const decision = API_ENDPOINTS.find(({ path }) => path === '/admin/cases/{caseId}/decision');
     assert.equal(decision?.access, 'staff');
     assert.equal(decision.reauth, true);
+  });
+
+  it('distinguishes signed-in private support reads from staff-only case changes', () => {
+    const list = API_ENDPOINTS.find(({ method, path }) => method === 'GET' && path === '/account/support/cases');
+    assert.equal(list?.access, 'rider');
+    assert.match(list.summary, /verified account when enabled/);
+    for (const action of ['rider-share', 'rider-withdraw', 'reply-publish']) {
+      const endpoint = API_ENDPOINTS.find(({ method, path }) => method === 'POST' && path === '/admin/cases/{caseId}/' + action);
+      assert.equal(endpoint?.access, 'staff');
+      assert.equal(endpoint.permission, 'view_cases');
+      assert.equal(endpoint.reauth, true);
+      assert.match(endpoint.summary, /enrolled staff MFA/);
+    }
   });
 
   it('has no duplicates and gives staff endpoints their permission', () => {

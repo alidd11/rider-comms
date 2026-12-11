@@ -212,3 +212,42 @@ test('re-checks freshness on a timer so a lost GPS signal is noticed', async () 
     jest.useRealTimers();
   }
 });
+
+test('a location prompt resolving after backgrounding defers tracking until foreground', async () => {
+  mockGetForegroundPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: true });
+  let grant!: (permission: { granted: boolean; canAskAgain: boolean }) => void;
+  mockRequestForegroundPermissionsAsync.mockImplementationOnce(
+    () => new Promise((resolve) => { grant = resolve; }),
+  );
+  const { result } = await renderMovementSafety();
+  await waitFor(() => expect(result.current.locationAccess).toBe('promptable'));
+
+  let pending!: Promise<void>;
+  await act(async () => { pending = result.current.requestLocationAccess(); });
+  const appStateCalls = (AppState.addEventListener as jest.Mock).mock.calls;
+  const listener = appStateCalls[appStateCalls.length - 1]![1] as (state: string) => void;
+  await act(async () => { listener('background'); });
+  mockGetForegroundPermissionsAsync.mockResolvedValue({ granted: true, canAskAgain: true });
+  await act(async () => { grant({ granted: true, canAskAgain: true }); await pending; });
+
+  expect(mockWatchPositionAsync).not.toHaveBeenCalled();
+  expect(result.current.movementState).toBe('unknown');
+  await act(async () => { listener('active'); });
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalledTimes(1));
+  expect(result.current.locationAccess).toBe('granted');
+});
+
+test('a manual tracking refresh does not restart a stopped watch while backgrounded', async () => {
+  const remove = jest.fn();
+  mockWatchPositionAsync.mockResolvedValue({ remove });
+  const { result } = await renderMovementSafety();
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalledTimes(1));
+  const appStateCalls = (AppState.addEventListener as jest.Mock).mock.calls;
+  const listener = appStateCalls[appStateCalls.length - 1]![1] as (state: string) => void;
+
+  await act(async () => { listener('background'); await result.current.refreshTracking(); });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(mockWatchPositionAsync).toHaveBeenCalledTimes(1);
+  await act(async () => { listener('active'); });
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalledTimes(2));
+});

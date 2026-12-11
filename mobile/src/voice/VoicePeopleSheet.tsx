@@ -1,9 +1,12 @@
 import * as React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RiderCommsClient } from '../api/client';
-import { colors, MIN_TOUCH_TARGET, radii, spacing, type, pressedFeedback } from '../theme';
+import { colors as adaptiveColors, darkColors, MIN_TOUCH_TARGET, radii, spacing, type, pressedFeedback } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useMapAttachedPalette } from '../navigationTone';
 import { confirmBlock, openReportFlow } from '../safety/riderSafetyActions';
 
 export interface VoicePeopleSheetProps {
@@ -25,6 +28,8 @@ export interface VoicePeopleSheetProps {
 
 /** Mute, report and block for every rider heard on Nearby Voice (App Store guideline 1.2). */
 export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus, speakerStatus, client, peers, mutedPeers, statusOf, onToggleMute, onBlocked, reportOnly = false, canReport }: VoicePeopleSheetProps): React.JSX.Element {
+  const { night, palette: colors } = useMapAttachedPalette();
+  const styles = night ? nightStyles : dayStyles;
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -46,7 +51,7 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
             {peers.size === 0 ? (
               <View style={styles.emptyCard}>
                 <View style={styles.emptyIcon} accessible={false} importantForAccessibility="no">
-                  <Ionicons name="people-outline" size={22} color={colors.accentInk} />
+                  <NearbyRidersIcon size={22} color={colors.accentInk} />
                 </View>
                 <View style={styles.peerIdentity}>
                   <Text style={styles.emptyTitle}>No riders on voice yet.</Text>
@@ -97,7 +102,7 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: { maxHeight: '70%', backgroundColor: colors.surface, borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   sheetHeader: { gap: spacing.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -119,3 +124,6 @@ const styles = StyleSheet.create({
   peerName: { ...type.body, color: colors.textPrimary },
   peerStatus: { ...type.caption, color: colors.textMuted },
 });
+
+const dayStyles = makeStyles(adaptiveColors);
+const nightStyles = makeStyles(darkColors);

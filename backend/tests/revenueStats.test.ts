@@ -73,6 +73,52 @@ describe('revenue figures', { skip: !hasDatabase && 'DATABASE_URL not set' }, ()
     ]);
   });
 
+  it('counts the same UTC calendar dates and current-time boundary in the totals and chart', async () => {
+    const pool = getPool();
+    const fixtures = [
+      ['rev-boundary-first', Date.UTC(2026, 11, 1)],
+      ['rev-boundary-previous', Date.UTC(2026, 10, 30, 12, 30)],
+      ['rev-boundary-now', NOW],
+      ['rev-boundary-future', NOW + 3_600_000],
+    ] as const;
+    try {
+      for (const [id, at] of fixtures) {
+        await pool.query(`
+          INSERT INTO store_subscriptions (platform, original_id, rider_id, product_id, tier, expires_at, active, will_renew, environment, verified_at, started_at)
+          VALUES ('apple', $1, 'rider_rev_someone', 'premium_monthly', 'premium', $2, false, false, 'production', $2, $2)
+        `, [id, at]);
+      }
+      const stats = await revenueStats(pool, 7, NOW);
+      assert.equal(stats.started, 4);
+      assert.equal(stats.lapsed, 3);
+      assert.equal(stats.daily.reduce((sum, day) => sum + day.started, 0), stats.started);
+      assert.equal(stats.daily.reduce((sum, day) => sum + day.lapsed, 0), stats.lapsed);
+      assert.equal(stats.daily[0]?.started, 1);
+      assert.equal(stats.daily.at(-1)?.started, 1);
+    } finally {
+      await pool.query("DELETE FROM store_subscriptions WHERE original_id LIKE 'rev-boundary-%'");
+    }
+  });
+
+  it('rounds the monthly group estimate after annual amounts are multiplied', async () => {
+    const pool = getPool();
+    try {
+      await pool.query(`
+        INSERT INTO store_subscriptions (platform, original_id, rider_id, product_id, tier, expires_at, active, will_renew, environment, verified_at, started_at)
+        SELECT platform, id, rider_id, product_id, tier, expires_at, active, will_renew, environment, verified_at, started_at
+          FROM store_subscriptions CROSS JOIN (VALUES ('rev-round-2'), ('rev-round-3')) AS copies(id)
+          WHERE original_id = 'rev-3'
+      `);
+      const stats = await revenueStats(pool, 7, NOW);
+      const annual = stats.byProduct.find((row) => row.productId === 'premium_plus_annual');
+      assert.equal(annual?.monthlyPence, 333);
+      assert.equal(stats.estimatedMonthlyPence, 499 + 499 + 1000);
+      assert.equal(annual?.estimatedMonthlyPence, 1000);
+    } finally {
+      await pool.query("DELETE FROM store_subscriptions WHERE original_id IN ('rev-round-2', 'rev-round-3')");
+    }
+  });
+
   it('is for admins only', async () => {
     assert.equal((await authenticatedFetch(ctx, ANALYST, '/admin/revenue')).status, 403);
     const response = await authenticatedFetch(ctx, ADMIN, '/admin/revenue?days=30');

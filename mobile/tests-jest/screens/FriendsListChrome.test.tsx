@@ -23,7 +23,7 @@ test('the Add Friend button is icon-only and sits in the search row', async () =
 
 test('a short Friends list stays still, then scrolls as list, panel or keyboard space changes', async () => {
   const refresh = jest.fn();
-  const view = await render(<FriendsListScroll topInset={59} loading={false} onRefresh={refresh}><Text>Friends</Text></FriendsListScroll>);
+  const view = await render(<FriendsListScroll loading={false} onRefresh={refresh}><Text>Friends</Text></FriendsListScroll>);
   const list = () => screen.getByTestId('friends-list-scroll');
   expect(list().props.scrollEnabled).toBe(false);
   await fireEvent(list(), 'layout', { nativeEvent: { layout: { height: 700 } } });
@@ -34,7 +34,7 @@ test('a short Friends list stays still, then scrolls as list, panel or keyboard 
   expect(list().props.scrollEnabled).toBe(true);
   expect(list().props.refreshControl.props.enabled).toBe(true);
   expect(list().props.refreshControl.props.onRefresh).toBe(refresh);
-  await view.rerender(<FriendsListScroll topInset={59} loading onRefresh={refresh}><Text>Friends</Text></FriendsListScroll>);
+  await view.rerender(<FriendsListScroll loading onRefresh={refresh}><Text>Friends</Text></FriendsListScroll>);
   expect(list().props.refreshControl.props.refreshing).toBe(true);
   await fireEvent(list(), 'contentSizeChange', 390, 290);
   expect(list().props.scrollEnabled).toBe(false);

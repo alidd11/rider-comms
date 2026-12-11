@@ -2,13 +2,13 @@
   // Each Settings option is its own full page with everything for it on the
   // page, not a sheet holding another list of sheets. Every control lives in
   // exactly one place: your public profile (View profile) and editing it are
-  // their own pages, the plan is only under "Your plan", and Account is
+  // their own pages, the plan is only under "Store", and Account is
   // sign-in, devices and data. The older per-topic keys (profile, plans,
   // navigation…) still work: they open the page that now holds them.
   const SETTINGS_PAGES = {
     myProfile: { title: 'Profile', sections: [['', 'profileView']], fullBleed: true },
     editProfile: { title: 'Edit profile', sections: [['', 'profile']], back: 'myProfile' },
-    plan: { title: 'Your plan', sections: [['', 'plans']] },
+    plan: { title: 'Store', sections: [['', 'plans']] },
     // The Settings list holds the switches itself; these are the choices
     // and lists it opens.
     // The Settings root lists categories, each its own page.
@@ -307,10 +307,10 @@
           ? `${state.billing?.willRenew ? 'Renews' : 'Ends'} ${expiresAt.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`
           : '';
         const storeNote = state.billing?.purchasesEnabled
-          ? 'Subscriptions are purchased and managed in the native app. Your plan works here when you sign in.'
+          ? 'Subscriptions are purchased and managed in the native app. Your subscription works here when you sign in.'
           : 'Subscriptions are purchased in the native app. This browser shows your current plan and range.';
         return {
-          title: 'Your plan',
+          title: 'Store',
           body: `<div class="plan-summary"><span>You’re on</span><strong>${escapeHtml(PLAN_INFO[currentTier].name)}</strong><small>${PLAN_INFO[currentTier].radiusMiles} mi Nearby range${expiryLabel ? ` · ${escapeHtml(expiryLabel)}` : ''}</small></div>
             <p class="billing-intro">Plans change how far Nearby reaches and how many rides you can host each month. Every plan includes joining group rides, voice chat, navigation and road alerts.</p>
             <div class="plan-list">${Object.entries(PLAN_INFO).map(([tier, plan]) => `<article class="plan-card${tier === currentTier ? ' current' : ''}" data-plan-tier="${tier}">
@@ -928,7 +928,7 @@
     // scrolling. About sits at the bottom of Help & Support.
     ['', [['general', 'settings', 'General', '#1fb6d9'], ['mapNavigation', 'map', 'Map & navigation', '#2fb35f'], ['voiceSound', 'volume', 'Voice and sound', '#3478f6'], ['notifications', 'bell', 'Notifications', '#ef4444']]],
     ['Riding', [['rideSafe', 'shield', 'Ride Safe', '#f2802a'], ['vehicle', 'bike', 'Vehicle details', '#8e5cf6']]],
-    ['Account', [['account', 'user', 'Account and login', '#2a8196'], ['privacy', 'lock', 'Privacy', '#1e95e8'], ['plan', 'card', 'Your plan', '#e0a100']]],
+    ['Account', [['account', 'user', 'Account and login', '#2a8196'], ['privacy', 'lock', 'Privacy', '#1e95e8'], ['plan', 'card', 'Store', '#e0a100']]],
     ['', [['help', 'help', 'Help & Support', '#5e6ad2']]],
   ];
   function settingsCategoryValue(page) {

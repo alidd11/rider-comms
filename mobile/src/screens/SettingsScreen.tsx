@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { RiderActionGlow, RiderStatusBanner, type RiderStatusTone } from '../components/RiderStatusBanner';
 import { View, Text, Pressable, TextInput, ScrollView, Modal, Alert, ActivityIndicator, Linking, Platform, useWindowDimensions } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import type { ScrollViewProps } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -13,13 +15,17 @@ import { ContactSupportButton } from './ContactSupportButton';
 import { AboutPage } from './AboutPage';
 import { useSettings } from '../settings/SettingsContext';
 import type { UnitSystem } from '../settings/SettingsContext';
-import { AVATAR_FAMILIES, AVATAR_PRESETS, getAvatarFamily, getAvatarPreset, type AvatarFamily } from '../settings/avatars';
+import { AVATAR_FAMILIES, AVATAR_PRESETS, getAvatarFamily, type AvatarFamily } from '../settings/avatars';
 import { PLAN_INFO } from '../settings/plans';
 import { RideBar } from '../ride/RideBar';
 import type { RootStackParamList } from '../navigation';
+import { RiderPasskeySettings } from './RiderPasskeySettings';
+import { ConnectAppleSettings } from './ConnectAppleSettings';
 import { useAccountConfirmation } from './useAccountConfirmation';
 import { useAuth } from '../auth/AuthContext';
 import { RiderAvatar } from '../components/RiderAvatar';
+import { RiderProfileIdentity } from '../components/RiderProfileIdentity';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { menuChrome } from '../components/menuChrome';
 import type { AccountSessionSummary } from '../api/client';
 import { NAVIGATION_PROVIDER_OPTIONS, navigationOptionsForPlatform, type NavigationProvider } from '../navigationPreference';
@@ -296,6 +302,36 @@ function PageSection({ title, children, note }: { title?: string; children: Reac
 // title, X to close Settings); iOS uses the same side inset as Menu.
 const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
 const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'help']);
+// Forms that own a keyboard, expandable help, and unbounded lists keep
+// native scrolling. Compact settings only take gestures when they overflow.
+const MEASURED_SETTINGS_PAGES = new Set<SettingsPageKey>([
+  'general', 'mapNavigation', 'voiceSound', 'rideSafe', 'vehicle', 'notifications',
+  'account', 'privacy', 'navigationApp', 'distanceUnits', 'email',
+]);
+
+function SettingsScroll({ measureOverflow, ...props }: ScrollViewProps & { measureOverflow: boolean }): React.JSX.Element {
+  const [viewportHeight, setViewportHeight] = React.useState(0);
+  const [contentHeight, setContentHeight] = React.useState(0);
+  // Wait for both measurements and ignore rounding-only overflows.
+  const needsScroll = viewportHeight > 0 && contentHeight > viewportHeight + 1;
+  return (
+    <ScrollView
+      {...props}
+      {...(measureOverflow ? {
+        onLayout: event => setViewportHeight(event.nativeEvent.layout.height),
+        onContentSizeChange: (_width, height) => setContentHeight(height),
+        scrollEnabled: needsScroll,
+        canCancelContentTouches: needsScroll,
+        bounces: needsScroll,
+        showsVerticalScrollIndicator: needsScroll,
+      } satisfies ScrollViewProps : {})}
+      alwaysBounceVertical={false}
+      alwaysBounceHorizontal={false}
+      overScrollMode="never"
+    />
+  );
+}
+
 
 /** Full-screen detail page with shared header and inset cards.
  * Direct iPhone menu pages have one way back; nested Settings still
@@ -311,7 +347,10 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
   return (
     <View style={[styles.container, { backgroundColor: usesInsetSettings ? colors.background : palette.page }]}>
       <SettingsHeader title={title} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
-      <ScrollView
+      <SettingsScroll
+        key={page}
+        testID="settings-page-scroll"
+        measureOverflow={MEASURED_SETTINGS_PAGES.has(page)}
         alwaysBounceVertical={false}
         alwaysBounceHorizontal={false}
         overScrollMode="auto"
@@ -323,7 +362,7 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
         showsVerticalScrollIndicator={false}
       >
         {children}
-      </ScrollView>
+      </SettingsScroll>
     </View>
   );
 }
@@ -344,8 +383,11 @@ export function SettingsScreen(): React.JSX.Element {
       {/* The categories fit on a phone, so the list stays still; it only
           scrolls when it can't fit (very large text sizes). The version is
           on the About page. */}
-      <ScrollView
+      <SettingsScroll
+        measureOverflow
+        testID="settings-root-scroll"
         alwaysBounceHorizontal={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[usesInsetSettings && menuChrome.insetContent, { paddingBottom: insets.bottom + spacing.md }]}
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical={false}
@@ -374,7 +416,7 @@ export function SettingsScreen(): React.JSX.Element {
         <SettingsGroup compact title="Account">
           <CategoryRow first icon="person" tint="#2A8196" title="Account and login" onPress={() => openPage('account')} />
           <CategoryRow icon="lock-closed" tint="#1E95E8" title="Privacy" onPress={() => openPage('privacy')} />
-          <CategoryRow icon="card" tint="#E0A100" title="Your plan" value={PLAN_INFO[zoneTier].name} onPress={() => navigation.push('Billing')} />
+          <CategoryRow icon="card" tint="#E0A100" title="Store" value={PLAN_INFO[zoneTier].name} onPress={() => navigation.push('Billing')} />
         </SettingsGroup>
 
         {/* About is the last section of Help & Support, so the ten rows fit
@@ -383,7 +425,7 @@ export function SettingsScreen(): React.JSX.Element {
           <CategoryRow first icon="help-buoy" tint="#5E6AD2" title="Help & Support" onPress={() => openPage('help')} />
         </SettingsGroup>
 
-      </ScrollView>
+      </SettingsScroll>
       <RideBar />
     </View>
   );
@@ -650,6 +692,7 @@ function AccountPage(): React.JSX.Element {
   const { resetAll } = useSettings();
   const { logOut, emailVerified, deleteAccount, client, riderId } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const [subscriptionLinkFailed, setSubscriptionLinkFailed] = React.useState(false);
 
   function confirmReset() {
     Alert.alert(
@@ -676,6 +719,7 @@ function AccountPage(): React.JSX.Element {
   }
 
   function confirmDeleteAccount() {
+    setSubscriptionLinkFailed(false);
     const ios = Platform.OS === 'ios';
     const billingNote = ios
       ? 'Deleting your account doesn’t cancel App Store billing. If you have an active subscription, cancel it in the App Store to avoid future charges. You can still delete your account now.'
@@ -689,7 +733,7 @@ function AccountPage(): React.JSX.Element {
           text: 'Manage App Store subscriptions',
           onPress: () => {
             void Linking.openURL('https://apps.apple.com/account/subscriptions/').catch(() => {
-              Alert.alert('Couldn’t open App Store subscriptions', 'Open Settings, tap your name, then Subscriptions. To delete your Rider Comms account now, return to Delete account.');
+              setSubscriptionLinkFailed(true);
             });
           },
         }] : []),
@@ -723,7 +767,16 @@ function AccountPage(): React.JSX.Element {
       <SettingsGroup title="Login info">
         <PlainRow first title="Email" value={emailVerified ? 'Verified' : 'Not verified'} onPress={() => navigation.push('SettingsPage', { page: 'email' })} />
         <PlainRow title="Signed-in devices" onPress={() => navigation.push('SettingsPage', { page: 'devices' })} />
+        {Platform.OS === 'ios' && <>
+          <ConnectAppleSettings client={client} />
+          <RiderPasskeySettings client={client} />
+        </>}
       </SettingsGroup>
+      {subscriptionLinkFailed && (
+        <RiderStatusBanner tone="error"
+          message="Couldn’t open App Store subscriptions. Open Settings, tap your name, then Subscriptions. You can still delete your Rider Comms account here."
+          action={{ text: 'Dismiss', label: 'Dismiss App Store message', onPress: () => setSubscriptionLinkFailed(false) }} />
+      )}
       <SettingsGroup title="Advanced" note="Account deletion is permanent. See the Privacy Policy for details on what may be retained.">
         <PlainRow first title="Sign out" chevron={false} onPress={confirmLogOut} />
         <PlainRow title="Reset settings" chevron={false} onPress={confirmReset} />
@@ -799,7 +852,6 @@ function EditProfilePage(): React.JSX.Element {
     if (!profileError) navigation.goBack();
   }, [navigation, profileError, saving, submitted]);
 
-  const avatar = getAvatarPreset(avatarId);
   const name = nameDraft.trim();
   const rawHandle = handleDraft.trim();
   const nextHandle = handleLocked ? handle : rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
@@ -839,25 +891,32 @@ function EditProfilePage(): React.JSX.Element {
     else navigation.goBack();
   }
 
+  const saveError = profileDraftError ?? profileError;
   return (
     <>
-      <PageSection title="Avatar">
-        <Pressable
-          style={styles.sheetAvatarRow}
-          onPress={() => setPickerOpen(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Change profile avatar"
-        >
-          <RiderAvatar avatarId={avatarId} size={54} />
-          <View style={styles.sheetAvatarCopy}>
-            <Text style={styles.sheetProfileName}>{avatar.label}</Text>
-            <Text style={styles.sheetMeta}>Tap to choose another.</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-        </Pressable>
+      <PageSection title="Profile preview">
+        <View testID="edit-profile-preview" style={styles.profilePreview}>
+          <RiderProfileIdentity
+            avatarId={avatarId}
+            displayName={name || 'Rider name'}
+            handle={rawHandle || handleLocked ? nextHandle : handle}
+            bio={bioDraft.trim()}
+            action={(
+              <Pressable
+                style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}
+                onPress={() => setPickerOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Change profile avatar"
+                accessibilityHint="Opens the avatar picker"
+              >
+                <RiderActionGlyph action="edit" />
+              </Pressable>
+            )}
+          />
+        </View>
       </PageSection>
 
-      <PageSection title="Name">
+      <PageSection title="Profile details">
         <Text style={styles.fieldLabel}>Display name</Text>
         <TextInput accessibilityLabel="Rider name" style={styles.sheetInput} value={nameDraft} onChangeText={(value) => { setNameDraft(value); setProfileDraftError(null); }} maxLength={50} returnKeyType="done" placeholder="Rider name" placeholderTextColor={colors.textMuted} />
         <Text style={styles.fieldLabel}>Rider handle</Text>
@@ -877,10 +936,10 @@ function EditProfilePage(): React.JSX.Element {
         </PageSection>
       ) : null}
 
-      {(saving || profileDraftError || profileError) ? (
+      {(saving || saveError) ? (
         <View style={styles.sheetSaveStatus} accessibilityLiveRegion="polite">
           {saving ? <><ActivityIndicator color={colors.accent} size="small" /><Text style={styles.profileSavingText}>Saving profile…</Text></> : null}
-          {profileDraftError || profileError ? <Text accessibilityRole="alert" style={styles.profileSaveError}>{profileDraftError ?? profileError}</Text> : null}
+          {saveError ? <RiderStatusBanner tone="error" message={saveError} /> : null}
         </View>
       ) : null}
       <Pressable
@@ -907,28 +966,38 @@ function EmailPage(): React.JSX.Element {
   const { emailVerified, client } = useAuth();
   const [verificationConfirmed, setVerificationConfirmed] = React.useState(emailVerified);
   const [verificationSending, setVerificationSending] = React.useState(false);
+  const [verificationNotice, setVerificationNotice] = React.useState<{ tone: RiderStatusTone; message: string } | null>(null);
+  const verificationInFlight = React.useRef(false);
+  function notifyVerification(tone: RiderStatusTone, title: string, message: string) {
+    if (Platform.OS === 'ios') setVerificationNotice({ tone, message });
+    else Alert.alert(title, message);
+  }
   React.useEffect(() => { setVerificationConfirmed(emailVerified); }, [emailVerified]);
 
   async function resendVerificationEmail() {
-    if (verificationSending) return;
+    if (verificationInFlight.current) return;
+    verificationInFlight.current = true;
     setVerificationSending(true);
+    setVerificationNotice(null);
     try {
       const identity = await client.getMe();
       if (identity.emailVerified) {
         setVerificationConfirmed(true);
-        Alert.alert('Email verified', 'Your Rider Comms email is already verified. Nearby Voice is available.');
+        notifyVerification('positive', 'Email verified', 'Your Rider Comms email is already verified. Nearby Voice is available.');
         return;
       }
       const result = await client.resendVerification();
-      Alert.alert(
+      notifyVerification(
+        result.sent ? 'positive' : 'error',
         result.sent ? 'Verification email sent' : 'Verification email unavailable',
         result.sent
           ? 'Open the new verification link in your email, then return to Rider Comms.'
           : 'The verification email couldn’t be sent right now. Try again later. Nearby Voice needs a verified email.',
       );
     } catch {
-      Alert.alert('Couldn’t resend verification', 'Check your connection, wait a moment if you’ve just asked for another email, and try again.');
+      notifyVerification('error', 'Couldn’t resend verification', 'Check your connection, wait a moment if you’ve just asked for another email, and try again.');
     } finally {
+      verificationInFlight.current = false;
       setVerificationSending(false);
     }
   }
@@ -947,10 +1016,16 @@ function EmailPage(): React.JSX.Element {
             onPress={() => void resendVerificationEmail()}
             accessibilityRole="button"
             accessibilityLabel="Resend verification email"
+            accessibilityState={{ disabled: verificationSending, busy: verificationSending }}
           >
+            {Platform.OS === 'ios' && (verificationSending || verificationNotice) && (
+              <RiderActionGlow tone={verificationSending ? 'warning' : verificationNotice?.tone ?? 'warning'} testID="verification-email-glow" />
+            )}
             <Text style={styles.sheetSecondaryActionText}>{verificationSending ? 'Sending…' : 'Resend verification email'}</Text>
           </Pressable>
         ) : null}
+        {verificationNotice && <RiderStatusBanner tone={verificationNotice.tone} message={verificationNotice.message}
+          action={{ text: 'Dismiss', label: 'Dismiss verification message', onPress: () => setVerificationNotice(null) }} />}
       </PageSection>
 
     </>
@@ -962,6 +1037,7 @@ function DevicesPage(): React.JSX.Element {
   const { client } = useAuth();
   const [sessions, setSessions] = React.useState<AccountSessionSummary[]>([]);
   const [sessionsError, setSessionsError] = React.useState<string | null>(null);
+  const [failedRevokeId, setFailedRevokeId] = React.useState<string | null>(null);
   const [sessionsLoading, setSessionsLoading] = React.useState(false);
   const [revokingIds, setRevokingIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const pendingRevocations = React.useRef(new Set<string>());
@@ -972,6 +1048,7 @@ function DevicesPage(): React.JSX.Element {
     loadingSessions.current = true;
     setSessionsLoading(true);
     setSessionsError(null);
+    setFailedRevokeId(null);
     try {
       const result = await client.getSessions();
       setSessions(result.sessions);
@@ -988,12 +1065,14 @@ function DevicesPage(): React.JSX.Element {
   async function revokeSession(id: string) {
     if (loadingSessions.current || pendingRevocations.current.has(id)) return;
     pendingRevocations.current.add(id);
+    setFailedRevokeId((current) => current === id ? null : current);
     setRevokingIds(new Set(pendingRevocations.current));
     try {
       await client.revokeSession(id);
       setSessions((current) => current.filter((session) => session.id !== id));
     } catch {
-      Alert.alert('Couldn’t sign out that device', 'Check your connection and try again.');
+      if (Platform.OS === 'ios') setFailedRevokeId(id);
+      else Alert.alert('Couldn’t sign out that device', 'Check your connection and try again.');
     } finally {
       pendingRevocations.current.delete(id);
       setRevokingIds(new Set(pendingRevocations.current));
@@ -1003,6 +1082,10 @@ function DevicesPage(): React.JSX.Element {
   return (
     <>
       <PageSection note="Sign out any device you don’t recognise.">
+        {failedRevokeId !== null ? (
+          <RiderStatusBanner tone="error" message="Couldn’t sign out that device. Check your connection and try again."
+            action={{ text: 'Dismiss', label: 'Dismiss device sign-out message', onPress: () => setFailedRevokeId(null) }} />
+        ) : null}
         {sessions.map((session) => {
           const lastActive = new Date(session.lastSeenAt).toLocaleString(undefined, {
             day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -1014,7 +1097,16 @@ function DevicesPage(): React.JSX.Element {
               <Text style={styles.aboutLabel}>{session.deviceName}</Text>
               <Text style={styles.aboutValue}>{session.current ? 'This device' : `Last active ${lastActive}`}</Text>
             </View>
-            {session.current ? <Text style={styles.settingRowValue}>Current</Text> : <Pressable accessibilityRole="button" accessibilityLabel={`Sign out ${session.deviceName}, last active ${lastActive}`} disabled={sessionsLoading || revokingIds.has(session.id)} accessibilityState={{ disabled: sessionsLoading || revokingIds.has(session.id), busy: revokingIds.has(session.id) }} onPress={() => void revokeSession(session.id)} style={({ pressed }) => [styles.sessionRevoke, pressed && pressedFeedback]}><Text style={styles.sessionRevokeText}>{revokingIds.has(session.id) ? 'Signing out…' : 'Sign out'}</Text></Pressable>}
+            {session.current ? <Text style={styles.settingRowValue}>Current</Text> : (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Sign out ${session.deviceName}, last active ${lastActive}`}
+                disabled={sessionsLoading || revokingIds.has(session.id)}
+                accessibilityState={{ disabled: sessionsLoading || revokingIds.has(session.id), busy: revokingIds.has(session.id) }}
+                onPress={() => void revokeSession(session.id)}
+                style={({ pressed }) => [styles.sessionRevoke, pressed && pressedFeedback]}>
+                {failedRevokeId === session.id && <RiderActionGlow tone="error" testID="device-revoke-error-glow" />}
+                <Text style={styles.sessionRevokeText}>{revokingIds.has(session.id) ? 'Signing out…' : 'Sign out'}</Text>
+              </Pressable>
+            )}
           </View>
           );
         })}

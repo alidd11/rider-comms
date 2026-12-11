@@ -76,6 +76,7 @@ export function countFilterRejection(stats: Pick<AdminStatsStore, 'increment'>):
 
 /** Long-lived dependencies, built once per createApp call. */
 export interface RouteDeps {
+  supportReplyTestFetch?: typeof fetch;
   rideStore: RideStore;
   pushStore: PushStore;
   pushNotifier: Pick<PushNotifier, 'notify'> & Partial<Pick<PushNotifier, 'broadcast'>>;

@@ -172,7 +172,11 @@
     renderMapStatus();
     if (locked && !['map', 'ride'].includes(state.screen)) navigate(state.activeRide ? 'ride' : 'map', false);
     if (locked && activeChat) closeChat({ restoreFocus: false });
-    if (locked) closeAppMenu({ restoreFocus: false });
+    if (locked) {
+      closeAppMenu({ restoreFocus: false });
+      if (!$('#searchScreen').hidden) closeSearchScreen({ restoreSettings: false });
+      if ($('#mapDrawer')?.dataset.state === 'open') setMapDrawerOpen(false);
+    }
     if (locked) setNavTripDetailsOpen(false);
     // The stops list is a list to read and choose from: not while moving
     // (native: StopsOnTheWaySheet's visible needs !lockedForSafety).

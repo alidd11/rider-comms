@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { AppState, Linking } from 'react-native';
+import { AppState, Linking, StyleSheet } from 'react-native';
+import { colors } from '../../src/theme';
 import type { MusicSnapshot } from '../../src/audio/musicPlayback';
 import { NavigationMusicControls } from '../../src/screens/NavigationMusicControls';
 import { NavigationSpeedBadge } from '../../src/screens/NavigationOverlay';
@@ -280,4 +281,123 @@ describe('foreground parked check on the map', () => {
     expect(screen.getByText(/Can’t confirm you’re parked/)).toBeTruthy();
     expect(Location.getForegroundPermissionsAsync).not.toHaveBeenCalled();
   });
+});
+test('a late initial read cannot replace playback that arrived from iOS while opening', async () => {
+  let resolve!: (state: MusicSnapshot) => void;
+  mockSnapshot.mockImplementationOnce(() => new Promise<MusicSnapshot>(done => { resolve = done; }));
+  await render(<NavigationMusicControls verifyParked={false} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Apple Music' }));
+  await waitFor(() => expect(mockSnapshot).toHaveBeenCalledTimes(1));
+  await act(() => mockListener?.({ status: 'ready', title: 'Current track', artist: '', playing: true }));
+  expect(screen.getByText('Current track')).toBeTruthy();
+  await act(() => resolve({ status: 'empty' }));
+  expect(screen.getByText('Current track')).toBeTruthy();
+  expect(screen.queryByText(/Nothing is playing/)).toBeNull();
+});
+
+test('fresh playback recovers a read error without closing or reopening Music', async () => {
+  mockSnapshot.mockRejectedValueOnce(new Error('media unavailable'));
+  await render(<NavigationMusicControls verifyParked={false} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Apple Music' }));
+  expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+  await act(() => mockListener?.({ status: 'ready', title: 'Recovered track', artist: '', playing: true }));
+  expect(screen.getByText('Recovered track')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+test('an obsolete read failure cannot mask playback already received from iOS', async () => {
+  let reject!: (error: Error) => void;
+  mockSnapshot.mockImplementationOnce(() => new Promise<MusicSnapshot>((_resolve, fail) => { reject = fail; }));
+  await render(<NavigationMusicControls verifyParked={false} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Apple Music' }));
+  await waitFor(() => expect(mockSnapshot).toHaveBeenCalledTimes(1));
+  await act(() => mockListener?.({ status: 'ready', title: 'Live track', artist: '', playing: true }));
+  await act(() => reject(new Error('obsolete read')));
+  expect(screen.getByText('Live track')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+test('a result from a closed Music panel cannot update a newly opened panel', async () => {
+  let resolve!: (state: MusicSnapshot) => void;
+  mockSnapshot.mockImplementationOnce(() => new Promise<MusicSnapshot>(done => { resolve = done; }));
+  mockSnapshot.mockResolvedValueOnce({ status: 'ready', title: 'Reopened track', artist: '', playing: false });
+  await render(<NavigationMusicControls verifyParked={false} />);
+  const button = () => screen.getByRole('button', { name: 'Apple Music' });
+  await fireEvent.press(button());
+  await waitFor(() => expect(mockSnapshot).toHaveBeenCalledTimes(1));
+  const oldListener = mockListener;
+  await fireEvent.press(button());
+  await fireEvent.press(button());
+  expect(await screen.findByText('Reopened track')).toBeTruthy();
+  await act(() => {
+    resolve({ status: 'empty' });
+    oldListener?.({ status: 'ready', title: 'Closed panel track', artist: '', playing: true });
+  });
+  expect(screen.getByText('Reopened track')).toBeTruthy();
+  expect(screen.queryByText('Closed panel track')).toBeNull();
+});
+
+test('only the Music button glows and the browsing header owns read errors without duplicate text', async () => {
+  let reject!: (error: Error) => void;
+  mockSnapshot.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const header = jest.fn();
+  await render(<NavigationMusicControls verifyParked={false} onHeaderIssue={header} />);
+  const rim = () => screen.getByTestId('map-music-glow-rim', { includeHiddenElements: true });
+  const button = () => screen.getByRole('button', { name: 'Apple Music' });
+  expect(screen.queryByTestId('map-music-glow', { includeHiddenElements: true })).toBeNull();
+  await fireEvent.press(button());
+  expect(StyleSheet.flatten(rim().props.style).borderColor).toBe(colors.warning);
+  await act(() => reject(new Error('Music failed')));
+  expect(StyleSheet.flatten(rim().props.style).borderColor).toBe(colors.danger);
+  expect(header).toHaveBeenLastCalledWith('Couldn’t read Apple Music.');
+  expect(screen.queryByText('Couldn’t read Apple Music.')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  await act(() => mockListener?.({ status: 'ready', title: 'Current song', artist: '', playing: true }));
+  expect(StyleSheet.flatten(rim().props.style).borderColor).toBe(colors.success);
+  expect(header).toHaveBeenLastCalledWith(null);
+  await fireEvent.press(button());
+  expect(screen.queryByTestId('map-music-glow', { includeHiddenElements: true })).toBeNull();
+});
+
+test('opens one edge-to-edge stripe below its header and keeps the original launcher to collapse it', async () => {
+  mockSnapshot.mockResolvedValue({ status: 'ready', title: 'Road song', artist: 'Rider', playing: true });
+  const resize = jest.fn();
+  await render(<NavigationMusicControls verifyParked={false} topDock={{
+    stripeTop: 128, button: { right: 14, bottom: 112 }, safeLeft: 27, safeRight: 9, onHeight: resize,
+  }} />);
+  const launcher = () => screen.getByRole('button', { name: 'Apple Music' });
+  expect(screen.getByTestId('music-top-dock').props.pointerEvents).toBe('box-none');
+  expect(StyleSheet.flatten(screen.getByTestId('music-dock-button').props.style)).toMatchObject({ bottom: 112, right: 14 });
+  expect(screen.queryByTestId('music-top-stripe')).toBeNull();
+  await fireEvent.press(launcher());
+  const stripe = await screen.findByTestId('music-top-stripe');
+  expect(StyleSheet.flatten(stripe.props.style)).toMatchObject({ top: 128, left: 0, right: 0, paddingLeft: 27 });
+  expect(StyleSheet.flatten(screen.getByTestId('music-stripe-playback').props.style).flexDirection).toBe('row');
+  expect(screen.queryByRole('header', { name: 'Apple Music' })).toBeNull();
+  expect(screen.getByText('Road song')).toBeTruthy();
+  expect(screen.getByText('Rider')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Previous track' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Pause music' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Next track' })).toBeTruthy();
+  await fireEvent(stripe, 'layout', { nativeEvent: { layout: { height: 55.2 } } });
+  expect(resize).toHaveBeenLastCalledWith(56);
+  await fireEvent.press(launcher());
+  expect(screen.queryByTestId('music-top-stripe')).toBeNull();
+  expect(resize).toHaveBeenLastCalledWith(0);
+});
+
+test('keeps playlists and Open Apple Music behind the parked stripe’s compact library control', async () => {
+  mockSnapshot.mockResolvedValue({ status: 'empty' });
+  mockLibrary.mockResolvedValue([{ id: 'id', title: 'Sunday ride' }]);
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValueOnce(undefined);
+  await render(<NavigationMusicControls verifyParked={false} topDock={{ stripeTop: 160, button: { top: 260 } }} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Apple Music' }));
+  expect(await screen.findByText('Nothing playing')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Open Apple Music' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Library playlists' }));
+  expect(await screen.findByRole('button', { name: 'Play Sunday ride' })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Open Apple Music' }));
+  expect(open).toHaveBeenCalledWith('https://music.apple.com/');
+  expect(mockPlaylist).not.toHaveBeenCalled();
+  open.mockRestore();
 });

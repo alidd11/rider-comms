@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { render, screen } from '@testing-library/react-native';
+import { NavigationNightContext } from '../../src/navigationTone';
 import { ApplePlaceResultsMap } from '../../src/screens/ApplePlaceResultsMap';
 
 jest.mock('react-native-maps', () => {
@@ -49,4 +50,21 @@ test('one result uses a neighbourhood-scale camera centered on its pin', async (
   expect(map.props.camera).toEqual({
     center: { latitude: 51.5, longitude: -0.12 }, heading: 0, pitch: 0, altitude: 1200,
   });
+});
+
+test('keeps the results preview in step with map night mode without overriding normal appearance', async () => {
+  const places = [{ id: 'fuel', name: 'Forecourt', address: '', lat: 51.5, lon: -0.12 }];
+  const view = await render(<ApplePlaceResultsMap places={places} />);
+  const map = () => screen.getByTestId('apple-map');
+  expect(map().props.userInterfaceStyle).toBeUndefined();
+
+  await view.rerender(<NavigationNightContext.Provider value>
+    <ApplePlaceResultsMap places={places} />
+  </NavigationNightContext.Provider>);
+  expect(map().props.userInterfaceStyle).toBe('dark');
+
+  await view.rerender(<NavigationNightContext.Provider value={false}>
+    <ApplePlaceResultsMap places={places} />
+  </NavigationNightContext.Provider>);
+  expect(map().props.userInterfaceStyle).toBeUndefined();
 });

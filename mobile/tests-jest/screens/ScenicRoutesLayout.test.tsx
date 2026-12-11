@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, StyleSheet } from 'react-native';
+import { Alert, Dimensions, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import { CURATED_ROUTES } from '../../src/routes/curatedRoutes';
@@ -85,15 +85,18 @@ test('handles denied and unavailable location, then lets the rider try again', a
     await render(<ScenicRoutesScreen />);
     const near = screen.getByRole('button', { name: 'Near me' });
     await fireEvent.press(near);
-    expect(alert).toHaveBeenLastCalledWith('Location needed', expect.any(String));
+    expect(screen.getByText('Allow location to sort curated rides by distance from you.')).toBeTruthy();
+    expect(screen.getByTestId('scenic-nearby-status-glow', { includeHiddenElements: true })).toHaveProp('pointerEvents', 'none');
     expect(mockBrowser.category).toBe('all');
     jest.mocked(Location.requestForegroundPermissionsAsync).mockResolvedValue({ granted: true } as Location.PermissionResponse);
     jest.mocked(Location.getCurrentPositionAsync).mockRejectedValueOnce(new Error('Unavailable'));
     await fireEvent.press(near);
-    expect(alert).toHaveBeenLastCalledWith('Location unavailable', expect.any(String));
+    expect(screen.getByRole('alert', { name: 'Couldn’t find your current location.' })).toBeTruthy();
     expect(mockBrowser.category).toBe('all');
     await fireEvent.press(near);
     expect(mockBrowser).toMatchObject({ category: 'near', riderLocation: { lat: 51.5, lon: -0.1 } });
+    expect(screen.queryByTestId('scenic-nearby-status-glow', { includeHiddenElements: true })).toBeNull();
+    expect(alert).not.toHaveBeenCalled();
   } finally {
     alert.mockRestore();
   }
@@ -133,5 +136,36 @@ test('rechecks the selected vehicle before either route handoff', async () => {
     expect(alert).toHaveBeenCalledTimes(2);
   } finally {
     alert.mockRestore();
+  }
+});
+
+test('route cards fill the safe width while the duration filters share a compact row', async () => {
+  const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+  try {
+    await render(<ScenicRoutesScreen />);
+    expect(StyleSheet.flatten(screen.getByTestId('scenic-routes-scroll').props.contentContainerStyle).paddingHorizontal)
+      .toBeUndefined();
+    await fireEvent.press(screen.getByRole('button', { name: 'Filters' }));
+    const durations = screen.getByTestId('scenic-routes-durations');
+    expect(durations).toHaveStyle({ flexDirection: 'row', flexWrap: 'nowrap' });
+    for (const name of ['All rides', 'Under 90 min', '90 min–3 hr', '3+ hr']) {
+      const chip = screen.getByRole('button', { name });
+      expect(durations).toContainElement(chip);
+      expect(chip).toHaveStyle({ flex: 1, minWidth: 0, minHeight: 48 });
+    }
+  } finally {
+    dimensions.mockRestore();
+  }
+});
+
+test('duration filters use two rows when large text needs extra space', async () => {
+  const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1.8 });
+  try {
+    await render(<ScenicRoutesScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Filters' }));
+    expect(screen.getByTestId('scenic-routes-durations')).toHaveStyle({ flexWrap: 'wrap' });
+    expect(screen.getByRole('button', { name: 'Under 90 min' })).toHaveStyle({ width: '48%', minHeight: 48 });
+  } finally {
+    dimensions.mockRestore();
   }
 });
