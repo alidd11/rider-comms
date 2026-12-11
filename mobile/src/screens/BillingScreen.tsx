@@ -1,8 +1,10 @@
 import * as React from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { RiderStatusBanner } from '../components/RiderStatusBanner';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, MIN_TOUCH_TARGET, radii, spacing, type, pressedFeedback } from '../theme';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { colors, MIN_TOUCH_TARGET, radii, spacing, type, pressedFeedback, useConcreteThemeColors } from '../theme';
 import { menuChrome } from '../components/menuChrome';
 import { SettingsHeader } from './SettingsListUi';
 import { useSettings } from '../settings/SettingsContext';
@@ -23,6 +25,21 @@ const ACTION_LABEL: Record<PlanOption['action'], string> = {
   informational: '',
   switch_period: 'Change billing period',
 };
+
+/** A small route-line illustration from the app’s map language, not an offer or badge. */
+function StoreRouteMark(): React.JSX.Element {
+  const palette = useConcreteThemeColors();
+  return (
+    <View testID="store-route-mark" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Svg width={68} height={22} viewBox="0 0 72 24">
+        <Path d="M2 20H13C22 20 26 12 34 12H44C53 12 57 20 70 20" stroke={palette.textMuted} strokeOpacity={0.32} strokeWidth={1.15} fill="none" />
+        <Path d="M5 14H12C22 14 25 5 34 5H42C52 5 56 14 65 14" stroke={palette.accentInk} strokeOpacity={0.72} strokeWidth={1.5} strokeLinecap="round" fill="none" />
+        <Circle cx={5} cy={14} r={2.5} fill={palette.accentInk} />
+        <Circle cx={65} cy={14} r={2.5} fill={palette.accentInk} />
+      </Svg>
+    </View>
+  );
+}
 
 function PlanCard({
   option,
@@ -46,10 +63,15 @@ function PlanCard({
   const current = option.action === 'current';
   const actionable = isPaidTier(option.tier) && !current && !unavailable;
   const ios = Platform.OS === 'ios';
+  const { fontScale } = useWindowDimensions();
+  const showArtwork = ios && fontScale <= 1.35;
   const terms = trialDays ? `2-week free trial, then ${option.priceLabel}` : option.priceLabel;
   return (
     <View testID={`billing-plan-${option.tier}`} style={[styles.planCard, ios && menuChrome.card, ios && styles.iosPlanCard, current && styles.planCardCurrent]}>
-      <Text accessibilityRole="header" style={styles.planName}>{option.info.name}</Text>
+      <View style={showArtwork ? styles.planHeading : undefined}>
+        <Text accessibilityRole="header" style={styles.planName}>{option.info.name}</Text>
+        {showArtwork ? <StoreRouteMark /> : null}
+      </View>
       {/* "Free" is already the plan's name; only paid plans show a price. */}
       {isPaidTier(option.tier) && showPrice ? (
         <Text style={styles.planPrice}>{terms}</Text>
@@ -99,6 +121,9 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   const ios = Platform.OS === 'ios';
   const [periodChoice, setPeriodChoice] = React.useState<SubscriptionPeriod | null>(null);
   const [choosing, setChoosing] = React.useState<string | null>(null);
+  const [viewportHeight, setViewportHeight] = React.useState(0);
+  const [contentHeight, setContentHeight] = React.useState(0);
+  const canScroll = viewportHeight > 0 && contentHeight > viewportHeight + 1;
   // The server's answer is the truth; the profile copy covers the moment
   // before it arrives.
   const tier = billing.status?.tier ?? zoneTier;
@@ -189,24 +214,29 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
   return (
     <View style={styles.container}>
       {ios ? (
-        <SettingsHeader title="Your plan" titleTestID="billing-screen-title" topInset={insets.top} onBack={navigation.goBack} />
+        <SettingsHeader title="Store" titleTestID="billing-screen-title" topInset={insets.top} onBack={navigation.goBack} />
       ) : (
       <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={navigation.goBack} style={({ pressed }) => [styles.backButton, pressed && pressedFeedback]}>
           <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
         </Pressable>
-        <Text style={styles.headerTitle} accessibilityRole="header" testID="billing-screen-title">Your plan</Text>
+        <Text style={styles.headerTitle} accessibilityRole="header" testID="billing-screen-title">Store</Text>
         <View style={styles.headerSpacer} />
       </View>
       )}
 
       <ScrollView
         alwaysBounceHorizontal={false}
-        overScrollMode="auto"
+        overScrollMode="never"
         testID="billing-scroll"
+        onLayout={event => setViewportHeight(event.nativeEvent.layout.height)}
+        onContentSizeChange={(_width, height) => setContentHeight(height)}
+        scrollEnabled={canScroll}
+        bounces={canScroll}
+        contentInsetAdjustmentBehavior={ios ? 'never' : undefined}
         contentContainerStyle={[styles.scroll, ios && menuChrome.insetContent, ios && styles.iosContent, { paddingBottom: insets.bottom + (ios ? spacing.sm : spacing.xl) }]}
         alwaysBounceVertical={false}
-        showsVerticalScrollIndicator={ios}
+        showsVerticalScrollIndicator={ios && canScroll}
       >
         {billing.message ? (
           <Pressable accessibilityRole="alert" accessibilityHint="Dismisses the message" onPress={billing.clearMessage} style={styles.message}>
@@ -215,26 +245,12 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
           </Pressable>
         ) : null}
         {billing.purchaseCheckFailed ? (
-          <View style={styles.purchaseCheckNotice}>
-            <Text accessibilityRole="alert" style={styles.purchaseCheckText}>
-              We couldn’t confirm that new purchases are available. You can still restore purchases.
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Check purchases again"
-              accessibilityState={{ disabled: checkingPurchases || billing.busy !== null, busy: checkingPurchases }}
-              disabled={checkingPurchases || billing.busy !== null}
-              onPress={() => void checkPurchasesAgain()}
-              style={({ pressed }) => [styles.purchaseCheckButton, pressed && pressedFeedback]}
-            >
-              <Text style={styles.linkButtonText}>{checkingPurchases ? 'Checking purchases…' : 'Check purchases again'}</Text>
-            </Pressable>
-          </View>
+          <RiderStatusBanner tone="warning"
+            message="We couldn’t confirm that new purchases are available. You can still restore purchases."
+            action={{ label: 'Check purchases again', text: checkingPurchases ? 'Checking purchases…' : 'Check purchases again',
+              disabled: checkingPurchases || billing.busy !== null, onPress: () => void checkPurchasesAgain() }} />
         ) : unavailable ? (
-          <View style={styles.availabilityNotice}>
-            <Ionicons name="information-circle-outline" size={20} color={colors.textSecondary} />
-            <Text style={styles.messageText}>Subscriptions aren’t available right now. You can still restore purchases.</Text>
-          </View>
+          <RiderStatusBanner tone="warning" message="Subscriptions aren’t available right now. You can still restore purchases." />
         ) : null}
 
         {showPeriodPicker ? (
@@ -295,19 +311,25 @@ function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
           ) : null}
         </View>
 
-        {ios && isAppleStore ? (
-          <Text style={[styles.terms, styles.iosTerms]}>
-            Your subscription renews automatically {hasAnnual ? 'at the stated price each billing period' : 'at the same price each month'} unless you cancel at least 24 hours before it ends. Renewal is charged within those last 24 hours. Cancel in Apple Account settings and keep access until the period ends. Deleting your Rider Comms account doesn’t cancel a subscription.
-          </Text>
-        ) : (
-        <Text style={styles.terms}>
-          {options.some(({ period }) => period === 'year') ? 'Premium and Premium+ offer monthly and annual subscriptions.' : 'Premium and Premium+ are monthly subscriptions.'} {isAppleStore ? 'The App Store shows when your first payment is due.' : `Payment is charged to your ${accountName} when you confirm the purchase.`} A subscription renews automatically {options.some(({ period }) => period === 'year') ? 'at the stated price each billing period' : 'at the same price each month'} unless it’s cancelled at least 24 hours before the end of the current period, and your account is charged for the renewal within 24 hours before that. You can manage or cancel it any time in your {storeName} account settings; cancelling keeps your plan until the end of the period you’ve paid for. Deleting your Rider Comms account doesn’t cancel a subscription.
-        </Text>
-        )}
-        <View style={[styles.legalLinks, ios && styles.iosLegalLinks]}>
-          <Text accessibilityRole="link" style={styles.legalLink} onPress={() => void Linking.openURL(LEGAL_LINKS.terms)}>Terms of Use</Text>
-          <Text style={styles.legalDot}>·</Text>
-          <Text accessibilityRole="link" style={styles.legalLink} onPress={() => void Linking.openURL(LEGAL_LINKS.privacy)}>Privacy Policy</Text>
+        {/* Pin low when the page fits; keep all disclosures in the scroll flow at larger text sizes. */}
+        <View testID="billing-legal-footer" style={ios ? styles.iosFooter : undefined}>
+          {ios && isAppleStore ? (
+            <Text style={[styles.terms, styles.iosTerms]}>
+              Your subscription renews automatically {hasAnnual ? 'at the stated price each billing period' : 'at the same price each month'} unless you cancel at least 24 hours before it ends. Renewal is charged within those last 24 hours. Cancel in Apple Account settings and keep access until the period ends. Deleting your Rider Comms account doesn’t cancel a subscription.
+            </Text>
+          ) : (
+            <Text style={styles.terms}>
+              {options.some(({ period }) => period === 'year') ? 'Premium and Premium+ offer monthly and annual subscriptions.' : 'Premium and Premium+ are monthly subscriptions.'} {isAppleStore ? 'The App Store shows when your first payment is due.' : `Payment is charged to your ${accountName} when you confirm the purchase.`} A subscription renews automatically {options.some(({ period }) => period === 'year') ? 'at the stated price each billing period' : 'at the same price each month'} unless it’s cancelled at least 24 hours before the end of the current period, and your account is charged for the renewal within 24 hours before that. You can manage or cancel it any time in your {storeName} account settings; cancelling keeps your plan until the end of the period you’ve paid for. Deleting your Rider Comms account doesn’t cancel a subscription.
+            </Text>
+          )}
+          <View style={[styles.legalLinks, ios && styles.iosLegalLinks]}>
+            <Pressable accessibilityRole="link" style={styles.legalLinkTarget} onPress={() => void Linking.openURL(LEGAL_LINKS.terms)}>
+              <Text style={styles.legalLink}>Terms of Use</Text>
+            </Pressable>
+            <Pressable accessibilityRole="link" style={styles.legalLinkTarget} onPress={() => void Linking.openURL(LEGAL_LINKS.privacy)}>
+              <Text style={styles.legalLink}>Privacy Policy</Text>
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
     </View>
@@ -329,13 +351,14 @@ const styles = StyleSheet.create({
   headerTitle: { ...type.subheading, flex: 1, textAlign: 'center' },
   headerSpacer: { width: MIN_TOUCH_TARGET },
   scroll: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.lg },
-  iosContent: { paddingHorizontal: spacing.md, paddingTop: spacing.sm },
+  iosContent: { flexGrow: 1, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   iosPlanChooser: { gap: spacing.xs, marginBottom: spacing.sm },
   iosPlans: { gap: spacing.sm },
   iosPlanCard: { padding: spacing.sm },
   iosPlanButton: { marginTop: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
   iosActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: spacing.md, rowGap: 0, marginTop: spacing.xs },
   iosLinkButton: { minWidth: MIN_TOUCH_TARGET, maxWidth: '100%' },
+  iosFooter: { marginTop: 'auto', paddingTop: spacing.xs },
   iosTerms: { marginTop: spacing.xs },
   iosLegalLinks: { marginTop: spacing.xs },
   planChooser: { gap: spacing.sm, marginBottom: spacing.md },
@@ -355,10 +378,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceRaised,
   },
   messageText: { ...type.body, flex: 1 },
-  purchaseCheckNotice: { padding: spacing.md, marginBottom: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
-  purchaseCheckText: { ...type.body, color: colors.textPrimary },
-  purchaseCheckButton: { minHeight: MIN_TOUCH_TARGET, alignSelf: 'flex-start', justifyContent: 'center' },
-  availabilityNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, marginBottom: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
   currentPlanSummary: { padding: spacing.sm, marginBottom: spacing.sm, borderRadius: radii.md, backgroundColor: colors.surfaceRaised },
   summaryLabel: { ...type.caption, color: colors.textSecondary },
   plans: { gap: spacing.md },
@@ -370,6 +389,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   planCardCurrent: { borderWidth: 1, borderColor: colors.accent },
+  planHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   planName: { ...type.subheading, flexShrink: 1 },
   planPrice: { ...type.body, color: colors.textSecondary, marginTop: 2 },
   planRange: { ...type.caption, color: colors.textPrimary, marginTop: 3 },
@@ -398,6 +418,6 @@ const styles = StyleSheet.create({
   linkSpinner: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' },
   terms: { ...type.caption, color: colors.textSecondary, marginTop: spacing.lg },
   legalLinks: { flexWrap: 'wrap', flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
-  legalLink: { ...type.caption, color: colors.textPrimary, textDecorationLine: 'underline', paddingVertical: spacing.sm },
-  legalDot: { ...type.caption, color: colors.textMuted, paddingVertical: spacing.sm },
+  legalLinkTarget: { minHeight: MIN_TOUCH_TARGET, minWidth: MIN_TOUCH_TARGET, maxWidth: '100%', paddingHorizontal: spacing.xs, justifyContent: 'center', alignItems: 'center' },
+  legalLink: { ...type.caption, color: colors.textPrimary, textDecorationLine: 'underline', textAlign: 'center' },
 });

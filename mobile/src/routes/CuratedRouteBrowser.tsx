@@ -12,14 +12,15 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Polyline as SvgPolyline } from 'react-native-svg';
 import MapView, { Marker, Polyline as MapPolyline } from 'react-native-maps';
 import { useAuth } from '../auth/AuthContext';
 import type { InAppNavigationRoute } from '../api/directions';
 import { colors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
-import { styles } from './CuratedRouteBrowser.styles';
+import { ROUTE_CARD_GAP, styles } from './CuratedRouteBrowser.styles';
 import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from '../screens/mapSheetSurface';
 import { useSettings } from '../settings/SettingsContext';
 import { RouteStopPins } from '../screens/RouteStopPins';
@@ -412,11 +413,13 @@ function RouteOverview({
 function CuratedRouteCard({
   route,
   width,
+  fullWidth,
   index,
   onPress,
 }: {
   route: CuratedRoute;
   width: number;
+  fullWidth: boolean;
   index: number;
   onPress: () => void;
 }) {
@@ -450,7 +453,7 @@ function CuratedRouteCard({
       accessibilityRole="button"
       accessibilityLabel={`View ${route.name} route overview`}
       onPress={onPress}
-      style={({ pressed }) => [styles.curatedCard, { width }, pressed && styles.cardPressed]}
+      style={({ pressed }) => [styles.curatedCard, { width: fullWidth ? '100%' : width }, pressed && styles.cardPressed]}
     >
       <View style={styles.cardMedia}>
         {showFallback ? (
@@ -507,6 +510,7 @@ export function CuratedRouteBrowser({
   onNavigateFullRoute: (route: CuratedRoute) => void;
 }) {
   const { width: viewportWidth } = useWindowDimensions();
+  const [gridWidth, setGridWidth] = React.useState(0);
   const [selectedRoute, setSelectedRoute] = React.useState<CuratedRoute | null>(null);
   // Settings → Vehicle details: only routes that suit what the rider rides.
   const { riderVehicleEligibility, riderVehicle } = useSettings();
@@ -521,14 +525,17 @@ export function CuratedRouteBrowser({
       .filter((route) => routeMatchesCategory(route, category))
       .filter((route) => !normalizedQuery || routeDiscoveryText(route).includes(normalizedQuery));
   }, [category, query, rideWindow, riderLocation, riderVehicleEligibility]);
-  const contentWidth = Math.min(viewportWidth - spacing.lg * 2, 720);
-  const cardWidth = contentWidth >= 620 ? (contentWidth - spacing.md) / 2 : contentWidth;
+  // The outer screen owns the safe areas; measure its available width
+  // instead of estimating gutters from the physical viewport.
+  const twoColumns = gridWidth >= 620;
+  const cardWidth = twoColumns ? Math.floor((gridWidth - ROUTE_CARD_GAP) / 2)
+    : gridWidth || Math.min(viewportWidth, 760);
 
   return (
     <>
-      <View style={styles.cardGrid}>
+      <View testID="scenic-route-card-grid" style={styles.cardGrid} onLayout={event => setGridWidth(event.nativeEvent.layout.width)}>
         {routes.map((route, index) => (
-          <CuratedRouteCard key={route.id} route={route} width={cardWidth} index={index} onPress={() => setSelectedRoute(route)} />
+          <CuratedRouteCard key={route.id} route={route} width={cardWidth} fullWidth={!twoColumns} index={index} onPress={() => setSelectedRoute(route)} />
         ))}
       </View>
       {matchingGuide ? (

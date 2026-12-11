@@ -2,7 +2,7 @@
 
 ## Main Rider Comms app boundaries
 
-- Treat native and the installed web app as one rider product. Audit entire
+- The public rider app is iOS/Android only; the legacy rider web shell is an internal test fixture, not an installable product. Audit entire
   journeys, not just screens: permissions, loading, errors, offline recovery,
   accessibility, safe areas and parked versus moving behavior. Label evidence
   as source review, fixture or simulator observation, or physical-device
@@ -60,8 +60,9 @@ every PR push and again on `main` after each merge. Lessons from earlier PRs:
   - `npm run test:coverage` (with `DATABASE_URL` set) when you add code: CI
     fails any package under 99% line coverage, and a new component without
     tests for its gestures or error paths drops the native Jest figure below it
-  - after web changes: `npm run build:pwa-app && npm run build:web:test` (the
-    test build keeps the rider web app, which production now redirects), then
+  - after web changes: `npm run build:web` (production Staff and public Pages)
+    and `npm run build:web:test` (the legacy rider fixture, isolated in
+    `dist/pwa-test` and never deployed), then
     `npx playwright test` for the affected spec files and a couple of projects
 - **Keep native and web work apart when it's cheap to.** A PR that touches
   only `docs/`, `backend/` or `tests/` skips the 35-minute native run.

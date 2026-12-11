@@ -518,7 +518,8 @@ test('Android shows its own clear button', async () => {
 });
 
 
-test('does not save an Apple result as Home without a reusable Apple identifier', async () => {
+test.each(['ios', 'android'] as const)('%s does not save an Apple result as Home without a reusable Apple identifier', async (platform) => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, get: () => platform });
   const result = place('apple:temporary', 'One-trip address');
   mockClient.suggestPlaces.mockResolvedValue({ suggestions: [suggestion(result.id, result.name)] });
   mockClient.placeDetails.mockResolvedValue({ place: result });
@@ -536,13 +537,25 @@ test('does not save an Apple result as Home without a reusable Apple identifier'
     await fireEvent.changeText(screen.getByLabelText('Search for your home address'), 'one trip address');
     await act(async () => { jest.advanceTimersByTime(PLACE_SUGGEST_DEBOUNCE_MS); });
     await fireEvent.press(await screen.findByLabelText('One-trip address, One-trip address address'));
-    expect(alert).toHaveBeenCalledWith('Can’t save this place', expect.any(String));
+    if (platform === 'ios') {
+      expect(await screen.findByRole('alert')).toHaveTextContent(/full UK postcode/);
+      expect(alert).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByRole('button', { name: 'Dismiss saved place message' }));
+      expect(screen.queryByRole('alert')).toBeNull();
+      await fireEvent.press(await screen.findByLabelText('One-trip address, One-trip address address'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/full UK postcode/);
+      await fireEvent.changeText(screen.getByLabelText('Search for your home address'), 'second address');
+      expect(screen.queryByRole('alert')).toBeNull();
+    } else {
+      expect(alert).toHaveBeenCalledWith('Can’t save this place', expect.any(String));
+    }
     expect(onSave).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
     expect(screen.getByText('Choose your Home')).toBeTruthy();
     expect(await AsyncStorage.getItem(recentPlacesStorageKey(RIDER_ID))).toBeNull();
   } finally {
     alert.mockRestore();
+    Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'ios' });
   }
 });
 

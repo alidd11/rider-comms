@@ -2,7 +2,7 @@ import * as React from 'react';
 import { StyleSheet } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import { colors, lightColors, darkColors, spacing } from '../../src/theme';
-import { MapHeaderWarning, selectMapNoticeTone } from '../../src/screens/MapHeaderWarning';
+import { MapControlGlow, MapHeaderWarning, selectMapNoticeTone } from '../../src/screens/MapHeaderWarning';
 
 test('shows a single wrap-capable map alert between the header buttons without capturing map gestures', async () => {
   const dismiss = jest.fn();
@@ -87,4 +87,18 @@ test('the Nearby route requirement is readable without a duplicate search button
   expect(StyleSheet.flatten(text.props.style)).toMatchObject({ fontSize: 16, lineHeight: 22 });
   expect(StyleSheet.flatten(view.getByTestId('map-header-warning').props.style).marginRight).toBe(spacing.lg);
   expect(view.queryByRole('button')).toBeNull();
+});
+
+test('an inset control halo is theme-aware, decorative and absent for an idle action', async () => {
+  const view = await render(<MapControlGlow tone="warning" night testID="centre-glow" />);
+  const glow = view.getByTestId('centre-glow', { includeHiddenElements: true });
+  const rim = view.getByTestId('centre-glow-rim', { includeHiddenElements: true });
+  expect(glow.props.pointerEvents).toBe('none');
+  expect(glow.props.accessibilityElementsHidden).toBe(true);
+  expect(StyleSheet.flatten(glow.props.style)).toMatchObject({ left: 1, top: 1, right: 1, bottom: 1 });
+  expect(StyleSheet.flatten(rim.props.style)).toMatchObject({ borderColor: darkColors.warning, borderWidth: 2 });
+  await view.rerender(<MapControlGlow tone="positive" night={false} testID="centre-glow" />);
+  expect(StyleSheet.flatten(view.getByTestId('centre-glow-rim', { includeHiddenElements: true }).props.style).borderColor).toBe(colors.success);
+  await view.rerender(<MapControlGlow tone={null} night={false} testID="centre-glow" />);
+  expect(view.queryByTestId('centre-glow', { includeHiddenElements: true })).toBeNull();
 });

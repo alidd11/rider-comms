@@ -1,3 +1,4 @@
+import { IOSMapControlTile } from '../screens/IOSMapControlTile';
 import { userFacingError } from '../errors/userFacingError';
 // Public/private LiveKit voice and hands-free VOX have been confirmed on
 // physical devices. The current sensitivity envelope is intentionally
@@ -8,10 +9,12 @@ import { userFacingError } from '../errors/userFacingError';
 // auto-publishes an open mic.
 import * as React from 'react';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
-import { View, Text, Pressable, Modal, Alert, AppState, Share } from 'react-native';
+import { View, Text, Pressable, Modal, Alert, AppState, Share, ScrollView, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused, useRoute } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { LiveKitRoom } from '@livekit/react-native';
 import { ApiError } from '../api/client';
 import { audioEngine } from '../audio/audioEngine';
@@ -22,8 +25,9 @@ import { useVoiceActivity } from '../audio/useVoiceActivity';
 import { useAuth } from '../auth/AuthContext';
 import { ActiveSpeakerBridge } from '../voice/ActiveSpeakerBridge';
 import { voiceRetryDelayMs } from '../voice/voiceRetry';
-import { colors, pressedFeedback } from '../theme';
-import { styles } from './RideBar.styles';
+import { pressedFeedback } from '../theme';
+import { defaultStyles, nightStyles } from './RideBar.styles';
+import { useNavigationPalette } from '../navigationTone';
 import { useRide } from './RideContext';
 import { buildRideInviteLink } from './rideInvite';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
@@ -118,6 +122,8 @@ const CHANNELS: Array<{ key: 'nav' | 'chat'; label: string; icon: keyof typeof I
 ];
 
 function GainBar({ value }: { value: number }): React.JSX.Element {
+  const { night } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   return (
     <View style={styles.gainTrack}>
       <View style={[styles.gainFill, { width: `${Math.round(value * 100)}%` }]} />
@@ -152,19 +158,26 @@ function VoiceActivityBridge({
  * tab (like a now-playing bar) instead of taking over the whole
  * screen — tap it to expand the full mixer + leave-ride controls.
  */
-export function RideBar({ controlsVisible = true }: { controlsVisible?: boolean } = {}): React.JSX.Element | null {
+export function RideBar({ controlsVisible = true, rideDetailsVisible = false, mapVoiceTile }: {
+  controlsVisible?: boolean; rideDetailsVisible?: boolean; mapVoiceTile?: ViewStyle;
+} = {}): React.JSX.Element | null {
   const { activeRide } = useRide();
   const { riderId } = useAuth();
   // A different ride/account must not inherit a previous microphone opt-in.
   return activeRide
-    ? <ActiveRideBar key={JSON.stringify([riderId, activeRide.rideId])} controlsVisible={controlsVisible} initiallyVoiceEnabled={activeRide.isHost} />
+    ? <ActiveRideBar key={JSON.stringify([riderId, activeRide.rideId])} controlsVisible={controlsVisible} rideDetailsVisible={rideDetailsVisible} mapVoiceTile={mapVoiceTile} initiallyVoiceEnabled={activeRide.isHost} />
     : null;
 }
 
-function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVisible: boolean; initiallyVoiceEnabled: boolean }): React.JSX.Element | null {
+function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnabled, mapVoiceTile }: {
+  controlsVisible: boolean; rideDetailsVisible: boolean; initiallyVoiceEnabled: boolean; mapVoiceTile?: ViewStyle;
+}): React.JSX.Element | null {
+  const { night, palette: colors } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
   const { activeRide, leaveRide, enableGuestRideVoice, roster, shareRideLocation, setRideLocationSharing, rideLocationsUnreachable } = useRide();
   const { client, riderId } = useAuth();
   const { lockedForSafety } = useMovementSafety();
+  const insets = useSafeAreaInsets();
   const [expanded, setExpanded] = React.useState(false);
   const [leaveBusy, setLeaveBusy] = React.useState(false);
   const leavePending = React.useRef(false);
@@ -182,6 +195,11 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
   const voiceRetryTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const route = useRoute();
   const focused = useIsFocused();
+  const hasRenderedControls = controlsVisible || Boolean(mapVoiceTile);
+  const canShowControls = focused && hasRenderedControls && !lockedForSafety;
+  React.useEffect(() => {
+    if (!canShowControls) setExpanded(false);
+  }, [canShowControls]);
   const voiceEnabled = initiallyVoiceEnabled || activeRide?.guestVoiceEnabled === true;
   // Map stays mounted behind the other tabs. Other bars can expose voice
   // controls but must not create a second connection with the same identity.
@@ -191,7 +209,7 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
   const [voicePermissionError, setVoicePermissionError] = React.useState<string | null>(null);
   const voiceStartPending = React.useRef(false);
   const canTurnOnVoice = React.useRef(false);
-  canTurnOnVoice.current = focused && controlsVisible && !lockedForSafety;
+  canTurnOnVoice.current = canShowControls;
   const mounted = React.useRef(false);
   React.useEffect(() => {
     mounted.current = true;
@@ -334,10 +352,6 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
     });
     return () => { cancelled = true; };
   }, [activeRide?.rideId, client, riderId, rosterKey]);
-
-  React.useEffect(() => {
-    if (!controlsVisible) setExpanded(false);
-  }, [controlsVisible]);
 
   React.useEffect(() => {
     return () => {
@@ -483,7 +497,32 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
         </>
       )}
 
-      {controlsVisible && lockedForSafety ? (
+      {mapVoiceTile && focused ? (
+        <View testID="ios-map-group-voice-tile" pointerEvents="box-none" style={mapVoiceTile}>
+          <IOSMapControlTile
+            accessibilityLabel="Group ride microphone"
+            accessibilityHint={roomIsConnected ? 'Tap to mute or unmute the private ride microphone' : 'Opens private ride voice controls when parked'}
+            accessibilityValue={{ text: activeSpeakerLabel ?? voiceLabel }}
+            accessibilityState={{ selected: roomIsConnected && !manuallyMuted, disabled: !roomIsConnected && !canShowControls }}
+            disabled={!roomIsConnected && !canShowControls}
+            onPress={() => {
+              if (roomIsConnected) setManuallyMuted((muted) => !muted);
+              else if (canTurnOnVoice.current) setExpanded(true);
+            }}
+            onLongPress={canShowControls ? () => setExpanded(true) : undefined}
+            accessibilityActions={canShowControls ? [{ name: 'longpress', label: 'Ride controls' }] : undefined}
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === 'longpress' && canTurnOnVoice.current) setExpanded(true);
+            }}
+            active={roomIsConnected && !manuallyMuted}
+            tone={voiceFailure ? 'warning' : null} glowTestID="ios-map-group-voice-glow"
+          >
+            {() => <Ionicons name={!roomIsConnected || manuallyMuted ? 'mic-off-outline' : 'mic-outline'} size={24} color={colors.accentInk} />}
+          </IOSMapControlTile>
+        </View>
+      ) : null}
+
+      {!mapVoiceTile && controlsVisible && lockedForSafety ? (
         <View style={styles.lockedBar} accessibilityLiveRegion="polite">
           <View style={[styles.liveDot, voiceFailure && styles.errorDot]} />
           <MaterialCommunityIcons name="motorbike" size={18} color={colors.accent} />
@@ -506,20 +545,20 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
             <Text style={styles.compactLeaveText}>{isHost ? (leaveBusy ? 'Ending…' : 'End') : (leaveBusy ? 'Leaving…' : 'Leave')}</Text>
           </Pressable>
         </View>
-      ) : controlsVisible ? (
+      ) : hasRenderedControls ? (
         <>
-          <Pressable
+          {!mapVoiceTile && <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Open ride controls"
+            accessibilityLabel={rideDetailsVisible ? 'Open ride voice controls' : 'Open ride controls'}
             accessibilityValue={{ text: activeSpeakerLabel ?? voiceLabel }}
-            accessibilityHint="Shows voice, location sharing and leave-ride controls"
+            accessibilityHint={rideDetailsVisible ? 'Shows voice and leave-ride controls' : 'Shows voice, location sharing and leave-ride controls'}
             style={({ pressed }) => [styles.bar, pressed && styles.barPressed]}
-            onPress={() => setExpanded(true)}
+            onPress={() => { if (canTurnOnVoice.current) setExpanded(true); }}
           >
             <View style={[styles.liveDot, voiceFailure && styles.errorDot]} />
             <MaterialCommunityIcons name="motorbike" size={18} color={colors.accent} />
             <View style={styles.barCopy}>
-              <Text numberOfLines={1} style={styles.barText}>In ride{activeRide.code ? ` · ${activeRide.code}` : ''}</Text>
+              <Text numberOfLines={1} style={styles.barText}>{rideDetailsVisible ? 'Ride voice' : `In ride${activeRide.code ? ` · ${activeRide.code}` : ''}`}</Text>
               {!expanded && (
                 <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
               )}
@@ -541,118 +580,131 @@ function ActiveRideBar({ controlsVisible, initiallyVoiceEnabled }: { controlsVis
               </View>
             ))}
             <Ionicons name="chevron-up" size={18} color={colors.textSecondary} />
-          </Pressable>
+          </Pressable>}
 
-          <Modal visible={expanded} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setExpanded(false)}>
-            <View style={styles.sheet}>
-              <View style={styles.sheetHeader}>
-                <View style={styles.statusRow}>
-                  <View style={styles.liveDot} />
-                  <Text style={styles.statusText}>In ride</Text>
-                </View>
-                <Pressable accessibilityRole="button" accessibilityLabel="Collapse ride controls" onPress={() => setExpanded(false)} style={({ pressed }) => [styles.closeButton, pressed && pressedFeedback]}>
-                  <Ionicons name="chevron-down" size={22} color={colors.textSecondary} />
-                </Pressable>
-              </View>
-
-              {activeRide.code && (
-                <View style={styles.codeCard}>
-                  <View style={styles.codeCardHead}>
-                    <Text style={styles.codeLabel}>{codeCopied ? 'Copied to clipboard' : 'Share code'}</Text>
-                    <View style={styles.codeCardActions}>
-                      <Pressable
-                        style={({ pressed }) => [styles.codeCardAction, pressed && pressedFeedback]}
-                        onPress={() => void handleCopyCode()}
-                        accessibilityRole="button"
-                        accessibilityLabel="Copy ride code"
-                      >
-                        <Ionicons name={codeCopied ? 'checkmark' : 'copy-outline'} size={18} color={codeCopied ? colors.success : colors.accent} />
-                      </Pressable>
-                      <Pressable
-                        style={({ pressed }) => [styles.codeCardAction, pressed && pressedFeedback]}
-                        onPress={() => void handleShareCode()}
-                        accessibilityRole="button"
-                        accessibilityLabel="Share ride code"
-                      >
-                        <Ionicons name="share-outline" size={18} color={colors.accent} />
-                      </Pressable>
+          <Modal visible={expanded && canShowControls} animationType="slide" transparent={rideDetailsVisible}
+            presentationStyle={rideDetailsVisible ? 'overFullScreen' : 'pageSheet'} onRequestClose={() => setExpanded(false)}>
+            <View style={rideDetailsVisible ? [styles.voiceSheetBackdrop, {
+              paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom,
+            }] : styles.sheetFrame}>
+              <View accessibilityViewIsModal testID={rideDetailsVisible ? 'compact-ride-voice-sheet' : 'full-ride-controls-sheet'}
+                style={rideDetailsVisible ? styles.voiceSheet : styles.sheetFrame}>
+                <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="never" contentInsetAdjustmentBehavior="never"
+                  style={rideDetailsVisible ? styles.voiceSheetScroll : undefined} contentContainerStyle={styles.sheet}>
+                  <View style={styles.sheetHeader}>
+                    <View style={styles.statusRow}>
+                      <View style={styles.liveDot} />
+                      <Text style={styles.statusText}>{rideDetailsVisible ? 'Ride voice' : 'In ride'}</Text>
                     </View>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Collapse ride controls" onPress={() => setExpanded(false)} style={({ pressed }) => [styles.closeButton, pressed && pressedFeedback]}>
+                      <Ionicons name="chevron-down" size={22} color={colors.textSecondary} />
+                    </Pressable>
                   </View>
-                  <Text style={styles.codeValue}>{activeRide.code}</Text>
-                </View>
-              )}
-              <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
-              {(voicePermissionError ?? voiceFailure) && <Text style={styles.voiceError}>{voicePermissionError ?? voiceFailure}</Text>}
 
-              <View style={styles.locationCard}>
-                <View style={styles.locationCardCopy}>
-                  <Text style={styles.locationCardTitle}>Share my live location</Text>
-                  <Text style={styles.locationCardBody}>
-                    {shareRideLocation
-                      ? 'On. Riders in this ride can see where you are.'
-                      : 'Off. Riders in this ride can’t see where you are.'}
-                  </Text>
-                </View>
-                <Pressable
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: shareRideLocation, disabled: locationShareBusy }}
-                  accessibilityLabel="Share my live location with this ride"
-                  disabled={locationShareBusy}
-                  onPress={() => void toggleRideLocation()}
-                  style={[styles.locationSwitch, shareRideLocation && styles.locationSwitchOn]}
-                >
-                  <View style={[styles.locationSwitchKnob, shareRideLocation && styles.locationSwitchKnobOn]} />
-                </Pressable>
-              </View>
-              {locationShareError && <Text style={styles.voiceError}>{locationShareError}</Text>}
+                  {!rideDetailsVisible && activeRide.code && (
+                    <View style={styles.codeCard}>
+                      <View style={styles.codeCardHead}>
+                        <Text style={styles.codeLabel}>{codeCopied ? 'Copied to clipboard' : 'Share code'}</Text>
+                        <View style={styles.codeCardActions}>
+                          <Pressable
+                            style={({ pressed }) => [styles.codeCardAction, pressed && pressedFeedback]}
+                            onPress={() => void handleCopyCode()}
+                            accessibilityRole="button"
+                            accessibilityLabel="Copy ride code"
+                          >
+                            <Ionicons name={codeCopied ? 'checkmark' : 'copy-outline'} size={18} color={codeCopied ? colors.success : colors.accent} />
+                          </Pressable>
+                          <Pressable
+                            style={({ pressed }) => [styles.codeCardAction, pressed && pressedFeedback]}
+                            onPress={() => void handleShareCode()}
+                            accessibilityRole="button"
+                            accessibilityLabel="Share ride code"
+                          >
+                            <Ionicons name="share-outline" size={18} color={colors.accent} />
+                          </Pressable>
+                        </View>
+                      </View>
+                      <Text style={styles.codeValue}>{activeRide.code}</Text>
+                    </View>
+                  )}
+                  <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
+                  {(voicePermissionError ?? voiceFailure) && <Text style={styles.voiceError}>{voicePermissionError ?? voiceFailure}</Text>}
 
-              <View style={styles.mixerCard}>
-                <Text style={styles.mixerLabel}>Directions play over voice chat</Text>
-                {CHANNELS.map(({ key, label, icon }) => (
-                  <View key={key} style={styles.gainRow}>
-                    <Ionicons name={icon} size={18} color={colors.textSecondary} style={styles.gainIcon} />
-                    <Text style={styles.gainLabel}>{label}</Text>
-                    <GainBar value={gains[key]} />
+                  {!rideDetailsVisible && (
+                    <>
+                      <View style={styles.locationCard}>
+                        <View style={styles.locationCardCopy}>
+                          <Text style={styles.locationCardTitle}>Share my live location</Text>
+                          <Text style={styles.locationCardBody}>
+                            {shareRideLocation
+                              ? 'On. Riders in this ride can see where you are.'
+                              : 'Off. Riders in this ride can’t see where you are.'}
+                          </Text>
+                        </View>
+                        <Pressable
+                          accessibilityRole="switch"
+                          accessibilityState={{ checked: shareRideLocation, disabled: locationShareBusy }}
+                          accessibilityLabel="Share my live location with this ride"
+                          disabled={locationShareBusy}
+                          onPress={() => void toggleRideLocation()}
+                          style={[styles.locationSwitch, shareRideLocation && styles.locationSwitchOn]}
+                        >
+                          <View style={[styles.locationSwitchKnob, shareRideLocation && styles.locationSwitchKnobOn]} />
+                        </Pressable>
+                      </View>
+                      {locationShareError && <Text style={styles.voiceError}>{locationShareError}</Text>}
+                    </>
+                  )}
+
+                  <View style={styles.mixerCard}>
+                    <Text style={styles.mixerLabel}>Directions play over voice chat</Text>
+                    {CHANNELS.map(({ key, label, icon }) => (
+                      <View key={key} style={styles.gainRow}>
+                        <Ionicons name={icon} size={18} color={colors.textSecondary} style={styles.gainIcon} />
+                        <Text style={styles.gainLabel}>{label}</Text>
+                        <GainBar value={gains[key]} />
+                      </View>
+                    ))}
                   </View>
-                ))}
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={!voiceEnabled ? 'Turn on ride voice' : voiceFailure
+                      ? 'Retry voice connection'
+                      : manuallyMuted
+                        ? 'Unmute your microphone'
+                        : 'Mute your microphone'}
+                    accessibilityState={{ busy: voiceStarting, disabled: voiceStarting }}
+                    style={({ pressed }) => [
+                      styles.talkButton,
+                      localSpeaking && !voiceFailure && styles.talkButtonActive,
+                      pressed && styles.talkButtonPressed,
+                    ]}
+                    disabled={voiceStarting}
+                    onPress={() => {
+                      if (!voiceEnabled) void enableVoice();
+                      else if (voiceFailure) retryVoiceManually();
+                      else setManuallyMuted((muted) => !muted);
+                    }}
+                  >
+                    <Ionicons
+                      name={voiceFailure ? 'refresh' : !voiceEnabled || manuallyMuted ? 'mic-off' : localSpeaking ? 'mic' : 'mic-outline'}
+                      size={22}
+                      color={colors.textPrimary}
+                    />
+                    <Text style={styles.talkButtonText}>
+                      {!voiceEnabled ? (voiceStarting ? 'Checking microphone…' : 'Turn on voice') : voiceFailure
+                        ? 'Retry voice'
+                        : manuallyMuted ? 'Unmute microphone' : 'Mute microphone'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable accessibilityRole="button" accessibilityLabel={leaveStatus} accessibilityState={{ disabled: leaveBusy, busy: leaveBusy }} disabled={leaveBusy} style={({ pressed }) => [styles.leaveButton, pressed && styles.leaveButtonPressed]} onPress={handleLeave}>
+                    <Ionicons name="exit-outline" size={20} color={colors.danger} />
+                    <Text style={styles.leaveButtonText}>{leaveStatus}</Text>
+                  </Pressable>
+                </ScrollView>
               </View>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={!voiceEnabled ? 'Turn on ride voice' : voiceFailure
-                  ? 'Retry voice connection'
-                  : manuallyMuted
-                    ? 'Unmute your microphone'
-                    : 'Mute your microphone'}
-                accessibilityState={{ busy: voiceStarting, disabled: voiceStarting }}
-                style={({ pressed }) => [
-                  styles.talkButton,
-                  localSpeaking && !voiceFailure && styles.talkButtonActive,
-                  pressed && styles.talkButtonPressed,
-                ]}
-                disabled={voiceStarting}
-                onPress={() => {
-                  if (!voiceEnabled) void enableVoice();
-                  else if (voiceFailure) retryVoiceManually();
-                  else setManuallyMuted((muted) => !muted);
-                }}
-              >
-                <Ionicons
-                  name={voiceFailure ? 'refresh' : !voiceEnabled || manuallyMuted ? 'mic-off' : localSpeaking ? 'mic' : 'mic-outline'}
-                  size={22}
-                  color={colors.textPrimary}
-                />
-                <Text style={styles.talkButtonText}>
-                  {!voiceEnabled ? (voiceStarting ? 'Checking microphone…' : 'Turn on voice') : voiceFailure
-                    ? 'Retry voice'
-                    : manuallyMuted ? 'Unmute microphone' : 'Mute microphone'}
-                </Text>
-              </Pressable>
-
-              <Pressable accessibilityRole="button" accessibilityLabel={leaveStatus} accessibilityState={{ disabled: leaveBusy, busy: leaveBusy }} disabled={leaveBusy} style={({ pressed }) => [styles.leaveButton, pressed && styles.leaveButtonPressed]} onPress={handleLeave}>
-                <Ionicons name="exit-outline" size={20} color={colors.danger} />
-                <Text style={styles.leaveButtonText}>{leaveStatus}</Text>
-              </Pressable>
             </View>
           </Modal>
         </>

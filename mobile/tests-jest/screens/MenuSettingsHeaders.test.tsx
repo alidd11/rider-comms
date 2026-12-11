@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Alert, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SettingsPageScreen, SettingsScreen, type SettingsPageKey } from '../../src/screens/SettingsScreen';
 
@@ -189,7 +189,7 @@ test('Settings routes each visible category and subscription row to the right sc
     await tap(label);
     expect(mockPush).toHaveBeenLastCalledWith('SettingsPage', { page });
   }
-  await tap(/^Your plan/);
+  await tap(/^Store/);
   expect(mockPush).toHaveBeenLastCalledWith('Billing');
   await tap('Go back');
   expect(mockGoBack).toHaveBeenCalledTimes(1);
@@ -309,7 +309,11 @@ test('iPhone deletion offers Apple subscription management without making it a p
     jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('Cannot open store link'));
     await tap('Delete account');
     await acceptAlert('Delete account?', 'Manage App Store subscriptions');
-    expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t open App Store subscriptions', expect.stringContaining('tap your name, then Subscriptions'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/tap your name, then Subscriptions/);
+    expect(Alert.alert).toHaveBeenLastCalledWith('Delete account?', expect.any(String), expect.any(Array));
+    expect(mockSensitive).not.toHaveBeenCalled();
+    await tap('Dismiss App Store message');
+    expect(screen.queryByRole('alert')).toBeNull();
     await tap('Delete account');
     await acceptAlert('Delete account?', 'Continue');
     expect(mockSensitive).toHaveBeenCalledWith('delete');
@@ -334,42 +338,84 @@ test('Android deletion keeps the store billing warning but no Apple action', asy
 });
 
 test('email settings handles sent, failed and already-verified recovery', async () => {
-  await openPage('email');
-  await tap('Resend verification email');
-  await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Verification email sent', expect.any(String)));
-  mockMapClient.resendVerification.mockResolvedValueOnce({ sent: false });
-  await tap('Resend verification email');
-  await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Verification email unavailable', expect.any(String)));
-  mockMapClient.getMe.mockRejectedValueOnce(new Error('offline'));
-  await tap('Resend verification email');
-  await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t resend verification', expect.any(String)));
-  mockMapClient.getMe.mockResolvedValueOnce({ emailVerified: true });
-  await tap('Resend verification email');
-  expect(await screen.findByRole('header', { name: 'Email verified' })).toBeTruthy();
-  expect(screen.getByTestId('email-status-copy')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Resend verification email' })).toBeNull();
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    await openPage('email');
+    await tap('Resend verification email');
+    await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Verification email sent', expect.any(String)));
+    mockMapClient.resendVerification.mockResolvedValueOnce({ sent: false });
+    await tap('Resend verification email');
+    await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Verification email unavailable', expect.any(String)));
+    mockMapClient.getMe.mockRejectedValueOnce(new Error('offline'));
+    await tap('Resend verification email');
+    await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t resend verification', expect.any(String)));
+    mockMapClient.getMe.mockResolvedValueOnce({ emailVerified: true });
+    await tap('Resend verification email');
+    expect(await screen.findByRole('header', { name: 'Email verified' })).toBeTruthy();
+    expect(screen.getByTestId('email-status-copy')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Resend verification email' })).toBeNull();
+  } finally {
+    platform.restore();
+  }
+});
+
+test('iOS device sign-out failure uses one shared banner and glows only the failed action', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    mockMapClient.getSessions.mockResolvedValueOnce({ sessions: [
+      { id: 'keep', deviceName: 'Other iPad', current: false, lastSeenAt: 0 },
+      { id: 'other', deviceName: 'Old iPhone', current: false, lastSeenAt: 0 },
+    ] });
+    await openPage('devices');
+    const labels = { name: /^Sign out Old iPhone, last active/ };
+    const glow = { includeHiddenElements: true };
+    await screen.findByRole('button', labels);
+    mockMapClient.revokeSession.mockRejectedValueOnce(new Error('offline'));
+    await tap(labels.name);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t sign out that device. Check your connection and try again.');
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId('device-revoke-error-glow', glow)).toHaveLength(1);
+    expect(within(screen.getByRole('button', labels)).getByTestId('device-revoke-error-glow', glow)).toBeTruthy();
+    expect(screen.getByRole('button', labels).props.accessibilityState).toMatchObject({ disabled: false, busy: false });
+
+    await tap('Dismiss device sign-out message');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByTestId('device-revoke-error-glow', glow)).toBeNull();
+    await tap(labels.name);
+    await waitFor(() => expect(screen.queryByText('Old iPhone')).toBeNull());
+    expect(screen.getByText('Other iPad')).toBeTruthy();
+    expect(mockMapClient.revokeSession).toHaveBeenLastCalledWith('other');
+  } finally {
+    platform.restore();
+  }
 });
 
 test('device settings reports fetching and revocation errors and then removes only the selected device', async () => {
-  mockMapClient.getSessions.mockRejectedValueOnce(new Error('offline'));
-  await openPage('devices');
-  expect(await screen.findByText(/Couldn’t load signed-in devices/)).toBeTruthy();
-  mockMapClient.getSessions.mockResolvedValueOnce({ sessions: [
-    { id: 'current', deviceName: 'This iPhone', current: true, lastSeenAt: 0 },
-    { id: 'other', deviceName: 'Old iPhone', current: false, lastSeenAt: 0 },
-  ] });
-  await tap('Refresh devices');
-  expect(await screen.findByText('Current')).toBeTruthy();
-  mockMapClient.getSessions.mockRejectedValueOnce(new Error('offline while refreshing'));
-  await tap('Refresh devices');
-  expect(await screen.findByText(/Couldn’t load signed-in devices/)).toBeTruthy();
-  mockMapClient.revokeSession.mockRejectedValueOnce(new Error('offline'));
-  await tap(/^Sign out Old iPhone, last active/);
-  await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t sign out that device', expect.any(String)));
-  await tap(/^Sign out Old iPhone, last active/);
-  await waitFor(() => expect(screen.queryByText('Old iPhone')).toBeNull());
-  expect(screen.getByText('This iPhone')).toBeTruthy();
-  expect(mockMapClient.revokeSession).toHaveBeenLastCalledWith('other');
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    mockMapClient.getSessions.mockRejectedValueOnce(new Error('offline'));
+    await openPage('devices');
+    expect(await screen.findByText(/Couldn’t load signed-in devices/)).toBeTruthy();
+    mockMapClient.getSessions.mockResolvedValueOnce({ sessions: [
+      { id: 'current', deviceName: 'This iPhone', current: true, lastSeenAt: 0 },
+      { id: 'other', deviceName: 'Old iPhone', current: false, lastSeenAt: 0 },
+    ] });
+    await tap('Refresh devices');
+    expect(await screen.findByText('Current')).toBeTruthy();
+    mockMapClient.getSessions.mockRejectedValueOnce(new Error('offline while refreshing'));
+    await tap('Refresh devices');
+    expect(await screen.findByText(/Couldn’t load signed-in devices/)).toBeTruthy();
+    mockMapClient.revokeSession.mockRejectedValueOnce(new Error('offline'));
+    await tap(/^Sign out Old iPhone, last active/);
+    await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t sign out that device', expect.any(String)));
+    await tap(/^Sign out Old iPhone, last active/);
+    await waitFor(() => expect(screen.queryByText('Old iPhone')).toBeNull());
+    expect(screen.getByText('This iPhone')).toBeTruthy();
+    expect(mockMapClient.revokeSession).toHaveBeenLastCalledWith('other');
+  } finally {
+    platform.restore();
+  }
 });
 
 test('existing profile fields validate and save while new users get no social add buttons', async () => {
@@ -482,4 +528,80 @@ test('Help expands a FAQ and opens each legal document', async () => {
   expect(screen.getByText(/Location sharing is off/)).toBeTruthy();
   for (const label of ['Privacy Policy', 'Terms of Service', 'Community Guidelines']) await tap(label);
   expect(Linking.openURL).toHaveBeenCalledTimes(3);
+});
+
+
+test('Edit profile previews the current draft without saving it or exposing connected profile fields', async () => {
+  mockExisting = true;
+  mockBio = 'Weekend rider';
+  await openPage('editProfile');
+  const preview = () => within(screen.getByTestId('edit-profile-preview'));
+  expect(preview().getByText('Ali')).toBeTruthy();
+  expect(preview().getByText('@ali')).toBeTruthy();
+  expect(preview().getByText('Weekend rider')).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText('Rider name'), '  Alex Rider  ');
+  await fireEvent.changeText(screen.getByLabelText('Rider handle'), 'alex_rides');
+  await fireEvent.changeText(screen.getByLabelText('Bio'), 'New rider bio');
+  expect(preview().getByText('Alex Rider')).toBeTruthy();
+  expect(preview().getByText('@alex_rides')).toBeTruthy();
+  expect(preview().getByText('New rider bio')).toBeTruthy();
+  expect(preview().queryByText(/rider1|rider2/)).toBeNull();
+  expect(preview().getByRole('button', { name: 'Change profile avatar' })).toBeTruthy();
+  expect(mockProfileSet.setDisplayName).not.toHaveBeenCalled();
+  expect(mockProfileSet.setHandle).not.toHaveBeenCalled();
+  expect(mockProfileSet.setBio).not.toHaveBeenCalled();
+});
+
+test.each([[undefined, 'settings-root-scroll'], ['distanceUnits', 'settings-page-scroll']] as const)(
+  'settings %s scrolls only when content exceeds the measured viewport', async (page, testID) => {
+    await openPage(page);
+    const scroll = () => screen.getByTestId(testID);
+    const layout = (height: number) => fireEvent(scroll(), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } });
+    const content = (height: number) => fireEvent(scroll(), 'contentSizeChange', 390, height);
+
+    expect(scroll().props).toMatchObject({ scrollEnabled: false, bounces: false, overScrollMode: 'never' });
+    await content(579);
+    expect(scroll().props.scrollEnabled).toBe(false);
+    await layout(580);
+    expect(scroll().props.scrollEnabled).toBe(false);
+    await content(615); // larger text or a new status message
+    expect(scroll().props.scrollEnabled).toBe(true);
+    await content(579);
+    expect(scroll().props.scrollEnabled).toBe(false);
+    await layout(500); // rotation or a shorter usable viewport
+    expect(scroll().props.scrollEnabled).toBe(true);
+  },
+);
+
+test('edit-profile retains native keyboard-adjusted scrolling before measurement', async () => {
+  await openPage('editProfile');
+  const scroll = screen.getByTestId('settings-page-scroll');
+  expect(scroll.props.automaticallyAdjustKeyboardInsets).toBe(true);
+  expect(scroll.props.scrollEnabled).not.toBe(false);
+});
+
+test('iOS email verification waits, highlights only resend, and shows non-modal success or failure', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    let resolve!: (value: { sent: boolean }) => void;
+    mockMapClient.resendVerification.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    await openPage('email');
+    await tap('Resend verification email');
+    await waitFor(() => expect(mockMapClient.resendVerification).toHaveBeenCalledTimes(1));
+    const pendingButton = screen.getByRole('button', { name: 'Resend verification email' });
+    expect(pendingButton.props.accessibilityState).toEqual({ disabled: true, busy: true });
+    expect(within(pendingButton).getByTestId('verification-email-glow', { includeHiddenElements: true }).props.pointerEvents).toBe('none');
+    await act(async () => { resolve({ sent: true }); });
+    expect(await screen.findByText(/Open the new verification link/)).toBeTruthy();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await tap('Dismiss verification message');
+    expect(screen.queryByTestId('verification-email-glow', { includeHiddenElements: true })).toBeNull();
+    mockMapClient.getMe.mockRejectedValueOnce(new Error('offline'));
+    await tap('Resend verification email');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Check your connection/);
+    expect(screen.getByRole('button', { name: 'Resend verification email' }).props.accessibilityState.disabled).toBe(false);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  } finally {
+    platform.restore();
+  }
 });

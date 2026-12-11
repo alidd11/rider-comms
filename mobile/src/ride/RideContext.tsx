@@ -250,12 +250,18 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
   React.useEffect(() => {
     if (!activeRide) return;
     let cancelled = false;
+    let requestSequence = 0;
+    let lastApplied = 0;
     const refresh = async () => {
       if (cancelled || AppState.currentState !== 'active') return;
       const change = localRideChange.current;
+      const request = ++requestSequence;
       try {
         const ride = await client.getRide(activeRide.rideId);
-        if (!cancelled && change === localRideChange.current) {
+        // A slow response must not undo a newer roster or re-enable sharing
+        // after it has been switched off. A confirmed end is still handled below.
+        if (!cancelled && change === localRideChange.current && request > lastApplied) {
+          lastApplied = request;
           setRoster(ride.memberIds);
           setActiveRide((current) => current?.rideId === ride.rideId ? {
             ...current, isHost: ride.createdBy === riderId,

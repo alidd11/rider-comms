@@ -3,6 +3,7 @@ import { AppleIdentityService } from './appleIdentity.ts';
 import { createAppleAccountStore } from './appleAccountStore.ts';
 import { createPostgresAppleChallengeStore } from './appleSignInChallengeStore.ts';
 import { createAppleSignInService } from './appleSignInService.ts';
+import type { AppleLinkService } from './appleSignInService.ts';
 import { createAppleLifecycle } from './appleLifecycle.ts';
 import { runAppleRevocation } from './appleRevocationOutbox.ts';
 import { getPool, withTransaction } from './db.ts';
@@ -37,6 +38,7 @@ export function appleConfiguration(env: NodeJS.ProcessEnv) {
 type SignInRoutes = ReturnType<typeof createAppleSignInService>;
 type AppleRuntime = {
   appleAuth?: SignInRoutes;
+  appleLink?: AppleLinkService;
   appleStepUp: Pick<SignInRoutes, 'sessionMethod' | 'recentlyConfirmed' | 'issueStepUp' | 'confirmStepUp'>;
   appleLifecycle?: ReturnType<typeof createAppleLifecycle>;
   cleanup?: () => Promise<void>;
@@ -48,10 +50,11 @@ export function createAppleRuntime(env: NodeJS.ProcessEnv): AppleRuntime {
   // Even if provider keys are absent, the session method must not fall
   // back to password for an existing Apple session.
   const sessionMethod = async ({ riderId, sessionId }: { riderId: string; sessionId: string }) => {
-    const { rows } = await getPool().query<{ sign_in_method: 'apple' | 'password' }>(
+    const { rows } = await getPool().query<{ sign_in_method: 'apple' | 'password' | 'passkey' }>(
       'SELECT sign_in_method FROM account_sessions WHERE id = $1 AND user_id = $2 AND expires_at > now()', [sessionId, riderId],
     );
-    return rows[0]?.sign_in_method ?? null;
+    const method = rows[0]?.sign_in_method;
+    return method === 'passkey' ? 'password' : method ?? null;
   };
   if (!options) return {
     appleStepUp: {
@@ -74,6 +77,7 @@ export function createAppleRuntime(env: NodeJS.ProcessEnv): AppleRuntime {
   };
   return {
     ...(options.enabled && { appleAuth: routes }),
+    ...(options.enabled && env.APPLE_ACCOUNT_LINKING_ENABLED === 'true' && { appleLink: routes }),
     appleStepUp: routes,
     appleLifecycle: createAppleLifecycle(withTransaction, provider, clientId),
     cleanup,

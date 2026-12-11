@@ -63,7 +63,7 @@ You must not use Rider Comms to:
 You can report and block other riders. We review reports within 24 hours and may remove
 content, restrict features, or suspend or terminate accounts that break these
 terms or put others at risk, with or without notice where safety requires. You
-can appeal a decision by contacting [support email]; someone other than the
+can appeal a decision through the [BTS Labs support form](https://btslabs.co.uk/support/#help-contact-title); someone other than the
 original moderator will review it.
 
 ## 5. Content you share
@@ -147,4 +147,4 @@ quickly.
 
 ## Contact
 
-[Company legal name] · [support email] · [postal address]
+[Company legal name] · [BTS Labs support form](https://btslabs.co.uk/support/#help-contact-title) · [postal address]

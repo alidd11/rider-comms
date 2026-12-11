@@ -78,7 +78,7 @@ This file is the current picture. Older documents are still accurate for their t
 - **Merging, when allowed:**
   - Squash-merge with the `sha` set to the exact head you verified.
   - Then check:
-    - Pages "Deploy PWA";
+    - Pages "Deploy staff and public Pages";
     - CI on `main`;
     - "Social app checks" on `main`;
     - Railway `/health`, whose `commit` should be the new one.
@@ -95,9 +95,9 @@ This file is the current picture. Older documents are still accurate for their t
   - `shared/` (TypeScript used by every client);
   - `backend/` (Node 22, Postgres, plain `http` server);
   - `mobile/` (Expo 58, React Native, the native Rider Comms app).
-- **`docs/`** is the Rider Comms PWA, deployed by GitHub Pages:
-  - Edit `docs/app/*.js`, then run `npm run build:pwa-app` to assemble `docs/app.js`; lint fails if it is stale.
-  - Then run `npm run build:web`.
+- **`docs/`** contains Staff/public Pages and the retired rider web fixture:
+  - `npm run build:web` packages Staff/public Pages and the rider redirect for deployment in `dist/pwa`.
+  - `npm run build:web:test` assembles `docs/app.js` from `docs/app/*.js` and keeps the old rider shell only in `dist/pwa-test` as an internal fixture.
   - `docs/admin.*` is the staff dashboard.
 - **`social/mobile/`** is Rider Social: a separate Expo app with its own `package.json` and lockfile. It is not a root workspace.
 - **`tests/`** holds the root Playwright web tests (visual and behaviour).
@@ -113,7 +113,7 @@ This file is the current picture. Older documents are still accurate for their t
      - mobile Jest 99.25%.
 4. `npm run test:jest --workspace=mobile` and `npx tsc --noEmit -p mobile`; also `npx tsc --noEmit -p backend`.
 5. **Web changes:**
-   1. `npm run build:pwa-app && npm run build:web`.
+   1. `npm run build:web && npm run build:web:test`.
    2. `npx playwright test <spec> --project=<a couple of projects>`. WebKit can't launch in the cloud container; CI runs it.
 6. **Social:** from `social/mobile/`:
    1. `npm ci`, `npm run typecheck`, then `npm test` (66 unit tests).

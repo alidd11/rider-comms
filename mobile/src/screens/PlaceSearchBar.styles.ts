@@ -55,6 +55,12 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
     paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, backgroundColor: colors.surface,
     borderRadius: radii.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
   },
+  discoveryCategoryWide: { width: '100%' },
+  discoveryArtwork: { width: 42, height: 40, alignItems: 'center', justifyContent: 'center' },
+  discoveryAccent: {
+    position: 'absolute', width: 36, height: 30, borderRadius: 12, borderWidth: 1,
+    opacity: 0.7, transform: [{ rotate: '-22deg' }, { translateX: 3 }],
+  },
   discoveryCategoryText: { ...type.caption, fontWeight: '700', color: colors.textPrimary, flex: 1 },
   categoryActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   categoryText: { ...type.caption, fontSize: 14, color: colors.textSecondary },

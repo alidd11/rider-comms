@@ -24,7 +24,7 @@ test('rider menu is grouped, legible and keeps every destination reachable', asy
     ['[data-menu-nav="ride"]', 'Ride'],
     ['[data-menu-nav="friends"]', 'Friends'],
     ['[data-menu-nav="routes"]', 'Routes'],
-    ['[data-menu-sheet="plans"]', 'Your plan'],
+    ['[data-menu-sheet="plans"]', 'Store'],
     ['[data-menu-nav="settings"]', 'Settings'],
     ['[data-menu-sheet="help"]', 'Help & Support'],
   ]) {

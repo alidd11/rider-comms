@@ -167,3 +167,46 @@ npx eas-cli build --profile preview --platform android
 ```
 
 See [docs/spec.md](docs/spec.md) for the product specification, [CLIENT_PARITY.md](CLIENT_PARITY.md) for the PWA/native parity contract, and [AUDIT.md](AUDIT.md) for the engineering assessment.
+
+## Branded Staff Hub cutover
+
+Keep the current Staff Hub link and API origins until the branded host serves
+the approved Staff Hub bundle over HTTPS. At cutover, **append**
+`https://staff.btslabs.co.uk` to the backend's existing
+`CORS_ALLOWED_ORIGINS` list; do not replace the list or add the public
+`https://btslabs.co.uk` origin for staff access. The list takes origins only
+(no path, trailing slash, or wildcard). The public support and account
+origin rules are separate and remain unchanged.
+
+Before changing the public Staff sign-in link, verify from both staff origins
+that staff login, `GET /admin/me` and logout preflights return 204 with the
+request origin echoed exactly. The public homepage origin must still be
+denied on these staff paths. Test the actual browser flow with a designated
+staff account, including existing MFA/recovery, role access and sign-out;
+an allowed preflight is not a successful sign-in. If the branded host fails,
+leave the legacy link working and remove only the branded entry. This
+cutover does not enable or migrate passkeys.
+
+Serve the standalone shell at `https://staff.btslabs.co.uk/staff/`, with its
+manifest, worker and shared assets on the same host. If the host root is
+linked, redirect it to `/staff/`; do not serve a second installable shell.
+Preserve its restrictive CSP and no-index directive. Treat the web bundle as
+public unless access is enforced by the host: hiding the link or blocking
+indexing does not make it private. For a private preview, put the whole
+branded host behind an identity gate for named staff, and verify that an
+unauthorised visitor cannot reach the shell or its assets. This supplements
+rather than replaces Staff Hub role checks and MFA.
+
+Browser sessions, Home Screen installs and service worker caches are
+origin-specific. Staff should sign in afresh at the branded address, and
+reinstall there if they use a Home Screen shortcut. Do not copy tokens or
+redirect authenticated requests between the two origins. Confirm clean
+sign-in, normal access, role denial, and sign-out in a fresh browser profile
+before relinking; retain the legacy install/entry during rollout.
+
+Local rehearsal: run `node --experimental-strip-types --test tests/brandedStaffCors.test.ts`
+from `backend/` against an empty disposable PostgreSQL test database.
+The rehearsal sends the exact Staff Hub origins to a loopback API, exercises
+real role checks, authenticator enrollment, recovery, and sign-out on separate
+sessions, and checks that rollback can retain legacy access. It does not verify
+the live host, its identity gate, browser installation, or production secrets.

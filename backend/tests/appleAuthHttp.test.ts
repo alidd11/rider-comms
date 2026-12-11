@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import type { Server } from 'node:http';
 import { createApp } from '../src/server.ts';
+import { AppleIdentityError } from '../src/appleIdentity.ts';
 import type { AppleAuthService } from '../src/routes/appleAuth.ts';
 
 const challengeId = 'a'.repeat(43);
@@ -11,9 +12,10 @@ const proof = { challengeId, identityToken: 'synthetic.identity.token', authoriz
 function post(body: unknown): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
-async function withApp<T>(service: AppleAuthService | undefined, run: (base: string) => Promise<T>): Promise<T> {
+async function withApp<T>(service: AppleAuthService | undefined, run: (base: string) => Promise<T>, lifecycle?: { consume(payload: unknown): Promise<void> }): Promise<T> {
   const server: Server = createApp({
     appleAuth: service,
+    appleLifecycle: lifecycle,
     rateLimitStore: { consume: async () => ({ allowed: true, retryAfterSeconds: 0 }) },
     socialActivityStore: { touch: async () => undefined, getFriendActivity: async () => [] },
   });
@@ -67,4 +69,38 @@ test('enabled test service issues a challenge and matches the native wire format
     assert.equal(returning.status, 200);
     assert.deepEqual(received, { ...proof, purpose: 'login' });
   });
+});
+
+
+test('Apple notification HTTP entry point is disabled without a verifier', async () => {
+  await withApp(undefined, async (url) => {
+    const res = await fetch(url + '/auth/apple/notifications', post({ payload: 'signed-fixture' }));
+    assert.equal(res.status, 404);
+    assert.deepEqual(await res.json(), { error: 'apple_unavailable' });
+  });
+});
+
+test('Apple notification receives only verified work and returns safe retry or input errors', async () => {
+  const seen: unknown[] = [];
+  await withApp(undefined, async (url) => {
+    const route = url + '/v1/auth/apple/notifications';
+    const ok = await fetch(route, post({ payload: 'signed-fixture' }));
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await ok.json(), { received: true });
+    const unverified = await fetch(route, post({ payload: 'unverified-fixture' }));
+    assert.equal(unverified.status, 400);
+    assert.deepEqual(await unverified.json(), { error: 'invalid_apple_notification' });
+    const unavailable = await fetch(route, post({ payload: 'temporary-fixture' }));
+    assert.equal(unavailable.status, 503);
+    assert.deepEqual(await unavailable.json(), { error: 'apple_unavailable' });
+    const malformed = await fetch(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
+    assert.equal(malformed.status, 400);
+    assert.deepEqual(await malformed.json(), { error: 'invalid_apple_notification' });
+    assert.deepEqual(seen, ['signed-fixture', 'unverified-fixture', 'temporary-fixture']);
+  }, { async consume(payload) {
+    seen.push(payload);
+    if (payload === 'unverified-fixture') throw new AppleIdentityError('invalid_apple_credential');
+    if (payload === 'temporary-fixture') throw new Error('private-fixture-error');
+  } });
 });

@@ -16,7 +16,17 @@ test('native scroll surfaces do not bounce or overscroll when their content fits
         const props = new Map(node.attributes.properties.filter(ts.isJsxAttribute)
           .map(attribute => [attribute.name.getText(source), attribute.initializer?.getText(source)]));
         const location = resolve(file) + ':' + (source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1);
-        assert.equal(props.get('alwaysBounceVertical'), '{false}', location);
+        const isInbox = file === 'screens/MemberInboxScreen.tsx' && props.get('testID') === '"member-inbox-scroll"';
+        if (isInbox) {
+          // The message list needs just enough pull for native refresh.
+          // Details still scroll only when measured content actually overflows.
+          assert.equal(props.get('alwaysBounceVertical'), '{canRefresh}', location);
+          assert.equal(props.get('scrollEnabled'), '{canRefresh || needsScroll}', location);
+          assert.match(props.get('refreshControl') ?? '', /^\{canRefresh \?/);
+          assert.match(source.getFullText(), /const canRefresh = Boolean\(riderId\) && !detail;/);
+        } else {
+          assert.equal(props.get('alwaysBounceVertical'), '{false}', location);
+        }
         assert.equal(props.get('alwaysBounceHorizontal'), '{false}', location);
         assert.match(props.get('overScrollMode') ?? '', /^"(auto|never)"$/, location);
       }

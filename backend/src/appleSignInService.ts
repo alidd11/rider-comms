@@ -4,11 +4,21 @@ import type { AppleChallengeStore, AppleChallengeScope } from './appleSignInChal
 import type { createAppleAccountStore } from './appleAccountStore.ts';
 import type { AppleAuthService } from './routes/appleAuth.ts';
 
+type LinkScope = { purpose: 'link'; riderId: string; sessionId: string };
+type LinkProof = { challengeId: unknown; identityToken: unknown; authorizationCode: unknown };
+
+export interface AppleLinkService {
+  linkStatus(scope: LinkScope): Promise<'ready' | 'connected' | 'unavailable'>;
+  canLink(scope: LinkScope): Promise<boolean>;
+  issueLink(scope: LinkScope): Promise<{ challengeId: string; nonce: string }>;
+  completeLink(scope: LinkScope, proof: LinkProof): Promise<boolean>;
+}
+
 export function createAppleSignInService(
   challenges: AppleChallengeStore,
   provider: Pick<AppleIdentityService, 'authorize'>,
   accounts: ReturnType<typeof createAppleAccountStore>,
-): AppleAuthService & {
+): AppleAuthService & AppleLinkService & {
   recentlyConfirmed: ReturnType<typeof createAppleAccountStore>['recentlyConfirmed'];
   sessionMethod: ReturnType<typeof createAppleAccountStore>['sessionMethod'];
   issueStepUp(scope: Extract<AppleChallengeScope, { purpose: 'link' | 'step_up' }>): Promise<{ challengeId: string; nonce: string }>;
@@ -23,6 +33,13 @@ export function createAppleSignInService(
     return provider.authorize({ identityToken: proof.identityToken, authorizationCode: proof.authorizationCode }, nonce);
   });
   return {
+    linkStatus: accounts.linkStatus,
+    canLink: accounts.canLink,
+    issueLink: (scope) => flow.issue(scope),
+    async completeLink(scope, proof) {
+      const grant = await flow.redeem(proof.challengeId, scope, proof);
+      return accounts.link(grant, scope);
+    },
     sessionMethod: accounts.sessionMethod,
     recentlyConfirmed: accounts.recentlyConfirmed,
     issueStepUp: (scope) => flow.issue(stepUpScope(scope)),

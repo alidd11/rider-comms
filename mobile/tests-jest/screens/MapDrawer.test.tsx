@@ -1,6 +1,6 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert, Platform, StyleSheet } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, Keyboard, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { PlaceResult } from '../../src/api/places';
@@ -11,6 +11,7 @@ import { MapDrawer } from '../../src/screens/MapDrawer';
 import { NavigationNightContext } from '../../src/navigationTone';
 import { darkColors } from '../../src/theme';
 import type { MapDrawerProps } from '../../src/screens/MapDrawer';
+import type { PlaceSearchHandle } from '../../src/screens/PlaceSearchBar';
 
 const SAFE_AREA_METRICS = {
   insets: { top: 0, left: 0, right: 0, bottom: 34 },
@@ -19,7 +20,7 @@ const SAFE_AREA_METRICS = {
 
 // One stable client: a new object per render would re-run the search bar's
 // effects forever.
-const mockAuth = { riderId: 'rider-1', client: { searchNearbyPlaces: jest.fn(), suggestPlaces: jest.fn(), placeDetails: jest.fn() } };
+const mockAuth = { riderId: 'rider-1', client: { searchNearbyPlaces: jest.fn(), searchPlaces: jest.fn(), suggestPlaces: jest.fn(), placeDetails: jest.fn() } };
 jest.mock('../../src/api/nativeMapKitPlaces', () => ({ resolveSavedApplePlace: jest.fn() }));
 jest.mock('../../src/screens/ApplePlaceResultsMap', () => ({ ApplePlaceResultsMap: () => null }));
 
@@ -93,6 +94,20 @@ it('opens Group Ride and keeps the Home, Work and Petrol shortcuts', async () =>
   expect(screen.queryByTestId('map-drawer-recent')).toBeNull();
 });
 
+it.each(['ios', 'android'] as const)('keeps iPhone shortcut labels on one line without changing Android (%s)', async (os) => {
+  const platform = jest.replaceProperty(Platform, 'OS', os);
+  try {
+    await render(<Harness />);
+    expect(screen.getByText('Group Ride').props.numberOfLines).toBe(1);
+    expect(screen.getByText('Home').props.numberOfLines).toBe(1);
+    expect(screen.getByText('Work').props.numberOfLines).toBe(1);
+    expect(screen.getByText('Petrol').props.numberOfLines).toBe(1);
+    expect(Boolean(screen.queryByText('Join or host'))).toBe(os === 'android');
+    expect(Boolean(screen.queryByText('Set home'))).toBe(os === 'android');
+    expect(screen.getByLabelText('Set Home')).toBeTruthy();
+  } finally { platform.restore(); }
+});
+
 it('opens the nearby category grid from the map drawer even with recent searches', async () => {
   await AsyncStorage.setItem(recentSearchQueriesStorageKey('rider-1'), JSON.stringify(['London Bridge']));
   await AsyncStorage.setItem(recentPlacesStorageKey('rider-1'), JSON.stringify([ACE]));
@@ -101,8 +116,8 @@ it('opens the nearby category grid from the map drawer even with recent searches
   const onRouteToPlace = jest.fn();
   await render(<Harness onSelectPlace={onSelectPlace} onRouteToPlace={onRouteToPlace} />);
   const field = screen.getByLabelText('Where to?');
-  expect(field.props.accessibilityHint).toBe('Find nearby places or search by address');
-  await fireEvent.press(field);
+  expect(field.props.accessibilityHint).toBe('Search for a place or address');
+  await slide(-120);
   expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Search again: London Bridge' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Bike shops' })).toBeTruthy();
@@ -173,20 +188,26 @@ it('opens to recent places, and a chosen place closes it again', async () => {
   expect(screen.queryByTestId('map-drawer-recent')).toBeNull();
 });
 
-it('says where recent places will appear before there are any', async () => {
-  await render(<Harness />);
-  await fireEvent.press(screen.getByLabelText('Show recent places'));
-  await act(async () => {});
-  expect(screen.getByText('No recent places yet')).toBeTruthy();
-  const height = () => StyleSheet.flatten(screen.getByTestId('map-drawer-recent').props.style).height;
-  expect(height()).toBeLessThan(200);
-  await act(async () => {
-    screen.getByTestId('map-drawer-empty').props.onLayout({ nativeEvent: { layout: { height: 120 } } });
-  });
-  expect(height()).toBeGreaterThan(120);
-  expect(height()).toBeLessThan(600);
-  expect(screen.getByLabelText('Set Home')).toBeTruthy();
-  expect(screen.getByLabelText('Petrol stations nearby')).toBeTruthy();
+it('shows Android Discover on the first swipe without requesting location or results', async () => {
+  const android = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const onRequestLocation = jest.fn(async () => undefined);
+    mockAuth.client.searchNearbyPlaces.mockClear();
+    await render(<Harness near={null} onRequestLocation={onRequestLocation} />);
+    expect(screen.queryByText('Discover nearby')).toBeNull();
+    await slide(-120);
+    expect(screen.getAllByText('Discover nearby')).toHaveLength(1);
+    expect(screen.getByText('No recent places yet')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bike parking' })).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByTestId('map-drawer-recent').props.style).height).toBeGreaterThan(250);
+    expect(screen.queryByTestId('place-search-modal')).toBeNull();
+    expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
+    expect(onRequestLocation).not.toHaveBeenCalled();
+    expect(mockAuth.client.searchNearbyPlaces).not.toHaveBeenCalled();
+    expect(mockAuth.client.suggestPlaces).not.toHaveBeenCalled();
+    await slide(120);
+    expect(screen.queryByText('Discover nearby')).toBeNull();
+  } finally { android.restore(); }
 });
 
 it('reports its resting height so the map controls can sit above it', async () => {
@@ -351,16 +372,20 @@ it('shows a single iPhone discovery/search surface and restores the drawer on cl
     expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
     expect(screen.queryByText('Discover nearby')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Discover nearby' })).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Where to?' }));
+    await slide(-120);
     expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
     expect(screen.getAllByText('Discover nearby')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Petrol' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Where to?' }));
+    expect(screen.getByPlaceholderText('Search for a place')).toBeTruthy();
+    expect(screen.queryByText('Discover nearby')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Where to?' })).toBeNull();
     expect(screen.queryByTestId('drawer-group-ride')).toBeNull();
-    expect(screen.getAllByTestId('place-search-modal')).toHaveLength(1);
+    expect(screen.getAllByTestId('map-drawer-search-panel')).toHaveLength(1);
+    expect(screen.queryByTestId('place-search-modal')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
     expect(screen.getByRole('button', { name: 'Where to?' })).toBeTruthy();
-    expect(screen.queryByText('Discover nearby')).toBeNull();
+    expect(screen.getAllByText('Discover nearby')).toHaveLength(1);
     expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
   } finally { ios.restore(); }
 });
@@ -397,7 +422,165 @@ it('switches the drawer and search sheet to the map’s night colours without ch
   });
   expect(StyleSheet.flatten(screen.getByText('Where to?').props.style).color).toBe(darkColors.textMuted);
   await fireEvent.press(screen.getByLabelText('Where to?'));
-  expect(StyleSheet.flatten((await screen.findByTestId('map-search-sheet')).props.style).backgroundColor).toBe(darkColors.background);
+  expect(StyleSheet.flatten((await screen.findByTestId('map-drawer-search-panel')).props.style).backgroundColor).toBe(darkColors.background);
   await rerender(tree(false));
-  expect(StyleSheet.flatten(screen.getByTestId('map-search-sheet').props.style).backgroundColor).not.toBe(darkColors.background);
+  expect(StyleSheet.flatten(screen.getByTestId('map-drawer-search-panel').props.style).backgroundColor).not.toBe(darkColors.background);
+});
+
+it('shows iPhone Discover on the first swipe without opening search or fetching', async () => {
+  const ios = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    mockAuth.client.searchNearbyPlaces.mockClear();
+    await render(<Harness />);
+    await slide(-120);
+    expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bike parking' })).toBeTruthy();
+    expect(screen.queryByTestId('place-search-modal')).toBeNull();
+    expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
+    expect(mockAuth.client.searchNearbyPlaces).not.toHaveBeenCalled();
+    expect(mockAuth.client.suggestPlaces).not.toHaveBeenCalled();
+  } finally { ios.restore(); }
+});
+
+it('keeps typed and category results inside the iPhone drawer rather than a modal', async () => {
+  const ios = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    await render(<Harness />);
+    await slide(-120);
+    await fireEvent.press(screen.getByRole('button', { name: 'Bike shops' }));
+    expect(screen.queryByTestId('place-search-modal')).toBeNull();
+    expect(screen.getByTestId('map-drawer-search-panel')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Type a place or address' })).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Type a place or address' }));
+    const input = screen.getByPlaceholderText('Search for a place');
+    expect(input.props.autoFocus).toBe(true);
+    expect(screen.queryByTestId('place-search-modal')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
+    expect(screen.queryByTestId('map-drawer-search-panel')).toBeNull();
+    expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
+  } finally { ios.restore(); }
+});
+
+it.each(['ios', 'android'] as const)('%s drops a typed place lookup when Ride Safe removes the drawer', async (platform) => {
+  const currentPlatform = jest.replaceProperty(Platform, 'OS', platform);
+  try {
+    const place = { ...ACE, id: 'late-place', name: 'Late cafe fixture' };
+    mockAuth.client.suggestPlaces.mockResolvedValue({ suggestions: [place] });
+    let complete!: (answer: { place: PlaceResult }) => void;
+    mockAuth.client.placeDetails.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const onSelectPlace = jest.fn();
+    const view = await render(<Harness onSelectPlace={onSelectPlace} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Where to?' }));
+    await fireEvent.changeText(screen.getByPlaceholderText('Search for a place'), 'Late cafe');
+    await fireEvent.press(await screen.findByRole('button', { name: 'Late cafe fixture, North Circular Rd' }));
+    expect(mockAuth.client.placeDetails).toHaveBeenCalledTimes(1);
+    await view.unmount(); // MapScreen removes the entire drawer on lock.
+    await act(async () => { complete({ place }); });
+    expect(onSelectPlace).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(recentPlacesStorageKey('rider-1'))).toBeNull();
+  } finally { currentPlatform.restore(); }
+});
+
+it('uses the existing Android categories and provider inside the same drawer', async () => {
+  const android = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const place = { ...ACE, id: 'android-bikes', name: 'Bike shop fixture', lat: 51.502, lon: -0.11 };
+    mockAuth.client.searchPlaces.mockResolvedValueOnce({ places: [place] });
+    const select = jest.fn();
+    await render(<Harness onSelectPlace={select} />);
+    await slide(-120);
+    await fireEvent.press(screen.getByRole('button', { name: 'Bike shops' }));
+    expect(screen.getAllByTestId('map-drawer-search-panel')).toHaveLength(1);
+    expect(screen.queryByTestId('place-search-modal')).toBeNull();
+    expect(screen.queryByText('Discover nearby')).toBeNull();
+    expect(screen.getByText('Place data from Google Maps')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Type a place or address' }).props.accessibilityValue).toEqual({ text: 'Bike shops' });
+    expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Bike shop fixture, North Circular Rd' }));
+    expect(mockAuth.client.searchPlaces).toHaveBeenCalledTimes(1);
+    expect(mockAuth.client.searchPlaces).toHaveBeenCalledWith('motorcycle shop', { lat: 51.5, lon: -0.1 });
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: 'android-bikes' }));
+  } finally { android.restore(); }
+});
+
+it('handles Android back through the map search control and restores the same drawer', async () => {
+  const android = jest.replaceProperty(Platform, 'OS', 'android');
+  const dismiss = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {});
+  try {
+    const searchHandleRef = React.createRef<PlaceSearchHandle>();
+    await render(<Harness searchHandleRef={searchHandleRef} />);
+    await slide(-120);
+    expect(searchHandleRef.current?.closeInlineSearch()).toBe(false);
+    await fireEvent.press(screen.getByRole('button', { name: 'Where to?' }));
+    expect(screen.getByPlaceholderText('Search for a place').props.autoFocus).toBe(true);
+    expect(screen.getByTestId('map-drawer-search-shield', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByTestId('drawer-group-ride')).toBeNull();
+    expect(screen.queryByTestId('place-search-modal')).toBeNull();
+    await act(async () => { expect(searchHandleRef.current?.closeInlineSearch()).toBe(true); });
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(searchHandleRef.current?.closeInlineSearch()).toBe(false);
+    expect(screen.queryByTestId('map-drawer-search-panel')).toBeNull();
+    expect(screen.getAllByText('Discover nearby')).toHaveLength(1);
+    expect(screen.getByTestId('drawer-group-ride')).toBeTruthy();
+  } finally { dismiss.mockRestore(); android.restore(); }
+});
+
+it('does not fetch Android category results without permission and retains the retry control', async () => {
+  const android = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const onRequestLocation = jest.fn(async () => undefined);
+    mockAuth.client.searchNearbyPlaces.mockClear();
+    await render(<Harness near={null} onRequestLocation={onRequestLocation} />);
+    await slide(-120);
+    await fireEvent.press(screen.getByRole('button', { name: 'Coffee' }));
+    expect(screen.getByText('Location needed')).toBeTruthy();
+    expect(onRequestLocation).toHaveBeenCalledTimes(1);
+    expect(mockAuth.client.searchNearbyPlaces).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Try location again' }));
+    expect(onRequestLocation).toHaveBeenCalledTimes(2);
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
+    expect(screen.getAllByText('Discover nearby')).toHaveLength(1);
+  } finally { android.restore(); }
+});
+
+it('keeps the Android Home picker in its existing standalone modal', async () => {
+  const android = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const searchHandleRef = React.createRef<PlaceSearchHandle>();
+    await render(<Harness searchHandleRef={searchHandleRef} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Set Home' }));
+    expect(screen.getByTestId('place-search-modal')).toBeTruthy();
+    expect(screen.getByTestId('full-place-search')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Your home address').props.autoFocus).toBe(true);
+    expect(searchHandleRef.current?.closeInlineSearch()).toBe(false);
+    expect(screen.queryByTestId('map-drawer-search-panel')).toBeNull();
+  } finally { android.restore(); }
+});
+
+
+it('respects reduced motion and keeps Discovery usable if recent-place storage fails', async () => {
+  const reducedMotion = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  const recentStorage = jest.mocked(AsyncStorage.getItem);
+  const stored = recentStorage.getMockImplementation();
+  if (!stored) throw new Error('Expected the AsyncStorage test implementation');
+  recentStorage.mockImplementation(async (key, callback) => {
+    if (key === recentPlacesStorageKey('rider-1')) throw new Error('Recent storage temporarily unavailable');
+    return stored(key, callback);
+  });
+  const timing = jest.spyOn(Animated, 'timing');
+  try {
+    await render(<Harness />);
+    await act(async () => { await Promise.resolve(); });
+    timing.mockClear();
+    await slide(-120);
+    expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Coffee' })).toBeTruthy();
+    expect(screen.queryByText('Ace Cafe London')).toBeNull();
+    expect(timing).not.toHaveBeenCalled();
+  } finally {
+    reducedMotion.mockRestore();
+    recentStorage.mockImplementation(stored);
+    timing.mockRestore();
+  }
 });

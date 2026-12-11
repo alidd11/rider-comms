@@ -204,8 +204,10 @@
         requestAnimationFrame(syncAppMenuScrollability);
       }
     } catch (error) {
-      // A refusal from the server hides it; a lost connection keeps the last answer.
-      if (check === socialAccessCheck && error instanceof ApiError && error.status > 0) {
+      // A refusal hides the shortcut. Timeout, throttling and outages preserve
+      // only this session's last answer; Social still enforces access itself.
+      if (check === socialAccessCheck && session?.token === token && error instanceof ApiError
+          && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
         socialAllowedToken = null;
         entry.hidden = true;
         requestAnimationFrame(syncAppMenuScrollability);

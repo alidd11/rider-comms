@@ -3,7 +3,7 @@ import * as React from 'react';
 import { useVoiceMute } from './VoiceMuteContext';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LiveKitRoom, useConnectionState, useRemoteParticipants } from '@livekit/react-native';
 import { ConnectionState } from 'livekit-client';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,7 +27,9 @@ import {
 } from './proximityVoiceState';
 import { useAuth } from '../auth/AuthContext';
 import { useRide } from '../ride/RideContext';
-import { colors, elevation, radii, spacing, type } from '../theme';
+import { colors as adaptiveColors, darkColors, elevation, radii, spacing, type } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useMapAttachedPalette } from '../navigationTone';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { VoicePeopleSheet } from './VoicePeopleSheet';
 import { useNearbyVoiceAuthorization } from './useNearbyVoiceAuthorization';
@@ -114,6 +116,8 @@ export function ProximityVoice({
   /** Optional passive nearby count and privacy explanation, shown inside the riders sheet. */
   summary?: React.ReactNode;
 }): React.JSX.Element | null {
+  const { night, palette: colors } = useMapAttachedPalette();
+  const styles = night ? nightStyles : dayStyles;
   const { client, riderId } = useAuth();
   const { activeRide } = useRide();
   const active = enabled && !activeRide;
@@ -654,7 +658,7 @@ export function ProximityVoice({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   host: { position: 'absolute', left: spacing.lg, right: spacing.lg, zIndex: 11 },
   status: {
     alignSelf: 'stretch', minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
@@ -686,3 +690,6 @@ const styles = StyleSheet.create({
   textError: { color: colors.danger },
   textWarning: { color: colors.warning },
 });
+
+const dayStyles = makeStyles(adaptiveColors);
+const nightStyles = makeStyles(darkColors);

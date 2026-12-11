@@ -96,7 +96,7 @@ async function openMenuIfPhone(page) {
 }
 
 /** Minimal in-memory moderation backend. */
-async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false, decisionForm = null } = {}) {
+async function mockModerationApi(page, { admin = true, suspended = false, role = 'admin', reauth = false, mfa = false, decisionForm = null, supportReplyTestConfirm = false, privateSupportPublish = false, privateSharingMode = null } = {}) {
   const state = {
     accessItems: [],
     brand: { bio: 'Rides, routes and rider safety from the Rider Comms team.', revision: 1, posts: [] },
@@ -113,6 +113,10 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
     staffLogouts: 0,
     actions: [],
     companyCaseEvents: [],
+    supportReplyActivity: new Map(),
+    supportReplyReads: [],
+    riderFollowUps: new Map(),
+    riderFollowUpReads: [],
     companyCases: [
       { id: '11111111-1111-4111-8111-111111111111', kind: 'support', title: 'Account sign-in assistance', description: 'Staff-only support investigation', status: 'open', priority: 'normal', subjectRiderId: 'rider_maya', createdBy: ADMIN_ID, assignedTo: null, version: 1, createdAt: Date.now() - 100_000, updatedAt: Date.now() - 100_000, dueAt: null },
       { id: '22222222-2222-4222-8222-222222222222', kind: 'appeal', title: 'Moderation decision review', description: 'Internal review of a rider appeal', status: 'waiting', priority: 'high', subjectRiderId: 'rider_rex', createdBy: ADMIN_ID, assignedTo: null, version: 1, createdAt: Date.now() - 90_000, updatedAt: Date.now() - 90_000, dueAt: null },
@@ -441,7 +445,7 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       }, { total: 0, active: 0, unassigned: 0, mine: 0, urgent: 0 });
       return json(200, { byKind, totals, generatedAt: Date.now() });
     }
-    if (url.pathname === '/admin/cases' || /^\/admin\/cases\/[0-9a-f-]{36}(?:\/(?:notes|status|priority|assign))?$/.test(url.pathname)) {
+    if (url.pathname === '/admin/cases' || /^\/admin\/cases\/[0-9a-f-]{36}(?:\/(?:notes|status|priority|assign|reply-preview|reply-status|reply-confirm-test|reply-publish|rider-share|rider-withdraw|rider-follow-ups))?$/.test(url.pathname)) {
       if (!ROLE_PERMISSIONS[role].includes('view_cases')) return json(403, { error: 'permission_required', permission: 'view_cases' });
       const allowedKinds = role === 'admin' ? ['support', 'appeal', 'privacy', 'incident'] : role === 'support' ? ['support'] : ['appeal'];
       if (url.pathname === '/admin/cases' && request.method() === 'GET') {
@@ -472,10 +476,54 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       const id = bits[3];
       const item = state.companyCases.find((entry) => entry.id === id);
       if (!item || !allowedKinds.includes(item.kind)) return json(404, { error: 'not_found' });
+      if (bits[4] === 'rider-follow-ups' && request.method() === 'GET') {
+        state.riderFollowUpReads.push(id);
+        if (!state.riderFollowUps.has(id)) return json(404, { error: 'not_found' });
+        const fixture = state.riderFollowUps.get(id);
+        const outcome = typeof fixture === 'function' ? await fixture() : fixture;
+        return Array.isArray(outcome) ? json(200, { items: outcome }) : json(outcome.status, { error: outcome.error });
+      }
+      if (bits[4] === 'reply-status' && request.method() === 'GET') {
+        state.supportReplyReads.push(id);
+        if (item.kind !== 'support' || (item.assignedTo && item.assignedTo !== ADMIN_ID)) return json(404, { error: 'not_found' });
+        const items = state.supportReplyActivity.get(id);
+        return items === null ? json(503, { error: 'not_available' }) : json(200, { items: items ?? [] });
+      }
       if (request.method() === 'GET') return json(200, { item,
-        events: state.companyCaseEvents.filter((event) => event.caseId === id) });
+        events: state.companyCaseEvents.filter((event) => event.caseId === id),
+        ...(state.riderFollowUps.has(id) ? { localFixtureFollowUpReaderAvailable: true } : {}),
+        ...(privateSharingMode ? { privateSharingStatus: privateSharingMode, privateFollowUpAvailable: privateSharingMode === 'shared' } : {}),
+      });
       const body = request.postDataJSON();
       if (item.version !== body.expectedVersion) return json(409, { error: 'stale_case' });
+      if (bits[4] === 'reply-preview') {
+        state.posts.push({ path: url.pathname, body });
+        return body.message === 'Unavailable fixture'
+          ? json(409, { error: 'reply_preview_unavailable' })
+          : json(200, { subject: 'BTS Labs support · ' + item.id, message: body.message, delivery: 'preview_only',
+            ...(privateSupportPublish ? { publishAvailable: true, reviewToken: 'fixture-reviewed-private' }
+              : supportReplyTestConfirm ? { localConfirmationAvailable: true, reviewToken: 'fixture-review-token' } : {}) });
+      }
+      if (bits[4] === 'rider-share' || bits[4] === 'rider-withdraw') {
+        if (!privateSharingMode || body.confirmed !== true) return json(404, { error: 'not_found' });
+        state.posts.push({ path: url.pathname, body });
+        item.version++;
+        const enabling = bits[4] === 'rider-share';
+        privateSharingMode = enabling ? 'shared' : 'withdrawn';
+        return json(200, { state: privateSharingMode });
+      }
+      if (bits[4] === 'reply-publish') {
+        state.posts.push({ path: url.pathname, body });
+        return privateSupportPublish && body.confirmed === true && body.reviewToken === 'fixture-reviewed-private'
+          ? json(201, { state: 'published', notice: 'unknown' })
+          : json(404, { error: 'not_found' });
+      }
+      if (bits[4] === 'reply-confirm-test') {
+        state.posts.push({ path: url.pathname, body });
+        return supportReplyTestConfirm && body.confirmed === true && body.reviewToken === 'fixture-review-token'
+          ? json(200, { id: 'fixture-preparation-id', state: 'provider_accepted', testOnly: true })
+          : json(404, { error: 'not_found' });
+      }
       if (!body.note?.trim()) return json(400, { error: 'note_required' });
       const action = bits[4];
       let before = null, after = null;
@@ -611,12 +659,12 @@ async function mockModerationApi(page, { admin = true, suspended = false, role =
       const days = url.searchParams.get('days') === '30' ? 30 : 7;
       const daily = Array.from({ length: days }, (_, index) => ({ day: new Date(Date.UTC(2026, 11, 7) - (days - 1 - index) * 86_400_000).toISOString().slice(0, 10), started: index % 3 === 0 ? 2 : 1, lapsed: index % 4 === 0 ? 1 : 0 }));
       return json(200, {
-        days, generatedAt: Date.now(), active: 48, cancelling: 5, estimatedMonthlyPence: 31_402, started: days === 30 ? 40 : 10, lapsed: days === 30 ? 9 : 2, churnRate: days === 30 ? 0.18 : 0.05, daily,
+        days, generatedAt: Date.now(), active: 48, cancelling: 5, estimatedMonthlyPence: 27_955, started: days === 30 ? 40 : 10, lapsed: days === 30 ? 9 : 2, churnRate: days === 30 ? 0.18 : 0.05, daily,
         byProduct: [
-          { productId: 'premium_monthly', tier: 'premium', platform: 'apple', active: 22, cancelling: 3, monthlyPence: 499 },
-          { productId: 'premium_monthly', tier: 'premium', platform: 'google', active: 14, cancelling: 1, monthlyPence: 499 },
-          { productId: 'premium_plus_monthly', tier: 'premium_plus', platform: 'apple', active: 9, cancelling: 1, monthlyPence: 999 },
-          { productId: 'premium_plus_annual', tier: 'premium_plus', platform: 'apple', active: 3, cancelling: 0, monthlyPence: 333 },
+          { productId: 'premium_monthly', tier: 'premium', platform: 'apple', active: 22, cancelling: 3, monthlyPence: 499, estimatedMonthlyPence: 10978 },
+          { productId: 'premium_monthly', tier: 'premium', platform: 'google', active: 14, cancelling: 1, monthlyPence: 499, estimatedMonthlyPence: 6986 },
+          { productId: 'premium_plus_monthly', tier: 'premium_plus', platform: 'apple', active: 9, cancelling: 1, monthlyPence: 999, estimatedMonthlyPence: 8991 },
+          { productId: 'premium_plus_annual', tier: 'premium_plus', platform: 'apple', active: 3, cancelling: 0, monthlyPence: 333, estimatedMonthlyPence: 1000 },
         ],
       });
     }
@@ -1108,7 +1156,9 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('.inbox-item')).toHaveCount(0);
     await expect(page.getByText('No matching work in this sample')).toBeVisible();
     await expect(page.locator('.inbox-sample-count')).toHaveText('Showing 0 of 2 returned items');
-    await ownership.getByRole('button', { name: 'All owners' }).click();
+    await page.getByRole('button', { name: 'Clear owner filter' }).click();
+    await expect(ownership.getByRole('button', { name: 'All owners' })).toBeFocused();
+    await expect(ownership.getByRole('button', { name: 'All owners' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.inbox-item')).toHaveCount(2);
   });
 
@@ -1408,6 +1458,252 @@ test.describe('staff dashboard', () => {
     await expect(page.getByRole('list', { name: 'Case activity history' })).toContainText('Investigation started');
   });
 
+  test('case desk recovers from a filtered-out queue without creating a case', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#cases');
+    const filters = page.getByRole('group', { name: 'Filter cases' });
+    const workstream = filters.getByRole('combobox', { name: 'Workstream' });
+    await workstream.selectOption('support');
+    await expect(page.locator('.case-item')).toHaveCount(1);
+    const ownership = filters.getByRole('combobox', { name: 'Ownership' });
+    await ownership.selectOption('mine');
+    await expect(page.getByText('No cases match these filters')).toBeVisible();
+    await expect(page.getByText('Create an internal case to start tracking this workstream.')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(workstream).toHaveValue('all');
+    await expect(workstream).toBeFocused();
+    await expect(ownership).toHaveValue('all');
+    await expect(page.locator('.case-item')).toHaveCount(4);
+    expect(state.posts).toHaveLength(0);
+
+    state.companyCases.length = 0;
+    await page.reload();
+    await expect(page.getByText('No cases in this view')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'New case' })).toBeVisible();
+  });
+
+  test('support reply preview is plain text, separate from internal notes, and never sends', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    const caseId = '11111111-1111-4111-8111-111111111111';
+    await page.goto('/admin.html#case/' + caseId);
+    await page.getByText('Rider reply preview', { exact: true }).click();
+    await page.getByLabel('Note for the audit log').fill('Internal notes are never included');
+    const draft = page.getByLabel('Message to the rider');
+    await draft.fill('Reply with <b>literal text</b>');
+    await page.getByRole('button', { name: 'Preview reply' }).click();
+    await expect(page.getByText('Preview ready. No email was sent.')).toBeVisible();
+    const preview = page.locator('details', { hasText: 'Rider reply preview' });
+    await expect(preview.getByText('Reply with <b>literal text</b>', { exact: true })).toBeVisible();
+    await expect(preview.locator('b')).toHaveCount(0);
+    await expect(preview).not.toContainText('Internal notes are never included');
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/cases/' + caseId + '/reply-preview',
+      body: { expectedVersion: 1, message: 'Reply with <b>literal text</b>' } });
+    await draft.fill('Unavailable fixture');
+    await expect(preview.getByText('Preview ready. No email was sent.')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Preview reply' }).click();
+    await expect(page.getByText('This case has no eligible verified rider recipient', { exact: false })).toBeVisible();
+    await expect(draft).toHaveValue('Unavailable fixture');
+    await expect(page.getByRole('button', { name: 'Send reply' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Confirm test reply' })).toHaveCount(0);
+  });
+
+  test('support reply confirmation appears only for the local fixture and invalidates edited drafts', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page, { supportReplyTestConfirm: true });
+    const item = state.companyCases[0];
+    await page.goto('/admin.html#case/' + item.id);
+    await page.getByText('Rider reply preview', { exact: true }).click();
+    const message = page.getByLabel('Message to the rider');
+    const preview = page.getByRole('button', { name: 'Preview reply' });
+    const confirm = page.getByRole('button', { name: 'Confirm test reply' });
+    await message.fill('Original draft.');
+    await preview.click();
+    await expect(confirm).toBeVisible();
+    await confirm.click();
+    const dialog = page.getByRole('dialog', { name: 'Confirm test reply' });
+    await expect(dialog).toContainText('does not send email');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(state.posts.filter((event) => event.path.endsWith('/reply-confirm-test'))).toHaveLength(0);
+    await message.fill('Exact revised draft.');
+    await expect(confirm).toHaveCount(0);
+    await preview.click();
+    await confirm.click();
+    await dialog.getByRole('button', { name: 'Run test confirmation' }).click();
+    await expect(page.getByText('Test outcome (simulated): Accepted by email service. No email was sent.')).toBeVisible();
+    expect(state.posts.filter((event) => event.path.endsWith('/reply-confirm-test'))).toEqual([{
+      path: '/admin/cases/' + item.id + '/reply-confirm-test',
+      body: { expectedVersion: 1, message: 'Exact revised draft.', reviewToken: 'fixture-review-token', confirmed: true },
+    }]);
+    await expect(confirm).toBeDisabled();
+  });
+
+  test('private support publishes only the exact approved draft and never retries unknown delivery', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page, { privateSupportPublish: true });
+    const item = state.companyCases[0];
+    const requests = () => state.posts.filter(event => event.path.endsWith('/reply-publish'));
+    await page.goto('/admin.html#case/' + item.id);
+    await page.getByText('Rider reply preview', { exact: true }).click();
+    const draft = page.getByLabel('Message to the rider');
+    const preview = page.getByRole('button', { name: 'Preview reply' });
+    const publish = page.getByRole('button', { name: 'Publish private reply', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Publish private reply?' });
+    await draft.fill('First draft <b>literal</b>.');
+    await preview.click();
+    await publish.click();
+    await expect(dialog).toContainText('email notice will not contain the message');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(requests()).toHaveLength(0);
+    await draft.fill('Second draft, explicitly approved.');
+    await expect(publish).toHaveCount(0);
+    await preview.click();
+    await publish.click();
+    await dialog.getByRole('button', { name: 'Publish private reply', exact: true }).click();
+    await expect(page.getByText('Private reply published. Email delivery was not confirmed. Do not resend this reply.')).toBeVisible();
+    expect(requests()).toEqual([{ path: '/admin/cases/' + item.id + '/reply-publish', body: {
+      expectedVersion: 1, message: 'Second draft, explicitly approved.', reviewToken: 'fixture-reviewed-private', confirmed: true,
+    } }]);
+    await expect(publish).toBeDisabled();
+  });
+
+  test('private case access changes explicitly without exposing the rider reference', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page, { privateSharingMode: 'unshared' });
+    const item = state.companyCases[0];
+    await page.goto('/admin.html#case/' + item.id);
+    const panel = page.getByRole('region', { name: 'Private case access' });
+    await panel.getByRole('button', { name: 'Enable private case replies' }).click();
+    let dialog = page.getByRole('dialog', { name: 'Enable private case replies?' });
+    await dialog.getByRole('button', { name: 'Enable private case replies' }).click();
+    await expect(panel).toContainText('available to the linked rider');
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/cases/' + item.id + '/rider-share',
+      body: { expectedVersion: 1, confirmed: true } });
+    await panel.getByRole('button', { name: 'Withdraw private case access' }).click();
+    dialog = page.getByRole('dialog', { name: 'Withdraw private case access?' });
+    await dialog.getByRole('button', { name: 'Withdraw private case access' }).click();
+    await expect(panel).toContainText('Private access has been withdrawn');
+    await expect(panel.getByRole('button')).toHaveCount(0);
+    expect(state.posts.at(-1)).toEqual({ path: '/admin/cases/' + item.id + '/rider-withdraw',
+      body: { expectedVersion: 2, confirmed: true } });
+  });
+
+  test('private rider follow-ups are hidden by default and request no content', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    await page.goto('/admin.html#case/' + state.companyCases[0].id);
+    await expect(page.getByRole('region', { name: 'Case actions' })).toBeVisible();
+    await expect(page.getByText('Rider follow-ups', { exact: true })).toHaveCount(0);
+    expect(state.riderFollowUpReads).toEqual([]);
+  });
+
+  test('private rider follow-ups load on demand as literal text, clear on close and support safe retry', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    const item = state.companyCases[0];
+    const text = 'Rider message <b>literal tag</b>';
+    state.riderFollowUps.set(item.id, { status: 503, error: 'not_available' });
+    await page.goto('/admin.html#case/' + item.id);
+    const header = page.locator('summary', { hasText: /^Rider follow-ups$/ });
+    const messages = page.getByRole('list', { name: 'Rider follow-up messages' });
+    await expect(header).toBeVisible();
+    expect(state.riderFollowUpReads).toEqual([]);
+    await header.click();
+    await expect(page.getByText('Rider follow-ups could not be loaded.')).toBeVisible();
+    state.riderFollowUps.set(item.id, [{ message: text, createdAt: 1800000000000, staffNote: 'Never display this' }]);
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(messages.getByText(text, { exact: true })).toBeVisible();
+    await expect(messages.locator('b')).toHaveCount(0);
+    await expect(messages).not.toContainText('Never display this');
+    await header.click();
+    await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+    state.riderFollowUps.set(item.id, []);
+    await header.click();
+    await expect(page.getByText('No rider follow-ups yet.')).toBeVisible();
+    expect(state.riderFollowUpReads).toEqual([item.id, item.id, item.id]);
+  });
+
+  test('private rider follow-ups discard late results, and cancel a password prompt on case switch', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    const [item, other] = state.companyCases;
+    const late = 'Late private fixture text';
+    let finish;
+    state.riderFollowUps.set(item.id, () => new Promise(resolve => { finish = resolve; }));
+    await page.goto('/admin.html#case/' + item.id);
+    const header = page.locator('summary', { hasText: /^Rider follow-ups$/ });
+    await header.click();
+    await expect.poll(() => typeof finish).toBe('function');
+    await header.click();
+    await expect(page.getByText('Loading rider follow-ups…')).toHaveCount(0);
+    finish([{ message: late, createdAt: 1800000000000 }]);
+    await expect(page.getByText(late, { exact: true })).toHaveCount(0);
+    state.riderFollowUps.set(item.id, { status: 403, error: 'reauth_required' });
+    await header.click();
+    await page.getByRole('button', { name: 'Confirm password' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Confirm it’s you' });
+    await expect(dialog).toBeVisible();
+    await page.evaluate(id => { location.hash = 'case/' + id; }, other.id);
+    await expect(page.getByRole('heading', { name: other.title })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(late, { exact: true })).toHaveCount(0);
+    expect(state.riderFollowUpReads).toEqual([item.id, item.id]);
+    expect(state.posts).toEqual([]);
+  });
+
+  test('support reply activity shows private case status without implying delivery or offering a send', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    const item = state.companyCases[0];
+    item.status = 'resolved';
+    const preparedAt = 1800000000000;
+    state.supportReplyActivity.set(item.id, [
+      'prepared_not_sent', 'not_attempted', 'claimed', 'provider_accepted', 'provider_refused', 'unknown',
+      'unrecognised-state',
+    ].map((state, index) => ({ id: 'not-rendered-' + index, state, preparedAt, finishedAt: null,
+      providerId: 'not-rendered-provider', email: 'fixed-privacy-marker@example.test', message: 'Never render reply bodies here' })));
+    await page.goto('/admin.html#case/' + item.id);
+    await page.getByText('Rider reply activity', { exact: true }).click();
+    const records = page.getByRole('list', { name: 'Rider reply records' });
+    await expect(records.getByRole('listitem')).toHaveCount(6);
+    for (const label of ['Prepared, not sent', 'Not attempted', 'Send status pending', 'Accepted by email service',
+      'Rejected by email service', 'Send status unknown']) {
+      await expect(records.getByText(label, { exact: true })).toBeVisible();
+    }
+    await expect(records.getByText('Delivery is not confirmed.', { exact: false })).toBeVisible();
+    await expect(records).not.toContainText(/fixed-privacy-marker|never render reply bodies|not-rendered|unrecognised-state/i);
+    await expect(page.getByText('Rider reply preview', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send reply' })).toHaveCount(0);
+    expect(state.supportReplyReads).toEqual([item.id]);
+  });
+
+  test('support reply activity preserves empty, unavailable and out-of-scope cases', async ({ page }) => {
+    await signIn(page);
+    const state = await mockModerationApi(page);
+    const item = state.companyCases[0];
+    const url = '/admin.html#case/' + item.id;
+    await page.goto(url);
+    await expect(page.getByRole('region', { name: 'Case actions' })).toBeVisible();
+    await expect.poll(() => state.supportReplyReads.length).toBe(1);
+    await expect(page.getByText('Rider reply activity', { exact: true })).toHaveCount(0);
+    state.supportReplyActivity.set(item.id, null);
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Case actions' })).toBeVisible();
+    await expect.poll(() => state.supportReplyReads.length).toBe(2);
+    await expect(page.getByText('Rider reply activity', { exact: true })).toHaveCount(0);
+    item.assignedTo = 'rider_maya';
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Case actions' })).toBeVisible();
+    await expect(page.getByText('Rider reply activity', { exact: true })).toHaveCount(0);
+    expect(state.supportReplyReads).toHaveLength(2);
+    await page.goto('/admin.html#case/' + state.companyCases[1].id);
+    await expect(page.locator('.page-title')).toHaveText('Moderation decision review');
+    await expect(page.getByText('Rider reply activity', { exact: true })).toHaveCount(0);
+    expect(state.supportReplyReads).toHaveLength(2);
+  });
+
   test('staff can create a company case and every action stays on the same audit timeline', async ({ page }) => {
     await signIn(page);
     await mockModerationApi(page);
@@ -1525,6 +1821,33 @@ test.describe('staff dashboard', () => {
     await page.getByRole('button', { name: 'Close navigation' }).click();
     await expect(page.locator('#menuToggle')).toBeFocused();
     await expect(page.locator('#menuToggle')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('mobile navigation keeps staff inside the drawer until it closes', async ({ page }, testInfo) => {
+    test.skip(!/phone/.test(testInfo.project.name), 'Phones only');
+    await page.addInitScript((riderId) => {
+      localStorage.setItem('rider-comms-staff-session-v1', JSON.stringify({ riderId, token: 'admin-token' }));
+    }, ADMIN_ID);
+    await mockModerationApi(page);
+    await page.goto('/staff/');
+    const review = page.getByRole('button', { name: 'Review reports' });
+    await expect(review).toBeVisible();
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Staff operations' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Overview' })).toBeFocused();
+    await expect(page.locator('.main')).toHaveAttribute('inert', '');
+    expect(await review.evaluate((button) => {
+      button.focus();
+      return document.activeElement === button;
+    })).toBe(false);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Open menu' })).toBeFocused();
+    await expect(review).toBeVisible();
+    await openSection(page, 'Riders');
+    await expect(page.getByRole('heading', { name: 'Riders', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Search riders')).toBeVisible();
   });
 
   test('operations home links real work to existing staff sections', async ({ page }) => {
@@ -2000,14 +2323,14 @@ test.describe('staff dashboard', () => {
       await hold.received;
 
       await openSection(page, 'Riders');
-      await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+      await expect(page.getByLabel('Search riders')).toBeVisible();
       const response = page.waitForResponse((item) => item.url() === `${API}/admin/overview`);
       hold.release();
       await response;
       // Give the browser an opportunity to process the earlier request's continuation.
       await page.waitForTimeout(100);
       await expect(page.locator('.page-title')).toHaveText('Riders');
-      await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+      await expect(page.getByLabel('Search riders')).toBeVisible();
       // On narrow screens the drawer is deliberately closed, even when staff
       // navigation remains available. Do not require it to be visually open.
       await expect(page.locator('#nav')).not.toHaveAttribute('hidden', '');
@@ -2027,7 +2350,7 @@ test.describe('staff dashboard', () => {
     await hold.received;
 
     await openSection(page, 'Riders');
-    await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+    await expect(page.getByLabel('Search riders')).toBeVisible();
     const response = page.waitForResponse((item) => new URL(item.url()).pathname === '/moderation/reports');
     hold.release();
     await response;
@@ -2106,7 +2429,7 @@ test.describe('staff dashboard', () => {
     await expect(page.locator('.page-title')).toHaveText('Insights');
     await page.goBack();
     await expect(page).toHaveURL(/#riders$/);
-    await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+    await expect(page.getByLabel('Search riders')).toBeVisible();
     await page.goForward();
     await expect(page).toHaveURL(/#insights$/);
     await expect(page.locator('.page-title')).toHaveText('Insights');
@@ -2135,7 +2458,7 @@ test.describe('staff dashboard', () => {
     // A server fault says so, rather than blaming the connection.
     await expect(page.locator('.empty-title')).toHaveText('Something went wrong on our side');
     await page.getByRole('button', { name: 'Retry', exact: true }).click();
-    await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+    await expect(page.getByLabel('Search riders')).toBeVisible();
   });
 
   test('a page that can\'t load names the cause: the connection or too many requests', async ({ page }) => {
@@ -2155,12 +2478,12 @@ test.describe('staff dashboard', () => {
     await signIn(page);
     await mockModerationApi(page);
     await page.goto('/admin.html#riders');
-    await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+    await expect(page.getByLabel('Search riders')).toBeVisible();
     const hold = await holdApiResponse(page, (url) => url.pathname === '/admin/riders', 200, { riders: RIDERS });
     if (await page.locator('#refreshMobile').isVisible()) await page.locator('#refreshMobile').click();
     else await page.locator('.desktop-refresh').click();
     await hold.received;
-    await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+    await expect(page.getByLabel('Search riders')).toBeVisible();
     await expect(page.locator('.skeleton')).toHaveCount(0);
     hold.release();
     await expect(page.locator('[data-rider-id]:visible')).toHaveCount(2);
@@ -3713,9 +4036,10 @@ test.describe('staff workspace tools', () => {
     const kpis = page.getByRole('region', { name: 'Subscriptions' });
     await expect(kpis.locator('.kpi').nth(0)).toContainText('48');
     await expect(kpis.locator('.kpi').nth(0)).toContainText('5 set to end at renewal');
-    await expect(kpis.locator('.kpi').nth(1)).toContainText('£314.02');
+    await expect(kpis.locator('.kpi').nth(1)).toContainText('£279.55');
     // Money is always labelled as an estimate until store payouts are imported.
     await expect(kpis.locator('.kpi').nth(1)).toContainText('Estimated revenue');
+    await expect(page.getByText('Store finance reports are not connected.', { exact: false })).toBeVisible();
     await expect(page.locator('.revenue-plans thead')).toContainText('Estimated per month');
     // The CSV export carries the same figures, labelled the same way.
     const download = page.waitForEvent('download');
@@ -3724,7 +4048,7 @@ test.describe('staff workspace tools', () => {
     expect(file.suggestedFilename()).toMatch(/^rider-comms-revenue-by-plan-\d{4}-\d{2}-\d{2}\.csv$/);
     const csv = await (await import('node:fs/promises')).readFile(await file.path(), 'utf8');
     expect(csv).toContain('Estimated monthly revenue (GBP)');
-    expect(csv).toContain('Premium+ annual,App Store,3,0,3.33,9.99');
+    expect(csv).toContain('Premium+ annual,App Store,3,0,3.33,10.00');
     await expect(kpis.locator('.kpi').nth(3)).toContainText('5.0% churn');
     // The trend charts draw once on the page.
     await expect(page.locator('.chart-card').first().locator('path').first()).toBeAttached();
@@ -3732,6 +4056,7 @@ test.describe('staff workspace tools', () => {
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(3)).toContainText('Premium+ annual');
     await expect(rows.nth(3)).toContainText('£3.33');
+    await expect(rows.nth(3)).toContainText('£10.00');
     await expect(page.getByRole('button', { name: 'About Revenue' })).toBeVisible();
     await page.getByRole('combobox', { name: 'Reporting period' }).selectOption('30');
     await expect(kpis.locator('.kpi').nth(2)).toContainText('40');
@@ -4245,7 +4570,7 @@ test('figure pages load into a placeholder of their own shape', async ({ page })
   await signIn(page);
   await mockModerationApi(page);
   await page.goto('/admin.html#riders');
-  await expect(page.getByRole('searchbox', { name: 'Search riders' })).toBeVisible();
+  await expect(page.getByLabel('Search riders')).toBeVisible();
   const hold = await holdApiResponse(page, (url) => url.pathname === '/admin/revenue', 503, { error: 'unavailable' });
   await page.goto('/admin.html#revenue');
   await hold.received;

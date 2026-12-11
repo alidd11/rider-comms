@@ -276,3 +276,13 @@ test('iOS business contact details travel through the existing native search res
   assert.equal(result.place.website, 'https://riverside.example/');
   assert.equal(calls, 1);
 });
+
+test('native iOS repair discovery uses its local text fallback, not the Google proxy', async () => {
+  const bridge = fakeNative();
+  const calls: Parameters<MapKitPlaceBridge['search']>[] = [];
+  bridge.search = async (...args) => { calls.push(args); return [{ ...sample, name: 'Fixture vehicle repair' }]; };
+  const client = new RiderCommsClient('https://example.test',
+    async () => { throw new Error('Unexpected server request'); }, undefined, undefined, createMapKitPlaces(bridge));
+  assert.equal((await client.searchNearbyPlaces(['car_repair'], a)).places[0]?.name, 'Fixture vehicle repair');
+  assert.deepEqual(calls, [['vehicle repair', [], a.lat, a.lon, 5_000]]);
+});

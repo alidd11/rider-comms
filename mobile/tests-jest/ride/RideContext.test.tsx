@@ -414,6 +414,31 @@ test('refreshes the ride and its locations when the app returns to the foregroun
   await waitFor(() => expect(client.updateRideLocation.mock.calls.length).toBeGreaterThan(locationCalls));
 });
 
+test('a delayed older roster reply cannot re-enable sharing after a newer reply turned it off', async () => {
+  const emit = captureAppState();
+  const shared = fakeRide({ shareRideLocation: true, memberIds: [RIDER_ID, 'old-member'] });
+  const stopped = fakeRide({ shareRideLocation: false, memberIds: [RIDER_ID] });
+  let releaseOlder!: (reply: RideResponse) => void;
+  const getRide = jest.fn<Promise<RideResponse>, [string]>()
+    .mockImplementationOnce(() => new Promise(resolve => { releaseOlder = resolve; }))
+    .mockResolvedValue(stopped);
+  const updateRideLocation = jest.fn(async () => ({ locations: [] }));
+  const { result } = await renderRide({ getRide, getCurrentRide: async () => ({ ride: shared }), updateRideLocation });
+  await waitFor(() => expect(getRide).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(updateRideLocation).toHaveBeenCalled());
+
+  await act(async () => { emit('active'); });
+  await waitFor(() => expect(result.current.shareRideLocation).toBe(false));
+  expect(result.current.roster).toEqual([RIDER_ID]);
+  const locationCalls = updateRideLocation.mock.calls.length;
+
+  await act(async () => { releaseOlder(shared); });
+  expect(result.current.shareRideLocation).toBe(false);
+  expect(result.current.roster).toEqual([RIDER_ID]);
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  expect(updateRideLocation).toHaveBeenCalledTimes(locationCalls);
+});
+
 test('setRideLocationSharing reports a server failure', async () => {
   const client = {
     getCurrentRide: jest.fn(async () => ({ ride: fakeRide() })),
@@ -516,7 +541,7 @@ test('a member whose ride ends hears it, without a distance when they never shar
   expect(Alert.alert).toHaveBeenCalledWith('Your ride has ended', expect.stringMatching(/ · 2 riders$/));
 });
 
-test('keeps group membership through a network failure and records one recap on confirmed end', async () => {
+test.each([403, 404])('keeps group membership through a network failure and records one recap on confirmed end (%i)', async (status) => {
   const key = rideHistoryStorageKey(RIDER_ID);
   await AsyncStorage.removeItem(key);
   const memberIds = [RIDER_ID, 'host'];
@@ -542,7 +567,7 @@ test('keeps group membership through a network failure and records one recap on 
   expect(getRide).toHaveBeenCalledTimes(4);
   await act(async () => {
     // Both network replies settle before React commits the end of the ride.
-    confirmEnd(new ApiError(404, { error: 'not_found' }));
+    confirmEnd(new ApiError(status, { error: 'not_found' }));
     releaseDelayedRoster(ride);
   });
   expect(result.current.activeRide).toBeNull();

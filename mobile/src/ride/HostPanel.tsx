@@ -4,11 +4,13 @@
 // once this app has a real map SDK behind it, which costs real money per
 // load. One persistent map, switched by a segment, keeps that to one.
 import * as React from 'react';
+import { RiderStatusBanner } from '../components/RiderStatusBanner';
+import { HeaderGlyphButton } from '../components/ScreenHeader';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { Platform, View, Text, TextInput, Pressable, StyleSheet, ActivityIndicator, ImageBackground, ScrollView, Share, StatusBar, Switch, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { TextInputInstance } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -151,10 +153,7 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
               />
             </Pressable>
             {error ? (
-              <View style={styles.errorBox} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-                <Ionicons name="alert-circle" size={18} color={colors.danger} />
-                <Text style={styles.errorText}>{error}</Text>
-              </View>
+              <RiderStatusBanner tone="error" message={error} />
             ) : null}
             <Pressable accessibilityRole="button"
               accessibilityLabel={loading ? 'Joining ride' : 'Join ride'}
@@ -242,7 +241,7 @@ function RideLocationSharing(): React.JSX.Element {
         />
       </View>
       {failed ? (
-        <Text style={styles.errorText} accessibilityRole="alert">Couldn’t change location sharing. Try again.</Text>
+        <RiderStatusBanner tone="error" message="Couldn’t change location sharing. Try again." />
       ) : null}
     </View>
   );
@@ -342,9 +341,8 @@ function RideHeader({ topInset, onBack, backToMenu }: { topInset: number; onBack
   return (
     <View testID="ride-header" style={[styles.titleRow, { marginTop: topInset + spacing.lg }]}>
       {onBack && (
-        <Pressable accessibilityRole="button" accessibilityLabel={backToMenu ? 'Back to menu' : 'Back to map'} onPress={onBack} hitSlop={8} style={({ pressed }) => [styles.backToMap, pressed && pressedFeedback]} testID="ride-back">
-          <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
-        </Pressable>
+        <HeaderGlyphButton action="back" label={backToMenu ? 'Back to menu' : 'Back to map'} onPress={onBack}
+          hitSlop={8} size={26} style={styles.backToMap} testID="ride-back" />
       )}
       <Text style={styles.screenTitle} accessibilityRole="header" numberOfLines={1}>Ride</Text>
     </View>
@@ -404,8 +402,6 @@ const styles = StyleSheet.create({
   codeSlotText: { fontSize: 22, lineHeight: 26, fontWeight: '800', letterSpacing: 0.5, color: colors.textPrimary },
   codeSlotEmpty: { color: colors.textMuted, fontWeight: '600' },
   codeInputOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: 0.01, color: 'transparent' },
-  errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, backgroundColor: colors.dangerSurface, borderRadius: radii.md, padding: spacing.sm },
-  errorText: { ...type.body, color: colors.danger, flex: 1, fontSize: 14, lineHeight: 19 },
   primaryButton: { minHeight: 50, marginTop: spacing.xs, backgroundColor: colors.accent, borderRadius: radii.lg, alignItems: 'center', justifyContent: 'center' },
   primaryButtonPressed: { backgroundColor: colors.accentPressed },
   primaryButtonDisabled: { backgroundColor: colors.surfaceRaised },

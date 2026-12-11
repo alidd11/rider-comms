@@ -1827,4 +1827,171 @@ export const MIGRATIONS: Migration[] = [
         CHECK (action IN ('auth', 'auth_account', 'signup_ip', 'api', 'ride_join_rider', 'ride_join_ip', 'hazard_create', 'directions', 'places', 'place_suggestions', 'client_error', 'presence', 'verification_resend', 'password_reset_request', 'password_reset_account', 'billing_verify', 'ride_create', 'hideout_create', 'partner_apply', 'support_contact_ip', 'support_contact_global'));
     `,
   },
+  {
+    name: '0103_staff_passkeys',
+    sql: `
+      CREATE TABLE staff_passkeys (
+        credential_id TEXT PRIMARY KEY,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        mfa_generation BIGINT NOT NULL,
+        public_key BYTEA NOT NULL,
+        signature_counter BIGINT NOT NULL CHECK (signature_counter BETWEEN 0 AND 4294967295),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_used_at TIMESTAMPTZ
+      );
+      CREATE INDEX staff_passkeys_owner_idx ON staff_passkeys(rider_id, mfa_generation);
+      CREATE TABLE staff_passkey_challenges (
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL CHECK (purpose IN ('enrol', 'sign-in')),
+        binding TEXT NOT NULL,
+        mfa_generation BIGINT NOT NULL,
+        challenge TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (rider_id, purpose, binding)
+      );
+      CREATE INDEX staff_passkey_challenges_expiry_idx ON staff_passkey_challenges(expires_at);
+    `,
+  },
+  {
+    name: '0107_support_reply_preparations',
+    sql: `
+      CREATE TABLE support_reply_preparations (
+        id UUID PRIMARY KEY,
+        case_id UUID NOT NULL REFERENCES company_cases(id) ON DELETE CASCADE,
+        case_version INTEGER NOT NULL CHECK (case_version >= 1),
+        actor_id TEXT NOT NULL,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        review_fingerprint TEXT NOT NULL UNIQUE CHECK (review_fingerprint ~ '^[0-9a-f]{64}$'),
+        prepared_at BIGINT NOT NULL
+      );
+      CREATE INDEX support_reply_preparations_case_idx ON support_reply_preparations (case_id);
+      CREATE INDEX support_reply_preparations_rider_idx ON support_reply_preparations (rider_id);
+    `,
+  },
+  {
+    name: '0108_rider_passkeys',
+    sql: `
+      CREATE TABLE rider_passkey_credentials (
+        id TEXT PRIMARY KEY,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        public_key BYTEA NOT NULL,
+        counter BIGINT NOT NULL CHECK (counter >= 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_used_at TIMESTAMPTZ
+      );
+      CREATE INDEX rider_passkey_credentials_owner_idx ON rider_passkey_credentials(rider_id);
+      CREATE TABLE rider_passkey_challenges (
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL CHECK (purpose = 'register'),
+        challenge TEXT NOT NULL,
+        session_hash TEXT,
+        expires_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (rider_id, purpose),
+        CHECK ((purpose = 'register') = (session_hash IS NOT NULL))
+      );
+    `,
+  },
+  {
+    name: '0109_support_reply_delivery_claims',
+    sql: `
+      CREATE TABLE support_reply_delivery_claims (
+        preparation_id UUID PRIMARY KEY REFERENCES support_reply_preparations(id) ON DELETE CASCADE,
+        attempt_id UUID NOT NULL UNIQUE,
+        state TEXT NOT NULL DEFAULT 'claimed' CHECK (state IN ('claimed', 'provider_accepted', 'provider_refused', 'unknown')),
+        claimed_at BIGINT NOT NULL,
+        finished_at BIGINT,
+        CHECK ((state = 'claimed') = (finished_at IS NULL))
+      );
+    `,
+  },
+  {
+    name: '0110_support_reply_delivery_outcomes',
+    sql: `
+      UPDATE support_reply_delivery_claims SET state = 'unknown' WHERE state = 'provider_accepted';
+      ALTER TABLE support_reply_delivery_claims
+        DROP CONSTRAINT support_reply_delivery_claims_state_check,
+        ADD CONSTRAINT support_reply_delivery_claims_state_check
+          CHECK (state IN ('claimed', 'not_attempted', 'provider_accepted', 'provider_refused', 'unknown')),
+        ADD COLUMN provider_message_id UUID,
+        ADD CONSTRAINT support_reply_delivery_claims_provider_message_check
+          CHECK ((state = 'provider_accepted') = (provider_message_id IS NOT NULL));
+      CREATE UNIQUE INDEX support_reply_delivery_provider_idx ON support_reply_delivery_claims (provider_message_id)
+        WHERE provider_message_id IS NOT NULL;
+    `,
+  },
+  {
+    name: '0111_rider_support_case_audience',
+    sql: `
+      CREATE TABLE rider_support_case_audience (
+        reference UUID PRIMARY KEY,
+        case_id UUID NOT NULL UNIQUE REFERENCES company_cases(id) ON DELETE CASCADE,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        visible_since BIGINT NOT NULL CHECK (visible_since > 0),
+        withdrawn_at BIGINT CHECK (withdrawn_at IS NULL OR withdrawn_at >= visible_since)
+      );
+      CREATE INDEX rider_support_case_audience_rider_idx ON rider_support_case_audience (rider_id);
+    `,
+  },
+  {
+    name: '0112_rider_support_published_messages',
+    sql: `
+      CREATE TABLE rider_support_published_messages (
+        preparation_id UUID PRIMARY KEY REFERENCES support_reply_preparations(id) ON DELETE CASCADE,
+        audience_reference UUID NOT NULL REFERENCES rider_support_case_audience(reference) ON DELETE CASCADE,
+        published_at BIGINT NOT NULL CHECK (published_at > 0),
+        sealed_body BYTEA NOT NULL CHECK (octet_length(sealed_body) BETWEEN 29 AND 4828)
+      );
+      CREATE INDEX rider_support_published_messages_audience_idx
+        ON rider_support_published_messages (audience_reference, published_at DESC, preparation_id);
+    `,
+  },
+  {
+    name: '0113_audit_rider_support_publication',
+    sql: `
+      ALTER TABLE rate_limit_events DROP CONSTRAINT rate_limit_events_action_check;
+      ALTER TABLE rate_limit_events ADD CONSTRAINT rate_limit_events_action_check
+        CHECK (action IN ('auth', 'auth_account', 'signup_ip', 'api', 'ride_join_rider', 'ride_join_ip', 'hazard_create', 'directions', 'places', 'place_suggestions', 'client_error', 'presence', 'verification_resend', 'password_reset_request', 'password_reset_account', 'billing_verify', 'ride_create', 'hideout_create', 'partner_apply', 'support_contact_ip', 'support_contact_global', 'staff_support_publish'));
+      ALTER TABLE company_case_events DROP CONSTRAINT company_case_events_event_check;
+      ALTER TABLE company_case_events ADD CONSTRAINT company_case_events_event_check
+        CHECK (event IN ('created', 'note', 'assigned', 'released', 'status', 'priority', 'target', 'support_reply_published'));
+    `,
+  },
+  {
+    name: '0114_support_notification_fixture_outbox',
+    sql: `
+      CREATE TABLE support_notification_fixture_outbox (
+        preparation_id UUID PRIMARY KEY REFERENCES rider_support_published_messages(preparation_id) ON DELETE CASCADE,
+        routing_fingerprint BYTEA NOT NULL CHECK (octet_length(routing_fingerprint) = 32),
+        state TEXT NOT NULL DEFAULT 'pending'
+          CHECK (state IN ('pending','claimed','suppressed','accepted','refused','unknown'))
+      );
+    `,
+  },
+  {
+    name: '0115_rider_support_fixture_follow_ups',
+    sql: `
+      CREATE TABLE rider_support_fixture_follow_ups (
+        audience_reference UUID NOT NULL REFERENCES rider_support_case_audience(reference) ON DELETE CASCADE,
+        submission_id UUID NOT NULL,
+        created_at BIGINT NOT NULL CHECK (created_at > 0),
+        sealed_body BYTEA NOT NULL CHECK (octet_length(sealed_body) BETWEEN 29 AND 4828),
+        PRIMARY KEY (audience_reference, submission_id)
+      );
+      CREATE INDEX rider_support_fixture_follow_ups_created_idx
+        ON rider_support_fixture_follow_ups (audience_reference, created_at DESC);
+    `,
+  },
+  {
+    name: '0116_rider_passkey_signin',
+    sql: `
+      CREATE TABLE rider_passkey_signin_challenges (
+        challenge TEXT PRIMARY KEY,
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX rider_passkey_signin_expiry_idx ON rider_passkey_signin_challenges(expires_at);
+      ALTER TABLE account_sessions DROP CONSTRAINT account_sessions_sign_in_method_check;
+      ALTER TABLE account_sessions ADD CONSTRAINT account_sessions_sign_in_method_check
+        CHECK (sign_in_method IN ('password', 'apple', 'passkey'));
+    `,
+  },
 ];

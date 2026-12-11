@@ -159,7 +159,7 @@ ${bodyHtml}
   <footer class="site-foot">
     <div class="site-inner">
       <nav aria-label="Footer">${PAGES.map((entry) => `<a href="${entry.output}">${entry.title}</a>`).join('')}</nav>
-      <p>© ${new Date(updatedYear(updated)).getFullYear()} Rider Comms · <a href="./">Open the web app</a></p>
+      <p>© ${new Date(updatedYear(updated)).getFullYear()} Rider Comms · <a href="https://btslabs.co.uk/apps/rider-comms/">Rider Comms at BTS Labs</a></p>
     </div>
   </footer>
 </body>

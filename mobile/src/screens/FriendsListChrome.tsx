@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { Pressable, RefreshControl, ScrollView, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing } from '../theme';
+import { Pressable, RefreshControl, ScrollView, TextInput, View, type ScrollViewInstance } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { colors } from '../theme';
 import { ScreenHeaderAction } from '../components/ScreenHeader';
 import { styles } from './FriendsScreen.styles';
 
@@ -39,8 +39,8 @@ export function FriendsSearchTools({ query, onChangeQuery, addOpen, onToggleAdd 
   );
 }
 
-export function FriendsListScroll({ topInset, loading, onRefresh, children }: React.PropsWithChildren<{
-  topInset: number;
+export function FriendsListScroll({ scrollRef, loading, onRefresh, children }: React.PropsWithChildren<{
+  scrollRef?: { current: ScrollViewInstance | null };
   loading: boolean;
   onRefresh: () => void;
 }>): React.JSX.Element {
@@ -50,6 +50,8 @@ export function FriendsListScroll({ topInset, loading, onRefresh, children }: Re
   return (
     <ScrollView
       testID="friends-list-scroll"
+      ref={scrollRef}
+      style={styles.listViewport}
       onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
       onContentSizeChange={(_width, height) => setContentHeight(height)}
       scrollEnabled={needsScroll}
@@ -57,7 +59,7 @@ export function FriendsListScroll({ topInset, loading, onRefresh, children }: Re
       alwaysBounceHorizontal={false}
       overScrollMode="auto"
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={[styles.scroll, { paddingTop: topInset + spacing.md }]}
+      contentContainerStyle={styles.scroll}
       refreshControl={<RefreshControl enabled={needsScroll} refreshing={needsScroll && loading} onRefresh={onRefresh} tintColor={colors.accent} />}
     >
       {children}

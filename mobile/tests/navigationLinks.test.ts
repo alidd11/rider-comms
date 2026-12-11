@@ -153,3 +153,12 @@ describe('navigation handoff URLs', () => {
     }), false);
   });
 });
+
+it('returns control to Rider Comms when the maps app fails to open', async () => {
+  const calls: string[] = [];
+  assert.equal(await openNavigationUrl('https://maps.apple.com/?daddr=51.5%2C-0.1', {
+    async canOpenURL() { return true; },
+    async openURL(url) { calls.push(url); throw new Error('fixture: OS could not open maps'); },
+  }), false);
+  assert.equal(calls.length, 1);
+});

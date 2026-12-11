@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { rideHistoryLine, type RideHistoryEntry } from '@rider-comms/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useSettings } from '../settings/SettingsContext';
@@ -12,7 +12,8 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { menuChrome } from '../components/menuChrome';
-import { RiderAvatar } from '../components/RiderAvatar';
+import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
+import { RiderProfileIdentity } from '../components/RiderProfileIdentity';
 
 /** The rider's last few finished rides, kept on this device (PWA:
  * #recentRides on the Ride screen). Nothing shows until there's one. */
@@ -50,7 +51,7 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
   const editProfile = (
     <Pressable testID="ride-history-edit-profile" accessibilityRole="button" accessibilityLabel="Edit profile"
       onPress={() => navigation.navigate('SettingsPage', { page: 'editProfile' })}
-      style={({ pressed }) => [styles.profileAction, isIOS && styles.profileIconAction, pressed && pressedFeedback]}>
+      style={({ pressed }) => [isIOS ? menuChrome.headerControl : styles.profileAction, pressed && pressedFeedback]}>
       <RiderActionGlyph action="edit" androidSize={18} />
       {!isIOS ? <Text style={styles.actionCopy}>Edit profile</Text> : null}
     </Pressable>
@@ -63,16 +64,9 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
         onLayout={event => setViewportHeight(event.nativeEvent.layout.height)}
         onContentSizeChange={(_width, height) => setContentHeight(height)}
         contentContainerStyle={[menuChrome.insetContent, styles.pageContent, { paddingBottom: insets.bottom + spacing.lg }]}>
-        <View style={styles.profileHero} testID="ride-history-profile-hero">
-          <View style={styles.identity} testID="ride-history-profile-identity">
-            <RiderAvatar avatarId={avatarId} size={64} />
-            <View style={styles.identityText}>
-              <Text accessibilityRole="header" style={styles.profileName}>{displayName}</Text>
-              <Text style={menuChrome.profileHandle}>{handle}</Text>
-            </View>
-            {isIOS ? editProfile : null}
-          </View>
-          {bio ? <Text style={styles.row}>{bio}</Text> : null}
+        <View style={[menuChrome.card, styles.profileHero]} testID="ride-history-profile-hero">
+          <RiderProfileIdentity avatarId={avatarId} displayName={displayName} handle={handle} bio={bio}
+            action={isIOS ? editProfile : undefined} testID="ride-history-profile-identity" />
           {!isIOS || hasConnectedProfiles ? <View style={styles.profileActions}>
             {!isIOS ? editProfile : null}
             {hasConnectedProfiles ? (
@@ -115,26 +109,19 @@ function RideHistoryRow({ entry, unit, now, divided }: { entry: RideHistoryEntry
   const rideType = guided ? partyOrType : 'Group ride';
   const distance = recordedDistance ?? (entry.distanceMeters === null ? 'Distance not recorded'
     : entry.distanceMeters === 0 ? `0 ${unit}` : `<0.1 ${unit}`);
-  const metrics: Array<[string, 'time-outline' | 'speedometer-outline' | 'people-outline']> = [
-    [duration, 'time-outline'],
-    [distance, 'speedometer-outline'],
-  ];
-  if (!guided) metrics.push([partyOrType, 'people-outline']);
+  const metrics = guided ? [duration, distance] : [duration, distance, partyOrType];
   return (
     <View style={[styles.historyRow, divided && styles.historyDivider]} testID="profile-ride-row">
-      <View style={Platform.OS === 'ios' ? styles.ledgerIcon : [menuChrome.iconTile, styles.rideIcon]}>
-        <Ionicons name={entry.kind === 'guided_nearby' ? 'mic-outline' : guided ? 'navigate-outline' : 'people-outline'} size={20} color={colors.accentInk} accessible={false} />
+      <View style={[menuChrome.iconTile, styles.rideIcon]}>
+        {entry.kind === 'guided_nearby'
+          ? <NearbyRidersIcon size={20} color={colors.accentInk} />
+          : <Ionicons name={guided ? 'navigate-outline' : 'people-outline'} size={20} color={colors.accentInk} accessible={false} />}
       </View>
       <View style={styles.identityText}>
         <Text style={styles.historyTitle}>{rideType}</Text>
         <Text style={styles.storageLabel}>{date}</Text>
         <View style={styles.metrics}>
-          {metrics.map(([value, icon]) => (
-            <View key={icon} style={styles.metric}>
-              <Ionicons name={icon} size={14} color={colors.textSecondary} accessible={false} />
-              <Text style={styles.metricValue}>{value}</Text>
-            </View>
-          ))}
+          {metrics.map((value) => <Text key={value} style={styles.metricValue}>{value}</Text>)}
         </View>
       </View>
     </View>
@@ -145,13 +132,10 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
   pageHeader: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: spacing.lg },
   pageContent: { gap: spacing.lg },
-  profileHero: { paddingTop: spacing.md, paddingBottom: spacing.lg, gap: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  profileHero: { padding: spacing.md, gap: spacing.sm },
   identityText: { flex: 1, minWidth: 0, gap: 3 },
-  profileName: { ...type.heading, color: colors.textPrimary, fontSize: 26, lineHeight: 32 },
   profileActions: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap', paddingTop: spacing.xs },
   profileAction: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '100%', minHeight: MIN_TOUCH_TARGET, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radii.pill, backgroundColor: colors.surfaceRaised },
-  profileIconAction: { width: MIN_TOUCH_TARGET, paddingHorizontal: 0, justifyContent: 'center' },
   actionCopy: { ...type.subheading, color: colors.textPrimary, flexShrink: 1 },
   historySection: { gap: spacing.sm },
   historyHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: spacing.xs },
@@ -162,11 +146,9 @@ const styles = StyleSheet.create({
   historyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingVertical: spacing.md },
   historyDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   historyTitle: { ...type.subheading, color: colors.textPrimary },
-  ledgerIcon: { width: 24, minHeight: 24, alignItems: 'center', justifyContent: 'center' },
-  rideIcon: { width: 40, height: 40 },
+  rideIcon: { flexShrink: 0, width: 36, height: 36 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm, rowGap: spacing.xs, marginTop: spacing.xs },
-  metric: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 4 },
-  metricValue: { ...type.caption, color: colors.textSecondary, flexShrink: 1 },
+  metricValue: { ...type.caption, color: colors.textSecondary, maxWidth: '100%' },
   empty: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md },
   card: { gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface },
   title: { ...type.subheading, color: colors.textPrimary, fontSize: 18, lineHeight: 22, fontWeight: '800' },

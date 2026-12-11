@@ -1,3 +1,4 @@
+import type { MapDeviceFix } from './useMapDeviceLocation';
 import * as React from 'react';
 import { Alert, Platform } from 'react-native';
 import * as Location from 'expo-location';
@@ -151,6 +152,15 @@ function routeErrorMessage(error: unknown): string | undefined {
   return undefined;
 }
 
+type RouteStartOptions = {
+  preview?: boolean;
+  origin?: { lat: number; lon: number } | null;
+  resolveOrigin?: () => Promise<{ lat: number; lon: number } | null>;
+  onFailure?: (message: string) => void;
+};
+export type RoutePreviewStopAction = { index: number; action: 'earlier' | 'later' | 'remove' };
+export type RoutePreviewStopIssue = RoutePreviewStopAction & { message: string };
+
 /** The ways there, shown before Start (RoutePreviewSheet). */
 export interface RoutePreview {
   target: NavigationTarget;
@@ -199,9 +209,11 @@ export interface InAppNavigation {
   dismissNavigationArrival: () => void;
   /** Plans the way there. Parked, it opens the route preview (the ways
    * there, then Start); with `preview: false` it starts on the fastest. */
-  startInAppNavigation: (target: NavigationTarget, options?: { preview?: boolean; origin?: { lat: number; lon: number } | null }) => Promise<void>;
+  startInAppNavigation: (target: NavigationTarget, options?: RouteStartOptions) => Promise<void>;
   /** The ways there before Start, as in Google Maps and Waze. */
   routePreview: RoutePreview | null;
+  routePreviewStopIssue: RoutePreviewStopIssue | null;
+  dismissRoutePreviewStopIssue: () => void;
   chooseRoutePreview: (index: number) => void;
   startRoutePreview: () => void;
   closeRoutePreview: () => void;
@@ -213,7 +225,7 @@ export interface InAppNavigation {
   setRoutePreviewStyle: (style: RouteStyle) => Promise<boolean>;
   /** Takes the stop added before Start back out; false if no way comes back. */
   removeRoutePreviewStop: () => Promise<boolean>;
-  startCuratedNavigation: (route: CuratedRoute) => Promise<void>;
+  startCuratedNavigation: (route: CuratedRoute, onFailure?: (message: string) => void) => Promise<void>;
   curatedRemainingStops: CuratedNavigationStop[];
   curatedStopPins: readonly (CuratedNavigationStop & { badge: 'S' | number })[];
   stopFollowingRoute: () => void;
@@ -259,7 +271,7 @@ export function useInAppNavigation(
   currentLocation: { lat: number; lon: number } | null,
   currentLocationAccuracyRef: React.RefObject<number | null>,
   requestCurrentLocation: (showSettingsPrompt: boolean, accuracy?: Location.Accuracy) => Promise<{ lat: number; lon: number; accuracyMeters?: number | null } | null>,
-  setCurrentLocation: (location: { lat: number; lon: number }) => void,
+  publishFix: (fix: MapDeviceFix) => unknown,
   setSelectedPlace: (place: null) => void,
   setNavigationTarget: (target: null) => void,
   setSelectedHazardId: (id: null) => void,
@@ -288,6 +300,12 @@ export function useInAppNavigation(
   const routePlanRequest = React.useRef(0);
   React.useEffect(() => () => { routePlanRequest.current += 1; }, []);
   const routePreviewRef = React.useRef(routePreview);
+  const [routePreviewStopIssue, setRoutePreviewStopIssue] = React.useState<RoutePreviewStopIssue | null>(null);
+  const previewStopIssueVersion = React.useRef(0);
+  const dismissRoutePreviewStopIssue = React.useCallback(() => {
+    previewStopIssueVersion.current += 1;
+    setRoutePreviewStopIssue(null);
+  }, []);
   routePreviewRef.current = routePreview;
   // Set once planRoutePreview exists (below), for adding a stop before Start.
   const planRoutePreviewRef = React.useRef<(avoidance: RouteAvoidance, style: RouteStyle, stops?: readonly NavigationStop[]) => Promise<boolean>>(async () => false);
@@ -813,22 +831,28 @@ export function useInAppNavigation(
     next: readonly NavigationStop[],
     failure: string,
     inlineFailure = false,
+    owner?: RoutePreviewStopAction,
   ): Promise<boolean> => {
     const planning = routePreviewRef.current;
     if (!planning || stopEditPending.current || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
     stopEditPending.current = true;
     setEditingRouteStops(true);
+    dismissRoutePreviewStopIssue();
+    const issueVersion = previewStopIssueVersion.current;
     try {
       const applied = await planRoutePreviewRef.current(routeAvoidanceRef.current, planning.style, next);
-      if (!applied && !inlineFailure && routePreviewRef.current === planning && !stopEditingLocked.current) {
-        Alert.alert(failure, 'The route shown is unchanged. Try again.');
+      if (!applied && !inlineFailure && routePreviewRef.current === planning && !stopEditingLocked.current
+        && issueVersion === previewStopIssueVersion.current) {
+        const detail = 'The route shown is unchanged. Try again.';
+        if (Platform.OS === 'ios' && owner) setRoutePreviewStopIssue({ ...owner, message: `${failure}. ${detail}` });
+        else Alert.alert(failure, detail);
       }
       return applied;
     } finally {
       stopEditPending.current = false;
       setEditingRouteStops(false);
     }
-  }, []);
+  }, [dismissRoutePreviewStopIssue]);
 
   const addNavigationStop = React.useCallback((place: { lat: number; lon: number; name: string }, options?: { inlineFailure: boolean }): Promise<boolean> => {
     const planning = !activeRoute && routePreviewRef.current;
@@ -856,7 +880,7 @@ export function useInAppNavigation(
     const stop = existing[index];
     if (!stop) return Promise.resolve(false);
     const next = existing.filter((_, current) => current !== index);
-    return planning ? editPreviewStops(next, 'Couldn’t remove the stop')
+    return planning ? editPreviewStops(next, 'Couldn’t remove the stop', false, { index, action: 'remove' })
       : editNavigationStops(next, `Removed ${stop.label}.`, 'Couldn’t remove the stop. Try again.');
   }, [activeRoute, editNavigationStops, editPreviewStops]);
 
@@ -867,7 +891,7 @@ export function useInAppNavigation(
     if (!existing[index] || !existing[other]) return Promise.resolve(false);
     const next = [...existing];
     [next[index], next[other]] = [existing[other]!, existing[index]!];
-    return planning ? editPreviewStops(next, 'Couldn’t reorder the stops')
+    return planning ? editPreviewStops(next, 'Couldn’t reorder the stops', false, { index, action: direction < 0 ? 'earlier' : 'later' })
       : editNavigationStops(next, 'Stops reordered.', 'Couldn’t reorder the stops. Try again.');
   }, [activeRoute, editNavigationStops, editPreviewStops]);
 
@@ -894,16 +918,21 @@ export function useInAppNavigation(
 
   const startInAppNavigation = React.useCallback(async (
     target: NavigationTarget,
-    { preview = true, origin: freshOrigin }: { preview?: boolean; origin?: { lat: number; lon: number } | null } = {},
+    { preview = true, origin: freshOrigin, resolveOrigin, onFailure }: RouteStartOptions = {},
   ): Promise<void> => {
     const request = ++routePlanRequest.current;
     const routing = nextTripRouting();
+    dismissRoutePreviewStopIssue();
     previewReplanning.current = true;
     setNavigationLoading(true);
     setNavigationNotice(null);
     try {
-      const fix = freshOrigin ?? currentLocation ?? await requestCurrentLocation(true);
-      if (!fix || request !== routePlanRequest.current) return;
+      const fix = resolveOrigin ? await resolveOrigin() : freshOrigin ?? currentLocation ?? await requestCurrentLocation(true);
+      if (request !== routePlanRequest.current) return;
+      if (!fix) {
+        if (resolveOrigin) onFailure?.('Couldn’t confirm your current location. Try again when you have a GPS signal.');
+        return;
+      }
       const origin = { lat: fix.lat, lon: fix.lon };
       const planned = await getRouteThroughStops(origin, target, null, [], routing);
       if (request !== routePlanRequest.current || routing.mode !== modeRef.current
@@ -941,16 +970,18 @@ export function useInAppNavigation(
         : routeErrorCode === 'directions_no_route'
           ? 'No driving route was found for that destination.'
           : 'Couldn’t plan that route. Try again or choose another navigation app.');
-      Alert.alert('Couldn’t start navigation', routeErrorCode === 'apple_ferry_avoidance_unavailable'
+      const detail = routeErrorCode === 'apple_ferry_avoidance_unavailable'
         ? 'Apple Maps routing doesn’t support avoiding ferries. Your preference is unchanged. If a ferry is acceptable, turn off Avoid ferries in Settings → Map & navigation and try again.'
-        : message);
+        : message;
+      if (Platform.OS === 'ios' && onFailure) onFailure(detail);
+      else Alert.alert('Couldn’t start navigation', detail);
     } finally {
       if (request === routePlanRequest.current) {
         previewReplanning.current = false;
         setNavigationLoading(false);
       }
     }
-  }, [applyInAppRoute, clearPlaceCards, currentLocation, fitPreview, getRouteThroughStops, nextTripRouting, requestCurrentLocation, setNavigationStop, updateCuratedStops]);
+  }, [applyInAppRoute, clearPlaceCards, currentLocation, dismissRoutePreviewStopIssue, fitPreview, getRouteThroughStops, nextTripRouting, requestCurrentLocation, setNavigationStop, updateCuratedStops]);
 
   const chooseRoutePreview = React.useCallback((index: number) => {
     const current = routePreviewRef.current;
@@ -966,8 +997,9 @@ export function useInAppNavigation(
     previewReplanning.current = false;
     routePreviewRef.current = null;
     setRoutePreview(null);
+    dismissRoutePreviewStopIssue();
     setNavigationLoading(false);
-  }, []);
+  }, [dismissRoutePreviewStopIssue]);
 
 
   /** Replans the preview: the riding style
@@ -1034,7 +1066,7 @@ export function useInAppNavigation(
 
   /** Start the *complete* curated itinerary, including the start checkpoint,
    * not a route to its first coordinate. No external navigation handoff. */
-  const startCuratedNavigation = React.useCallback(async (route: CuratedRoute): Promise<void> => {
+  const startCuratedNavigation = React.useCallback(async (route: CuratedRoute, onFailure?: (message: string) => void): Promise<void> => {
     // A fresh location fix is required before deciding whether the first
     // checkpoint has already been reached.
     const fix = await requestCurrentLocation(true, Location.Accuracy.High);
@@ -1061,7 +1093,9 @@ export function useInAppNavigation(
       setNavigationTarget(null);
       setSelectedHazardId(null);
     } catch (error) {
-      Alert.alert('Couldn’t plan the scenic route', routeErrorMessage(error) ?? 'Couldn’t calculate the full route through every planned stop. Check road conditions and try again.');
+      const detail = routeErrorMessage(error) ?? 'Couldn’t calculate the full route through every planned stop. Check road conditions and try again.';
+      if (Platform.OS === 'ios' && onFailure) onFailure(detail);
+      else Alert.alert('Couldn’t plan the scenic route', detail);
     } finally {
       setNavigationLoading(false);
     }
@@ -1136,8 +1170,15 @@ export function useInAppNavigation(
     let subscription: NavigationLocationWatch | null = null;
     // Map matching (shared/src/navigationPuck.ts): the whole route as one
     // measured path, and how far along it the last fix matched.
-    const puckPath = buildNavigationPathIndex(activeRoute.steps.flatMap((step) => step.coordinates));
+    // The iPhone's trimmed blue line and traffic both use the provider's
+    // complete route. Stitching turn steps can skip vertices or cut across
+    // a roundabout, and its progress distances don't match the traffic line.
+    // Android keeps its existing matching and rendering behavior.
+    const puckPath = buildNavigationPathIndex(Platform.OS === 'ios'
+      ? activeRoute.coordinates
+      : activeRoute.steps.flatMap((step) => step.coordinates));
     let puckAlongMeters: number | null = null;
+    let previousSnappedAlong: number | null = null;
     let lineFromMeters: number | null = null;
     setRouteLineAhead(null);
     setRouteLineFromMeters(null);
@@ -1159,7 +1200,7 @@ export function useInAppNavigation(
             // turn/arrival, or claim the rider is stationary.
             navOffRouteSince.current = null;
             arrivalStoppedSince.current = null;
-            currentLocationAccuracyRef.current = null;
+            if (Platform.OS !== 'ios') currentLocationAccuracyRef.current = null;
             setNavigationSpeedMps(null);
             setNavigationNotice(navigationGpsNotice(navGpsTracker.current.markWeakSignal(fixAt)));
             return;
@@ -1176,8 +1217,7 @@ export function useInAppNavigation(
             trip: recordNavigationTripFix(tripRef.current.trip, { ...raw, accuracyMeters: position.coords.accuracy }),
           };
         }
-        currentLocationAccuracyRef.current = position.coords.accuracy ?? Number.POSITIVE_INFINITY;
-        setCurrentLocation(raw);
+        publishFix({ ...raw, accuracyMeters: position.coords.accuracy ?? Number.POSITIVE_INFINITY, recordedAt: fixAt });
         const speed = Number.isFinite(position.coords.speed) && Number(position.coords.speed) >= 0
           ? Number(position.coords.speed)
           : null;
@@ -1193,6 +1233,8 @@ export function useInAppNavigation(
           speedMps: speed,
         }, puckAlongMeters);
         puckAlongMeters = match.distanceAlongMeters;
+        const snappedAdvance = previousSnappedAlong === null ? null : match.distanceAlongMeters - previousSnappedAlong;
+        previousSnappedAlong = match.snapped ? match.distanceAlongMeters : null;
         // Trim the ridden part of the line every few metres.
         if (match.snapped && (lineFromMeters === null || Math.abs(match.distanceAlongMeters - lineFromMeters) >= 5)) {
           const ahead = navigationPathAhead(puckPath, match.distanceAlongMeters);
@@ -1400,7 +1442,18 @@ export function useInAppNavigation(
           if (Platform.OS === 'ios') navOffRouteSince.current = null;
           return;
         }
-        if (routeStatus === 'on' && !clearIosDeparture) {
+        // Apple may provide a curved route even where turn steps cut across
+        // the roundabout. Only trust the full route here on consecutive,
+        // tightly matching fixes with plausible forward progress and heading.
+        const heading = position.coords.heading;
+        const followsRoundaboutCurve = Platform.OS === 'ios' && match.snapped
+          && speed !== null && speed >= 4 && accuracy != null && accuracy <= 8
+          && heading != null && Number.isFinite(heading) && heading >= 0
+          && match.offsetMeters <= accuracy && snappedAdvance !== null
+          && snappedAdvance >= 0 && snappedAdvance <= speed * 4 + 40
+          && [effectiveStep, nextRouteStep].some((step) => step
+            && (step.maneuver?.startsWith('roundabout') || /\broundabout\b/i.test(step.instruction)));
+        if (followsRoundaboutCurve || (routeStatus === 'on' && !clearIosDeparture)) {
           navOffRouteSince.current = null;
           return;
         }
@@ -1434,7 +1487,7 @@ export function useInAppNavigation(
       if (cancelled) return;
       const health = navGpsTracker.current.markUnavailable(permission?.granted === false);
       navOffRouteSince.current = null;
-      currentLocationAccuracyRef.current = null;
+      if (Platform.OS !== 'ios') currentLocationAccuracyRef.current = null;
       setNavigationSpeedMps(null);
       setNavigationNotice(navigationGpsNotice(health));
     });
@@ -1450,7 +1503,7 @@ export function useInAppNavigation(
     // so muting or advancing a step doesn't tear down and re-subscribe the
     // GPS watcher.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRoute, currentLocationAccuracyRef, finishInAppNavigation, navigationDestination, setCurrentLocation, setNavigationStop, setNavigationStops, unitSystem, updateCuratedStops]);
+  }, [activeRoute, currentLocationAccuracyRef, finishInAppNavigation, navigationDestination, publishFix, setNavigationStop, setNavigationStops, unitSystem, updateCuratedStops]);
 
   const dismissNavigationArrival = React.useCallback(() => setNavigationArrival(null), []);
 
@@ -1505,6 +1558,8 @@ export function useInAppNavigation(
     stopFollowingRoute,
     resumeFollowingRoute,
     routePreview: routePreview ? { target: routePreview.target, style: routePreview.style, mode: routePreview.mode, routes: routePreview.routes, choices: routePreview.choices, index: routePreview.index, stop: routePreview.stop, stops: routePreview.stops } : null,
+    routePreviewStopIssue,
+    dismissRoutePreviewStopIssue,
     chooseRoutePreview,
     startRoutePreview,
     closeRoutePreview,

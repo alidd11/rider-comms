@@ -1,6 +1,6 @@
-import { bearerToken, consumeRateLimit, rateLimitSubject, readJsonBody, sendEmpty, sendJson } from '../serverHttp.ts';
+import { bearerToken, consumeRateLimit, rateLimitSubject, readJsonBody, RequestError, sendEmpty, sendJson } from '../serverHttp.ts';
 import { exportRiderData } from '../accountExport.ts';
-import type { createAppleSignInService } from '../appleSignInService.ts';
+import type { createAppleSignInService, AppleLinkService } from '../appleSignInService.ts';
 import { AppleChallengeRejectedError } from '../appleSignInChallenge.ts';
 import { AppleIdentityError } from '../appleIdentity.ts';
 import { TERMS_VERSION } from '../authStore.ts';
@@ -9,7 +9,7 @@ import type { RouteContext } from './context.ts';
 
 type AppleStepUp = Pick<ReturnType<typeof createAppleSignInService>, 'sessionMethod' | 'issueStepUp' | 'confirmStepUp' | 'recentlyConfirmed'>;
 
-export async function handleAccountRoutes(ctx: RouteContext, appleStepUp?: AppleStepUp): Promise<unknown> {
+export async function handleAccountRoutes(ctx: RouteContext, appleStepUp?: AppleStepUp, appleLink?: AppleLinkService): Promise<unknown> {
   const { req, res, url, actorId, authStore, accountDeletionStore, rateLimitStore } = ctx;
   const methodAndScope = async () => {
     if (!appleStepUp) return { method: 'password' as const };
@@ -39,6 +39,45 @@ export async function handleAccountRoutes(ctx: RouteContext, appleStepUp?: Apple
       const invalid = error instanceof AppleChallengeRejectedError ||
         (error instanceof AppleIdentityError && error.code === 'invalid_apple_credential');
       return sendJson(res, invalid ? 403 : 503, { error: invalid ? 'apple_confirmation_failed' : 'apple_unavailable' });
+    }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/auth/apple/link/status') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!appleLink) return sendJson(res, 404, { error: 'apple_unavailable' });
+    const sessionId = await authStore.sessionIdForToken(bearerToken(req));
+    const status = sessionId
+      ? await appleLink.linkStatus({ purpose: 'link', riderId: actorId, sessionId })
+      : 'unavailable';
+    return sendJson(res, 200, { status });
+  }
+
+  if (req.method === 'POST' && (url.pathname === '/auth/apple/link/challenge' || url.pathname === '/auth/apple/link/complete')) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!appleLink) return sendJson(res, 404, { error: 'apple_unavailable' });
+    if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('rider', actorId), 'auth'))) return true;
+    try {
+      const sessionId = await authStore.sessionIdForToken(bearerToken(req));
+      if (!sessionId) return sendJson(res, 403, { error: 'apple_link_not_available_for_session' });
+      const scope = { purpose: 'link' as const, riderId: actorId, sessionId };
+      if (!await appleLink.canLink(scope)) return sendJson(res, 403, { error: 'apple_link_not_available_for_session' });
+      if (url.pathname.endsWith('/challenge')) return sendJson(res, 200, await appleLink.issueLink(scope));
+      const { challengeId, identityToken, authorizationCode } = await readJsonBody(req);
+      const validToken = (value: unknown, max: number) =>
+        typeof value === 'string' && value.length > 0 && value.length <= max && !/\s/.test(value);
+      if (typeof challengeId !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(challengeId) ||
+          !validToken(identityToken, 16_384) || !validToken(authorizationCode, 2_048)) {
+        return sendJson(res, 400, { error: 'invalid_apple_credential' });
+      }
+      const connected = await appleLink.completeLink(scope, { challengeId, identityToken, authorizationCode });
+      return connected
+        ? sendJson(res, 200, { connected: true })
+        : sendJson(res, 409, { error: 'apple_link_not_completed' });
+    } catch (error) {
+      if (error instanceof RequestError) return sendJson(res, error.status, { error: 'invalid_apple_credential' });
+      const invalid = error instanceof AppleChallengeRejectedError ||
+        (error instanceof AppleIdentityError && error.code === 'invalid_apple_credential');
+      return sendJson(res, invalid ? 403 : 503, { error: invalid ? 'apple_link_not_completed' : 'apple_unavailable' });
     }
   }
 

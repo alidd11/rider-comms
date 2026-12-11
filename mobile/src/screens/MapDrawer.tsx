@@ -5,7 +5,7 @@ import { AccessibilityInfo, Alert, Animated, Easing, PanResponder, Platform, Pre
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LayoutChangeEvent, StyleProp, ViewStyle } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { resolveSavedApplePlace } from '../api/nativeMapKitPlaces';
 import type { PlaceResult } from '../api/places';
@@ -15,7 +15,7 @@ import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
 import { colors, darkColors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
-import { PlaceSearchBar } from './PlaceSearchBar';
+import { NearbyDiscovery, PlaceSearchBar } from './PlaceSearchBar';
 import { useMapSheetSurface } from './mapSheetSurface';
 import { PlaceBadge } from '../components/PlaceBadge';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
@@ -24,14 +24,11 @@ import type { PlaceSearchHandle } from './PlaceSearchBar';
 const SLIDE_THRESHOLD = 30;
 /** An open drawer stays open unless pulled down further than this. */
 const CLOSE_THRESHOLD = 60;
-/** The recent list's tallest; it scrolls beyond this. */
 /** Pulled up, the drawer stops this far below the safe area, clear of the
  * rider's avatar and the status chip (PWA: the same gap under the avatar). */
 const OPEN_TOP_CLEARANCE = 96;
 /** Short screens still get a usable open drawer. */
 const MIN_OPEN_HEIGHT = 240;
-/** One short empty-state message should not cover the map. */
-const INITIAL_EMPTY_CONTENT_HEIGHT = 70;
 const SETTLE_MS = 220;
 
 export interface MapDrawerProps {
@@ -47,16 +44,18 @@ export interface MapDrawerProps {
   onPeekHeight: (height: number) => void;
   bottomInset: number;
   destinationSearchRequest?: number;
+  /** Gives the focused map's Android back handler first refusal on inline search. */
+  searchHandleRef?: React.RefObject<PlaceSearchHandle | null>;
   style?: StyleProp<ViewStyle>;
 }
 
 /**
  * The Where to drawer at the bottom of the map (PWA: #mapDrawer). At rest:
  * search, Group Ride, Home, Work and nearby petrol. Slide it up or tap
- * its handle for recent places.
+ * its handle for Discover nearby and recents.
  */
 export function MapDrawer({
-  near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style, destinationSearchRequest = 0,
+  near, onRequestLocation, onSelectPlace, onRouteToPlace, onGroupRide, open, onOpenChange, onPeekHeight, bottomInset, style, destinationSearchRequest = 0, searchHandleRef,
 }: MapDrawerProps): React.JSX.Element {
   const { night } = useNavigationPalette();
   const drawerStyles = night ? nightStyles : styles;
@@ -65,14 +64,15 @@ export function MapDrawer({
   const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
   const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace: saveSavedPlace } = useSavedPlaces(riderId);
-  const searchRef = React.useRef<PlaceSearchHandle>(null);
+  const ownSearchRef = React.useRef<PlaceSearchHandle>(null);
+  const searchRef = searchHandleRef ?? ownSearchRef;
   const [searchShowing, setSearchShowing] = React.useState(false);
   const handledSearchRequest = React.useRef(destinationSearchRequest);
   React.useEffect(() => {
     if (destinationSearchRequest === handledSearchRequest.current) return;
     handledSearchRequest.current = destinationSearchRequest;
     searchRef.current?.open();
-  }, [destinationSearchRequest]);
+  }, [destinationSearchRequest, searchRef]);
 
   // Home and Work: start the route, or choose the place the first time
   // (they can also be set in Settings, Map & navigation).
@@ -126,12 +126,8 @@ export function MapDrawer({
   const badgeSize = compact ? 26 : 30;
   const insets = useSafeAreaInsets();
   const [peekHeight, setPeekHeight] = React.useState(0);
-  const maxOpenHeight = Math.max(MIN_OPEN_HEIGHT, Math.round(windowHeight - insets.top - OPEN_TOP_CLEARANCE - peekHeight));
-  const [emptyContentHeight, setEmptyContentHeight] = React.useState(INITIAL_EMPTY_CONTENT_HEIGHT);
+  const openHeight = Math.max(MIN_OPEN_HEIGHT, Math.round(windowHeight - insets.top - OPEN_TOP_CLEARANCE - peekHeight));
   const hasRecents = recentPlaces.length > 0 || recentQueries.length > 0;
-  const openHeight = hasRecents
-    ? maxOpenHeight
-    : Math.min(maxOpenHeight, emptyContentHeight + spacing.md);
   const openHeightRef = React.useRef(openHeight);
   openHeightRef.current = openHeight;
   const visibleHeight = React.useRef(new Animated.Value(0)).current;
@@ -220,18 +216,30 @@ export function MapDrawer({
     }
   }, [onPeekHeight, searchShowing]);
 
+  const emptyRecents = (
+    <View style={drawerStyles.empty} testID="map-drawer-empty">
+      <Text style={drawerStyles.emptyTitle}>No recent places yet</Text>
+      <Text style={drawerStyles.emptyText}>Use Where to? to look up a destination.</Text>
+    </View>
+  );
+
   return (
     <View
-      style={[drawerStyles.drawer, mapSheetSurface.shape, { paddingBottom: bottomPad }, style, searchShowing && drawerStyles.drawerBehindSearch]}
-      pointerEvents={searchShowing ? 'box-none' : 'auto'}
+      style={[drawerStyles.drawer, mapSheetSurface.shape, { paddingBottom: bottomPad }, style, searchShowing && drawerStyles.drawerSearchMode]}
+      pointerEvents="auto"
+      accessibilityViewIsModal={searchShowing}
       onLayout={measurePeek}
       testID="map-drawer"
       accessibilityLabel="Where to"
-      {...panResponder.panHandlers}
+      {...(!searchShowing ? panResponder.panHandlers : undefined)}
     >
+      {searchShowing ? (
+        <View style={StyleSheet.absoluteFill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID="map-drawer-search-shield" />
+      ) : null}
       {!searchShowing && <Pressable
         accessibilityRole="button"
         accessibilityLabel={open ? 'Hide recent places' : 'Show recent places'}
+        accessibilityHint="Also opens Discover nearby"
         accessibilityState={{ expanded: open }}
         onPress={() => onOpenChange(!open)}
         hitSlop={8}
@@ -242,7 +250,7 @@ export function MapDrawer({
       </Pressable>}
 
       <PlaceSearchBar ref={searchRef} near={near} onRequestLocation={onRequestLocation} onSelect={onSelectPlace} onSave={saveSavedPlace}
-        onMapSearchVisibilityChange={setSearchShowing} />
+        discoveryInDrawer onMapSearchVisibilityChange={setSearchShowing} />
 
       {!searchShowing && <>
       <View style={drawerStyles.shortcuts}>
@@ -254,7 +262,7 @@ export function MapDrawer({
           </View>
           <View style={drawerStyles.shortcutCopy}>
             <Text style={[drawerStyles.shortcutText, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Group Ride</Text>
-            <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Join or host</Text>
+            {Platform.OS !== 'ios' ? <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Join or host</Text> : null}
           </View>
         </Pressable>
         {SAVED_PLACE_SLOTS.map((slot) => {
@@ -279,7 +287,7 @@ export function MapDrawer({
               <PlaceBadge kind={slot} size={badgeSize} />
               <View style={drawerStyles.shortcutCopy}>
                 <Text style={[drawerStyles.shortcutText, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>{label}</Text>
-                {detail ? <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>{detail}</Text> : null}
+                {Platform.OS !== 'ios' && detail ? <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>{detail}</Text> : null}
               </View>
             </Pressable>
           );
@@ -294,7 +302,7 @@ export function MapDrawer({
           <PlaceBadge kind="fuel" size={badgeSize} />
           <View style={drawerStyles.shortcutCopy}>
             <Text style={[drawerStyles.shortcutText, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Petrol</Text>
-            <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Nearby</Text>
+            {Platform.OS !== 'ios' ? <Text style={[drawerStyles.shortcutDetail, compact && drawerStyles.shortcutTextCompact]} numberOfLines={1}>Nearby</Text> : null}
           </View>
         </Pressable>
       </View>
@@ -306,15 +314,11 @@ export function MapDrawer({
         pointerEvents={open ? 'auto' : 'none'}
       >
         <View style={[drawerStyles.recent, { height: openHeight + bottomPad }]} testID="map-drawer-recent">
-          {!hasRecents ? (
-            <View style={drawerStyles.empty} testID="map-drawer-empty" onLayout={({ nativeEvent: { layout } }) => {
-              if (layout.height > 0) setEmptyContentHeight(Math.ceil(layout.height));
-            }}>
-              <Text style={drawerStyles.emptyTitle}>No recent places yet</Text>
-              <Text style={drawerStyles.emptyText}>Use Where to? to look up a destination.</Text>
-            </View>
-          ) : (
-            <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={drawerStyles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
+          <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto" style={drawerStyles.recentScroll} contentContainerStyle={{ paddingBottom: bottomPad }} keyboardShouldPersistTaps="handled">
+            {open ? (
+              <NearbyDiscovery onChoose={(category) => searchRef.current?.open({ category })} />
+            ) : null}
+            {hasRecents ? <>
               <Text style={drawerStyles.recentTitle} accessibilityRole="header">Recent</Text>
               {recentQueries.map((query) => (
                 <Pressable
@@ -348,8 +352,8 @@ export function MapDrawer({
                   </View>
                 </Pressable>
               ))}
-            </ScrollView>
-          )}
+            </> : emptyRecents}
+          </ScrollView>
         </View>
       </Animated.View>
       </>}
@@ -368,7 +372,10 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
     paddingHorizontal: spacing.md,
     backgroundColor: colors.surface,
   },
-  drawerBehindSearch: { borderWidth: 0, backgroundColor: 'transparent' },
+  drawerSearchMode: {
+    top: 0, zIndex: 24, paddingTop: 0, paddingHorizontal: 0, paddingBottom: 0,
+    borderWidth: 0, backgroundColor: 'transparent', justifyContent: 'flex-end',
+  },
   // 32 tall plus the 8pt hit slop on each side meets the 48pt touch minimum.
   handleButton: { alignSelf: 'center', width: 88, height: 32, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xs },
   handle: { width: 40, height: 5, borderRadius: 3, backgroundColor: colors.border },

@@ -2,9 +2,9 @@
 
 Draft App Store Connect answers for Rider Comms. Verify them against the signed release build and the intended storefronts before submission.
 
-## Before you submit (you)
+## Before you submit
 
-1. **Verify the Rider Comms policies on BTS Labs** against the release build and confirm the intended storefronts.
+1. **Verify the Rider Comms policies on BTS Labs** against the release build. This candidate targets a UK-only manual release; confirm that setting before scheduling availability.
 2. **Confirm who monitors Rider Comms support requests.** The public Support and account-deletion pages direct riders to the BTS Labs contact page.
 3. **Confirm who owns the moderation queue.** The public policy commits to
    reviewing reports within 24 hours. Verify staffing and escalation coverage
@@ -17,6 +17,19 @@ Draft App Store Connect answers for Rider Comms. Verify them against the signed 
    `npx eas-cli build --platform ios --profile production`, then upload to
    TestFlight.
 6. **Test the signed release candidate on two physical iPhones.** Run [Signed iPhone acceptance](#signed-iphone-acceptance) and the checks in `ACCESSIBILITY.md`.
+
+## Account-link cutover check
+
+Treat the retired consumer web shell and the branded account-email links as
+separate deploy switches. The retired Pages root deliberately does not forward
+old query parameters. Before publishing that shell, verify that new verification
+and reset emails use the BTS Labs fragment links, both actions work from the
+branded site against the intended backend, and older issued links have either
+aged out or have a clear, tested reissue route in the installed app. Do not
+change the flags or publish solely because the local checks pass. Keep the
+separate Staff Hub fallback, its permissions and the trusted Maps beta
+launcher intact. In-app deletion and the public deletion request page must both
+be verified; one isn't a replacement for the other.
 
 ## App Store Connect answers
 
@@ -119,8 +132,9 @@ advertising it.
 
 **What's New (first release):** First release.
 
-Screenshots must show the iOS app itself (6.9" and 6.5" iPhone sizes), so
-take them from a TestFlight build rather than the PWA.
+Capture the actual signed iOS release candidate. Use the screenshot slots
+shown in App Store Connect for that submission. Do not substitute screenshots
+from an earlier build, a website mockup, or the retired rider web app.
 
 ## Review notes (paste into App Store Connect)
 
@@ -183,6 +197,34 @@ take them from a TestFlight build rather than the PWA.
 > available while parked during the session. Ending the route turns off
 > Nearby Voice. Private Group Ride voice does not require directions.
 
+## Private TestFlight release sequence
+
+Keep the approval to push and run PR checks separate from merging and
+uploading. The Pages workflow builds and publishes on a push to main:
+merging this candidate also changes what legacy Rider web links serve. Do
+not use merge as a way to start a private-only test without accounting for
+that publish. Preserve existing Staff, partner and account entry points;
+verify their branded replacements before retiring old links.
+
+1. Freeze the exact source SHA and check the required PR jobs on that
+   candidate. Native PR builds are simulator or emulator checks, not
+   store-signable iPhone builds.
+2. For the authorized iOS build, use the production profile and leave
+   automatic submission off. Record EAS build ID, source SHA, build image,
+   the actual remote-assigned version/build, and the IPA checksum.
+3. Inspect that exact signed IPA: correct bundle and team, distribution
+   profile, SDK/deployment target, production notifications, Apple Sign In,
+   relevant purpose strings and privacy manifest. Confirm the export
+   classification before upload. A simulator build does not establish these.
+4. Upload by exact EAS build ID, not by the latest build. Use the verified
+   App Store Connect app ID and separately authorized submit credential.
+   The repository does not declare an unattended iOS submit app ID;
+   see [Expo's iOS submission requirements](https://docs.expo.dev/submit/ios/#use-other-cicd-services).
+5. Verify the same version/build after Apple processing and in the intended
+   private TestFlight groups. No public link, tester changes or App Review
+   submission is implied. Confirm the signed checks below before proposing
+   UK App Review and manual release.
+
 ## Signed iPhone acceptance
 
 Record the commit, iOS version and hardware for each phone, build number and
@@ -202,6 +244,11 @@ sanitised evidence for failures.
 | Sign in with Apple | Exercise new and returning sign-in with Share My Email and Hide My Email on disposable accounts. Cancel once and verify email/password sign-in is still available. |
 | Re-centre after backgrounding | With no route running, leave the app in the background, move well away, reopen and immediately tap Centre on my location. It should move to a fresh position, or stay put and show an error if unavailable; it must not jump back. |
 | Route preview and guidance | Try an address, petrol search, a pin on the map and a route with multiple stops. Confirm alternatives when returned, full-route Overview, one Re-centre, rerouting and the displayed next turn on supported Live Activity surfaces. |
+| Map search and Discovery | Swipe up once from the map without tapping Search. Discovery and recents appear in that drawer. Open a category, open a result, then go Back. Confirm there is no second search screen and distances shown as route mileage never fall back to a straight-line estimate. |
+| Navigation controls and status | With a route active, swipe Trip Details up and down. Confirm there is only one place to end the trip, the Nearby and hazard controls retain their distinct positions and meaning, and the music control remains accessible. For an unavailable action, verify the shared banner does not cover controls and only the affected icon glows. |
+| Menu, Profile and Friends | Reopen Menu repeatedly; confirm Social stays put without a flicker. Open Profile, Recent Rides and Edit Profile. On Friends, verify the add icon beside Search, accessible labels and no unnecessary scroll when the list fits. Repeat with large text so overflowing content can still be reached. |
+| Inbox, Routes and Store layout | Pull to refresh Inbox while the header stays fixed; open a message and return to the list. Distinguish a genuine service error from an empty inbox. Verify Routes keeps its header fixed and Store sits below Inbox. In Store, Monthly and Annual show only their respective products; the active plan shows Current. |
+| Ride Safe and night theme | Verify Ride Safe On and Off, parked and active-route states. When Off, opening basic music controls or re-centring must not falsely report a Ride Safe block. Verify the app chrome and map agree in night mode; repeat with reduced motion and larger text. |
 | StoreKit purchase and Restore | In the private sandbox, verify which UK monthly and annual products the store returns. Restore a known purchase after reinstall; confirm restored, pending, no-purchase and verification-error states. Do not use a live charged purchase. |
 | Apple Music and voice | While parked with active guidance, test play/pause and skipping the phone's current music. Verify turn prompts and the helmet microphone still work with music and Nearby Voice, including screen lock. |
 | Nearby resume | With test riders eligible and Nearby enabled, lock and resume one phone. Verify that voice resumes only with current authorization. Withdraw consent during the interruption and verify that the old peer does not reconnect. |
@@ -210,9 +257,10 @@ sanitised evidence for failures.
 
 Tester sign-off, date and evidence location: ____________________
 
-PR #684’s native CI at `3589ba2` passed the iOS simulator build and
-authenticated smoke flow. Record physical acceptance separately for the
-exact signed build tested. Physical acceptance remains pending.
+Keep the installed build number and source commit next to every result.
+Earlier simulator runs and existing TestFlight build results are useful
+baselines, not acceptance of this candidate. If a row fails or cannot be
+run, record why instead of marking it passed.
 
 ## Google Play Console answers
 
@@ -221,8 +269,8 @@ These answers match what the app sends off the device.
 
 | Field | Answer |
 | --- | --- |
-| Privacy policy | https://alidd11.github.io/rider-comms/privacy.html |
-| Account deletion URL | https://alidd11.github.io/rider-comms/support.html. The "Delete your account" section covers deleting from the app, on the web without installing the app, and by email. |
+| Privacy policy | https://btslabs.co.uk/privacy/ |
+| Account deletion URL | https://btslabs.co.uk/account-deletion/. Verify this public resource and the in-app flow independently before release. |
 | Ads | No |
 | Target audience | 16 and over (the Terms' minimum age); not designed for children |
 | Content rating (IARC) | Users interact, shares location (opt-in), digital purchases (subscriptions), no other mature content |
@@ -348,3 +396,20 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
   a navigation use case. Demonstrate filtering, report, block, published
   support contact and a staffed moderation response in the reviewer notes.
   [UK App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/uk/#user-generated-content).
+
+
+### Existing rider Apple account linking (locally tested; off by default)
+
+The native flow lives in iPhone Settings → Account → Login info. Do not
+activate `APPLE_ACCOUNT_LINKING_ENABLED` before signed iOS verification. The server also requires configured, enabled
+Sign in with Apple. The iOS flow must opt in from Settings on the existing
+rider account, re-enter the password using `POST /auth/reauthenticate`, then
+call `POST /auth/apple/link/challenge`, supply its nonce to the system Apple
+prompt, and send the returned proof to `POST /auth/apple/link/complete` from
+the same session. Require fresh confirmation (five minutes), preserve
+password sign-in, and never join accounts by matching email or transfer an
+Apple identity already attached to a different account. Test cancellation,
+stale/signed-out sessions and Share/Hide My Email without leaking a token.
+Verify the same rider ID, ride history and Store entitlement after switching
+sign-in methods, before enabling this path. Staff sign-in and passkeys are
+separate and unchanged.

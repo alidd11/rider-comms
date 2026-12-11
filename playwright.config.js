@@ -16,7 +16,7 @@ export default defineConfig({
     serviceWorkers: 'block',
   },
   webServer: {
-    command: 'python3 -m http.server 4173 --bind 127.0.0.1 --directory dist/pwa',
+    command: 'python3 -m http.server 4173 --bind 127.0.0.1 --directory dist/pwa-test',
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: true,
   },

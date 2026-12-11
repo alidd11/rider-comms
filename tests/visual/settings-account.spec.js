@@ -301,7 +301,7 @@ test('PWA Settings is a real settings list matching the native app', async ({ pa
   // The root lists categories, each opening its own page.
   await expect(page.locator('#settingsList .settings-section-title')).toHaveText(['Riding', 'Account']);
   await expect(page.locator('#settingsList .settings-row-label')).toHaveText([
-    'General', 'Map & navigation', 'Voice and sound', 'Notifications', 'Ride Safe', 'Vehicle details', 'Account and login', 'Privacy', 'Your plan', 'Help & Support',
+    'General', 'Map & navigation', 'Voice and sound', 'Notifications', 'Ride Safe', 'Vehicle details', 'Account and login', 'Privacy', 'Store', 'Help & Support',
   ]);
   await expect(page.locator('#settingsList .settings-category-icon')).toHaveCount(10);
   // The current choice shows in grey beside its category.
@@ -386,9 +386,9 @@ test('PWA Settings is a real settings list matching the native app', async ({ pa
   await page.locator('#closeSheetAll').click();
   await expect(page.locator('[data-settings-open="vehicle"] .settings-row-value')).toHaveText('Car');
 
-  // Your plan and Help & Support open the same pages as the menu.
+  // Store and Help & Support open the same pages as the menu.
   await page.locator('#settingsList [data-settings-open="plan"]').click();
-  await expect(page.locator('#sheetTitle')).toHaveText('Your plan');
+  await expect(page.locator('#sheetTitle')).toHaveText('Store');
   await page.locator('#closeSheetAll').click();
   await page.locator('#settingsList [data-settings-open="help"]').click();
   await expect(page.locator('#sheetTitle')).toHaveText('Help & Support');
@@ -459,7 +459,7 @@ test('PWA plan screen shows every plan and sends buying to the mobile app', asyn
   });
   await page.goto('/#settings');
 
-  // The plan's page is Your plan: the menu and the Settings root link to it,
+  // The plan's page is Store: the menu and the Settings root link to it,
   // and Account settings don't repeat it.
   await expect(page.locator('#settingsList [data-settings-open="plan"]')).toHaveCount(1);
   await expect(page.locator('.plan-card')).toHaveCount(0);
@@ -468,7 +468,7 @@ test('PWA plan screen shows every plan and sends buying to the mobile app', asyn
   await page.locator('#mapAvatarButton').click();
   await expect(page.locator('#appMenuPlan')).toHaveText('Premium');
   await page.locator('[data-menu-sheet="plans"]').click();
-  await expect(page.locator('#sheetTitle')).toHaveText('Your plan');
+  await expect(page.locator('#sheetTitle')).toHaveText('Store');
   const planSection = page.locator('[data-settings-section="plans"]');
   await expect(planSection).toBeVisible();
   await expect(page.locator('.plan-card')).toHaveCount(3);
@@ -911,8 +911,10 @@ test('PWA menu links to Rider Social only for riders the server lets in', async 
   await context.route('https://social-web-preview-preview.up.railway.app/', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<title>Social preview fixture</title>' }));
   let allowed = false;
+  let unavailable = false;
   await mockAuthenticatedApi(page, 'stationary', async ({ url }) => {
     if (url.pathname !== '/social/bootstrap') return null;
+    if (unavailable) return { status: 503, body: { error: 'temporarily_unavailable' } };
     return allowed
       ? { body: { entitlement: 'beta', policyVersion: 'social-open-beta-v1', capabilities: {} } }
       : { status: 403, body: { error: 'social_beta_not_enabled' } };
@@ -937,6 +939,14 @@ test('PWA menu links to Rider Social only for riders the server lets in', async 
   await opened.close();
   await expect(page.locator('#appMenu')).toBeHidden();
 
+  unavailable = true;
+  const unavailableCheck = page.waitForResponse((response) => new URL(response.url()).pathname === '/social/bootstrap');
+  await page.locator('#mapAvatarButton').click();
+  expect((await unavailableCheck).status()).toBe(503);
+  await expect(social).toBeVisible();
+  await page.locator('#closeAppMenu').click();
+
+  unavailable = false;
   allowed = false;
   const accessCheck = page.waitForResponse((response) => new URL(response.url()).pathname === '/social/bootstrap');
   await page.locator('#mapAvatarButton').click();
