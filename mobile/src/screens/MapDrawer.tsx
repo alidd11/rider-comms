@@ -109,7 +109,7 @@ export function MapDrawer({
       searchRef.current?.open({ saveAs: slot });
       return;
     }
-    Alert.alert(label, postcode ?? (place ? `${place.name}${place.address ? `, ${place.address}` : ''}` : 'Manage this saved Apple Maps place.'), [
+    Alert.alert(label, postcode ?? (place ? `${place.name}${place.address ? `, ${place.address}` : ''}` : 'Manage this saved place.'), [
       { text: `Change ${label}`, onPress: () => searchRef.current?.open({ saveAs: slot, current: place, initialQuery: postcode }) },
       { text: `Remove ${label}`, style: 'destructive', onPress: () => saveSavedPlace(slot, null) },
       { text: 'Cancel', style: 'cancel' },
@@ -130,7 +130,7 @@ export function MapDrawer({
   const hasRecents = recentPlaces.length > 0 || recentQueries.length > 0;
   const openHeightRef = React.useRef(openHeight);
   openHeightRef.current = openHeight;
-  const visibleHeight = React.useRef(new Animated.Value(0)).current;
+  const [visibleHeight] = React.useState(() => new Animated.Value(0));
   // Open, the recent list runs on into the drawer's bottom padding, so rows
   // scroll right to the bottom edge instead of stopping above a blank band.
   // It grows in with the opening, so a closed drawer shows none of the list.

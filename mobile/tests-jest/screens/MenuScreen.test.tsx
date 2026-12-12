@@ -449,6 +449,72 @@ test('iPhone puts entitled Social. beside Discord without a duplicate menu row',
   } finally { open.mockRestore(); }
 });
 
+test('cold iPhone Menu reserves the same Discord position while Social access loads and resolves', async () => {
+  Platform.OS = 'ios';
+  let answer!: (value: { entitlement: string }) => void;
+  mockSocialBootstrap.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    await renderMenu();
+    const footer = within(screen.getByTestId('menu-social-footer'));
+    const discord = footer.getByRole('link', { name: 'BTS Labs on Discord' });
+    const slot = () => footer.getByTestId('menu-social-access-slot');
+    const initialLayout = StyleSheet.flatten(slot().props.style);
+    expect(initialLayout.width).toBeGreaterThanOrEqual(44);
+    expect(initialLayout.height).toBeGreaterThanOrEqual(44);
+    expect(within(slot()).queryByRole('link')).toBeNull();
+    expect(within(slot()).getByRole('progressbar', { name: 'Checking beta access' }).props.pointerEvents).toBe('none');
+    await fireEvent.press(discord);
+    expect(open).toHaveBeenCalledWith('https://discord.gg/fh2DnjpQEj');
+    await act(() => answer({ entitlement: 'pilot' }));
+    expect(footer.getByRole('link', { name: 'BTS Labs on Discord' })).toBe(discord);
+    expect(StyleSheet.flatten(slot().props.style)).toEqual(initialLayout);
+    expect(within(slot()).getByRole('link', { name: 'Social., Beta' })).toBeTruthy();
+    expect(footer.queryByRole('progressbar')).toBeNull();
+  } finally { open.mockRestore(); }
+});
+
+test('slow entitlement stops showing loading without moving Discord or granting Social access', async () => {
+  Platform.OS = 'ios';
+  jest.useFakeTimers();
+  let answer!: (value: { entitlement: string }) => void;
+  mockSocialBootstrap.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  try {
+    await renderMenu();
+    const discord = screen.getByRole('link', { name: 'BTS Labs on Discord' });
+    const slot = () => screen.getByTestId('menu-social-access-slot');
+    const geometry = StyleSheet.flatten(slot().props.style);
+    expect(within(slot()).getByRole('progressbar')).toBeTruthy();
+    await act(() => { jest.advanceTimersByTime(2_000); });
+    expect(within(slot()).queryByRole('progressbar')).toBeNull();
+    expect(within(slot()).queryByRole('link')).toBeNull();
+    expect(screen.getByRole('link', { name: 'BTS Labs on Discord' })).toBe(discord);
+    expect(StyleSheet.flatten(slot().props.style)).toEqual(geometry);
+    await act(() => answer({ entitlement: 'beta' }));
+    expect(within(slot()).getByRole('link', { name: 'Social., Beta' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'BTS Labs on Discord' })).toBe(discord);
+    expect(StyleSheet.flatten(slot().props.style)).toEqual(geometry);
+  } finally { jest.useRealTimers(); }
+});
+
+test('an allowed bootstrap from the previous rider cannot fill this rider’s iPhone beta slot', async () => {
+  Platform.OS = 'ios';
+  let oldAnswer!: (value: { entitlement: string }) => void;
+  const nav = navigation();
+  const menu = () => <SafeAreaProvider initialMetrics={METRICS}>
+    <MenuScreen navigation={nav as never} route={{ key: 'Menu', name: 'Menu' } as never} />
+  </SafeAreaProvider>;
+  mockSocialBootstrap.mockImplementationOnce(() => new Promise(resolve => { oldAnswer = resolve; }));
+  const view = await render(menu());
+  mockRiderId = 'different_rider';
+  mockSocialBootstrap.mockResolvedValue({ entitlement: 'none' });
+  await view.rerender(menu());
+  await act(() => oldAnswer({ entitlement: 'pilot' }));
+  expect(view.queryByRole('link', { name: 'Social., Beta' })).toBeNull();
+  expect(view.queryByRole('progressbar')).toBeNull();
+  expect(view.getByRole('link', { name: 'BTS Labs on Discord' })).toBeTruthy();
+});
+
 test('declined Social. entitlement leaves Discord as the only footer link on iPhone', async () => {
   Platform.OS = 'ios';
   mockSocialBootstrap.mockRejectedValue(new ApiError(403, { error: 'social_beta_not_enabled' }));

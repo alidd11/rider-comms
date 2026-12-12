@@ -25,7 +25,7 @@ test('queued hazard feedback stays glanceable in the measured banner and clears 
         guidanceInstruction="Arrive at your destination"
         roadAlerts={[]}
         notice={gpsNotice}
-        queuedHazardNotice={count > 0 ? queuedReportsText(count) : undefined}
+        controlNotice={count > 0 ? { source: 'hazard', tone: 'warning', message: queuedReportsText(count), passive: true } : null}
         onHeight={onHeight}
       />
     </NavigationNightContext.Provider>

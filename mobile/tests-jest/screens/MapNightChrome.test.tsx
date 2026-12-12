@@ -7,6 +7,8 @@ import { colors, darkColors } from '../../src/theme';
 import { RidingHud } from '../../src/screens/RidingHud';
 import { VoicePeopleSheet } from '../../src/voice/VoicePeopleSheet';
 
+jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSpeed: () => 25 / 2.23694 }));
+
 const metrics = {
   insets: { top: 0, left: 0, right: 0, bottom: 0 },
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -17,7 +19,7 @@ const nothing = () => {};
 function mapChrome(night: boolean) {
   return <SafeAreaProvider initialMetrics={metrics}>
     <NavigationNightContext.Provider value={night}>
-      <RidingHud top={10} bottom={20} inRide rosterCount={2} speed={25} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={nothing} onReport={nothing} />
+      <RidingHud top={10} bottom={20} inRide rosterCount={2} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={nothing} onReport={nothing} />
       <VoicePeopleSheet visible client={{ reportRider: report, blockRider: block }} peers={new Map()}
         mutedPeers={new Set()} statusOf={() => ''} onClose={nothing} onToggleMute={nothing} onBlocked={nothing} />
     </NavigationNightContext.Provider>

@@ -9,8 +9,7 @@ import { haptics } from '../haptics';
 /**
  * Settings: grouped full-width rows on a darker page, coloured
  * round icons on the category list, a centred title between back and
- * close, values in grey before the chevron. The PWA mirrors this in
- * docs/app.css ("Settings (Nov 2026)").
+ * close, values in grey before the chevron.
  */
 const PALETTE = {
   dark: { page: '#000000', group: '#202124', separator: 'rgba(255,255,255,0.1)', segmentTrack: '#3A3B3F', segmentOn: '#000000' },

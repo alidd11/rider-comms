@@ -7,8 +7,7 @@ import { SUPPORT_INBOX_NOTICE_SUBJECT, supportInboxNoticeText } from '@rider-com
  * never throws and a backend without the key configured still boots and
  * completes signup end-to-end; it just skips the actual send and logs
  * loudly about why, the same graceful-degrade contract searchPlaces() uses
- * in mobile/src/api/places.ts for a missing Google Places key and
- * loadGoogleMaps() uses in docs/app.js for a missing Google Maps key.
+ * in mobile/src/api/places.ts for a missing Google Places key.
  */
 
 import { createHash } from 'node:crypto';
@@ -130,17 +129,6 @@ async function sendEmail(
   }
 }
 
-function accountDeliveryLink(kind: 'verify' | 'reset', token: string): { url: string; manualCode?: string } {
-  const branded = brandedAccountLink(kind, token);
-  if (branded) return { url: branded };
-
-  // Only the legacy path depends on the legacy application base URL.
-  const url = new URL(process.env.PUBLIC_APP_URL ?? DEFAULT_PUBLIC_APP_URL);
-  if (url.protocol !== 'https:') throw new Error('PUBLIC_APP_URL must use HTTPS');
-  url.searchParams.set(kind === 'verify' ? 'verifyToken' : 'resetToken', token);
-  return { url: url.toString(), manualCode: token };
-}
-
 /**
  * Never throws — returns whether the email was actually sent. Callers
  * (authStore.ts) treat a `false` the same as `true` for the purposes of
@@ -152,14 +140,12 @@ export async function sendVerificationEmail(
   token: string,
   { fetchImpl = fetch, timeoutMs = RESEND_TIMEOUT_MS }: SendVerificationEmailOptions = {}
 ): Promise<boolean> {
-  let link: ReturnType<typeof accountDeliveryLink>;
-  try {
-    link = accountDeliveryLink('verify', token);
-  } catch (error) {
-    log('error', 'email_link_invalid', { kind: 'verification', ...errorFields(error) });
+  const url = brandedAccountLink('verify', token);
+  if (!url) {
+    log('error', 'account_email_destination_unavailable', { kind: 'verification' });
     return false;
   }
-  const { subject, text, html } = accountEmail('verify', link.url, link.manualCode);
+  const { subject, text, html } = accountEmail('verify', url);
   return sendEmail(email, subject, text, html, fetchImpl, 'account', timeoutMs);
 }
 
@@ -168,14 +154,12 @@ export async function sendPasswordResetEmail(
   token: string,
   { fetchImpl = fetch }: SendVerificationEmailOptions = {}
 ): Promise<boolean> {
-  let link: ReturnType<typeof accountDeliveryLink>;
-  try {
-    link = accountDeliveryLink('reset', token);
-  } catch (error) {
-    log('error', 'email_link_invalid', { kind: 'password_reset', ...errorFields(error) });
+  const url = brandedAccountLink('reset', token);
+  if (!url) {
+    log('error', 'account_email_destination_unavailable', { kind: 'password_reset' });
     return false;
   }
-  const { subject, text, html } = accountEmail('reset', link.url, link.manualCode);
+  const { subject, text, html } = accountEmail('reset', url);
   return sendEmail(email, subject, text, html, fetchImpl, 'account');
 }
 

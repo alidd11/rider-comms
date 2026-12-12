@@ -408,7 +408,7 @@ export function useInAppNavigation(
   const navigationCameraFitTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const iosRecentreUntil = React.useRef(0);
   const cameraFitGeneration = React.useRef(0);
-  const navGpsTracker = React.useRef(new NavigationGpsTracker());
+  const [navGpsTracker] = React.useState(() => new NavigationGpsTracker());
   const latestIosNavigationFixAt = React.useRef(0);
   const announcedNavigationStep = React.useRef<{ route: InAppNavigationRoute; index: number } | null>(null);
   const navigationPromptProgress = React.useRef<{ route: InAppNavigationRoute; targetIndex: number; stage: number } | null>(null);
@@ -650,7 +650,7 @@ export function useInAppNavigation(
     curatedFinishReplanAt.current = null;
     ++navRouteUpdate.current;
     navRerouting.current = false;
-    navGpsTracker.current.reset();
+    navGpsTracker.reset();
     latestIosNavigationFixAt.current = 0;
     navigationCameraHeading.current = null;
     iosRecentreUntil.current = 0;
@@ -688,7 +688,7 @@ export function useInAppNavigation(
     void stopNavigationPrompt().finally(() => {
       if (arrived && !navigationMutedRef.current) speakNavigationPrompt('You’ve arrived.');
     });
-  }, [mapRef, setNavigationStop, updateCuratedStops]);
+  }, [mapRef, navGpsTracker, setNavigationStop, updateCuratedStops]);
 
   const applyInAppRoute = React.useCallback((nextRoute: InAppNavigationRoute, origin: { lat: number; lon: number }, target: NavigationTarget, rerouting: boolean, notice: string = ROUTE_UPDATED_NOTICE) => {
     // The ways there were offered in the route preview; guidance follows one.
@@ -1124,13 +1124,13 @@ export function useInAppNavigation(
 
   React.useEffect(() => {
     if (!activeRoute) {
-      navGpsTracker.current.reset();
+      navGpsTracker.reset();
       return;
     }
 
-    navGpsTracker.current.begin();
+    navGpsTracker.begin();
     const timer = setInterval(() => {
-      const notice = navigationGpsNotice(navGpsTracker.current.stateAt());
+      const notice = navigationGpsNotice(navGpsTracker.stateAt());
       if (!notice) return;
       navOffRouteSince.current = null;
       arrivalStoppedSince.current = null;
@@ -1139,7 +1139,7 @@ export function useInAppNavigation(
     }, NAV_GPS_CHECK_INTERVAL_MS);
 
     return () => clearInterval(timer);
-  }, [activeRoute]);
+  }, [activeRoute, navGpsTracker]);
 
   // Keeps iOS able to speak turn prompts with the screen locked. Keyed on
   // navigation running rather than the route, so a reroute while the phone
@@ -1202,11 +1202,11 @@ export function useInAppNavigation(
             arrivalStoppedSince.current = null;
             if (Platform.OS !== 'ios') currentLocationAccuracyRef.current = null;
             setNavigationSpeedMps(null);
-            setNavigationNotice(navigationGpsNotice(navGpsTracker.current.markWeakSignal(fixAt)));
+            setNavigationNotice(navigationGpsNotice(navGpsTracker.markWeakSignal(fixAt)));
             return;
           }
         }
-        const recovered = navGpsTracker.current.recordFix(fixAt);
+        const recovered = navGpsTracker.recordFix(fixAt);
         if (recovered) {
           setNavigationNotice((current) => isNavigationGpsNotice(current) ? null : current);
         }
@@ -1485,7 +1485,7 @@ export function useInAppNavigation(
       if (cancelled) return;
       const permission = await Location.getForegroundPermissionsAsync().catch(() => null);
       if (cancelled) return;
-      const health = navGpsTracker.current.markUnavailable(permission?.granted === false);
+      const health = navGpsTracker.markUnavailable(permission?.granted === false);
       navOffRouteSince.current = null;
       if (Platform.OS !== 'ios') currentLocationAccuracyRef.current = null;
       setNavigationSpeedMps(null);

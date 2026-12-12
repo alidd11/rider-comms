@@ -1,4 +1,5 @@
 import { StyleSheet } from 'react-native';
+import { sheetChrome } from '../components/menuChrome';
 import { colors, spacing, radii, type, MIN_TOUCH_TARGET } from '../theme';
 
 export const styles = StyleSheet.create({
@@ -90,39 +91,8 @@ export const styles = StyleSheet.create({
   },
   sendButtonPressed: { backgroundColor: colors.accentPressed },
   sendButtonDisabled: { opacity: 0.5 },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
-  modalSheet: {
-    backgroundColor: colors.background,
-    borderTopLeftRadius: radii.xl,
-    borderTopRightRadius: radii.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: 0,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    paddingBottom: spacing.xl,
-  },
-  modalHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: radii.pill,
-    backgroundColor: colors.border,
-    alignSelf: 'center',
-    marginBottom: spacing.md,
-  },
-  modalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, marginBottom: spacing.lg },
-  modalHeaderCopy: { flex: 1, minWidth: 0 },
-  modalTitle: { ...type.heading, textAlign: 'left', marginBottom: spacing.xs },
-  modalSubtitle: { ...type.caption, textAlign: 'left', lineHeight: 19 },
-  modalClose: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
+  ...sheetChrome,
+  modalSheet: { ...sheetChrome.modalSheet, padding: spacing.lg, paddingBottom: spacing.xl },
   modalInput: {
     minHeight: MIN_TOUCH_TARGET,
     borderWidth: 1,

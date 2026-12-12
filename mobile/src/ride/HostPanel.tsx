@@ -100,8 +100,8 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
           <View style={styles.heroTint} pointerEvents="none" />
           <View style={styles.heroCopy}>
             <Text style={styles.heroEyebrow}>PRIVATE GROUP RIDES</Text>
-            <Text style={styles.heroTitle}>Ride with your crew.</Text>
-            <Text style={styles.heroDescription}>One code to bring everyone together.</Text>
+            <Text style={styles.heroTitle}>Start or join a ride</Text>
+            <Text style={styles.heroDescription}>Share a six-character code to invite riders.</Text>
           </View>
         </ImageBackground>
 

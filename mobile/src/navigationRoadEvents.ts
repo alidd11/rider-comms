@@ -114,11 +114,12 @@ function selectVisibleAlerts(
  * straight-line distance. That matters on bends, loops and parallel roads:
  * alerts follow route progress instead of "as the crow flies".
  */
-export function navigationHazardsAhead(
+function findNavigationHazardsAhead(
   currentLocation: RouteCoordinate | null | undefined,
   routeCoordinates: readonly RouteCoordinate[],
   hazards: readonly HazardReport[],
   options: NavigationRouteHazardOptions = {},
+  geometry?: (hazard: HazardReport) => HazardProjection,
 ): NavigationRouteHazard[] {
   if (!finiteCoordinate(currentLocation) || routeCoordinates.length < 2 || hazards.length === 0) return [];
 
@@ -153,10 +154,11 @@ export function navigationHazardsAhead(
       const point = { lat: hazard.lat, lon: hazard.lon };
       if (!finiteCoordinate(point)) return null;
 
-      const distanceFromRouteMeters = distanceToPathMeters(point, routeCoordinates);
+      const projection = geometry?.(hazard);
+      const distanceFromRouteMeters = projection?.distance ?? distanceToPathMeters(point, routeCoordinates);
       if (!Number.isFinite(distanceFromRouteMeters) || distanceFromRouteMeters > routeCorridorMeters) return null;
 
-      const hazardRemainingMeters = remainingDistanceOnPathMeters(point, routeCoordinates);
+      const hazardRemainingMeters = projection?.remaining() ?? remainingDistanceOnPathMeters(point, routeCoordinates);
       if (!Number.isFinite(hazardRemainingMeters)) return null;
 
       const rawDistanceAheadMeters = riderRemainingMeters - hazardRemainingMeters;
@@ -176,6 +178,42 @@ export function navigationHazardsAhead(
     });
 
   return selectVisibleAlerts(dedupeNearbyAlerts(eligibleAlerts, duplicateRouteGapMeters), maxVisible);
+}
+
+type HazardProjection = { distance: number; remaining: () => number };
+
+export function navigationHazardsAhead(
+  location: RouteCoordinate | null | undefined,
+  routeCoordinates: readonly RouteCoordinate[],
+  hazards: readonly HazardReport[],
+  options?: NavigationRouteHazardOptions,
+): NavigationRouteHazard[] {
+  return findNavigationHazardsAhead(location, routeCoordinates, hazards, options);
+}
+
+/** Keep geometry for one immutable route path. Rider progress, accuracy,
+ * expiry, report votes and alert priority are evaluated on every call. */
+export function createNavigationHazardResolver(routeCoordinates: readonly RouteCoordinate[]) {
+  const cache = new WeakMap<HazardReport, HazardProjection & RouteCoordinate>();
+  const geometry = (hazard: HazardReport): HazardProjection => {
+    let projected = cache.get(hazard);
+    if (!projected || projected.lat !== hazard.lat || projected.lon !== hazard.lon) {
+      const point = { lat: hazard.lat, lon: hazard.lon };
+      let remainingMeters: number | undefined;
+      projected = {
+        ...point,
+        distance: distanceToPathMeters(point, routeCoordinates),
+        remaining: () => (remainingMeters ??= remainingDistanceOnPathMeters(point, routeCoordinates)),
+      };
+      cache.set(hazard, projected);
+    }
+    return projected;
+  };
+  return (
+    location: RouteCoordinate | null | undefined,
+    hazards: readonly HazardReport[],
+    options?: NavigationRouteHazardOptions,
+  ) => findNavigationHazardsAhead(location, routeCoordinates, hazards, options, geometry);
 }
 
 /**

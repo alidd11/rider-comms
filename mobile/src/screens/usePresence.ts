@@ -1,3 +1,4 @@
+import type { BeginMapActionIssue, MapActionIssue } from './mapActionIssue';
 import * as React from 'react';
 import { Alert, AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
@@ -44,6 +45,7 @@ export function usePresence(
   ) => Promise<{ lat: number; lon: number; accuracyMeters: number; recordedAt: number } | null>,
   setError: (value: string | null) => void,
   routeEligible = true,
+  beginActionIssue?: BeginMapActionIssue,
 ): Presence {
   const [requestedLive, setPublicLive] = React.useState(false);
   // Stop voice and location submission on the same render the route ends.
@@ -190,9 +192,14 @@ export function usePresence(
       && eligibility.current.routeEligible && eligibility.current.routeVersion === routeVersion;
     toggleInFlight.current = true;
     setNearbyJoinStatus('Checking your account…');
+    const publishIssue = Platform.OS === 'ios' ? beginActionIssue?.('nearby-join') : undefined;
+    const explain = (title: string, message: string, tone: MapActionIssue['tone'] = 'error') => {
+      if (publishIssue) publishIssue({ tone, message });
+      else Alert.alert(title, message);
+    };
     try {
       if (eligibility.current.lockedForSafety) {
-        Alert.alert('Nearby Voice unavailable while moving', 'Stop safely before joining Nearby Voice. You can always leave or mute an active voice session while riding.');
+        explain('Nearby Voice unavailable while moving', 'Stop safely before joining Nearby Voice. You can always leave or mute an active voice session while riding.', 'warning');
         return;
       }
       if (!canJoin()) return;
@@ -200,12 +207,12 @@ export function usePresence(
         const identity = await client.getMe();
         if (!canJoin()) return;
         if (!identity.emailVerified) {
-          Alert.alert('Verify your email', 'Verify your Rider Comms email before joining Nearby Voice.');
+          explain('Verify your email', 'Verify your Rider Comms email before joining Nearby Voice.', 'warning');
           return;
         }
       } catch {
         if (!canJoin()) return;
-        Alert.alert('Nearby Voice unavailable', 'Couldn’t check your account. Check your connection and try again.');
+        explain('Nearby Voice unavailable', 'Couldn’t check your account. Check your connection and try again.');
         return;
       }
       try {
@@ -213,7 +220,7 @@ export function usePresence(
         await preflightVoiceMicrophone();
       } catch (microphoneError) {
         if (!canJoin()) return;
-        Alert.alert('Microphone unavailable', microphoneErrorMessage(microphoneError));
+        explain('Microphone unavailable', microphoneErrorMessage(microphoneError));
         return;
       }
 
@@ -227,7 +234,7 @@ export function usePresence(
           : requestCurrentLocation(false, Location.Accuracy.High, false));
         if (!canJoin()) return;
         if (!location || !Number.isFinite(location.accuracyMeters) || location.accuracyMeters < 0 || location.accuracyMeters > 100) {
-          Alert.alert('Nearby Voice unavailable', 'Waiting for an accurate GPS fix. Check location access and try again.');
+          explain('Nearby Voice unavailable', 'Waiting for an accurate GPS fix. Check location access and try again.', 'warning');
           return;
         }
         // Persist consent before the first presence write. Do not display a
@@ -257,18 +264,19 @@ export function usePresence(
         if (!canJoin()) return;
         const code = error instanceof ApiError && typeof error.body === 'object' && error.body && 'error' in error.body
           ? String(error.body.error) : '';
-        Alert.alert(
+        const staleFix = code === 'location fix timestamp is stale or invalid' || code === 'out_of_order_location_fix';
+        explain(
           'Nearby Voice unavailable',
-          code === 'location fix timestamp is stale or invalid' || code === 'out_of_order_location_fix'
-            ? 'Couldn’t get a fresh location. Check location access and try again.'
+          staleFix ? 'Couldn’t get a fresh location. Check location access and try again.'
             : 'Couldn’t turn on Nearby Voice. Check your connection and try again.',
+          staleFix ? 'warning' : 'error',
         );
       }
     } finally {
       toggleInFlight.current = false;
       if (mounted.current) setNearbyJoinStatus(null);
     }
-  }, [client, enqueuePresence, publicLive, requestCurrentLocation, riderId, setError, setShareLocation, shareLocation]);
+  }, [beginActionIssue, client, enqueuePresence, publicLive, requestCurrentLocation, riderId, setError, setShareLocation, shareLocation]);
 
   return { publicLive, ridersInZone, nearbyJoinStatus: routeEligible ? nearbyJoinStatus : null, nearbyResumeVersion, handleNearbyToggle };
 }

@@ -38,7 +38,9 @@ let mockExisting = false;
 let mockSavedHome = false;
 let mockProfileError: string | undefined;
 let mockBio = '';
-const mockNav = { goBack: mockGoBack, popToTop: mockPopToTop, popTo: mockPopTo, push: mockPush };
+type StackRoute = { name: string; params?: { page: SettingsPageKey } };
+const mockGetState = jest.fn<{ index: number; routes: StackRoute[] }, []>();
+const mockNav = { goBack: mockGoBack, popToTop: mockPopToTop, popTo: mockPopTo, push: mockPush, getState: mockGetState };
 let mockFerries = false;
 
 jest.mock('@react-navigation/native', () => ({
@@ -156,6 +158,7 @@ const setSwitch = async (name: string, value: boolean) => fireEvent(screen.getBy
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockGetState.mockReset().mockReturnValue({ index: 2, routes: [{ name: 'Menu' }, { name: 'Settings' }, { name: 'SettingsPage' }] });
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   jest.requireMock('../../src/tollExemptionPreference').TOLLS_EXEMPTIONS_RELEASED = false; mockExisting = false; mockSavedHome = false; mockFerries = false; mockBio = ''; mockProfileError = undefined;
@@ -199,8 +202,9 @@ test('nested preferences keep a route home and change units, voice and vehicle',
   const general = await openPage('general');
   await fireEvent.press(screen.getByRole('radio', { name: 'Kilometres' }));
   expect(mockSetUnit).toHaveBeenLastCalledWith('km');
-  await tap('Close settings');
-  expect(mockPopTo).toHaveBeenCalledWith('Settings');
+  expect(screen.queryByRole('button', { name: 'Close settings' })).toBeNull();
+  await tap('Go back');
+  expect(mockGoBack).toHaveBeenCalledTimes(1);
   await general.unmount();
   const distance = await openPage('distanceUnits');
   await fireEvent.press(screen.getByRole('radio', { name: /Kilometres/ }));
@@ -530,6 +534,48 @@ test('Help expands a FAQ and opens each legal document', async () => {
   expect(Linking.openURL).toHaveBeenCalledTimes(3);
 });
 
+
+test('Edit profile from the iPhone Profile only goes back, and the preview pencil still changes the avatar', async () => {
+  mockGetState.mockReturnValue({ index: 2, routes: [{ name: 'Menu' }, { name: 'RideHistory' },
+    { name: 'SettingsPage', params: { page: 'editProfile' } }] });
+  await openPage('editProfile');
+  expect(screen.queryByRole('button', { name: 'Close settings' })).toBeNull();
+  await tap('Change profile avatar');
+  expect(screen.getByText('Choose an avatar')).toBeTruthy();
+  await tap('Close avatar picker');
+  await tap('Go back');
+  expect(mockGoBack).toHaveBeenCalledTimes(1);
+  expect(mockPopTo).not.toHaveBeenCalled();
+});
+
+test.each(['mapNavigation', 'rideSafe'] as const)('iPhone %s uses Back when it already returns to Settings', async (page) => {
+  await openPage(page);
+  expect(screen.queryByRole('button', { name: 'Close settings' })).toBeNull();
+  await tap('Go back');
+  expect(mockGoBack).toHaveBeenCalledTimes(1);
+});
+
+test('iPhone keeps the distinct Settings shortcut on deeper Settings pages', async () => {
+  mockGetState.mockReturnValue({ index: 3, routes: [{ name: 'Menu' }, { name: 'Settings' },
+    { name: 'SettingsPage', params: { page: 'mapNavigation' } },
+    { name: 'SettingsPage', params: { page: 'navigationApp' } }] });
+  await openPage('navigationApp');
+  await tap('Close settings');
+  expect(mockPopTo).toHaveBeenCalledWith('Settings');
+  expect(mockGoBack).not.toHaveBeenCalled();
+});
+
+test('Android retains its Settings close control', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    await openPage('general');
+    await tap('Close settings');
+    expect(mockPopTo).toHaveBeenCalledWith('Settings');
+    expect(mockGetState).not.toHaveBeenCalled();
+  } finally {
+    platform.restore();
+  }
+});
 
 test('Edit profile previews the current draft without saving it or exposing connected profile fields', async () => {
   mockExisting = true;

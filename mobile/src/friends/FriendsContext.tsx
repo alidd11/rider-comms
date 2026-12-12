@@ -7,7 +7,6 @@ import { useSettings } from '../settings/SettingsContext';
 import { appendUniqueFriendRequest } from './requestState';
 import {
   socialEventInvalidatesFriendProfile,
-  socialEventInvalidatesOpenChat,
   socialEventNeedsMessageRefresh,
   socialEventNeedsNetworkRefresh,
 } from './socialEventState';
@@ -228,7 +227,6 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
 
           let networkDirty = false;
           let messagesDirty = false;
-          let revisionDirty = false;
           let friendProfileDirty = false;
           let selfProfileDirty = false;
           const typingAt: Record<string, number> = {};
@@ -237,7 +235,6 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
             for (const event of page.events) {
               networkDirty ||= socialEventNeedsNetworkRefresh(event, ME);
               messagesDirty ||= socialEventNeedsMessageRefresh(event);
-              revisionDirty ||= socialEventInvalidatesOpenChat(event);
               friendProfileDirty ||= socialEventInvalidatesFriendProfile(event, ME);
               if (event.type === 'typing' && event.actorRiderId !== ME) typingAt[event.actorRiderId] = Date.now();
               // A message from a friend ends their "typing…".
@@ -256,7 +253,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
           if (messagesDirty) await refreshMessages();
           if (selfProfileDirty) await refreshProfile();
           if (friendProfileDirty) setFriendProfileRevision((value) => value + 1);
-          if (revisionDirty) setSocialRevision((value) => value + 1);
+          if (messagesDirty) setSocialRevision((value) => value + 1);
           // A completed long-poll proves the realtime transport recovered,
           // even when there were no state-changing events in this page.
           setError(null);

@@ -18,9 +18,3 @@ export function socialEventInvalidatesFriendProfile(event: SocialEvent, me: stri
     && event.entityId === 'profile'
     && event.actorRiderId !== me;
 }
-
-export function socialEventInvalidatesOpenChat(event: SocialEvent): boolean {
-  return event.type === 'message'
-    || event.type === 'message_read'
-    || event.type === 'friend_removed';
-}

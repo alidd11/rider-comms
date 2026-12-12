@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import type { ModalProps, TextInputInstance } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { ApplePlaceResultsMap } from './ApplePlaceResultsMap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -496,7 +497,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         >
           <View style={styles.header}>
             <Pressable accessibilityRole="button" style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={close} accessibilityLabel="Back to map" testID="place-search-back-to-map">
-              <Ionicons name="chevron-back" size={23} color={colors.textPrimary} />
+              <RiderActionGlyph action="back" size={23} color={colors.textPrimary} />
             </Pressable>
             <View style={styles.inputShell}>
               <Ionicons name="search" size={19} color={colors.textMuted} />

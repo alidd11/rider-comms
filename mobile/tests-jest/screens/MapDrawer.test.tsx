@@ -327,7 +327,7 @@ it('loads an Apple shortcut at tap time and leaves the stored reference intact o
     expect(onRouteToPlace).toHaveBeenCalledTimes(1);
     expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({ home: { applePlaceId: 'apple-home' } });
     await fireEvent(home, 'longPress');
-    expect(alert).toHaveBeenLastCalledWith('Home', 'Manage this saved Apple Maps place.', expect.any(Array));
+    expect(alert).toHaveBeenLastCalledWith('Home', 'Manage this saved place.', expect.any(Array));
   } finally {
     alert.mockRestore();
     resolve.mockReset();

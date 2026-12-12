@@ -25,8 +25,8 @@ describe('sendVerificationEmail', () => {
     delete process.env.RESEND_FROM_EMAIL;
     delete process.env.RESEND_USER_FROM_EMAIL;
     delete process.env.PUBLIC_APP_URL;
-    delete process.env.ACCOUNT_WEB_ACTIONS_ENABLED;
-    delete process.env.ACCOUNT_EMAIL_BRANDED_LINKS;
+    process.env.ACCOUNT_WEB_ACTIONS_ENABLED = 'true';
+    process.env.ACCOUNT_EMAIL_BRANDED_LINKS = 'true';
   });
 
   afterEach(() => {
@@ -77,7 +77,7 @@ describe('sendVerificationEmail', () => {
     }
   });
 
-  it('posts to the Resend API with the token in the link and body when configured', async () => {
+  it('posts to the Resend API with the token in the branded fragment', async () => {
     process.env.RESEND_API_KEY = 'test-key';
     process.env.RESEND_FROM_EMAIL = 'noreply@example.com';
 
@@ -93,7 +93,7 @@ describe('sendVerificationEmail', () => {
           assert.equal(body.to, 'rider@ridermail.co.uk');
           assert.match(body.text, /sometoken123/);
           assert.match(body.html, /sometoken123/);
-          assert.match(body.text, /https:\/\/alidd11\.github\.io\/rider-comms\/\?verifyToken=sometoken123/);
+          assert.match(body.text, /https:\/\/btslabs\.co\.uk\/account\/verify\/#verifyToken=sometoken123/);
           return { status: 200 };
         }),
       }
@@ -129,10 +129,11 @@ describe('sendVerificationEmail', () => {
     assert.equal(deliveries, 2);
   });
 
-  it('keeps the HTTPS requirement and does not send for an insecure legacy URL with only one branded gate', async () => {
+  it('never sends a link to the removed Pages root when only one gate is on', async () => {
     process.env.RESEND_API_KEY = 'test-key';
     process.env.RESEND_FROM_EMAIL = 'noreply@example.com';
     process.env.PUBLIC_APP_URL = 'http://old.invalid/unused/';
+    process.env.ACCOUNT_WEB_ACTIONS_ENABLED = 'false';
     process.env.ACCOUNT_EMAIL_BRANDED_LINKS = 'true';
     let called = false;
     const fetchImpl = fakeFetch(() => { called = true; return { status: 200 }; });
@@ -214,7 +215,7 @@ describe('sendVerificationEmail', () => {
     assert.equal(sent, false);
   });
 
-  it('builds a one-hour password reset link and code', async () => {
+  it('builds a one-hour branded password reset link', async () => {
     process.env.RESEND_API_KEY = 'test-key';
     process.env.RESEND_FROM_EMAIL = 'noreply@example.com';
     const sent = await sendPasswordResetEmail('rider@ridermail.co.uk', 'reset-token-123', {
@@ -248,12 +249,18 @@ describe('emailDeliveryStatus', () => {
   const originalApiKey = process.env.RESEND_API_KEY;
   const originalFrom = process.env.RESEND_FROM_EMAIL;
   const originalUserFrom = process.env.RESEND_USER_FROM_EMAIL;
+  const originalWebActions = process.env.ACCOUNT_WEB_ACTIONS_ENABLED;
+  const originalBrandedLinks = process.env.ACCOUNT_EMAIL_BRANDED_LINKS;
   beforeEach(() => {
+    process.env.ACCOUNT_WEB_ACTIONS_ENABLED = 'true';
+    process.env.ACCOUNT_EMAIL_BRANDED_LINKS = 'true';
     resetEmailDeliveryStatus();
     process.env.RESEND_API_KEY = 'test-key';
     process.env.RESEND_FROM_EMAIL = 'noreply@example.com';
   });
   afterEach(() => {
+    if (originalWebActions === undefined) delete process.env.ACCOUNT_WEB_ACTIONS_ENABLED; else process.env.ACCOUNT_WEB_ACTIONS_ENABLED = originalWebActions;
+    if (originalBrandedLinks === undefined) delete process.env.ACCOUNT_EMAIL_BRANDED_LINKS; else process.env.ACCOUNT_EMAIL_BRANDED_LINKS = originalBrandedLinks;
     resetEmailDeliveryStatus();
     if (originalApiKey === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = originalApiKey;
     if (originalFrom === undefined) delete process.env.RESEND_FROM_EMAIL; else process.env.RESEND_FROM_EMAIL = originalFrom;

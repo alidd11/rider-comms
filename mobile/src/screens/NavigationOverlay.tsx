@@ -3,7 +3,7 @@
 // these only draw it.
 import * as React from 'react';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
-import { RoadHazardIcon } from '../components/RoadHazardIcon';
+import { ROAD_REPORT_LABEL, RoadHazardIcon } from '../components/RoadHazardIcon';
 import { ActivityIndicator, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { InAppNavigationRoute } from '../api/directions';
@@ -16,7 +16,7 @@ import {
   navigationSpeedUnit,
 } from '../navigationGuidance';
 import type { UnitSystem } from '../settings/SettingsContext';
-import { colors, darkColors, lightColors, pressedFeedback, spacing } from '../theme';
+import { colors, darkColors, lightColors, MIN_TOUCH_TARGET, pressedFeedback, spacing } from '../theme';
 import { GLANCE_TEXT_MAX_SCALE, navigationGuidancePanelColors, useNavigationPalette } from '../navigationTone';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { NavigationManeuverGlyph } from '../components/NavigationManeuverGlyph';
@@ -69,6 +69,31 @@ function measured(onHeight: React.Dispatch<React.SetStateAction<number>>) {
   };
 }
 
+export type NavigationMapControlNotice = {
+  source: 'nearby' | 'hazard' | 'hazard-vote' | 'music';
+  tone: Exclude<MapNoticeTone, 'positive'>;
+  message: string;
+  onRetry?: () => void;
+  /** Queue feedback was already read aloud by the report flow. */
+  passive?: boolean;
+};
+
+/** Show one control notice without taking over the navigation safety slot. */
+export function selectNavigationMapControlNotice(
+  ...notices: (NavigationMapControlNotice | null)[]
+): NavigationMapControlNotice | null {
+  return notices.find((notice) => notice?.tone === 'error')
+    ?? notices.find((notice) => notice?.tone === 'warning') ?? null;
+}
+
+/** A vote belongs to its card, never to the global report launcher. */
+export function mapControlNoticeTone(
+  notice: NavigationMapControlNotice | null,
+  tile: Exclude<NavigationMapControlNotice['source'], 'hazard-vote'>,
+): NavigationMapControlNotice['tone'] | null {
+  return notice?.source === tile ? notice.tone : null;
+}
+
 export function NavigationBanner({
   top,
   topSafeInset,
@@ -81,8 +106,7 @@ export function NavigationBanner({
   guidanceInstruction,
   roadAlerts,
   notice,
-  queuedHazardNotice,
-  nearbyNotice,
+  controlNotice,
   onHeight,
   onMainHeight,
 }: {
@@ -97,13 +121,13 @@ export function NavigationBanner({
   guidanceInstruction: string;
   roadAlerts: NavigationRouteHazard[];
   notice: string | null;
-  queuedHazardNotice?: string;
-  nearbyNotice?: string | null;
+  controlNotice?: NavigationMapControlNotice | null;
   onMainHeight?: React.Dispatch<React.SetStateAction<number>>;
   onHeight: React.Dispatch<React.SetStateAction<number>>;
 }): React.JSX.Element {
   const { night: isNight, palette } = useNavigationPalette();
   const fullWidth = topSafeInset !== undefined;
+  const noticeInfo = notice === ROUTE_UPDATED_NOTICE;
   // Apple route steps may contain only the provider's instruction. A road
   // name paired with a guessed arrow can tell a rider to turn the wrong way.
   const upcomingTextOnly = Platform.OS === 'ios' && upcomingStep !== null
@@ -168,7 +192,7 @@ export function NavigationBanner({
       <NavigationRoadAhead alerts={roadAlerts} unit={unitSystem} />
       {notice ? (
         <View
-          style={[styles.navigationNoticeRow, isNight && night.notice, notice === ROUTE_UPDATED_NOTICE && styles.navigationNoticeRowInfo, isNight && notice === ROUTE_UPDATED_NOTICE && night.noticeInfo]}
+          style={[styles.navigationNoticeRow, isNight && night.notice, noticeInfo && styles.navigationNoticeRowInfo, isNight && noticeInfo && night.noticeInfo]}
           accessible
           accessibilityRole={notice === ROUTE_UPDATED_NOTICE ? undefined : 'alert'}
           accessibilityLiveRegion="polite"
@@ -182,26 +206,24 @@ export function NavigationBanner({
           <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNotice, isNight && night.secondaryText]}>{notice}</Text>
         </View>
       ) : null}
-      {nearbyNotice ? (
-        <View pointerEvents="none"
-          style={[styles.navigationNoticeRow, styles.navigationNoticeRowInfo, isNight && night.noticeInfo]}
-          accessible accessibilityLiveRegion="polite" accessibilityLabel={nearbyNotice}>
-          <NearbyRidersIcon size={16} color={palette.textPrimary} />
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNotice, isNight && night.secondaryText]}>{nearbyNotice}</Text>
-        </View>
-      ) : null}
-      {queuedHazardNotice ? (
-        // The reporting flow already announces transitions to VoiceOver.
-        // Keep this persistent, readable state inside the banner's measured layout.
-        <View
-          testID="navigation-queued-hazard-reports"
-          pointerEvents="none"
-          style={[styles.navigationNoticeRow, styles.navigationNoticeRowInfo, isNight && night.notice, isNight && night.noticeInfo]}
-          accessible
-          accessibilityLabel={queuedHazardNotice}
-        >
-          <Ionicons name="cloud-upload-outline" size={16} color={palette.warning} />
-          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNotice, isNight && night.secondaryText]}>{queuedHazardNotice}</Text>
+      {controlNotice ? (
+        <View testID={controlNotice.passive ? 'navigation-queued-hazard-reports' : 'navigation-map-control-notice'}
+          pointerEvents={controlNotice.onRetry ? 'box-none' : 'none'}
+          style={[styles.navigationNoticeRow, isNight && night.notice,
+            controlNotice.tone === 'warning' && styles.navigationNoticeRowInfo,
+            isNight && controlNotice.tone === 'warning' && night.noticeInfo]}
+          accessible={!controlNotice.onRetry} accessibilityLabel={controlNotice.message}
+          accessibilityLiveRegion={controlNotice.passive ? undefined : 'polite'}>
+          <Ionicons name={controlNotice.tone === 'error' ? 'alert-circle-outline' : 'warning-outline'} size={16}
+            color={controlNotice.tone === 'error' ? palette.danger : palette.warning}
+            accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+          <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationNotice, isNight && night.secondaryText]}>{controlNotice.message}</Text>
+          {controlNotice.onRetry ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={controlNotice.source === 'nearby' ? 'Retry Nearby Voice' : 'Retry map action'} onPress={controlNotice.onRetry}
+              style={[styles.navigationNoticeRetry, { minWidth: MIN_TOUCH_TARGET, minHeight: MIN_TOUCH_TARGET }]}>
+              <Ionicons name="refresh" size={20} color={palette.textPrimary} />
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -270,7 +292,7 @@ export function NavigationTripSummary({
   tripDetails,
   iosPanel,
 }: {
-  iosPanel?: { bottom: number; left: number; right: number; optionsRequest: number; maxDetailsHeight: number; muted: boolean; onToggleMute: () => void; onOverview: () => void };
+  iosPanel?: { safeLeft: number; safeRight: number; optionsRequest: number; maxDetailsHeight: number; muted: boolean; onToggleMute: () => void; onOverview: () => void };
   bottomPadding: number;
   arrivalLabel: string;
   remainingSeconds: number;
@@ -288,6 +310,8 @@ export function NavigationTripSummary({
    */
   tripDetails?: {
     upcomingSteps: readonly Step[];
+    /** Same approach distance as the banner, before the upcoming turn. */
+    distanceToUpcomingTurn?: number;
     destinationLabel: string;
     onAddStop: () => void;
     onShareEta: () => void;
@@ -338,14 +362,23 @@ export function NavigationTripSummary({
   const label = [styles.navigationSummaryLabel, isNight && night.mutedText];
   const value = [styles.navigationSummaryValue, isNight && night.primaryText];
   const divider = [styles.navigationSummaryDivider, isNight && night.divider];
-  const floatDetails = compactIos && Boolean(iosPanel);
-  const Details = floatDetails ? ScrollView : View;
-  const Turns = floatDetails ? View : ScrollView;
+  const dockedIos = compactIos && Boolean(iosPanel);
+  const Details = dockedIos ? ScrollView : View;
+  const Turns = dockedIos ? View : ScrollView;
+  // A provider step starts at the manoeuvre named in its instruction.
+  // In the iPhone list, show how far the rider is from that manoeuvre, not
+  // the length of the road that follows it. Keep the Android labels intact.
+  let distanceToTurn = compactIos ? tripDetails?.distanceToUpcomingTurn : undefined;
   return (
-    <View testID="navigation-summary" style={[styles.navigationSummary, compactIos && [mapSheetSurface.shape, mapSheetSurface.dock, styles.navigationSummaryFused], isNight && night.card, { paddingBottom: bottomPadding }, compactIos && iosPanel && {
-      bottom: iosPanel.bottom, left: iosPanel.left, right: iosPanel.right, borderRadius: 22,
-      borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md,
-    }]} onLayout={measured(onHeight)}>
+    <View testID="navigation-summary" style={[
+      styles.navigationSummary,
+      compactIos && [mapSheetSurface.shape, mapSheetSurface.dock, styles.navigationSummaryFused],
+      isNight && night.card,
+      { paddingBottom: bottomPadding },
+      compactIos && iosPanel && [styles.navigationSummaryDocked, {
+        paddingLeft: iosPanel.safeLeft + spacing.md, paddingRight: iosPanel.safeRight + spacing.md,
+      }],
+    ]} onLayout={measured(onHeight)}>
       {canOpen ? (
         <View testID="navigation-trip-swipe" {...tripSwipe.panHandlers}>
           <Pressable
@@ -357,7 +390,7 @@ export function NavigationTripSummary({
             accessibilityValue={compactIos ? { text: `${formatNavigationDuration(remainingSeconds)} left. Arrival ${arrivalLabel}. ${formatNavigationDistance(remainingMeters, unitSystem)} remaining.${trafficText ? ` ${trafficText}` : ''}` } : undefined}
             accessibilityHint={open ? 'Collapses the trip panel' : fullDetailsAvailable ? 'Opens turns and trip actions' : 'Opens the End Trip action'}
             onPress={() => snapDetails(!open)}
-            style={[styles.navigationSummaryHandleButton, compactIos && styles.navigationSummaryDetailsButton]}
+            style={[styles.navigationSummaryHandleButton, compactIos && styles.navigationSummaryDetailsButton, dockedIos && styles.navigationSummaryDockedToggle]}
           >
             {compactIos ? (
               <>
@@ -387,9 +420,12 @@ export function NavigationTripSummary({
         <View style={[styles.navigationSummaryHandle, isNight && night.handle]} />
       )}
       {open ? (
-        <Details testID="navigation-trip-details" style={[
-          styles.navigationTripDetails, floatDetails && { maxHeight: iosPanel?.maxDetailsHeight },
-        ]} {...(floatDetails ? { alwaysBounceVertical: false, alwaysBounceHorizontal: false, overScrollMode: 'auto' as const, showsVerticalScrollIndicator: true } : {})}>
+        <Details testID="navigation-trip-details"
+          style={dockedIos ? { maxHeight: iosPanel?.maxDetailsHeight } : styles.navigationTripDetails}
+          {...(dockedIos ? {
+            contentContainerStyle: styles.navigationSummaryDockedDetailsContent,
+            alwaysBounceVertical: false, alwaysBounceHorizontal: false, overScrollMode: 'auto' as const, showsVerticalScrollIndicator: true,
+          } : {})}>
           <View style={styles.navigationTripActions}>
             {tripDetails && (!tripDetails.stopEditor && tripDetails.stopLabel && tripDetails.onSkipStop ? (
               <Pressable accessibilityRole="button" accessibilityLabel={`Skip the stop at ${tripDetails.stopLabel}`} onPress={() => { setExpanded(false); haptics.select(); tripDetails.onSkipStop?.(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
@@ -425,7 +461,7 @@ export function NavigationTripSummary({
               </Pressable>
             </View>
           ) : null}
-          {tripDetails ? <Turns {...(floatDetails ? {} : { alwaysBounceVertical: false, alwaysBounceHorizontal: false,
+          {tripDetails ? <Turns {...(dockedIos ? {} : { alwaysBounceVertical: false, alwaysBounceHorizontal: false,
             overScrollMode: 'auto' as const, style: styles.navigationTripTurns, nestedScrollEnabled: true })}>
             {tripDetails.onOpenNearbyRiders && (
               <Pressable accessibilityRole="button" accessibilityLabel="Nearby riders"
@@ -440,12 +476,16 @@ export function NavigationTripSummary({
                 onMove={tripDetails.stopEditor.onMove} onRemove={tripDetails.stopEditor.onRemove} />
             ) : null}
             <Text style={[styles.navigationTripHeading, isNight && night.mutedText]} accessibilityRole="header">Turns</Text>
-            {tripDetails.upcomingSteps.map((item, index) => (
-              <View key={`${index}-${item.instruction}`} style={[styles.navigationTripTurn, index > 0 && styles.navigationTripTurnDivided]}>
-                <Text style={[styles.navigationTripTurnText, isNight && night.primaryText]}>{item.instruction}</Text>
-                <Text style={[styles.navigationTripTurnDistance, isNight && night.mutedText]}>{formatNavigationDistance(item.distanceMeters, unitSystem)}</Text>
-              </View>
-            ))}
+            {tripDetails.upcomingSteps.map((item, index) => {
+              const metres = distanceToTurn ?? item.distanceMeters;
+              if (distanceToTurn !== undefined) distanceToTurn += item.distanceMeters;
+              return (
+                <View key={`${index}-${item.instruction}`} style={[styles.navigationTripTurn, index > 0 && styles.navigationTripTurnDivided]}>
+                  <Text style={[styles.navigationTripTurnText, isNight && night.primaryText]}>{item.instruction}</Text>
+                  <Text style={[styles.navigationTripTurnDistance, isNight && night.mutedText]}>{formatNavigationDistance(metres, unitSystem)}</Text>
+                </View>
+              );
+            })}
             <View style={[styles.navigationTripTurn, tripDetails.upcomingSteps.length > 0 && styles.navigationTripTurnDivided]}>
               <Text style={[styles.navigationTripTurnText, styles.navigationTripArrive, isNight && night.primaryText]}>Arrive at {tripDetails.destinationLabel || 'your destination'}</Text>
             </View>
@@ -567,7 +607,7 @@ export function NavigationControls({
       style={({ pressed }) => [styles.navigationActionButton, styles.navigationActionHazard, pressed && styles.navigationActionButtonPressed]}
       onPress={() => { haptics.tap(); onReport(); }}
       accessibilityRole="button"
-      accessibilityLabel="Report on the road"
+      accessibilityLabel={ROAD_REPORT_LABEL}
     >
       <RoadHazardIcon size={24} />
       {hazardQueued ? <MapControlGlow tone="warning" night={night} testID="navigation-hazard-glow" /> : null}

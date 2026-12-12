@@ -90,7 +90,7 @@ export function ScenicRoutesScreen(): React.JSX.Element {
       const permission = await Location.requestForegroundPermissionsAsync();
       if (version !== nearbyRequest.current.version) return;
       if (!permission.granted) {
-        setNearbyStatus({ tone: 'warning', message: 'Allow location to sort curated rides by distance from you.' });
+        setNearbyStatus({ tone: 'warning', message: 'Allow location to sort routes by distance.' });
         return;
       }
       const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });

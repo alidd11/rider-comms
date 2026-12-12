@@ -85,7 +85,7 @@ test('handles denied and unavailable location, then lets the rider try again', a
     await render(<ScenicRoutesScreen />);
     const near = screen.getByRole('button', { name: 'Near me' });
     await fireEvent.press(near);
-    expect(screen.getByText('Allow location to sort curated rides by distance from you.')).toBeTruthy();
+    expect(screen.getByText('Allow location to sort routes by distance.')).toBeTruthy();
     expect(screen.getByTestId('scenic-nearby-status-glow', { includeHiddenElements: true })).toHaveProp('pointerEvents', 'none');
     expect(mockBrowser.category).toBe('all');
     jest.mocked(Location.requestForegroundPermissionsAsync).mockResolvedValue({ granted: true } as Location.PermissionResponse);

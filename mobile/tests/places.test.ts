@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../src/api/client.ts';
 import type { PlaceSummary } from '../src/api/client.ts';
-import { distanceBetweenMeters, formatPlaceDistance, isSearchQueryValid, MIN_PLACE_SEARCH_QUERY_LENGTH, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../src/api/places.ts';
+import { distanceBetweenMeters, isSearchQueryValid, MIN_PLACE_SEARCH_QUERY_LENGTH, newPlaceSearchSession, placeDetails, PLACE_SEARCH_DEBOUNCE_MS, PLACE_SUGGEST_DEBOUNCE_MS, searchNearbyPlaces, suggestPlaces } from '../src/api/places.ts';
 import type { PlacesClient } from '../src/api/places.ts';
 import { addRecentPlace, parseRecentPlaces, recentPlacesStorageKey } from '../src/search/recentPlaces.ts';
 
@@ -153,22 +153,10 @@ describe('searchNearbyPlaces', () => {
   });
 });
 
-describe('place distance helpers', () => {
-  it('calculates and formats useful nearby distances', () => {
-    const metres = distanceBetweenMeters({ lat: 51.5, lon: -0.1 }, { lat: 51.501, lon: -0.1 });
-    assert.ok(metres > 100 && metres < 120);
-    assert.equal(formatPlaceDistance(metres), '100 m');
-    assert.equal(formatPlaceDistance(1_450), '1.4 km');
-    assert.equal(formatPlaceDistance(100, 'mi'), '350 ft');
-    assert.equal(formatPlaceDistance(1_609.344, 'mi'), '1.0 mi');
-  });
-
-  it('rejects invalid display distances safely', () => {
-    assert.equal(formatPlaceDistance(Number.NaN), '');
-    assert.equal(formatPlaceDistance(-1), '');
-  });
+it('calculates nearby distance for search sorting', () => {
+  const metres = distanceBetweenMeters({ lat: 51.5, lon: -0.1 }, { lat: 51.501, lon: -0.1 });
+  assert.ok(metres > 100 && metres < 120);
 });
-
 
 describe('recent place history', () => {
   const a = { id: 'a', name: 'A', address: 'A road', lat: 51.5, lon: -0.1, distanceMeters: 100 };

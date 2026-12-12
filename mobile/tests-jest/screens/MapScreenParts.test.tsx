@@ -10,15 +10,19 @@ import { ROUTE_UPDATED_NOTICE } from '../../src/screens/useInAppNavigation';
 
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
 
+let mockHudSpeed: number | null = null;
+jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSpeed: () => mockHudSpeed }));
+
 const step = (instruction: string, maneuver = 'turn-right') => ({
   instruction, maneuver, distanceMeters: 100, durationSeconds: 10, start: { lat: 0, lon: 0 }, end: { lat: 0, lon: 0 }, coordinates: [],
 }) as never;
 
 test('the riding HUD shows speed, the group and glove-sized Mute and Hazard', async () => {
+  mockHudSpeed = 42 / 2.23694;
   const onToggleMute = jest.fn();
   const onReport = jest.fn();
   const view = await render(
-    <RidingHud top={0} bottom={0} inRide rosterCount={3} speed={42} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={onToggleMute} onReport={onReport} />,
+    <RidingHud top={0} bottom={0} inRide rosterCount={3} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={onToggleMute} onReport={onReport} />,
   );
   expect(view.getByText('3 in ride')).toBeTruthy();
   expect(view.getByLabelText('Current speed 42 miles per hour')).toBeTruthy();
@@ -27,8 +31,9 @@ test('the riding HUD shows speed, the group and glove-sized Mute and Hazard', as
   expect(onToggleMute).toHaveBeenCalled();
   expect(onReport).toHaveBeenCalled();
 
+  mockHudSpeed = null;
   await view.rerender(
-    <RidingHud top={0} bottom={0} inRide rosterCount={0} speed={null} unitSystem="km" voiceConnected={false} voiceMuted onToggleMute={onToggleMute} onReport={onReport} />,
+    <RidingHud top={0} bottom={0} inRide rosterCount={0} unitSystem="km" voiceConnected={false} voiceMuted onToggleMute={onToggleMute} onReport={onReport} />,
   );
   expect(view.getByText('Group ride')).toBeTruthy();
   expect(view.getByLabelText('Current speed unavailable')).toBeTruthy();

@@ -57,7 +57,7 @@
   }
 }
 
-/* BRAND COLOURS: generated from shared/src/brandPalette.json by `npm run build:pwa-app`. Do not edit here. */
+/* BRAND COLOURS: generated from shared/src/brandPalette.json by `node scripts/sync-staff-brand-colours.mjs`. Do not edit here. */
 :root{--bg:#e9eef0;--surface:#f7f9fa;--surface-2:#dfe7ea;--border:#bcc8ce;--border-strong:#bcc8ce;--fg:#0b1216;--fg-2:#46545c;--muted-fg:#58666e;--accent:#156e90;--accent-soft:#d5ebf2;--chart-1:#279fc8;--success:#1d7553;--danger:#a33640;--warning:#97620f}
 @media(prefers-color-scheme:dark){:root{--bg:#080d10;--surface:#11171b;--surface-2:#182127;--border:#27323a;--border-strong:#27323a;--fg:#f3f6f7;--fg-2:#aab5ba;--muted-fg:#85919a;--accent:#2fa8d3;--accent-soft:#102d38;--chart-1:#2fa8d3;--success:#42c58a;--danger:#f0646b;--warning:#d39a42}}
 /* END BRAND COLOURS */

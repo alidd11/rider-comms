@@ -241,7 +241,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   const roomAttempt = React.useMemo(() => ({ token: voice.token, url: voice.url, version: voiceRetryVersion }), [voice.token, voice.url, voiceRetryVersion]);
   const currentRoomAttempt = React.useRef<object | null>(null);
   currentRoomAttempt.current = voiceConnected ? roomAttempt : null;
-  const isCurrentRoom = () => mounted.current && currentRoomAttempt.current === roomAttempt;
+  const isCurrentRoom = React.useCallback(() => mounted.current && currentRoomAttempt.current === roomAttempt, [roomAttempt]);
   React.useEffect(() => {
     if (!ownsVoice) return;
     reportConnected('ride', voiceConnected);
@@ -287,6 +287,33 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
     setRoomStatus('error');
     setRoomError(message || 'Microphone is unavailable.');
   }, []);
+
+  // LiveKit keys its connection effect on onError and its room listeners
+  // on all of these handlers. Keep them stable for the life of this attempt.
+  const handleRoomConnected = React.useCallback(() => {
+    if (!isCurrentRoom()) return;
+    if (voiceRetryTimer.current) {
+      clearTimeout(voiceRetryTimer.current);
+      voiceRetryTimer.current = undefined;
+    }
+    voiceRetryAttempts.current = 0;
+    setRoomStatus('connected');
+    setRoomError(null);
+  }, [isCurrentRoom]);
+  const handleRoomDisconnected = React.useCallback(() => {
+    if (!isCurrentRoom()) return;
+    setRoomStatus('disconnected');
+    setRemoteSpeakerIds(new Set());
+    scheduleVoiceRetry();
+  }, [isCurrentRoom, scheduleVoiceRetry]);
+  const handleRoomError = React.useCallback(() => {
+    if (!isCurrentRoom()) return;
+    handleVoiceRuntimeError('Voice connection dropped. Reconnecting…');
+    scheduleVoiceRetry();
+  }, [handleVoiceRuntimeError, isCurrentRoom, scheduleVoiceRetry]);
+  const handleRoomMediaFailure = React.useCallback(() => {
+    if (isCurrentRoom()) handleVoiceRuntimeError('Microphone or audio device became unavailable.');
+  }, [handleVoiceRuntimeError, isCurrentRoom]);
 
   // Audio-session permission/device failures are not safe to hammer in an
   // automatic loop: the rider may need to reconnect Bluetooth or change an
@@ -458,32 +485,10 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
       serverUrl={voice.url}
       token={voice.token}
       connect={voiceConnected}
-      onConnected={() => {
-        if (!isCurrentRoom()) return;
-        if (voiceRetryTimer.current) {
-          clearTimeout(voiceRetryTimer.current);
-          voiceRetryTimer.current = undefined;
-        }
-        voiceRetryAttempts.current = 0;
-        setRoomStatus('connected');
-        setRoomError(null);
-      }}
-      onDisconnected={() => {
-        if (!isCurrentRoom()) return;
-        setRoomStatus('disconnected');
-        setRemoteSpeakerIds(new Set());
-        scheduleVoiceRetry();
-      }}
-      onError={(error) => {
-        if (!isCurrentRoom()) return;
-        // The room's own error text is technical; a retry is already scheduled.
-        void error;
-        handleVoiceRuntimeError('Voice connection dropped. Reconnecting…');
-        scheduleVoiceRetry();
-      }}
-      onMediaDeviceFailure={() => {
-        if (isCurrentRoom()) handleVoiceRuntimeError('Microphone or audio device became unavailable.');
-      }}
+      onConnected={handleRoomConnected}
+      onDisconnected={handleRoomDisconnected}
+      onError={handleRoomError}
+      onMediaDeviceFailure={handleRoomMediaFailure}
     >
       {connectVoice && (
         <>

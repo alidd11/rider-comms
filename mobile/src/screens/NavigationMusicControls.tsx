@@ -10,7 +10,7 @@ import { mapSheetSurface } from './mapSheetSurface';
 import { type MapNoticeTone } from './MapHeaderWarning';
 import { IOSMapControlTile } from './IOSMapControlTile';
 
-type ReportIssue = (message: string | null) => void;
+type ReportIssue = (message: string | null, warning?: boolean) => void;
 
 export type MusicTopDock = {
   stripeTop: number;
@@ -20,16 +20,17 @@ export type MusicTopDock = {
   onHeight?: (height: number) => void;
 };
 
-export function NavigationMusicControls({ canControl = true, verifyParked = true, onHeaderIssue, topDock }: {
+export function NavigationMusicControls({ canControl = true, verifyParked = true, playbackOnly = false, onHeaderIssue, showStatusGlow = true, topDock }: {
   canControl?: boolean;
   verifyParked?: boolean;
+  playbackOnly?: boolean;
   topDock?: MusicTopDock;
   onHeaderIssue?: ReportIssue;
+  showStatusGlow?: boolean;
 } = {}): React.JSX.Element | null {
   const [bridge] = React.useState(iosMusicPlayer);
   const [open, setOpen] = React.useState(false);
   const [tone, setTone] = React.useState<MapNoticeTone | null>(null);
-  const close = React.useCallback(() => setOpen(false), []);
   const { palette } = useNavigationPalette();
   React.useEffect(() => {
     if (!canControl) setOpen(false);
@@ -37,22 +38,23 @@ export function NavigationMusicControls({ canControl = true, verifyParked = true
   if (!bridge) return null;
   const expanded = canControl && open;
   const compact = Boolean(topDock);
-  const contents = expanded ? verifyParked
-    ? <ParkedMusicPanel bridge={bridge} close={close} onTone={setTone} onHeaderIssue={onHeaderIssue} compact={compact} />
-    : <MusicPlayer bridge={bridge} onTone={setTone} onHeaderIssue={onHeaderIssue} compact={compact} />
+  const contents = expanded
+    ? <MusicPlayer key={playbackOnly ? 'guidance' : 'browsing'} bridge={bridge} verifyParked={verifyParked}
+      playbackOnly={playbackOnly} playbackDock={playbackOnly ? topDock : undefined}
+      onTone={setTone} onHeaderIssue={onHeaderIssue} compact={compact} />
     : null;
   const button = (
     <IOSMapControlTile accessibilityLabel="Apple Music" accessibilityState={{ expanded, disabled: !canControl }}
-      accessibilityHint={expanded ? 'Closes playback controls' : canControl ? 'Opens playback controls when you’re parked' : 'Park to use music controls'}
+      accessibilityHint={expanded ? 'Closes playback controls' : canControl ? 'Opens playback controls' : 'Park to use music controls'}
       disabled={!canControl} onPress={() => setOpen(value => !value)} active={expanded}
-      tone={expanded ? tone : null} glowTestID="map-music-glow">
+      tone={expanded && showStatusGlow ? tone : null} glowTestID="map-music-glow">
       {(color) => <RiderActionGlyph action="music" color={color} />}
     </IOSMapControlTile>
   );
   if (topDock) {
     return (
       <View pointerEvents="box-none" style={styles.topDock} testID="music-top-dock">
-        {expanded && <MusicStripe dock={topDock}>{contents}</MusicStripe>}
+        {playbackOnly ? contents : expanded && <MusicStripe dock={topDock}>{contents}</MusicStripe>}
         <View pointerEvents="box-none" style={[styles.dockButton, topDock.button]} testID="music-dock-button">{button}</View>
       </View>
     );
@@ -89,30 +91,13 @@ function MusicStripe({ dock, children }: { dock: MusicTopDock; children: React.R
 
 type ReportTone = (tone: MapNoticeTone | null) => void;
 
-function ParkedMusicPanel({ bridge, close, onTone, onHeaderIssue, compact }: {
-  bridge: MusicPlayerBridge;
-  close: () => void;
-  onTone: ReportTone;
-  onHeaderIssue?: ReportIssue;
-  compact: boolean;
-}) {
-  const parkedAccess = useParkedMusicAccess(close);
-  const { palette } = useNavigationPalette();
-  React.useEffect(() => {
-    if (parkedAccess !== 'parked') onTone(parkedAccess === 'permission' || parkedAccess === 'unknown' ? 'error' : 'warning');
-  }, [parkedAccess, onTone]);
-  return parkedAccess === 'parked' ? <MusicPlayer bridge={bridge} onTone={onTone} onHeaderIssue={onHeaderIssue} compact={compact} /> : (
-    <Text accessibilityLiveRegion="polite" style={{ color: palette.textSecondary }}>
-      {parkedAccess === 'checking' ? 'Checking that you’re parked…'
-        : parkedAccess === 'permission' ? 'Allow location in iPhone Settings to confirm you’re parked.'
-          : parkedAccess === 'moving' ? 'Park before using music controls.'
-            : 'Can’t confirm you’re parked. Close and reopen Music to try again.'}
-    </Text>
-  );
-}
+type AdvancedMusicAction = 'library' | 'authorize' | 'settings';
 
-function MusicPlayer({ bridge, onTone, onHeaderIssue, compact }: {
+function MusicPlayer({ bridge, verifyParked, playbackOnly, playbackDock, onTone, onHeaderIssue, compact }: {
   bridge: MusicPlayerBridge;
+  verifyParked: boolean;
+  playbackOnly: boolean;
+  playbackDock?: MusicTopDock;
   onTone: ReportTone;
   onHeaderIssue?: ReportIssue;
   compact: boolean;
@@ -123,6 +108,14 @@ function MusicPlayer({ bridge, onTone, onHeaderIssue, compact }: {
   const [failed, setFailed] = React.useState(false);
   const [playlists, setPlaylists] = React.useState<MusicPlaylist[] | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
+  const [advanced, setAdvanced] = React.useState<AdvancedMusicAction | null>(null);
+  const closeAdvanced = React.useCallback(() => {
+    setAdvanced(null);
+    setPlaylists(null);
+    setActionError(null);
+  }, []);
+  const parkedAccess = useParkedMusicAccess(closeAdvanced, verifyParked && advanced !== null);
+  const parked = !verifyParked || (advanced !== null && parkedAccess === 'parked');
   const session = React.useRef(0);
   const mounted = React.useRef(false);
   const inFlight = React.useRef(false);
@@ -185,13 +178,58 @@ function MusicPlayer({ bridge, onTone, onHeaderIssue, compact }: {
     };
   }, [bridge, refresh]);
 
-  const tone = failed || actionError || snapshot?.status === 'denied'
-    ? 'error' : working ? 'warning' : snapshot?.status === 'ready' ? 'positive' : null;
+  React.useEffect(() => {
+    if (!verifyParked || advanced !== 'library' || !parked) {
+      if (verifyParked) setPlaylists(null);
+      return;
+    }
+    let active = true;
+    void run(async ({ isCurrent }) => {
+      const result = await bridge.libraryPlaylists();
+      if (active && isCurrent()) setPlaylists(result);
+    }, 'Couldn’t load your playlists.');
+    return () => { active = false; };
+  }, [advanced, bridge, parked, run, verifyParked]);
+
+  const parkingIssue = verifyParked && advanced !== null && !parked
+    ? parkedAccess === 'checking' ? 'Checking that you’re parked…'
+      : parkedAccess === 'permission' ? 'Allow location in iPhone Settings to confirm you’re parked.'
+        : parkedAccess === 'moving' ? 'Park before continuing.'
+          : 'Can’t confirm you’re parked. Close and reopen this option to try again.'
+    : null;
+  const parkingPending = parkingIssue !== null && parkedAccess === 'checking';
+  const parkingNotice = !onHeaderIssue && parkingIssue && (
+    <Text accessibilityLiveRegion="polite" style={{ color: palette.textSecondary }}>{parkingIssue}</Text>
+  );
+  const requestAdvanced = (action: AdvancedMusicAction, operate: () => void) => {
+    if (!verifyParked || (advanced === action && parked)) {
+      closeAdvanced();
+      operate();
+    } else if (advanced === action) {
+      closeAdvanced();
+    } else {
+      setAdvanced(action);
+    }
+  };
+
+  const guidanceIssue = !playbackOnly ? null
+    : snapshot?.status === 'unrequested' ? 'Set up Apple Music before starting navigation.'
+      : snapshot?.status === 'denied' ? 'Apple Music access is off.'
+        : snapshot?.status === 'empty' ? 'Nothing is playing in Apple Music.' : null;
+  const tone = failed || actionError || snapshot?.status === 'denied' || (parkingIssue && !parkingPending)
+    ? 'error' : working || parkingPending || guidanceIssue ? 'warning' : snapshot?.status === 'ready' ? 'positive' : null;
   React.useEffect(() => { onTone(tone); }, [onTone, tone]);
-  const issue = failed ? 'Couldn’t read Apple Music.' : actionError;
-  React.useEffect(() => { onHeaderIssue?.(issue); }, [onHeaderIssue, issue]);
+  const issue = failed ? 'Couldn’t read Apple Music.' : actionError ?? parkingIssue ?? guidanceIssue;
+  React.useEffect(() => {
+    if (issue && ((parkingPending && issue === parkingIssue) || (issue === guidanceIssue && snapshot?.status !== 'denied'))) {
+      onHeaderIssue?.(issue, true);
+    }
+    else onHeaderIssue?.(issue);
+  }, [guidanceIssue, onHeaderIssue, issue, parkingIssue, parkingPending, snapshot?.status]);
   React.useEffect(() => () => onHeaderIssue?.(null), [onHeaderIssue]);
 
+  if (playbackOnly && snapshot?.status !== 'ready') return null;
+  if (failed && playbackOnly) return null;
   if (!snapshot && working) return <ActivityIndicator accessibilityLabel="Checking Apple Music" />;
   if (failed) return (
     <View>
@@ -206,15 +244,19 @@ function MusicPlayer({ bridge, onTone, onHeaderIssue, compact }: {
     <View style={styles.body}>
       <Text style={{ color: palette.textSecondary }}>Allow access to see what’s playing and play your library playlists.</Text>
       <Pressable accessibilityRole="button" disabled={working} accessibilityState={{ disabled: working }}
-        onPress={() => void refresh(() => bridge.authorize())} style={styles.button}>
+        onPress={() => requestAdvanced('authorize', () => void refresh(() => bridge.authorize()))} style={styles.button}>
         <Text style={{ color: palette.accent }}>Allow music controls</Text>
       </Pressable>
+      {parkingNotice}
     </View>
   );
 
   const openMusic = () => void run(() => Linking.openURL('https://music.apple.com/'), 'Couldn’t open Apple Music.');
   const browse = () => {
-    if (playlists !== null) {
+    if (verifyParked) {
+      if (advanced === 'library') closeAdvanced();
+      else setAdvanced('library');
+    } else if (playlists !== null) {
       setPlaylists(null);
       setActionError(null);
     } else {
@@ -224,16 +266,18 @@ function MusicPlayer({ bridge, onTone, onHeaderIssue, compact }: {
       }, 'Couldn’t load your playlists.');
     }
   };
-  const playPlaylist = (id: string) => void refresh(
-    () => bridge.playPlaylist(id), 'Couldn’t play this playlist.', () => setPlaylists(null),
-  );
+  const playPlaylist = (id: string) => {
+    if (!parked) return;
+    void refresh(() => bridge.playPlaylist(id), 'Couldn’t play this playlist.', closeAdvanced);
+  };
   const actionStyle = [styles.button, styles.rowAction];
   if (snapshot.status === 'denied') return (
     <View style={styles.body}>
       <Text accessibilityLiveRegion="polite" style={{ color: palette.textSecondary }}>Music access is off. You can allow it in iPhone Settings.</Text>
-      <Pressable accessibilityRole="button" disabled={working} onPress={() => void run(() => Linking.openSettings(), 'Couldn’t open iPhone Settings.')} style={actionStyle}>
+      <Pressable accessibilityRole="button" disabled={working} onPress={() => requestAdvanced('settings', () => void run(() => Linking.openSettings(), 'Couldn’t open iPhone Settings.'))} style={actionStyle}>
         <Text style={{ color: palette.accent }}>Open Settings</Text>
       </Pressable>
+      {parkingNotice}
       {actionError && !onHeaderIssue ? <Text accessibilityLiveRegion="polite" style={{ color: palette.textSecondary }}>{actionError}</Text> : null}
     </View>
   );
@@ -263,8 +307,11 @@ function MusicPlayer({ bridge, onTone, onHeaderIssue, compact }: {
       ))}
     </View>
   );
+  if (playbackOnly) return playbackDock
+    ? <MusicStripe dock={playbackDock}><View testID="music-stripe-playback" style={styles.stripePlayback}>{track}{playback}</View></MusicStripe>
+    : <>{track}{playback}</>;
   const libraryButton = (
-    <Pressable accessibilityRole="button" accessibilityLabel="Library playlists" disabled={working} accessibilityState={{ expanded: playlists !== null, disabled: working }}
+    <Pressable accessibilityRole="button" accessibilityLabel="Library playlists" disabled={working} accessibilityState={{ expanded: verifyParked ? advanced === 'library' : playlists !== null, disabled: working }}
       onPress={browse} style={compact ? [styles.button, styles.control] : actionStyle}>
       <Ionicons name="list" size={18} color={palette.accent} />
       {!compact ? <Text style={{ color: palette.accent }}>Library playlists</Text> : null}
@@ -274,8 +321,9 @@ function MusicPlayer({ bridge, onTone, onHeaderIssue, compact }: {
     <View style={styles.body}>
       {compact ? <View testID="music-stripe-playback" style={styles.stripePlayback}>{track}{playback}{libraryButton}</View>
         : <>{track}{playback}{libraryButton}</>}
-      {playlists?.length === 0 ? <Text style={{ color: palette.textSecondary }}>No library playlists found.</Text> : null}
-      {playlists && playlists.length > 0 ? (
+      {parkingNotice}
+      {parked && playlists?.length === 0 ? <Text style={{ color: palette.textSecondary }}>No library playlists found.</Text> : null}
+      {parked && playlists && playlists.length > 0 ? (
         <ScrollView style={styles.playlists} keyboardShouldPersistTaps="handled" alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="never">
         {playlists.map(({ id, title }) => (
           <Pressable key={id} accessibilityRole="button" accessibilityLabel={`Play ${title}`}
@@ -286,7 +334,7 @@ function MusicPlayer({ bridge, onTone, onHeaderIssue, compact }: {
         ))}
         </ScrollView>
       ) : null}
-      {!compact || playlists !== null || actionError === 'Couldn’t load your playlists.' ? (
+      {(verifyParked ? advanced === 'library' && parked : !compact || playlists !== null || actionError === 'Couldn’t load your playlists.') ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Open Apple Music" disabled={working} onPress={openMusic} style={actionStyle}>
           <Ionicons name="open-outline" size={18} color={palette.accent} />
           <Text style={{ color: palette.accent }}>Open Apple Music</Text>

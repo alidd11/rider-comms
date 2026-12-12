@@ -157,7 +157,7 @@ export function DestinationCard({
           style={({ pressed }) => [styles.destinationCardDismiss, pressed && pressedFeedback]}
           onPress={onDismiss}
         >
-          <Ionicons name="close" size={20} color={colors.textSecondary} />
+          <RiderActionGlyph action="close" size={20} color={colors.textSecondary} />
         </Pressable>
       </View>
       <View style={styles.destinationCardEta}>
@@ -327,7 +327,7 @@ export function RoutePreviewTopBar({ top, preview, avoidance, ferryAvoidanceSupp
     <View testID="route-preview-top" style={[styles.routePreviewTop, { top }]}>
       <View style={styles.routePreviewBar}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back to the place" onPress={onBack} hitSlop={6} style={({ pressed }) => [styles.routePreviewBack, pressed && pressedFeedback]}>
-          <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
+          <RiderActionGlyph action="back" size={24} color={colors.textPrimary} />
         </Pressable>
         <View style={styles.routePreviewEnds}>
           <View style={styles.routePreviewEndRow}>
@@ -660,7 +660,7 @@ export function RoutePreviewSheet({ bottom, fused = false, preview, unitSystem, 
             <Text style={styles.routePreviewRideText} numberOfLines={1}>{`Stop: ${preview.stop.label}`}</Text>
             {onRemoveStop ? (
               <Pressable accessibilityRole="button" accessibilityLabel={`Remove the stop at ${preview.stop.label}`} accessibilityState={{ disabled: replanning }} disabled={replanning} onPress={() => { haptics.select(); onRemoveStop(); }} hitSlop={6} style={({ pressed }) => [styles.routePreviewRideShare, pressed && pressedFeedback]}>
-                <Ionicons name="close" size={20} color={colors.textSecondary} />
+                <RiderActionGlyph action="close" size={20} color={colors.textSecondary} />
               </Pressable>
             ) : null}
           </View>

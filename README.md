@@ -1,12 +1,11 @@
 # Rider Comms
 
-Pre-alpha Expo/React Native and installable PWA for proximity-based rider communication and private group rides. The monorepo contains both clients, a dependency-light Node.js API, PostgreSQL persistence, and shared TypeScript logic.
+Expo/React Native for proximity-based rider communication and private group rides. The monorepo contains the native app, a dependency-light Node.js API, PostgreSQL persistence, and shared TypeScript logic.
 
 ## Project snapshot
 
 - **Lifecycle:** release candidate. The code is ready for store submission; what remains needs the owner (accounts, legal details, device checks) and is listed in order in [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
-- **Main checks:** every change lands through a pull request whose CI `verify` job is green; Railway deploys the backend from `main` behind a database-aware health check (`/ready`), and GitHub Pages deploys the PWA.
-- **PWA/native parity:** all tracked capabilities are at parity except navigation, a deliberate `behavior-gap`: the native app keeps guiding with the phone locked, which browsers can't do, and physical ride validation is still pending.
+- **Main checks:** every change lands through a pull request whose CI `verify` job is green; Railway deploys the backend from `main` behind a database-aware health check (`/ready`), and GitHub Pages deploys Staff and public pages.
 
 See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the detailed current handover, active PR ownership/overlap, release blockers and source-of-truth rules.
 
@@ -21,7 +20,7 @@ Working and verified in this repository:
 - Opt-in foreground GPS presence with server-controlled mutual radius, fresh/accurate fix validation, indexed geographic candidate queries and durable cross-replica transition state.
 - In-app plan preview, privacy/safety information, and direct-message block/report controls.
 - Shared geo, ride-code, rate-limit, zone-transition, and audio-priority algorithms.
-- Shared 8 mph Ride Safe behavior in native and PWA: sustained movement at/above the threshold locks distracting controls; unknown/stale GPS shows a warning without making product areas disappear, and confirmed below-threshold movement unlocks after the shared hysteresis delay.
+- Shared 8 mph Ride Safe behavior in the native app: sustained movement at/above the threshold locks distracting controls; unknown/stale GPS shows a warning without making product areas disappear, and confirmed below-threshold movement unlocks after the shared hysteresis delay.
 - Active-ride voice surfaces report token, LiveKit and native audio-routing failures explicitly. While movement-locked, voice remains hands-free and the ride bar exposes only the essential leave action. The ride sheet shows whether music is playing; on Android it also has previous, play/pause and next buttons for the rider's music app (iOS doesn't allow controlling other apps, so it points to helmet buttons).
 - Android and iOS Metro exports plus an EAS internal Android APK profile.
 
@@ -42,15 +41,11 @@ Node.js 22 or newer is required.
 ```bash
 npm install
 npm run check
-npm run test:pwa:visual
+npm run test:pages:visual
 npx expo-doctor mobile
 ```
 
-The PWA visual smoke audit captures Map, Group Ride, Routes, Friends,
-Settings and Search, plus Ride Safe warning behavior, at small-phone,
-modern-phone, WebKit iPhone, tablet and landscape viewports. It fails on application runtime
-errors or horizontal viewport overflow. CI publishes the resulting screenshots
-and HTML report in the `pwa-visual-audit` artifact.
+The Pages browser checks exercise Staff Hub, public pages and the isolated native map preview. Native rider flows have their own Jest and device acceptance checks.
 
 Run the API:
 
@@ -108,18 +103,9 @@ PostgreSQL connection and migration state. Production startup applies all
 pending migrations before opening the HTTP listening socket, and graceful
 shutdown drains both HTTP traffic and the PostgreSQL pool.
 
-### PWA deployment and Google Maps
+### Staff and public Pages deployment
 
-Pushing `main` runs `.github/workflows/pages.yml`, verifies the repository,
-builds the static PWA, and deploys it to GitHub Pages. The service worker checks
-the network first and announces waiting updates inside the installed app, so
-testers do not need to clear browser storage between releases.
-
-To enable Google Maps in the PWA, add a GitHub Actions repository secret named
-`GOOGLE_MAPS_API_KEY`. Restrict that browser key in Google Cloud to the Maps
-JavaScript API and the exact GitHub Pages HTTPS origin. The workflow injects it
-into the deployed artifact; it is never committed to source. Without a valid
-key, the PWA uses its accessible simplified rider map instead of failing blank.
+The Pages workflow builds Staff Hub, public support and legal pages, and the isolated native map preview. Rider Comms is distributed through the native apps.
 
 The native Expo client uses `react-native-maps`, which can be tested in Expo Go
 without additional native setup. iOS uses Apple Maps by default. A standalone
@@ -166,7 +152,7 @@ cd mobile
 npx eas-cli build --profile preview --platform android
 ```
 
-See [docs/spec.md](docs/spec.md) for the product specification, [CLIENT_PARITY.md](CLIENT_PARITY.md) for the PWA/native parity contract, and [AUDIT.md](AUDIT.md) for the engineering assessment.
+See [docs/spec.md](docs/spec.md) for the product specification and [AUDIT.md](AUDIT.md) for the engineering assessment.
 
 ## Branded Staff Hub cutover
 

@@ -4,7 +4,7 @@ import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { NavigationRoadAhead } from '../../src/components/NavigationRoadAhead';
 import { NavigationNightContext } from '../../src/navigationTone';
 import { darkColors, lightColors, spacing } from '../../src/theme';
-import { NavigationBanner, NavigationControls, NavigationNearbySwitch, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
+import { NavigationBanner, NavigationControls, NavigationNearbySwitch, NavigationSpeedBadge, NavigationTripSummary, mapControlNoticeTone, selectNavigationMapControlNotice, type NavigationMapControlNotice } from '../../src/screens/NavigationOverlay';
 import { MAP_ACTION_SIZE, NAVIGATION_ACTION_SIZE, NAVIGATION_SPEED_SIZE } from '../../src/screens/MapScreen.styles';
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
 const ROUTE_UPDATED_NOTICE = 'Route updated.';
@@ -14,7 +14,7 @@ const step = (instruction: string, maneuver?: string) => ({
 }) as never;
 const alert = { hazard: { id: 'a', type: 'camera', lat: 0, lon: 0 }, distanceAheadMeters: 965 } as never;
 
-function screen(night: boolean, notice: string | null, topSafeInset?: number, followingLegMeters = 120, nearbyNotice?: string) {
+function screen(night: boolean, notice: string | null, topSafeInset?: number, followingLegMeters = 120, controlNotice?: NavigationMapControlNotice) {
   return (
     <NavigationNightContext.Provider value={night}>
       <NavigationBanner
@@ -29,7 +29,7 @@ function screen(night: boolean, notice: string | null, topSafeInset?: number, fo
         guidanceInstruction="Turn right onto Camden Rd"
         roadAlerts={[alert]}
         notice={notice}
-        nearbyNotice={nearbyNotice}
+        controlNotice={controlNotice}
         onHeight={() => {}}
       />
       <NavigationSpeedBadge bottom={0} navigationSpeedMps={12} unitSystem="mi" />
@@ -378,6 +378,33 @@ test('Music stays directly below speed and above the left Hazard on short screen
 });
 
 
+test('iPhone turn list uses the banner’s approach distance, not each manoeuvre’s outgoing leg', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const left = { ...(step('Turn left onto Mill Lane', 'turn-left') as object), distanceMeters: 27.4 } as never;
+    const keepLeft = { ...(step('Keep left onto High Street', 'keep-left') as object), distanceMeters: 640 } as never;
+    const right = { ...(step('Turn right onto Station Road', 'turn-right') as object), distanceMeters: 300 } as never;
+    const distanceToUpcomingTurn = 640;
+    const tripDetails = { upcomingSteps: [left, keepLeft, right], destinationLabel: 'Station',
+      distanceToUpcomingTurn, onAddStop: jest.fn(), onShareEta: jest.fn() };
+    const view = await render(<>
+      <NavigationBanner top={65} topSafeInset={59} upcomingStep={left} followingStep={keepLeft}
+        distanceToStepEnd={distanceToUpcomingTurn} roadName="Mill Lane" glanceAction="Turn left"
+        guidanceInstruction="Turn left onto Mill Lane" unitSystem="mi" roadAlerts={[]} notice={null} onHeight={() => {}} />
+      <NavigationTripSummary bottomPadding={10} arrivalLabel="19:02" remainingSeconds={300} remainingMeters={1608}
+        unitSystem="mi" onHeight={() => {}} onEnd={() => {}} tripDetails={tripDetails} />
+    </>);
+    expect(view.getByTestId('navigation-approach-distance')).toHaveTextContent('0.4 mi');
+    await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
+    const turns = within(view.getByTestId('navigation-trip-details'));
+    expect(turns.getAllByText('0.4 mi')).toHaveLength(2);
+    expect(turns.getByText('0.8 mi')).toBeTruthy();
+    expect(turns.queryByText('90 ft')).toBeNull();
+  } finally {
+    platform.restore();
+  }
+});
+
 test('iPhone can end navigation with Ride Safe on without revealing parked actions', async () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'ios');
   const onEnd = jest.fn();
@@ -400,15 +427,18 @@ test('blocked Nearby tap explains the GPS wait without triggering join or obscur
   const join = jest.fn();
   function Scenario() {
     const [hint, setHint] = React.useState<string>();
-    return <>{screen(false, 'GPS signal lost.', 60, 120, hint)}
-      <NavigationNearbySwitch live={false} canJoin={false} pending={null} onToggle={join}
+    return <>{screen(false, 'GPS signal lost.', 60, 120, hint ? { source: 'nearby', tone: 'warning', message: hint } : undefined)}
+      <NavigationNearbySwitch iosMapTile showStatusGlow live={false} canJoin={false} pending={null} onToggle={join} issueTone={hint ? 'warning' : null}
         onBlocked={() => setHint('Waiting for GPS to confirm you’re parked.')} /></>;
   }
   const view = await render(<Scenario />);
   expect(view.queryByText('Waiting for GPS to confirm you’re parked.')).toBeNull();
   await fireEvent.press(view.getByRole('switch', { name: 'Nearby Voice' }));
   expect(join).not.toHaveBeenCalled();
-  expect(view.getByText('Waiting for GPS to confirm you’re parked.')).toBeTruthy();
+  expect(view.getAllByText('Waiting for GPS to confirm you’re parked.')).toHaveLength(1);
+  expect(view.getByTestId('navigation-map-control-notice')).toBeTruthy();
+  expect(view.getByTestId('navigation-nearby-glow-rim', { includeHiddenElements: true })).toBeTruthy();
+  expect(view.getAllByTestId(/glow-rim$/, { includeHiddenElements: true })).toHaveLength(1);
   expect(view.getByText('GPS signal lost.')).toBeTruthy();
   expect(view.getByTestId('navigation-banner-main')).toBeTruthy();
 });
@@ -432,4 +462,33 @@ test('guidance status halos belong to the affected controls and can be suppresse
   expect(StyleSheet.flatten(find('navigation-hazard-glow-rim')?.props.style).borderColor).toBe(darkColors.warning);
   await fireEvent.press(view.getByRole('button', { name: 'Report on the road' }));
   expect(press).toHaveBeenCalledTimes(1);
+});
+
+test('one owned control message wins by severity without hiding route safety, and keeps its retry', async () => {
+  const retry = jest.fn();
+  const queued: NavigationMapControlNotice = { source: 'hazard', tone: 'warning', message: 'Road report waiting to send.' };
+  const failure: NavigationMapControlNotice = { source: 'nearby', tone: 'error', message: 'Voice could not connect.', onRetry: retry };
+  const music: NavigationMapControlNotice = { source: 'music', tone: 'warning', message: 'Checking whether you’re parked.' };
+  expect(selectNavigationMapControlNotice(queued, failure, music)).toBe(failure);
+  expect(selectNavigationMapControlNotice(null, queued)).toBe(queued);
+  expect(selectNavigationMapControlNotice(music, queued)).toBe(music);
+  const musicError: NavigationMapControlNotice = { ...music, tone: 'error', message: 'Can’t load Music.' };
+  expect(selectNavigationMapControlNotice(queued, musicError)).toBe(musicError);
+  expect(selectNavigationMapControlNotice(null)).toBeNull();
+  const view = await render(screen(false, 'GPS signal lost.', 60, 120, failure));
+  expect(view.getByRole('alert', { name: 'GPS signal lost.' })).toBeTruthy();
+  expect(view.getAllByText(failure.message)).toHaveLength(1);
+  await fireEvent.press(view.getByRole('button', { name: 'Retry Nearby Voice' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+test('the shared alert selects only its actual tile, including a banner-only hazard vote failure', async () => {
+  const vote = { source: 'hazard-vote', tone: 'error', message: 'Couldn’t update that road report.' } as const;
+  const report = { source: 'hazard', tone: 'error', message: 'Couldn’t send that road report.' } as const;
+  expect(mapControlNoticeTone(report, 'hazard')).toBe('error');
+  for (const source of ['hazard', 'nearby', 'music'] as const) expect(mapControlNoticeTone(vote, source)).toBeNull();
+  const view = await render(screen(false, 'GPS signal lost.', 60, 120, vote));
+  expect(view.getByTestId('navigation-map-control-notice').props.accessibilityLiveRegion).toBe('polite');
+  expect(view.getByRole('alert', { name: 'GPS signal lost.' })).toBeTruthy();
+  expect(view.queryByTestId('navigation-queued-hazard-reports')).toBeNull();
 });

@@ -21,6 +21,7 @@ test('iPhone traffic leaves a continuous blue centre across every slow and jam s
     'navigation-route-casing', 'navigation-traffic-line', 'navigation-traffic-line', 'navigation-route-centre',
   ]);
   const [casing, slow, jam, centre] = layers.map(line => line.props);
+  expect([casing, slow, jam, centre].map(layer => layer!.mapKitRouteOrder)).toEqual([1, 2, 2, 3]);
   expect(centre!.coordinates).toBe(route);
   expect(casing!.coordinates).toBe(route);
   expect(centre!.strokeColor).toBe('#1A73E8');
@@ -47,4 +48,21 @@ test('night palette and refreshed route retain separate traffic colors with no t
   await view.rerender(<NavigationRouteOverlay coordinates={rerouted} traffic={[{ speed: 'slow', coordinates: [] }]} night />);
   expect(view.queryByTestId('navigation-traffic-line')).toBeNull();
   expect(view.getByTestId('navigation-route-centre').props.coordinates).toBe(rerouted);
+});
+
+test('traffic refreshes over a trimmed roundabout exit retain the native layer order', async () => {
+  const view = await render(<NavigationRouteOverlay coordinates={route} traffic={[
+    { speed: 'slow', coordinates: route.map(point => ({ lat: point.latitude, lon: point.longitude })) },
+  ]} night={false} />);
+  const exit = [{ latitude: 51.511, longitude: -0.093 }, route[2]!];
+  const offset = exit.map(point => ({ lat: point.latitude + 0.00001, lon: point.longitude }));
+  await view.rerender(<NavigationRouteOverlay coordinates={exit} traffic={[
+    { speed: 'jam', coordinates: offset }, { speed: 'slow', coordinates: offset },
+  ]} night />);
+  const centre = view.getByTestId('navigation-route-centre').props;
+  expect(centre.coordinates).toBe(exit);
+  for (const { props } of view.getAllByTestId('navigation-traffic-line')) {
+    expect(props.mapKitRouteOrder).toBeLessThan(centre.mapKitRouteOrder);
+    expect(props.coordinates).toEqual(offset.map(point => ({ latitude: point.lat, longitude: point.lon })));
+  }
 });

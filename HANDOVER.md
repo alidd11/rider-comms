@@ -95,10 +95,8 @@ This file is the current picture. Older documents are still accurate for their t
   - `shared/` (TypeScript used by every client);
   - `backend/` (Node 22, Postgres, plain `http` server);
   - `mobile/` (Expo 58, React Native, the native Rider Comms app).
-- **`docs/`** contains Staff/public Pages and the retired rider web fixture:
-  - `npm run build:web` packages Staff/public Pages and the rider redirect for deployment in `dist/pwa`.
-  - `npm run build:web:test` assembles `docs/app.js` from `docs/app/*.js` and keeps the old rider shell only in `dist/pwa-test` as an internal fixture.
-  - `docs/admin.*` is the staff dashboard.
+- **`docs/`** contains Staff and public Pages. Run `npm run build:web` for `dist/pwa`.
+- **`docs/admin.*`** is the staff dashboard.
 - **`social/mobile/`** is Rider Social: a separate Expo app with its own `package.json` and lockfile. It is not a root workspace.
 - **`tests/`** holds the root Playwright web tests (visual and behaviour).
 
@@ -168,8 +166,9 @@ The feature descriptions in `PROJECT_STATUS.md` still hold. In brief:
 - **Voice:** LiveKit group and proximity voice.
 - **Search:** filled colour place icons, distances on shortcuts, rider categories and voice search.
 
-### Parity
-Every user-facing change must behave the same in the web app (`docs/app/*.js`) and the native app (`mobile/src`). `client-parity.json` and `CLIENT_PARITY.md` track this, and the repo has a `parity-audit` skill. Shared logic belongs in `shared/src`, with the web copies checked by scripts in `scripts/`.
+### Native coverage
+
+Share platform-independent rider logic in `shared/src`. Verify native changes through their iOS and Android entry points.
 
 ### Launch
 Launch is blocked only on owner actions (`LAUNCH_CHECKLIST.md`):
@@ -230,7 +229,7 @@ These rules are in `CLAUDE.md`; keep them:
 - **Screenshot build:** `EXPO_PUBLIC_SOCIAL_TEST_FIXTURES=true` shows fictional sample creators, posts, clubs and listings for screenshots and tests. Production (`false`) never shows them.
 
 ### Hosting
-- Social's web build is a separate Railway web service, **`social-web-preview`**, at `https://social-web-preview-preview.up.railway.app`. `RIDER_SOCIAL_URL` in `shared/src/social.ts` points here, and the web app has its own copy in `docs/app/18-map-init-events.js`.
+- Social's web build is a separate Railway web service, **`social-web-preview`**, at `https://social-web-preview-preview.up.railway.app`. `RIDER_SOCIAL_URL` in `shared/src/social.ts` points here.
 - As far as I know it still auto-deploys the other agent's old development branch, not `main`. **Point it at `main`** once #510 is merged.
 - The Social web origin must be in the backend's `CORS_ALLOWED_ORIGINS`.
 

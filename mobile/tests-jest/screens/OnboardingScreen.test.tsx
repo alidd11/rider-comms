@@ -107,11 +107,11 @@ it('walks iPhone riders through map, group ride and sharing without asking for l
   expect(screen.queryByTestId('onboarding-continue')).toBeNull();
 
   await fireEvent.press(screen.getByTestId('onboarding-get-started'));
-  expect(screen.getByRole('header', { name: 'Find your way' })).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'Search and directions' })).toBeTruthy();
   expect(screen.getByText('Where to?')).toBeTruthy();
   expect(screen.getByText('Step 2 of 4')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('onboarding-map-next'));
-  expect(screen.getByRole('header', { name: 'Ride and talk together' })).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'Group rides and voice' })).toBeTruthy();
   expect(screen.getByText('Group Ride')).toBeTruthy();
   expect(screen.getByText(/host a private ride or join with a code/i)).toBeTruthy();
   expect(screen.getByText('Nearby Voice')).toBeTruthy();
@@ -155,7 +155,7 @@ it('ignores a delayed press from an iPhone tour page after that page has changed
   await act(async () => { goFromMap(); });
   expect(screen.getByText('Step 3 of 4')).toBeTruthy();
   await act(async () => { goFromMap(); getStarted(); });
-  expect(screen.getByRole('header', { name: 'Ride and talk together' })).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'Group rides and voice' })).toBeTruthy();
   expect(screen.queryByTestId('onboarding-map-next')).toBeNull();
   expect(screen.queryByTestId('onboarding-continue')).toBeNull();
   await fireEvent.press(screen.getByTestId('onboarding-ride-next'));

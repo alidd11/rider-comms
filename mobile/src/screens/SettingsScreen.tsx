@@ -224,7 +224,7 @@ function AvatarPickerModal({
 
 /** The pages a settings row opens (the Settings list itself holds the
  * switches). Keys match the PWA's page tokens, see
- * scripts/check-client-parity.mjs. */
+ * the native Settings layout tests. */
 export type SettingsPageKey = 'myProfile' | 'editProfile' | 'general' | 'mapNavigation' | 'voiceSound' | 'rideSafe' | 'vehicle' | 'notifications' | 'account' | 'privacy' | 'navigationApp' | 'tollsExemptions' | 'distanceUnits' | 'blockedRiders' | 'email' | 'devices' | 'help';
 
 export const SETTINGS_PAGE_TITLES: Record<SettingsPageKey, string> = {
@@ -298,8 +298,7 @@ function PageSection({ title, children, note }: { title?: string; children: Reac
   );
 }
 
-// Pages reached from the Settings root get one header (back, centred
-// title, X to close Settings); iOS uses the same side inset as Menu.
+// Settings uses the same title hierarchy and side inset as Menu on iOS.
 const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
 const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'help']);
 // Forms that own a keyboard, expandable help, and unbounded lists keep
@@ -333,17 +332,26 @@ function SettingsScroll({ measureOverflow, ...props }: ScrollViewProps & { measu
 }
 
 
-/** Full-screen detail page with shared header and inset cards.
- * Direct iPhone menu pages have one way back; nested Settings still
- * offers a shortcut back to its root. */
+/** Full-screen detail page with shared header and inset cards. */
 function SettingsPageLayout({ title, page, children }: { title: string; page: SettingsPageKey; children: React.ReactNode }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const palette = useSettingsPalette();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const fullWidth = SETTINGS_CATEGORY_PAGES.has(page) || page === 'myProfile';
   const fromMenu = MENU_PAGES.has(page);
-  const close = usesInsetSettings && fromMenu ? undefined
-    : fromMenu ? () => navigation.popToTop() : () => navigation.popTo('Settings');
+  let close: (() => void) | undefined = fromMenu ? () => { navigation.popToTop(); } : () => { navigation.popTo('Settings'); };
+  // On iPhone, Back already returns to Settings from first-level pages.
+  // A direct route from Profile or Help might not have Settings in its
+  // stack at all. Only offer an X when it skips a genuine Settings detail.
+  const state = Platform.OS === 'ios' ? navigation.getState() : undefined;
+  if (state) {
+    const previous = state.routes[state.index - 1];
+    const previousPage = previous?.params && 'page' in previous.params ? previous.params.page : undefined;
+    const canSkipDetail = !fromMenu && previous?.name === 'SettingsPage' && previousPage
+      && !MENU_PAGES.has(previousPage)
+      && state.routes.slice(0, state.index - 1).some((route) => route.name === 'Settings');
+    if (!canSkipDetail) close = undefined;
+  }
   return (
     <View style={[styles.container, { backgroundColor: usesInsetSettings ? colors.background : palette.page }]}>
       <SettingsHeader title={title} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
@@ -556,7 +564,7 @@ function SavedPlacesGroup(): React.JSX.Element {
               const change = () => searchRef.current?.open({ saveAs: slot, current: place, initialQuery: postcode });
               if (!savedApplePlaces[slot] && !postcode) { change(); return; }
               const label = SAVED_PLACE_LABELS[slot];
-              Alert.alert(label, postcode ?? 'Manage this saved Apple Maps place.', [
+              Alert.alert(label, postcode ?? 'Manage this saved place.', [
                 { text: `Change ${label}`, onPress: change },
                 { text: `Remove ${label}`, style: 'destructive', onPress: () => setSavedPlace(slot, null) },
                 { text: 'Cancel', style: 'cancel' },

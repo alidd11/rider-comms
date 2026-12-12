@@ -80,8 +80,8 @@ function WelcomeContent(): React.JSX.Element {
         <Text style={styles.title} accessibilityRole="header" testID="onboarding-welcome-title">Rider Comms</Text>
         <Text style={styles.body}>
           {Platform.OS === 'ios'
-            ? 'Find your way, ride with your group and stay in touch. Here’s how to get started.'
-            : 'See which riders in your group are nearby, host or join a ride, and talk over group audio while you ride.'}
+            ? 'Search for a destination, start a group ride, or turn on voice.'
+            : 'Find riders nearby, start or join a group ride, and talk to your group during a ride.'}
         </Text>
       </View>
     </>
@@ -100,7 +100,7 @@ function ValuePropStep({ onNext }: { onNext: () => void }): React.JSX.Element {
 
 const IPHONE_TOUR = [
   {
-    title: 'Find your way',
+    title: 'Search and directions',
     pageId: 'onboarding-map',
     icon: 'map-outline',
     nextId: 'onboarding-map-next',
@@ -111,7 +111,7 @@ const IPHONE_TOUR = [
     ],
   },
   {
-    title: 'Ride and talk together',
+    title: 'Group rides and voice',
     pageId: 'onboarding-ride',
     icon: 'mic-outline',
     nextId: 'onboarding-ride-next',

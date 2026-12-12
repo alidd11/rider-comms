@@ -21,6 +21,12 @@ const mockLeave = jest.fn<Promise<boolean>, []>();
 const mockSetSharing = jest.fn(async () => false);
 const mockSpeakers = jest.fn();
 const mockRoom = jest.fn();
+type RoomProps = {
+  children: React.ReactNode; token?: string; connect: boolean;
+  onConnected: () => void; onDisconnected: () => void; onError: (error: Error) => void; onMediaDeviceFailure: () => void;
+};
+const mockConnectionSetup = jest.fn();
+const mockListenerSetup = jest.fn();
 const mockRoute = React.createContext({ name: 'Map', focused: true });
 const mockUseContext = React.useContext;
 let mockOptIn: boolean;
@@ -61,7 +67,19 @@ jest.mock('../../src/audio/audioEngine', () => ({
 jest.mock('../../src/voice/VoiceMuteContext', () => ({
   useVoiceMute: () => ({ muted: mockMuted, setMuted: mockSetMuted, reportConnected: mockReportConnected }),
 }));
-jest.mock('@livekit/react-native', () => ({ LiveKitRoom: (props: { children: React.ReactNode }) => { mockRoom(props); return props.children; } }));
+jest.mock('@livekit/react-native', () => ({
+  LiveKitRoom: (props: RoomProps) => {
+    mockRoom(props);
+    const { connect, token, onError, onConnected, onDisconnected, onMediaDeviceFailure } = props;
+    jest.requireActual<typeof React>('react').useEffect(() => {
+      if (connect) mockConnectionSetup(token);
+    }, [connect, token, onError]);
+    jest.requireActual<typeof React>('react').useEffect(() => {
+      if (token) mockListenerSetup(token);
+    }, [token, onError, onConnected, onDisconnected, onMediaDeviceFailure]);
+    return props.children;
+  },
+}));
 jest.mock('expo-clipboard', () => ({ setStringAsync: () => mockClipboard() }));
 jest.mock('../../src/haptics', () => ({ haptics: { success: jest.fn() } }));
 jest.mock('../../src/audio/LiveKitAudioPriorityBridge', () => ({ LiveKitAudioPriorityBridge: () => null }));
@@ -79,6 +97,31 @@ beforeEach(() => {
   mockOptIn = false;
   mockPreflight.mockResolvedValue(undefined);
   mockLeave.mockReset().mockResolvedValue(true);
+});
+
+test('Group Ride reuses its transport and its listeners across unrelated displays, then connects the next ride', async () => {
+  mockRide = { rideId: 'ride-one', isHost: true };
+  const app = await render(<RideBar />);
+  await waitFor(() => expect(mockConnectionSetup.mock.calls).toEqual([['local-test-token']]));
+  expect(mockListenerSetup.mock.calls).toEqual([['local-test-token']]);
+  const original = mockRoom.mock.lastCall![0] as RoomProps;
+  await act(async () => original.onConnected());
+  mockLocked = true;
+  await app.rerender(<RideBar controlsVisible={false} />);
+  mockMuted = true;
+  await app.rerender(<RideBar />);
+  expect(mockConnectionSetup.mock.calls).toEqual([['local-test-token']]);
+  expect(mockListenerSetup.mock.calls).toEqual([['local-test-token']]);
+
+  mockClient.getRideVoiceToken.mockResolvedValueOnce({ token: 'next-test-token', url: 'wss://local.invalid' });
+  mockRide = { rideId: 'ride-two', isHost: true };
+  await app.rerender(<RideBar />);
+  await waitFor(() => expect(mockConnectionSetup.mock.calls).toEqual([['local-test-token'], ['next-test-token']]));
+  expect(mockListenerSetup.mock.calls).toEqual([['local-test-token'], ['next-test-token']]);
+  const current = mockRoom.mock.lastCall![0] as RoomProps;
+  expect(current.onError).not.toBe(original.onError);
+  await act(async () => original.onError(new Error('stale transport')));
+  expect(mockRoom.mock.lastCall![0]).toMatchObject({ token: 'next-test-token', connect: true });
 });
 
 test('joining with a valid invite leaves mic, voice credentials and routing untouched', async () => {

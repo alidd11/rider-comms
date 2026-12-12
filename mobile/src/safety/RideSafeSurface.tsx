@@ -19,7 +19,7 @@ export function RideSafeSurface(): React.JSX.Element {
       <Text style={styles.title}>Controls locked while riding</Text>
       <Text style={styles.body}>
         {movementState === 'moving'
-          ? 'Keep your eyes on the road. These controls unlock after you have safely stopped.'
+          ? 'Stop somewhere safe to use these controls.'
           : 'Can’t tell whether you’ve stopped. Turn on location from the map, or stop somewhere safe and wait for a GPS fix.'}
       </Text>
       <View style={styles.status} accessibilityLiveRegion="polite">

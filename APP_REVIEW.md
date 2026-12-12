@@ -20,13 +20,10 @@ Draft App Store Connect answers for Rider Comms. Verify them against the signed 
 
 ## Account-link cutover check
 
-Treat the retired consumer web shell and the branded account-email links as
-separate deploy switches. The retired Pages root deliberately does not forward
-old query parameters. Before publishing that shell, verify that new verification
-and reset emails use the BTS Labs fragment links, both actions work from the
-branded site against the intended backend, and older issued links have either
-aged out or have a clear, tested reissue route in the installed app. Do not
-change the flags or publish solely because the local checks pass. Keep the
+Before retiring the Pages root, verify that new verification and reset emails
+use the BTS Labs fragment links and that both actions work against the intended
+backend. Codes in already-issued links to the removed Pages root require
+reissue through the installed app. Keep the
 separate Staff Hub fallback, its permissions and the trusted Maps beta
 launcher intact. In-app deletion and the public deletion request page must both
 be verified; one isn't a replacement for the other.

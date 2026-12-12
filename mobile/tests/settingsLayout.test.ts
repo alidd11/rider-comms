@@ -54,10 +54,11 @@ describe('Settings mockup contract', () => {
     assert.match(pages, /title="Delete account" danger chevron=\{false\}/);
   assert.match(pages, /Account deletion is permanent\. See the Privacy Policy for details on what may be retained\./);
   assert.doesNotMatch(pages, /permanently removes it and its data straight away/);
-    // Sub-pages have back and an X that closes every Settings level.
+    // Back follows the stack; the iPhone only offers Close for a distinct
+    // Settings shortcut (the stack permutations are covered in Jest).
     assert.match(settingsSource, /const fromMenu = MENU_PAGES\.has\(page\)/);
-    assert.match(settingsSource, /usesInsetSettings && fromMenu \? undefined\s+: fromMenu \? \(\) => navigation\.popToTop\(\) : \(\) => navigation\.popTo\('Settings'\)/);
-    assert.match(settingsSource, /onClose=\{close\}/);
+    assert.match(settingsSource, /navigation\.popTo\('Settings'\)/);
+    assert.match(settingsSource, /onBack=\{\(\) => navigation\.goBack\(\)\} onClose=\{close\}/);
     for (const old of ['Communication', 'Units & Preferences', 'accountHub', 'unitsPreferences']) {
       assert.ok(!settingsSource.includes(old), `Old Settings category still present: ${old}`);
     }

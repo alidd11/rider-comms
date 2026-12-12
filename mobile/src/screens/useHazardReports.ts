@@ -1,5 +1,6 @@
+import type { BeginMapActionIssue } from './mapActionIssue';
 import * as React from 'react';
-import { AccessibilityInfo, Alert } from 'react-native';
+import { AccessibilityInfo, Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { HazardReport, HazardType } from '@rider-comms/shared';
 import { ApiError } from '../api/client';
@@ -91,9 +92,10 @@ export function useHazardReports(
   client: RiderCommsClient,
   hasCurrentLocation: boolean,
   currentLocationRef: React.RefObject<{ lat: number; lon: number } | null>,
-  requestCurrentLocation: () => Promise<{ lat: number; lon: number } | null>,
+  requestCurrentLocation: (onSettingsRecovery?: () => void) => Promise<{ lat: number; lon: number } | null>,
   announce: (text: string) => void = (text) => AccessibilityInfo.announceForAccessibility(text),
   riderId: string | null = null,
+  beginActionIssue?: BeginMapActionIssue,
 ): HazardReports {
   const [hazards, setHazards] = React.useState<HazardReport[]>([]);
   const [selectedHazardId, setSelectedHazardId] = React.useState<string | null>(null);
@@ -172,9 +174,16 @@ export function useHazardReports(
   const selectedHazard = hazards.find((h) => h.id === selectedHazardId) ?? null;
 
   const openReportSheet = React.useCallback(async (): Promise<void> => {
-    const location = currentLocationRef.current ?? await requestCurrentLocation();
+    const publishIssue = Platform.OS === 'ios' ? beginActionIssue?.('hazard-report') : undefined;
+    let settingsRecoveryShown = false;
+    const location = currentLocationRef.current ?? (publishIssue
+      ? await requestCurrentLocation(() => { settingsRecoveryShown = true; })
+      : await requestCurrentLocation());
     if (!location) {
-      Alert.alert('Location needed', 'Allow location while using Rider Comms before reporting a road hazard.');
+      if (settingsRecoveryShown) return;
+      const message = 'Allow location while using Rider Comms before reporting a road hazard.';
+      if (publishIssue) publishIssue({ tone: 'warning', message });
+      else Alert.alert('Location needed', message);
       return;
     }
     // Snapshot the authoritative device fix when reporting starts. Keep the
@@ -182,7 +191,7 @@ export function useHazardReports(
     // a category; do not infer or road-snap the coordinate.
     pendingHazardReportLocation.current = { lat: location.lat, lon: location.lon };
     setReportSheetOpen(true);
-  }, [currentLocationRef, requestCurrentLocation]);
+  }, [beginActionIssue, currentLocationRef, requestCurrentLocation]);
 
   const closeReportSheet = React.useCallback(() => {
     pendingHazardReportLocation.current = null;
@@ -195,6 +204,7 @@ export function useHazardReports(
     pendingHazardReportLocation.current = null;
     setReportSheetOpen(false);
     if (!reportLocation) return;
+    const publishIssue = Platform.OS === 'ios' ? beginActionIssue?.('hazard-report') : undefined;
     const label = HAZARD_TYPE_META[hazardType].label;
     try {
       const created = await client.createHazard(hazardType, reportLocation.lat, reportLocation.lon);
@@ -217,14 +227,13 @@ export function useHazardReports(
         return;
       }
       const code = apiErrorCode(error);
-      Alert.alert(
-        code === 'email_verification_required' ? 'Verify your email' : 'Couldn’t report hazard',
-        code === 'email_verification_required'
-          ? 'Verify your email to report road hazards: Settings → Account and login → Email.'
-          : 'Couldn’t send that road report. Try again.',
-      );
+      const verifyEmail = code === 'email_verification_required';
+      const message = verifyEmail ? 'Verify your email to report road hazards: Settings → Account and login → Email.'
+        : 'Couldn’t send that road report. Try again.';
+      if (publishIssue) publishIssue({ tone: verifyEmail ? 'warning' : 'error', message });
+      else Alert.alert(verifyEmail ? 'Verify your email' : 'Couldn’t report hazard', message);
     }
-  }, [client]);
+  }, [beginActionIssue, client]);
 
   // Retry reports made with no signal. Each is sent once; one that the
   // server turns down, or that has waited too long, is dropped.
@@ -263,6 +272,7 @@ export function useHazardReports(
   }, [client, hasQueuedReports]);
 
   const handleVote = React.useCallback(async (hazardId: string, direction: 'confirm' | 'deny'): Promise<void> => {
+    const publishIssue = Platform.OS === 'ios' ? beginActionIssue?.('hazard-vote') : undefined;
     try {
       if (direction === 'confirm') await client.confirmHazard(hazardId);
       else await client.denyHazard(hazardId);
@@ -272,15 +282,14 @@ export function useHazardReports(
       // until the already-scheduled refresh rather than inventing a vote.
     } catch (error) {
       const code = apiErrorCode(error);
-      Alert.alert(
-        code === 'email_verification_required' ? 'Verify your email' : 'Couldn’t update road report',
-        code === 'email_verification_required'
-          ? 'Verify your email to report road hazards: Settings → Account and login → Email.'
-          : 'Couldn’t update that road report. Check your connection and try again.',
-      );
+      const verifyEmail = code === 'email_verification_required';
+      const message = verifyEmail ? 'Verify your email to report road hazards: Settings → Account and login → Email.'
+        : 'Couldn’t update that road report. Check your connection and try again.';
+      if (publishIssue) publishIssue({ tone: verifyEmail ? 'warning' : 'error', message });
+      else Alert.alert(verifyEmail ? 'Verify your email' : 'Couldn’t update road report', message);
     }
     setSelectedHazardId(null);
-  }, [client]);
+  }, [beginActionIssue, client]);
 
   return {
     hazards,

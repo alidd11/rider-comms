@@ -39,8 +39,10 @@ export function menuRideStats(history: readonly RideHistoryEntry[], unit: 'mi' |
   };
 }
 
-/** The last Rider Social access answer for each signed-in client. */
-const socialAccess = new WeakMap<object, { riderId: string; allowed: boolean; check: number }>();
+/** Only a current server answer can make the private link available.
+ * A null answer means this session has not confirmed access yet. */
+const socialAccess = new WeakMap<object, { riderId: string; allowed: boolean | null; check: number }>();
+const SOCIAL_LOADING_MS = 1_500;
 
 function isSocialAccessRefusal(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500
@@ -110,32 +112,46 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const { activeRide } = useRide();
   const { incomingRequests, unreadMessageCount } = useFriends();
   const friendsCount = incomingRequests.length + unreadMessageCount;
-  // Rider Social is listed only for riders the server lets in. The last
-  // answer for this session shows straight away, so the row doesn't flicker
-  // while the check runs; a refusal removes it, a lost connection doesn't.
+  // The last answer for this rider and client remains valid across Menu
+  // remounts until the server refuses it; a cold check starts without a link.
   const [socialResult, setSocialResult] = React.useState(() => {
     const cached = socialAccess.get(client);
-    return { client, riderId, allowed: cached?.riderId === riderId && cached.allowed };
+    return { client, riderId, allowed: cached && cached.riderId === riderId ? cached.allowed : null };
   });
-  const socialAllowed = Boolean(riderId && socialResult.client === client
-    && socialResult.riderId === riderId && socialResult.allowed);
+  const socialMatchesAccount = socialResult.client === client && socialResult.riderId === riderId;
+  const socialAllowed = Boolean(riderId && socialMatchesAccount && socialResult.allowed === true);
+  const socialChecking = Boolean(riderId && (!socialMatchesAccount || socialResult.allowed === null));
   React.useEffect(() => {
     if (!riderId) return;
     let live = true;
     const previous = socialAccess.get(client);
-    const entry = previous?.riderId === riderId ? previous : { riderId, allowed: false, check: 0 };
+    const entry = previous?.riderId === riderId ? previous : { riderId, allowed: null, check: 0 };
     const check = ++entry.check;
     socialAccess.set(client, entry);
+    setSocialResult(current => current.client === client && current.riderId === riderId && current.allowed === entry.allowed
+      ? current : { client, riderId, allowed: entry.allowed });
+    const currentCheck = () => socialAccess.get(client) === entry && entry.check === check;
+    // Bound the neutral placeholder, not the request: only an actual
+    // positive answer can fill its slot, even if it arrives after the timer.
+    const finishColdLoading = () => {
+      if (live && currentCheck() && entry.allowed === null) setSocialResult({ client, riderId, allowed: false });
+    };
+    const loadingTimer = compactHistory && entry.allowed === null ? setTimeout(finishColdLoading, SOCIAL_LOADING_MS) : undefined;
     function remember(allowed: boolean) {
-      if (socialAccess.get(client) !== entry || entry.check !== check) return;
+      if (!currentCheck()) return;
       entry.allowed = allowed;
       if (live) setSocialResult({ client, riderId, allowed });
     }
-    client.getSocialBootstrap().then(() => remember(true), (error: unknown) => {
+    client.getSocialBootstrap().then((result) => {
+      clearTimeout(loadingTimer);
+      remember(result?.entitlement === 'pilot' || result?.entitlement === 'beta');
+    }, (error: unknown) => {
+      clearTimeout(loadingTimer);
       if (isSocialAccessRefusal(error)) remember(false);
+      else finishColdLoading();
     });
-    return () => { live = false; };
-  }, [client, riderId]);
+    return () => { live = false; clearTimeout(loadingTimer); };
+  }, [client, riderId, compactHistory]);
 
   return (
     <View style={styles.container}>
@@ -271,7 +287,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             </View>
           ) : null}
         </View>
-        {compactHistory && <MenuSocialFooter showSocial={socialAllowed} />}
+        {compactHistory && <MenuSocialFooter key={riderId} showSocial={socialAllowed} checkingSocial={socialChecking} />}
       </ScrollView>
     </View>
   );

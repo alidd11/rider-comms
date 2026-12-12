@@ -6,7 +6,7 @@ import { AccessibilityInfo, Animated, StyleSheet, View } from 'react-native';
 import { colors, spacing } from '../theme';
 
 function usePulse(): Animated.Value {
-  const opacity = React.useRef(new Animated.Value(1)).current;
+  const [opacity] = React.useState(() => new Animated.Value(1));
   React.useEffect(() => {
     let loop: Animated.CompositeAnimation | null = null;
     let active = true;

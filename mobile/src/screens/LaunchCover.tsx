@@ -22,7 +22,7 @@ export function resetLaunchCoverForTests(): void {
  */
 export function LaunchCover({ mapReady, hasFix }: { mapReady: boolean; hasFix: boolean }): React.JSX.Element | null {
   const [visible, setVisible] = React.useState(() => !shownThisLaunch);
-  const opacity = React.useRef(new Animated.Value(1)).current;
+  const [opacity] = React.useState(() => new Animated.Value(1));
   const leaving = React.useRef(false);
 
   const leave = React.useCallback(() => {

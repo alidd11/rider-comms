@@ -62,18 +62,6 @@ export function distanceBetweenMeters(
   return haversineMeters(from, to);
 }
 
-export function formatPlaceDistance(meters: number, unit: 'mi' | 'km' = 'km'): string {
-  if (!Number.isFinite(meters) || meters < 0) return '';
-  if (unit === 'mi') {
-    const feet = meters * 3.28084;
-    if (feet < 1_000) return `${Math.max(50, Math.round(feet / 50) * 50)} ft`;
-    const miles = meters / 1_609.344;
-    return `${miles.toFixed(miles < 10 ? 1 : 0)} mi`;
-  }
-  if (meters < 1_000) return `${Math.max(50, Math.round(meters / 50) * 50)} m`;
-  return `${(meters / 1_000).toFixed(meters < 10_000 ? 1 : 0)} km`;
-}
-
 export type PlacesClient = Pick<RiderCommsClient, 'searchPlaces' | 'searchNearbyPlaces' | 'suggestPlaces' | 'placeDetails'>;
 
 /** Category chips use a nearby type search rather than a text query, so the

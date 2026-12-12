@@ -177,7 +177,7 @@ export const CURATED_ROUTES: readonly CuratedRoute[] = [
     "name": "Norfolk B1145",
     "region": "Norfolk",
     "road": "B1145 · Bawdeswell to Gayton",
-    "description": "Seventeen miles of flowing rural B-road through open Norfolk countryside, linking Bawdeswell, North Elmham, Litcham and Gayton.",
+    "description": "A rural Norfolk ride that mostly follows the B1145, with short connecting roads through Bawdeswell, North Elmham, Litcham and Gayton.",
     "riderNote": "A rare East Anglia road that works for both bikes and nimble cars: less about elevation, more about rhythm, sightlines and linking bends while staying within the posted limits.",
     "vehicleSuitability": [
       "motorcycle_small",
@@ -186,8 +186,8 @@ export const CURATED_ROUTES: readonly CuratedRoute[] = [
       "car"
     ],
     "roadType": "rural",
-    "distanceMiles": 17,
-    "estimatedDurationMinutes": 35,
+    "distanceMiles": 23,
+    "estimatedDurationMinutes": 36,
     "difficulty": "moderate",
     "highlights": [
       "Open Norfolk countryside",
@@ -224,7 +224,7 @@ export const CURATED_ROUTES: readonly CuratedRoute[] = [
     ],
     "routeSourceUrl": "https://www.mslmagazine.co.uk/day-ride-norfolk-loop/",
     "conditionsUrl": "https://one.network/uk",
-    "reviewedAt": "2026-09-19",
+    "reviewedAt": "2026-12-12",
     "image": {
       "uri": "https://upload.wikimedia.org/wikipedia/commons/f/f3/Bend_on_the_B1145_west_of_Gayton%2C_Norfolk_-_geograph.org.uk_-_564445.jpg",
       "alt": "A bend on the B1145 west of Gayton in Norfolk",

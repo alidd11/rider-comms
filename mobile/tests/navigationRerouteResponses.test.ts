@@ -23,7 +23,7 @@ function nativeHarness() {
   const replies: Pending[] = [];
   const applied: Array<[object, object, object, boolean]> = [];
   const notices: string[] = [];
-  const finish = slice(native, '  const finishInAppNavigation =', '    navGpsTracker.current.reset();');
+  const finish = slice(native, '  const finishInAppNavigation =', '    navGpsTracker.reset();');
   const start = slice(native, '  const applyInAppRoute =', '      navigationCameraHeading.current = null;');
   const source = `
     const React = { useRef: (current) => ({ current }), useCallback: (callback) => callback };

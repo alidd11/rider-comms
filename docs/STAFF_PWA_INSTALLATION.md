@@ -45,10 +45,8 @@ Formal support tickets/appeals, cursor-paginated moderation work, provider-verif
 
 ## Rider browser app retirement
 
-The public Pages artifact keeps Staff, legal/support, partner applications and the
-isolated native map-beta launcher. Its rider root is a script-free link and
-redirect to the official Rider Comms mobile app page. No rider install manifest,
-JavaScript shell, browser maps key or rider assets ship in `dist/pwa`.
+The Pages artifact retains Staff Hub, public support and legal pages, partners
+and the isolated native map preview. There is no public Rider web root.
 
 Old rider installations clean up on their next online worker update. The
 retirement script at the old `sw.js` URL deletes only Rider web cache versions
@@ -56,6 +54,4 @@ and unregisters that worker. It does not claim windows, touch Staff caches or
 delete private browser storage. An already open offline installation cannot
 receive the update until it reconnects.
 
-`npm run build:web` validates the publishable artifact. `npm run build:web:test`
-writes the legacy source only to `dist/pwa-test` for the internal Playwright
-fixtures; the Pages workflow never uploads that directory.
+`npm run build:web` verifies the deployable artifact. `npm run test:pages:visual` exercises the retained browser surfaces.

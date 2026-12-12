@@ -3,13 +3,8 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const source = resolve('docs');
-const flags = process.argv.slice(2);
-if (flags.length > 1 || flags.some((flag) => flag !== '--legacy-rider-fixture')) {
-  throw new Error('Unknown web build option');
-}
-const legacyRiderFixture = flags.includes('--legacy-rider-fixture');
-// The deployment artifact can never contain the legacy visual-test shell.
-const destination = resolve(legacyRiderFixture ? 'dist/pwa-test' : 'dist/pwa');
+if (process.argv.length !== 2) throw new Error('Unknown Pages build option');
+const destination = resolve('dist/pwa');
 
 await rm(destination, { recursive: true, force: true });
 await mkdir(destination, { recursive: true });
@@ -20,24 +15,8 @@ const publicFiles = [
   'admin.html', 'admin.css', 'admin.js', 'moderation.html',
   'privacy.html', 'terms.html', 'guidelines.html', 'support.html', 'legal.css',
 ];
-const riderFixtureFiles = [
-  'index.html', 'app.css', 'app.js', 'avatar-system.js', 'navigation-road-events.js',
-  'navigation-guidance.js', 'navigation-camera.js', 'navigation-puck.js', 'voice-activity.js',
-  'position-interpolation.js', 'movement-safety.js', 'message-state.js', 'config.js',
-  'routes.css', 'routes.js', 'manifest.json', 'sw.js',
-];
-const files = legacyRiderFixture ? [...publicFiles, ...riderFixtureFiles] : publicFiles;
-await Promise.all(files.map((file) => cp(resolve(source, file), resolve(destination, file))));
-if (legacyRiderFixture) {
-  const configPath = resolve(destination, 'config.js');
-  const config = await readFile(configPath, 'utf8');
-  await writeFile(configPath, `${config}window.RIDER_COMMS_CONFIG.riderWebApp = window.RIDER_COMMS_CONFIG.riderWebApp ?? true;\n`);
-  await cp(resolve(source, 'assets', 'routes', 'cards'), resolve(destination, 'assets', 'routes', 'cards'), { recursive: true });
-  await cp(resolve(source, 'assets', 'hero'), resolve(destination, 'assets', 'hero'), { recursive: true });
-} else {
-  await cp(resolve(source, 'rider-web-retired.html'), resolve(destination, 'index.html'));
-  await cp(resolve(source, 'rider-web-retirement-sw.js'), resolve(destination, 'sw.js'));
-}
+await Promise.all(publicFiles.map((file) => cp(resolve(source, file), resolve(destination, file))));
+await cp(resolve(source, 'rider-web-retirement-sw.js'), resolve(destination, 'sw.js'));
 // Dedicated Staff PWA, independent worker and manifest. Public Pages also
 // keeps legal, support, partners and the trusted (native) map-beta launcher.
 await cp(resolve(source, 'staff'), resolve(destination, 'staff'), { recursive: true });
@@ -48,57 +27,6 @@ for (const dir of ['partners', 'icons', 'fonts']) {
 // map document as a top-level page on the authenticated Rider Comms origin.
 await mkdir(resolve(destination, 'map-beta'), { recursive: true });
 await cp(resolve(source, 'map-beta', 'index.html'), resolve(destination, 'map-beta', 'index.html'));
-
-if (legacyRiderFixture) {
-  // Cache-busting the deployed app.css/app.js used to be a manually-bumped
-  // `?v=NN` number in both index.html and sw.js -- easy to forget, and
-  // forgetting it means a browser (or the service worker's own Cache
-  // Storage) can keep serving stale CSS/JS indefinitely after a deploy,
-  // since the request URL never changes. Deriving it from the actual file
-  // contents instead means every real content change gets a fresh version
-  // automatically; nothing to remember, nothing to get wrong.
-  const [rawCss, rawJs, rawAvatarSystem, rawNavigationRoadEvents, rawNavigationGuidance, rawNavigationCamera, rawNavigationPuck, rawVoiceActivity, rawPositionInterpolation, rawMovementSafety, rawMessageState, rawRoutesCss, rawRoutesJs] = await Promise.all([
-    readFile(resolve(destination, 'app.css'), 'utf8'),
-    readFile(resolve(destination, 'app.js'), 'utf8'),
-    readFile(resolve(destination, 'avatar-system.js'), 'utf8'),
-    readFile(resolve(destination, 'navigation-road-events.js'), 'utf8'),
-    readFile(resolve(destination, 'navigation-guidance.js'), 'utf8'),
-    readFile(resolve(destination, 'navigation-camera.js'), 'utf8'),
-    readFile(resolve(destination, 'navigation-puck.js'), 'utf8'),
-    readFile(resolve(destination, 'voice-activity.js'), 'utf8'),
-    readFile(resolve(destination, 'position-interpolation.js'), 'utf8'),
-    readFile(resolve(destination, 'movement-safety.js'), 'utf8'),
-    readFile(resolve(destination, 'message-state.js'), 'utf8'),
-    readFile(resolve(destination, 'routes.css'), 'utf8'),
-    readFile(resolve(destination, 'routes.js'), 'utf8'),
-  ]);
-  const version = createHash('sha256')
-    .update(rawCss)
-    .update(rawJs)
-    .update(rawAvatarSystem)
-    .update(rawNavigationRoadEvents)
-    .update(rawNavigationGuidance)
-    .update(rawNavigationCamera)
-    .update(rawNavigationPuck)
-    .update(rawVoiceActivity)
-    .update(rawPositionInterpolation)
-    .update(rawMovementSafety)
-    .update(rawMessageState)
-    .update(rawRoutesCss)
-    .update(rawRoutesJs)
-    .digest('hex')
-    .slice(0, 10);
-
-  for (const file of ['index.html', 'sw.js']) {
-    const path = resolve(destination, file);
-    const original = await readFile(path, 'utf8');
-    const rewritten = original
-      .replace(/\?v=[\w-]+/g, `?v=${version}`)
-      .replace(/rider-comms-pwa-v[\w-]+/g, `rider-comms-pwa-v${version}`);
-    if (rewritten !== original) await writeFile(path, rewritten);
-  }
-
-}
 
 // Version the Staff service worker when its shell changes. Its scope and
 // cache namespace stay independent of the Rider Comms main PWA.
@@ -115,49 +43,8 @@ const staffHtml = await readFile(resolve(destination, 'staff', 'index.html'), 'u
 if (!staffHtml.includes('href="./manifest.json"') || !staffHtml.includes('src="../admin.js"')) {
   throw new Error('Staff install shell must reference its own manifest and the shared admin client');
 }
-if (legacyRiderFixture) {
-  const html = await readFile(resolve(destination, 'index.html'), 'utf8');
-  for (const asset of ['app.css', 'config.js', 'avatar-system.js', 'navigation-road-events.js', 'navigation-guidance.js', 'navigation-camera.js', 'navigation-puck.js', 'voice-activity.js', 'position-interpolation.js', 'app.js', 'movement-safety.js', 'message-state.js', 'manifest.json', 'routes.css', 'routes.js']) {
-    if (!html.includes(asset)) throw new Error(`PWA shell does not reference ${asset}`);
-  }
-
-  // These values control different pieces of real-device system chrome. A
-  // mismatch is visible around the status bar/home indicator even though a
-  // desktop browser screenshot cannot reproduce it.
-  const css = await readFile(resolve(destination, 'app.css'), 'utf8');
-  const manifest = JSON.parse(await readFile(resolve(destination, 'manifest.json'), 'utf8'));
-  const darkChrome = '#080d10';
-  if (manifest.background_color !== darkChrome || manifest.theme_color !== darkChrome) {
-    throw new Error(`PWA manifest background_color and theme_color must remain ${darkChrome}`);
-  }
-  if (!html.includes(`<meta name="theme-color" content="${darkChrome}"`)) {
-    throw new Error(`PWA HTML must include the ${darkChrome} dark theme colour`);
-  }
-  if (!css.includes(`--bg:${darkChrome}`) || !css.includes(`--system-chrome:${darkChrome}`)) {
-    throw new Error(`PWA CSS dark page and system-chrome colours must remain ${darkChrome}`);
-  }
-  // Must match --bg's own light-theme value, not an independent "light
-  // mode is white" assumption — that mismatch (chrome white, page content
-  // cream) is exactly what left a visible seam in any native browser-chrome
-  // gap around the page (status bar, the strip below the safe area) in
-  // light mode, on every screen, not just the ones that happened to expose
-  // it. See the same reasoning for darkChrome above.
-  const lightChrome = '#e9eef0';
-  if (!html.includes(`<meta name="theme-color" content="${lightChrome}" media="(prefers-color-scheme: light)">`) ||
-      !css.includes(`@media(prefers-color-scheme:light){:root{--system-chrome:${lightChrome}}}`)) {
-    throw new Error(`PWA light theme colour and system-chrome surface must remain ${lightChrome}`);
-  }
-}
-
-// Minify last: the checks above match the readable source text. Riders load
-// this over mobile data, and minifying roughly halves app.js. No target is
-// set, so syntax is never lowered, and these are classic scripts sharing
-// globals, so esbuild keeps their top-level names.
 const { transform, build } = await import('esbuild');
-const minified = ['admin.js', 'admin.css', 'legal.css', ...(legacyRiderFixture ? [
-  'app.js', 'avatar-system.js', 'navigation-road-events.js', 'navigation-guidance.js', 'navigation-camera.js', 'navigation-puck.js', 'voice-activity.js',
-  'position-interpolation.js', 'movement-safety.js', 'message-state.js', 'routes.js', 'app.css', 'routes.css',
-] : [])];
+const minified = ['admin.js', 'admin.css', 'legal.css'];
 await Promise.all(minified.map(async (file) => {
   const path = resolve(destination, file);
   const { code } = await transform(await readFile(path, 'utf8'), {
@@ -171,7 +58,7 @@ await Promise.all(minified.map(async (file) => {
 // The standalone /map-beta/ document is a trusted, inert launcher. It does
 // not load MapLibre or any third-party JS into its own top-level execution
 // context. Instead, it renders a SECOND sandboxed iframe with an opaque
-// origin. Both direct-browser (native) and PWA-embedded previews use it.
+// origin. The native beta uses this retained launcher.
 const { outputFiles } = await build({
   entryPoints: [resolve(source, 'map-beta', 'preview.mjs')],
   write: false, bundle: true, format: 'iife', platform: 'browser',
@@ -224,4 +111,4 @@ if (betaHtml.includes('__RIDER_MAPS_') || !betaHtml.includes('sandbox="allow-scr
   throw new Error('Map beta launcher is incompletely isolated');
 }
 await writeFile(betaPath, betaHtml);
-console.log(`Built ${legacyRiderFixture ? 'internal Rider web fixture' : 'staff and public Pages'} at ${destination}`);
+console.log(`Built staff and public Pages at ${destination}`);

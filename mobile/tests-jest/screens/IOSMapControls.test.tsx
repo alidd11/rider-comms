@@ -4,8 +4,8 @@ import { fireEvent, render } from '@testing-library/react-native';
 import { iosMapTilePosition, IOSMapControlTile, IOSMapStatusTile } from '../../src/screens/IOSMapControlTile';
 import { NavigationNearbySwitch, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
 import { MAP_ACTION_SIZE } from '../../src/screens/MapScreen.styles';
-import { spacing } from '../../src/theme';
-import { NavigationNightContext } from '../../src/navigationTone';
+import { darkColors, MIN_TOUCH_TARGET, spacing } from '../../src/theme';
+import { GLANCE_TEXT_MAX_SCALE, NavigationNightContext } from '../../src/navigationTone';
 
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
 
@@ -40,21 +40,44 @@ test('the one public Nearby tile offers existing microphone options only after c
   expect(view.getAllByRole('switch', { name: 'Nearby Voice' })).toHaveLength(1);
 });
 
-test('iPhone locate hold can reveal the existing inset trip panel without running any action', async () => {
+test('iPhone locate hold reveals the edge-docked trip panel without running any action', async () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'ios');
-  const onOverview = jest.fn(), onToggleMute = jest.fn(), onEnd = jest.fn();
+  const onOverview = jest.fn(), onToggleMute = jest.fn(), onEnd = jest.fn(), onHeight = jest.fn();
   const make = (optionsRequest: number) => (
-    <NavigationTripSummary bottomPadding={4} arrivalLabel="19:00" remainingSeconds={300} remainingMeters={1000} unitSystem="mi"
-      onHeight={() => {}} onEnd={onEnd} iosPanel={{ bottom: 38, left: 8, right: 8, optionsRequest,
-        muted: false, maxDetailsHeight: 160, onToggleMute, onOverview }} />
+    <NavigationNightContext.Provider value>
+      <NavigationTripSummary bottomPadding={34} arrivalLabel="19:00" remainingSeconds={300} remainingMeters={1000} unitSystem="mi"
+        onHeight={onHeight} onEnd={onEnd} iosPanel={{ safeLeft: 12, safeRight: 16, optionsRequest,
+          muted: false, maxDetailsHeight: 160, onToggleMute, onOverview }}
+        tripDetails={{
+          destinationLabel: 'Home', onAddStop: jest.fn(), onShareEta: jest.fn(),
+          upcomingSteps: Array.from({ length: 8 }, (_, index) => ({ instruction: `Turn ${index + 1}`, distanceMeters: 90 } as never)),
+        }} />
+    </NavigationNightContext.Provider>
   );
   try {
     const view = await render(make(0));
-    expect(StyleSheet.flatten(view.getByTestId('navigation-summary').props.style)).toMatchObject({ bottom: 38, left: 8, right: 8 });
+    const dockStyle = () => StyleSheet.flatten(view.getByTestId('navigation-summary').props.style);
+    const dock = { bottom: 0, left: 0, right: 0, paddingBottom: 34, paddingLeft: 12 + spacing.md,
+      paddingRight: 16 + spacing.md, borderBottomWidth: 0, minHeight: 0, backgroundColor: darkColors.surface };
+    expect(dockStyle()).toMatchObject(dock);
+    expect(StyleSheet.flatten(view.getByTestId('navigation-trip-toggle').props.style))
+      .toMatchObject({ paddingBottom: spacing.xs, minHeight: MIN_TOUCH_TARGET });
+    expect(view.getByText('19:00').props).toMatchObject({ maxFontSizeMultiplier: GLANCE_TEXT_MAX_SCALE });
+    expect(view.getByText('19:00').props.numberOfLines).toBeUndefined();
+    await fireEvent(view.getByTestId('navigation-summary'), 'layout', { nativeEvent: { layout: { height: 105 } } });
+    expect(onHeight.mock.lastCall?.[0](104)).toBe(104); // Ignore 1px measurement jitter.
+    expect(onHeight.mock.lastCall?.[0](103)).toBe(105);
     expect(view.queryByRole('button', { name: 'Show route overview' })).toBeNull();
     await view.rerender(make(1));
     expect(view.getByRole('button', { name: 'Hide trip details' })).toBeTruthy();
+    expect(dockStyle()).toMatchObject(dock);
     expect(StyleSheet.flatten(view.getByTestId('navigation-trip-details').props.style)).toMatchObject({ maxHeight: 160 });
+    expect(view.getByTestId('navigation-trip-details').props).toMatchObject({ showsVerticalScrollIndicator: true });
+    expect(StyleSheet.flatten(view.getByTestId('navigation-trip-details').props.contentContainerStyle))
+      .toMatchObject({ paddingBottom: spacing.xs });
+    expect(view.getByText('Turn 8')).toBeTruthy();
+    await fireEvent(view.getByTestId('navigation-summary'), 'layout', { nativeEvent: { layout: { height: 265 } } });
+    expect(onHeight.mock.lastCall?.[0](105)).toBe(265);
     expect(onEnd).not.toHaveBeenCalled();
     expect(onOverview).not.toHaveBeenCalled();
     await fireEvent.press(view.getByRole('button', { name: 'Mute navigation guidance' }));

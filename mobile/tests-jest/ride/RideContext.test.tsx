@@ -647,3 +647,30 @@ test.each(['sharing off', 'replacement ride', 'background'] as const)('a prepare
   await act(async () => { finishBattery({ batteryLevel: 0.8, batteryState: 1 }); });
   expect(client.updateRideLocation).not.toHaveBeenCalled();
 });
+
+test('identical foreground poll responses preserve ride, roster and location references', async () => {
+  const emit = captureAppState();
+  let ride = fakeRide({ shareRideLocation: true, memberIds: [RIDER_ID, 'friend'],
+    regroup: { lat: 51.5, lon: -0.1, label: 'Meet', setAt: 1 } });
+  let location = { riderId: 'friend', lat: 51.6, lon: -0.1, updatedAt: 1, batteryLow: false };
+  const getRide = jest.fn(async () => ({ ...ride, memberIds: [...ride.memberIds], regroup: ride.regroup && { ...ride.regroup } }));
+  const updateRideLocation = jest.fn(async () => ({ locations: [{ ...location }] }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride }), getRide, updateRideLocation });
+  await waitFor(() => expect(result.current.rideLocations).toHaveLength(1));
+  const before = result.current;
+  const rideCalls = getRide.mock.calls.length;
+  const locationCalls = updateRideLocation.mock.calls.length;
+  await act(async () => { emit('active'); });
+  expect(getRide).toHaveBeenCalledTimes(rideCalls + 1);
+  expect(updateRideLocation).toHaveBeenCalledTimes(locationCalls + 1);
+  expect(result.current.activeRide).toBe(before.activeRide);
+  expect(result.current.roster).toBe(before.roster);
+  expect(result.current.rideLocations).toBe(before.rideLocations);
+
+  ride = { ...ride, memberIds: ['friend', RIDER_ID], regroup: { lat: 51.5, lon: -0.1, label: 'Meet again', setAt: 2 } };
+  location = { ...location, updatedAt: 2, batteryLow: true };
+  await act(async () => { emit('active'); });
+  expect(result.current.roster).toEqual(['friend', RIDER_ID]);
+  expect(result.current.activeRide?.regroup?.label).toBe('Meet again');
+  expect(result.current.rideLocations).toEqual([location]);
+});

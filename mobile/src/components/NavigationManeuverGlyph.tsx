@@ -12,7 +12,6 @@ interface NavigationManeuverGlyphProps {
 }
 
 /** Google Material Symbols Rounded, locally bundled for offline guidance.
- * Keep the PWA symbols in docs/index.html identical to these path definitions.
  */
 export function NavigationManeuverGlyph({
   maneuver,

@@ -1,7 +1,5 @@
 /**
- * Hands-free voice activation (VOX) decision, shared by the native app and
- * the PWA (docs/voice-activity.js is the browser port, checked against this
- * by scripts/check-voice-activity.mjs).
+ * Hands-free voice activation (VOX) decision for the native app.
  *
  * A fixed loudness threshold was either too eager (wind and engine noise
  * opened the mic) or too deaf (quiet speech didn't). This gate learns the

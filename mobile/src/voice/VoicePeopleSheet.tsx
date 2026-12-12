@@ -54,8 +54,8 @@ export function VoicePeopleSheet({ visible, onClose, nearbySummary, voiceStatus,
                   <NearbyRidersIcon size={22} color={colors.accentInk} />
                 </View>
                 <View style={styles.peerIdentity}>
-                  <Text style={styles.emptyTitle}>No riders on voice yet.</Text>
-                  <Text style={styles.emptyDescription}>Riders appear here after you connect on Nearby Voice.</Text>
+                  <Text style={styles.emptyTitle}>No riders connected</Text>
+                  <Text style={styles.emptyDescription}>Riders appear here when they’re connected to Nearby Voice.</Text>
                 </View>
               </View>
             ) : (
