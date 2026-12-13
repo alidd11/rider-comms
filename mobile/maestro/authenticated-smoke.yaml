@@ -498,31 +498,20 @@ appId: com.ridercomms.app
           visible:
             id: close-menu
           timeout: 10000
-# Find the row before tapping. The destination's purchase button can occupy
-# the same coordinates: do not let Maestro replay a tap during navigation.
-# Retry from a fresh menu selector only after allowing the transition to finish.
+# Wait for the menu to settle, then tap Store exactly once. A purchase
+# button can occupy the same coordinates after the screen changes.
 - scrollUntilVisible:
     element:
       id: menu-your-plan
     direction: DOWN
-- retry:
-    maxRetries: 1
-    commands:
-      - waitForAnimationToEnd
-      - runFlow:
-          when:
-            visible:
-              id: menu-your-plan
-            notVisible:
-              id: billing-screen-title
-          commands:
-            - tapOn:
-                id: menu-your-plan
-                retryTapIfNoChange: false
-      - extendedWaitUntil:
-          visible:
-            id: billing-screen-title
-          timeout: 30000
+- waitForAnimationToEnd
+- tapOn:
+    id: menu-your-plan
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: billing-screen-title
+    timeout: 30000
 - assertNotVisible:
     id: menu-your-plan
 - runFlow:

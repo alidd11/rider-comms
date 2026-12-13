@@ -1,4 +1,4 @@
-import { after, before, describe, it, mock } from 'node:test';
+import { after, before, describe, it, mock, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -142,32 +142,42 @@ describe('Google directions failures', () => {
 });
 
 describe('email links and Resend errors', () => {
-  const saved = { key: process.env.RESEND_API_KEY, from: process.env.RESEND_FROM_EMAIL, url: process.env.PUBLIC_APP_URL };
-  after(() => {
-    for (const [name, value] of [['RESEND_API_KEY', saved.key], ['RESEND_FROM_EMAIL', saved.from], ['PUBLIC_APP_URL', saved.url]] as const) {
-      if (value === undefined) delete process.env[name]; else process.env[name] = value;
-    }
-  });
+  function configureEmail(t: TestContext, webActions: boolean, brandedLinks: boolean) {
+    const settings = {
+      RESEND_API_KEY: 're_test',
+      RESEND_FROM_EMAIL: 'Rider Comms <hello@example.com>',
+      ACCOUNT_WEB_ACTIONS_ENABLED: String(webActions),
+      ACCOUNT_EMAIL_BRANDED_LINKS: String(brandedLinks),
+    };
+    const previous = Object.entries(settings).map(([name, value]) => {
+      const original = process.env[name];
+      process.env[name] = value;
+      return [name, original] as const;
+    });
+    t.after(() => {
+      for (const [name, value] of previous) {
+        if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      }
+    });
+  }
 
-  it('skips sending when the app URL is not HTTPS', async (t) => {
-    const errors = mock.method(console, 'error', () => undefined);
-    t.after(() => errors.mock.restore());
-    process.env.RESEND_API_KEY = 're_test';
-    process.env.PUBLIC_APP_URL = 'http://insecure.example';
-    const fetchImpl = mock.fn(async () => Response.json({ id: 'x' }));
-    assert.equal(await sendVerificationEmail('rider@ridermail.co.uk', 'token', { fetchImpl: fetchImpl as unknown as typeof fetch }), false);
-    assert.equal(await sendPasswordResetEmail('rider@ridermail.co.uk', 'token', { fetchImpl: fetchImpl as unknown as typeof fetch }), false);
-    assert.equal(fetchImpl.mock.callCount(), 0);
-  });
+  for (const disabledGate of ['web actions', 'branded links'] as const) {
+    it(`does not contact Resend when ${disabledGate} are disabled`, async (t) => {
+      t.mock.method(console, 'error', () => undefined);
+      configureEmail(t, disabledGate !== 'web actions', disabledGate !== 'branded links');
+      const fetchImpl = t.mock.fn<typeof fetch>(async () => Response.json({ id: 'x' }));
+      assert.equal(await sendVerificationEmail('rider@ridermail.co.uk', 'token', { fetchImpl }), false);
+      assert.equal(await sendPasswordResetEmail('rider@ridermail.co.uk', 'token', { fetchImpl }), false);
+      assert.equal(fetchImpl.mock.callCount(), 0);
+    });
+  }
 
   it('still reports a Resend refusal whose body is not JSON', async (t) => {
-    const errors = mock.method(console, 'error', () => undefined);
-    t.after(() => errors.mock.restore());
-    process.env.RESEND_API_KEY = 're_test';
-    process.env.RESEND_FROM_EMAIL = 'Rider Comms <hello@example.com>';
-    process.env.PUBLIC_APP_URL = 'https://app.example/';
-    const fetchImpl = async () => new Response('<html>bad gateway</html>', { status: 502 });
+    const errors = t.mock.method(console, 'error', () => undefined);
+    configureEmail(t, true, true);
+    const fetchImpl = t.mock.fn<typeof fetch>(async () => new Response('<html>bad gateway</html>', { status: 502 }));
     assert.equal(await sendVerificationEmail('rider@ridermail.co.uk', 'token', { fetchImpl }), false);
+    assert.equal(fetchImpl.mock.callCount(), 1);
     assert.ok(errors.mock.calls.some((call) => String(call.arguments[0]).includes('Resend returned HTTP 502')));
   });
 });
