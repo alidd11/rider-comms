@@ -16,7 +16,6 @@ import { confirmedAnnualProduct } from '../billing/subscriptionFlow';
 import { LEGAL_LINKS } from '../legalLinks';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { RideSafeSurface } from '../safety/RideSafeSurface';
-import { traceIosStore } from '../navigation/iosStoreTrace';
 
 const ACTION_LABEL: Record<PlanOption['action'], string> = {
   current: 'Current plan',
@@ -116,7 +115,6 @@ export function BillingScreen(props: BillingProps): React.JSX.Element {
 }
 
 function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
-  React.useLayoutEffect(() => { traceIosStore('billingMount'); }, []);
   const { zoneTier } = useSettings();
   const billing = useBilling();
   const insets = useSafeAreaInsets();
