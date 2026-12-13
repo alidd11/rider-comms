@@ -1,3 +1,4 @@
+import { iosStoreTraceEnabled, traceIosStore } from '../navigation/iosStoreTrace';
 import * as React from 'react';
 import { Linking, Platform, View, Text, Pressable, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -64,6 +65,8 @@ function MenuRow({ icon, label, detail, divided = false, active = false, stackDe
       accessibilityRole="button"
       accessibilityLabel={[label, detail].filter(Boolean).join(', ')}
       onPress={onPress}
+      onPressIn={iosStoreTraceEnabled && testID === 'menu-your-plan' ? () => traceIosStore('pressIn') : undefined}
+      onPressOut={iosStoreTraceEnabled && testID === 'menu-your-plan' ? () => traceIosStore('pressOut') : undefined}
       testID={testID}
       pointerEvents="box-only"
       style={({ pressed }) => [styles.row, active && styles.activeRow, pressed && styles.rowPressed]}
@@ -262,7 +265,10 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             {riderId ? (
               <MenuRow icon="mail-outline" label="Inbox" testID="menu-member-inbox" onPress={() => navigation.navigate('MemberInbox')} />
             ) : null}
-            <MenuRow icon="card-outline" label="Store" divided={Boolean(riderId)} stackDetail={stackMenuContent} testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
+            <MenuRow icon="card-outline" label="Store" divided={Boolean(riderId)} stackDetail={stackMenuContent} testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => {
+              traceIosStore('press');
+              navigation.navigate('Billing');
+            }} />
           </View>
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Ride &amp; explore</Text>

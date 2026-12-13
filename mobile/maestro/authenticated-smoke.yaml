@@ -518,10 +518,22 @@ appId: com.ridercomms.app
     element:
       id: menu-your-plan
     direction: DOWN
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - takeScreenshot: ios-store-before-tap
 - waitForAnimationToEnd
 - tapOn:
     id: menu-your-plan
     retryTapIfNoChange: false
+# The failure capture shows the end of the title wait. Also capture the
+# screen as soon as the tap command returns, before polling for Store.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - takeScreenshot: ios-store-after-tap
 - extendedWaitUntil:
     visible:
       id: billing-screen-title

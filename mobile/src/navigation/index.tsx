@@ -33,6 +33,7 @@ import { VoiceMuteProvider } from '../voice/VoiceMuteContext';
 import { PushNotificationRouter } from '../notifications/PushNotificationRouter';
 import { RideSafeSurface } from '../safety/RideSafeSurface';
 import { SupportInboxLinkProvider } from './SupportInboxLink';
+import { iosStoreTraceEnabled, traceIosStore } from './iosStoreTrace';
 
 export type TabParamList = {
   // `at` is a change nonce, not app state — it exists only so tapping
@@ -258,6 +259,14 @@ export function AppNavigator(): React.JSX.Element {
                     name="Billing"
                     component={BillingStackScreen}
                     options={{ presentation: 'card', headerShown: false }}
+                    listeners={iosStoreTraceEnabled ? {
+                      transitionStart: ({ data }) => {
+                        if (!data.closing) traceIosStore('transitionStart');
+                      },
+                      transitionEnd: ({ data }) => {
+                        if (!data.closing) traceIosStore('transitionEnd');
+                      },
+                    } : undefined}
                   />
                   <Stack.Screen name="Legal" component={LegalStackScreen} options={{ headerShown: false }} />
                   {/* A page, not a full-screen modal: each menu row replaces
