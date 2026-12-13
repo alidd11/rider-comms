@@ -167,12 +167,14 @@ jobs:
           if not password:
               raise SystemExit('Cannot archive Maestro logs without the masked test password')
           for arg in sys.argv[1:]:
-              path = Path(arg)
-              if path.is_file() and path.suffix in {'.xml', '.json', '.log'}:
-                  data = path.read_text(encoding='utf-8', errors='replace')
-                  path.write_text(data.replace(password, '[REDACTED TEST PASSWORD]'), encoding='utf-8')
+              root = Path(arg)
+              for path in root.rglob('*') if root.is_dir() else (root,):
+                  if path.is_file() and path.suffix in {'.xml', '.json', '.log'}:
+                      data = path.read_text(encoding='utf-8', errors='replace')
+                      path.write_text(data.replace(password, '[REDACTED TEST PASSWORD]'), encoding='utf-8')
           PY
           }
+          mkdir -p maestro-ios-artifacts
           set +e
           # Only Maestro's XCTest transport failure may get a second attempt.
           # Never retry a normal UI assertion or product regression: they
@@ -181,8 +183,11 @@ jobs:
           for attempt in 1 2; do
             report="maestro-ios-attempt-${attempt}.xml"
             output="maestro-ios-attempt-${attempt}.log"
+            # Keep each attempt's artifacts separate from the post-failure hierarchy command.
+            attempt_artifacts="maestro-ios-artifacts/attempt-$attempt"
+            mkdir -p "$attempt_artifacts"
             # Maestro fills ${…} in a flow from -e values, not the shell environment.
-            maestro test -e TEST_USERNAME="$TEST_USERNAME" -e TEST_PASSWORD="$TEST_PASSWORD" mobile/maestro/authenticated-smoke.yaml --format junit --output "$report" > "$output" 2>&1
+            maestro test -e TEST_USERNAME="$TEST_USERNAME" -e TEST_PASSWORD="$TEST_PASSWORD" mobile/maestro/authenticated-smoke.yaml --format junit --output "$report" --test-output-dir "$attempt_artifacts" --debug-output "$attempt_artifacts" > "$output" 2>&1
             test_status=$?
             redact_test_password "$output" "$report" || { test_status=1; break; }
             cat "$output"
@@ -191,7 +196,7 @@ jobs:
             # A driver crash can also surface only as JUnit "Unknown error"; then
             # this run's own Maestro log shows the XCTest driver refusing
             # connections (PR #572). A real assertion never matches either test.
-            flow_log="$(ls -t "$HOME"/.maestro/tests/*/maestro.log 2>/dev/null | head -n 1)"
+            flow_log="$attempt_artifacts/maestro.log"
             transport=false
             if grep -Eq 'DeviceUnreachableException|Transport unreachable|Unreachable while processing deviceInfo' "$report" "$output" 2>/dev/null; then
               transport=true
@@ -199,7 +204,7 @@ jobs:
             # Recover the simulator once, but never match a recorded assertion.
             elif [ ! -s "$report" ] && grep -Eq 'IOSDriverTimeoutException: iOS driver not ready in time|^iOS driver not ready in time' "$output"; then
               transport=true
-            elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null && [ -n "$flow_log" ] \
+            elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null && [ -f "$flow_log" ] \
               && grep -Eq 'xcTestDriverStatusCheck: \[Failed\]|Failed to connect to /127\.0\.0\.1' "$flow_log"; then
               transport=true
             fi
@@ -228,11 +233,7 @@ jobs:
             echo "::endgroup::"
           fi
           set -e
-          mkdir -p maestro-ios-artifacts
-          find "$HOME/.maestro" -type f -name '*.png' -exec cp {} maestro-ios-artifacts/ \; 2>/dev/null || true
-          # Each command's outcome and Maestro's log, to see which step went wrong.
-          find "$HOME/.maestro/tests" -type f \( -name 'commands-*.json' -o -name 'maestro.log' \) -exec cp {} maestro-ios-artifacts/ \; 2>/dev/null || true
-          if ! redact_test_password maestro-ios-artifacts/* maestro-ios.xml maestro-ios-attempt-*.xml maestro-ios-attempt-*.log; then
+          if ! redact_test_password maestro-ios-artifacts maestro-ios.xml maestro-ios-attempt-*.xml maestro-ios-attempt-*.log; then
             # Fail closed: never upload raw typed credentials if redaction fails.
             rm -rf maestro-ios-artifacts maestro-ios.xml maestro-ios-attempt-*.xml maestro-ios-attempt-*.log
             test_status=1
