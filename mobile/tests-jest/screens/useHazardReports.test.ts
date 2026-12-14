@@ -1,4 +1,4 @@
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { HazardReport, HazardType } from '@rider-comms/shared';
@@ -26,6 +26,7 @@ interface Props {
   hasCurrentLocation: boolean;
   currentLocationRef: { current: { lat: number; lon: number } | null };
   requestCurrentLocation: jest.Mock;
+  beginActionIssue?: jest.Mock;
 }
 
 async function renderHazards(overrides: Partial<Props> = {}) {
@@ -48,7 +49,7 @@ async function renderHazards(overrides: Partial<Props> = {}) {
       p.client as RiderCommsClient,
       p.hasCurrentLocation,
       p.currentLocationRef,
-      p.requestCurrentLocation,
+      p.requestCurrentLocation, undefined, null, p.beginActionIssue,
     ),
     { initialProps: props },
   ) };
@@ -493,4 +494,65 @@ describe('waiting reports are kept on the device', () => {
     await act(async () => { await result.current.handleReport('police'); });
     expect(createHazard).toHaveBeenCalled();
   });
+});
+
+test('iPhone reports a missing hazard GPS fix once, but preserves a shown Settings recovery without another message', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const issue = jest.fn();
+  const beginActionIssue = jest.fn(() => issue);
+  const requestCurrentLocation = jest.fn<Promise<null>, [(() => void)?]>().mockResolvedValueOnce(null)
+    .mockImplementationOnce(async (onSettingsRecovery) => {
+      onSettingsRecovery?.();
+      Alert.alert('Location is blocked', 'Allow location', [{ text: 'Open settings' }]);
+      return null;
+    });
+  const { result } = await renderHazards({ currentLocationRef: { current: null }, requestCurrentLocation, beginActionIssue });
+  await act(async () => result.current.openReportSheet());
+  expect(result.current.reportSheetOpen).toBe(false);
+  expect(beginActionIssue).toHaveBeenCalledWith('hazard-report');
+  expect(issue).toHaveBeenCalledWith({ tone: 'warning', message: expect.stringContaining('Allow location') });
+  expect(Alert.alert).not.toHaveBeenCalled();
+
+  issue.mockClear();
+  await act(async () => result.current.openReportSheet());
+  expect(result.current.reportSheetOpen).toBe(false);
+  expect(issue).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledWith('Location is blocked', 'Allow location', [{ text: 'Open settings' }]);
+});
+
+test('iPhone report and vote use separately owned failures; no queue or fake acknowledgement for permanent rejects', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const reportIssue = jest.fn(), voteIssue = jest.fn();
+  const beginActionIssue = jest.fn((kind: string) => kind === 'hazard-report' ? reportIssue : voteIssue);
+  const { result } = await renderHazards({
+    beginActionIssue,
+    client: {
+      getNearbyHazards: jest.fn(async () => ({ hazards: [fakeHazard('h1')] })),
+      createHazard: jest.fn(async () => { throw new ApiError(403, { error: 'email_verification_required' }); }),
+      confirmHazard: jest.fn(async () => { throw new Error('network down'); }),
+    },
+  });
+  await act(async () => result.current.openReportSheet());
+  await act(async () => result.current.handleReport('camera'));
+  expect(reportIssue).toHaveBeenCalledTimes(1);
+  expect(reportIssue).toHaveBeenCalledWith({ tone: 'warning', message: expect.stringContaining('Settings → Account and login → Email') });
+  expect(result.current.queuedReportCount).toBe(0);
+  expect(result.current.reportNotice).toBeNull();
+  await act(() => result.current.setSelectedHazardId('h1'));
+  await act(async () => result.current.handleVote('h1', 'confirm'));
+  expect(voteIssue).toHaveBeenCalledTimes(1);
+  expect(voteIssue).toHaveBeenCalledWith({ tone: 'error', message: expect.stringContaining('Couldn’t update') });
+  expect(result.current.selectedHazardId).toBeNull();
+  expect(result.current.hazards[0]?.confirmations).toBe(0);
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+test('Android keeps its native hazard fallback even when an action issue sink is available', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const beginActionIssue = jest.fn();
+  const { result } = await renderHazards({ currentLocationRef: { current: null }, requestCurrentLocation: jest.fn(async () => null), beginActionIssue });
+  await act(async () => result.current.openReportSheet());
+  expect(beginActionIssue).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledWith('Location needed', expect.any(String));
 });

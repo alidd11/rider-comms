@@ -1,7 +1,6 @@
 # Rider Comms Support
 
-Email **[support email]** and we'll reply within [2 working days]. Safety
-reports made in the app are reviewed within 24 hours.
+Use the [BTS Labs contact form](https://btslabs.co.uk/support/#help-contact-title) for account or app support. Report another rider from inside the app.
 
 In danger or hurt? Call the emergency services first. We can't send help
 to you.
@@ -21,8 +20,7 @@ are reviewed within 24 hours.
 
 **I'm not getting notifications.** Open Settings → Notifications and turn on
 *Notifications on this device*, then check Rider Comms is allowed to send
-notifications in your phone's settings. On iPhone, add the web app to your
-Home Screen first.
+notifications in your phone's settings.
 
 **Voice isn't connecting.** Check that Rider Comms can use your microphone
 (iPhone Settings → Rider Comms) and that you have a data connection. Your map
@@ -34,7 +32,7 @@ location access is allowed for Rider Comms.
 
 ## Plans and group rides
 
-On the map, tap your avatar, then **Your plan**. The app shows the prices and
+On the map, tap your avatar, then **Store**. The app shows the prices and
 billing periods available from your store. You can compare the plans there
 before opening checkout.
 
@@ -46,25 +44,21 @@ before opening checkout.
   give a slot back.
 
 **I already paid.** Sign in to the Rider Comms account you used to subscribe.
-Then open **Your plan → Restore purchases** using the same Apple Account or
+Then open **Store → Restore purchases** using the same Apple Account or
 Google Play account you bought with. Check your store's subscriptions rather
 than buying again if the plan still doesn't appear.
 
-**I want to stop renewal.** Use **Manage subscription** on **Your plan** or
+**I want to stop renewal.** Use **Manage subscription** on **Store** or
 open your store's subscription settings. Deleting Rider Comms or deleting
 your Rider Comms account doesn't cancel a store subscription.
 
 ## Delete your account
 
-In the app, or [on the web](https://alidd11.github.io/rider-comms/) after
-signing in: **Settings → Account and login → Delete account**. This
-permanently deletes your account, profile, messages, friendships and rides
-straight away. Safety reports and moderation decisions are kept for 2 years
-after they're closed, as the Privacy Policy explains. Encrypted backups are
-kept for up to 30 days, then expire.
-
-If you can't sign in (for example, your account is suspended), email
-[support email] from the address on your account and we'll delete it for you.
+In the iOS or Android app, go to **Settings → Account and login → Delete account**.
+If you don't have the app or can't sign in, use the official
+[BTS Labs account-deletion page](https://btslabs.co.uk/account-deletion/).
+It explains identity checks, what is deleted or retained, and what to do
+if you have an active subscription.
 
 ## Your data
 

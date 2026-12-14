@@ -3,7 +3,7 @@ import { useNavigationPalette, typographyForPalette } from '../navigationTone';
 import * as React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { HazardReport } from '@rider-comms/shared';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors as adaptiveColors, darkColors, elevation, MIN_TOUCH_TARGET, radii, spacing } from '../theme';
 import { HazardMarkerIcon } from './HazardIcon';
 import { HAZARD_TYPE_META } from '../screens/HazardReportSheet';

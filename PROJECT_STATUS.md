@@ -8,7 +8,6 @@
 
 - **Lifecycle:** release candidate. The code is ready for store submission; the remaining steps need the owner and are listed in order in `LAUNCH_CHECKLIST.md`.
 - **Main verification:** every change merges through a PR with a green CI `verify` job. Railway deploys the backend from `main` behind the `/ready` health check (a deploy that can't reach the database never takes traffic); GitHub Pages deploys the PWA.
-- **Client parity:** `client-parity.json` records PWA/native parity for every tracked capability except **navigation**, which remains a `behavior-gap`: native navigation keeps guiding with the phone locked, which the PWA can't, and physical ride validation is pending.
 - **Device evidence:** a two-rider ride over helmet intercoms works on real devices, and the installed-iPhone PWA chat composer fix (#386) is confirmed.
 - **Recent work (#379–#390):**
   - PWA safety parity, report sources and filter-rejection counts (#379);
@@ -66,9 +65,8 @@
   - Encrypted database backups have a restore check (`BACKUP_RESTORE.md`).
   - App crash reports go to `POST /client-errors`.
   - Staff get batched error alert emails, at most one every 15 minutes, sent to `ALERT_EMAIL` or verified admins. Delivery was verified on production on 29 September.
-- The PWA is edited in `docs/app/*.js` and assembled into `docs/app.js` with `npm run build:pwa-app`. Lint fails if the assembled file is stale.
 - The native workspace has a Jest + `jest-expo` suite (`mobile/tests-jest`, 137 tests at this snapshot) covering the extracted map hooks (`usePresence`, `useRideProfiles`, `useNavigationSummary`, `useHazardReports`, `useInAppNavigation`), `useVoiceActivity`, and the Auth, Ride, Settings, Friends and MovementSafety contexts. It runs as part of root `npm test` alongside the legacy `node:test` client suite.
-- `main` deploys the PWA through GitHub Pages.
+- `main` deploys Staff and public pages through GitHub Pages.
 
 ## Open PRs at this snapshot
 
@@ -94,8 +92,7 @@ When documents disagree, use this order:
 
 1. current repository code on `main`;
 2. live open PR diffs and exact-head CI checks;
-3. `client-parity.json` for machine-tracked client parity;
 4. `PROJECT_STATUS.md` for the latest documented handover snapshot;
-5. `AUDIT.md`, `CLIENT_PARITY.md`, `COMPLIANCE.md` and `docs/spec.md` for engineering, parity, compliance and product intent.
+5. `AUDIT.md`, `COMPLIANCE.md` and `docs/spec.md` for engineering, parity, compliance and product intent.
 
 Update this status file whenever a meaningful batch of PRs lands or the release posture changes.

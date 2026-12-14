@@ -27,12 +27,12 @@ test('dragging follows the finger, closes past the threshold and springs back ot
   // Reach the callbacks the hook gives PanResponder.create.
   type Callback = (e: unknown, g: ReturnType<typeof gesture>) => unknown;
   let callbacks: Record<string, Callback> = {};
-  jest.spyOn(PanResponder, 'create').mockImplementation(((config: Record<string, Callback>) => {
+  const createResponder = jest.spyOn(PanResponder, 'create').mockImplementation(((config: Record<string, Callback>) => {
     callbacks = config;
     return { panHandlers: {} };
   }) as never);
   let drag: ReturnType<typeof useDragToDismiss> | null = null;
-  await render(<Sheet onDismiss={onDismiss} grab={(value) => { drag = value; }} />);
+  const screen = await render(<Sheet onDismiss={onDismiss} grab={(value) => { drag = value; }} />);
   expect(drag!.translateY).toBeInstanceOf(Animated.Value);
 
   expect(callbacks.onMoveShouldSetPanResponder!(event, gesture(12))).toBe(true);
@@ -47,5 +47,16 @@ test('dragging follows the finger, closes past the threshold and springs back ot
   expect(onDismiss).toHaveBeenCalledTimes(1);
   callbacks.onPanResponderTerminate!(event, gesture(0));
   expect(spring).toHaveBeenCalledTimes(2);
+
+  const firstDrag = drag!;
+  const createCount = createResponder.mock.calls.length;
+  const updatedDismiss = jest.fn();
+  await screen.rerender(<Sheet onDismiss={updatedDismiss} grab={(value) => { drag = value; }} />);
+  expect(createResponder).toHaveBeenCalledTimes(createCount);
+  expect(drag!.translateY).toBe(firstDrag.translateY);
+  expect(drag!.panHandlers).toBe(firstDrag.panHandlers);
+  await act(async () => { callbacks.onPanResponderRelease!(event, gesture(140)); });
+  expect(updatedDismiss).toHaveBeenCalledTimes(1);
+  expect(onDismiss).toHaveBeenCalledTimes(1);
   jest.restoreAllMocks();
 });

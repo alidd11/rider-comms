@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ProximityVoiceResponse } from '../../src/api/client';
 import { ConnectionState } from 'livekit-client';
 import { ProximityVoice } from '../../src/voice/ProximityVoice';
+import { NavigationNightContext } from '../../src/navigationTone';
+import { colors, darkColors } from '../../src/theme';
 import { VoiceMuteProvider } from '../../src/voice/VoiceMuteContext';
 
 type Room = {
@@ -27,6 +29,8 @@ type Sheet = {
   onClose: () => void;
 };
 const mockRooms = new Map<string, Room>();
+const mockConnectionSetup = jest.fn();
+const mockListenerSetup = jest.fn();
 const mockSpeakers = new Map<string, (ids: string[]) => void>();
 const mockRoomToken = React.createContext('');
 let mockParticipants: Record<string, { identity: string }[]> = {};
@@ -70,6 +74,14 @@ jest.mock('../../src/voice/VoicePeopleSheet', () => ({ VoicePeopleSheet: (props:
 jest.mock('@livekit/react-native', () => ({
   LiveKitRoom: (props: Room) => {
     mockRooms.set(props.token, props);
+    const { connect, token, onError, onConnected, onDisconnected, onMediaDeviceFailure } = props;
+    // Mirror the callback dependencies of native LiveKit's useLiveKitRoom.
+    jest.requireActual<typeof React>('react').useEffect(() => {
+      if (connect) mockConnectionSetup(token);
+    }, [connect, token, onError]);
+    jest.requireActual<typeof React>('react').useEffect(() => {
+      mockListenerSetup(token);
+    }, [token, onError, onConnected, onDisconnected, onMediaDeviceFailure]);
     return <mockRoomToken.Provider value={props.token}>{props.children}</mockRoomToken.Provider>;
   },
   useConnectionState: () => 'connected',
@@ -97,6 +109,8 @@ async function showPeople() {
 beforeEach(() => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   mockRooms.clear();
+  mockConnectionSetup.mockClear();
+  mockListenerSetup.mockClear();
   mockSpeakers.clear();
   mockParticipants = {};
   mockSpeaking = false;
@@ -111,6 +125,36 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+test('Nearby reuses its transport and listeners across playback and screen updates, then accepts a new session', async () => {
+  mockClient.getChannelVoiceToken.mockResolvedValue(fixture(['A']));
+  const view = await render(tree());
+  await flush();
+  await roomConnected('A');
+  const original = mockRooms.get('A')!;
+  expect(mockConnectionSetup.mock.calls).toEqual([['A']]);
+  expect(mockListenerSetup.mock.calls).toEqual([['A']]);
+
+  mockParticipants.A = [{ identity: 'A' }];
+  await view.rerender(tree({ showHeaderDetails: true }));
+  await act(async () => { mockSpeakers.get('A')!(['A']); });
+  await view.rerender(tree());
+  expect(mockConnectionSetup.mock.calls).toEqual([['A']]);
+  expect(mockListenerSetup.mock.calls).toEqual([['A']]);
+
+  await view.rerender(tree({ enabled: false }));
+  mockClient.getChannelVoiceToken.mockResolvedValue(fixture(['A'], '-new'));
+  await view.rerender(tree());
+  await flush();
+  await roomConnected('A-new');
+  const current = mockRooms.get('A-new')!;
+  expect(mockConnectionSetup.mock.calls).toEqual([['A'], ['A-new']]);
+  expect(mockListenerSetup.mock.calls).toEqual([['A'], ['A-new']]);
+  expect(current.onError).not.toBe(original.onError);
+  await act(async () => original.onError());
+  expect(mockRooms.get('A-new')?.connect).toBe(true);
+  expect(mockClient.getChannelVoiceToken).toHaveBeenCalledTimes(2);
 });
 
 test('separates a connected transport from a rider who can be heard, shows speakers, and mutes the local microphone', async () => {
@@ -199,6 +243,21 @@ test('displays a shared header issue and retries a failed audio session without 
   expect(tone).toHaveBeenLastCalledWith(null);
 });
 
+test('active guidance sends one failed audio status to the shared banner and preserves retry', async () => {
+  mockAcquire.mockRejectedValueOnce(new Error('audio route unavailable'));
+  mockClient.getChannelVoiceToken.mockResolvedValue(fixture(['A']));
+  const issue: React.ComponentProps<typeof ProximityVoice>['renderHeaderIssue'] = ({ message, onRetry }) =>
+    <Pressable accessibilityRole="button" accessibilityLabel="Retry from navigation banner" onPress={onRetry}><Text>{message}</Text></Pressable>;
+  const view = await render(tree({ showHeaderDetails: false, renderHeaderIssue: issue }));
+  await flush();
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: /unavailable.*retry/i })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry from navigation banner' }));
+  expect(mockRooms.get('A')?.connect).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Retry from navigation banner' })).toBeNull();
+  await view.unmount();
+});
+
 test('distinguishes a server pause from a failed request and recovery', async () => {
   mockClient.getChannelVoiceToken.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(fixture([], '', true));
   const view = await render(tree());
@@ -281,4 +340,18 @@ test('Trip details opens the report controls without covering the map header and
   expect(mockSheet?.visible).toBe(false);
   expect(mockSheet?.canReport?.('A')).toBe(false);
   expect(report('A')).toBe(false);
+});
+
+test('the Nearby Voice map control tracks iPhone night appearance without remounting voice', async () => {
+  function withNight(night: boolean) {
+    return <NavigationNightContext.Provider value={night}>{tree({ showHeaderDetails: true })}</NavigationNightContext.Provider>;
+  }
+  const app = await render(withNight(false));
+  await flush();
+  const details = () => screen.getByRole('button', { name: 'Nearby riders and voice controls' });
+  expect(details()).toHaveStyle({ backgroundColor: colors.surface });
+  const tokenRequests = mockClient.getChannelVoiceToken.mock.calls.length;
+  await app.rerender(withNight(true));
+  expect(details()).toHaveStyle({ backgroundColor: darkColors.surface });
+  expect(mockClient.getChannelVoiceToken).toHaveBeenCalledTimes(tokenRequests);
 });

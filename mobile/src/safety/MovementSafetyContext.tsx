@@ -12,8 +12,6 @@ import { useSettings } from '../settings/SettingsContext';
 type MovementSafetyValue = {
   movementState: MovementState;
   lockedForSafety: boolean;
-  /** Latest GPS speed in metres per second, or null without a usable fix. */
-  speedMps: number | null;
   locationAccess: 'checking' | 'promptable' | 'granted' | 'blocked' | 'services_disabled' | 'unavailable';
   trackingError: string | null;
   refreshTracking: () => Promise<void>;
@@ -24,7 +22,6 @@ type MovementSafetyValue = {
 const MovementSafetyContext = React.createContext<MovementSafetyValue>({
   movementState: 'unknown',
   lockedForSafety: false,
-  speedMps: null,
   locationAccess: 'checking',
   trackingError: null,
   refreshTracking: async () => {},
@@ -32,9 +29,13 @@ const MovementSafetyContext = React.createContext<MovementSafetyValue>({
   openLocationSettings: async () => {},
 });
 
+const MovementSpeedContext = React.createContext<number | null>(null);
+type MovementPace = 'unknown' | 'stopped' | 'above-stop-speed';
+const MovementPaceContext = React.createContext<MovementPace>('unknown');
+
 export function MovementSafetyProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { rideSafeEnabled, rideSafeLoaded } = useSettings();
-  const tracker = React.useRef(new MovementStateTracker()).current;
+  const [tracker] = React.useState(() => new MovementStateTracker());
   const [movementState, setMovementState] = React.useState<MovementState>('unknown');
   const [speedMps, setSpeedMps] = React.useState<number | null>(null);
   const [locationAccess, setLocationAccess] = React.useState<MovementSafetyValue['locationAccess']>('checking');
@@ -44,6 +45,8 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
 
   React.useEffect(() => {
     let mounted = true;
+    // AppState can be unknown until React Native reads the launch state.
+    let foreground = AppState.currentState == null || AppState.currentState === 'active';
     let generation = 0;
     let subscription: Location.LocationSubscription | null = null;
 
@@ -54,9 +57,10 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
     };
 
     const start = async () => {
+      if (!mounted || !foreground) return;
       stop();
       const requestGeneration = generation;
-      const isCurrent = () => mounted && requestGeneration === generation;
+      const isCurrent = () => mounted && foreground && requestGeneration === generation;
       try {
         const servicesEnabled = await Location.hasServicesEnabledAsync();
         if (!isCurrent()) return;
@@ -105,9 +109,10 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
     };
     startRef.current = start;
     requestRef.current = async () => {
+      if (!mounted || !foreground) return;
       try {
         const permission = await Location.requestForegroundPermissionsAsync();
-        if (!mounted) return;
+        if (!mounted || !foreground) return;
         if (!permission.granted) {
           setLocationAccess(permission.canAskAgain ? 'promptable' : 'blocked');
           setTrackingError(permission.canAskAgain ? 'Location access wasn’t granted.' : 'Location access is blocked in device settings.');
@@ -116,7 +121,7 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
         }
         await start();
       } catch {
-        if (!mounted) return;
+        if (!mounted || !foreground) return;
         setLocationAccess('unavailable');
         setTrackingError('Location permission couldn’t be requested.');
         setMovementState(tracker.markUnavailable());
@@ -138,7 +143,8 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
       if (mounted) setMovementState(tracker.stateAt(Date.now()));
     }, 2_000);
     const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void start();
+      foreground = state === 'active';
+      if (foreground) void start();
       else {
         stop();
         setMovementState(tracker.markUnavailable());
@@ -153,20 +159,42 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
     };
   }, [rideSafeEnabled, rideSafeLoaded, tracker]);
 
+  const refreshTracking = React.useCallback(() => startRef.current(), []);
+  const requestLocationAccess = React.useCallback(() => requestRef.current(), []);
+  const openLocationSettings = React.useCallback(() => Linking.openSettings(), []);
   const value = React.useMemo(() => ({
     movementState,
     lockedForSafety: rideSafeEnabled && isLockedForSafety(movementState),
-    speedMps: movementState === 'unknown' ? null : speedMps,
     locationAccess,
     trackingError,
-    refreshTracking: () => startRef.current(),
-    requestLocationAccess: () => requestRef.current(),
-    openLocationSettings: () => Linking.openSettings(),
-  }), [locationAccess, movementState, rideSafeEnabled, speedMps, trackingError]);
+    refreshTracking,
+    requestLocationAccess,
+    openLocationSettings,
+  }), [locationAccess, movementState, rideSafeEnabled, trackingError, refreshTracking, requestLocationAccess, openLocationSettings]);
 
-  return <MovementSafetyContext.Provider value={value}>{children}</MovementSafetyContext.Provider>;
+  const usableSpeed = movementState === 'unknown' ? null : speedMps;
+  // The map needs to know when its 0.5 m/s safety gate changes, not each GPS number.
+  const pace = usableSpeed === null ? 'unknown' : usableSpeed > 0.5 ? 'above-stop-speed' : 'stopped';
+  return (
+    <MovementSafetyContext.Provider value={value}>
+      <MovementPaceContext.Provider value={pace}>
+        <MovementSpeedContext.Provider value={usableSpeed}>
+          {children}
+        </MovementSpeedContext.Provider>
+      </MovementPaceContext.Provider>
+    </MovementSafetyContext.Provider>
+  );
 }
 
 export function useMovementSafety(): MovementSafetyValue {
   return React.useContext(MovementSafetyContext);
+}
+
+/** Latest GPS speed in metres per second, or null without a usable fix. */
+export function useMovementSpeed(): number | null {
+  return React.useContext(MovementSpeedContext);
+}
+
+export function useMovementPace(): MovementPace {
+  return React.useContext(MovementPaceContext);
 }

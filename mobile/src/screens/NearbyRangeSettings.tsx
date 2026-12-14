@@ -3,7 +3,7 @@ import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { effectiveNearbyRange, nearbyRangeOptions, TIER_RADIUS_MILES, type RiderProfile } from '@rider-comms/shared';
 import { useAuth } from '../auth/AuthContext';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
+import { useMovementSafety, useMovementSpeed } from '../safety/MovementSafetyContext';
 import { SettingsGroup } from './SettingsListUi';
 import { styles } from './SettingsScreen.styles';
 
@@ -19,7 +19,8 @@ export function NearbyRangeSettings(): React.JSX.Element | null {
 
 function RangePicker() {
   const { client, riderId } = useAuth();
-  const { lockedForSafety, movementState, speedMps } = useMovementSafety();
+  const { lockedForSafety, movementState } = useMovementSafety();
+  const speedMps = useMovementSpeed();
   const focused = useIsFocused();
   const canEdit = focused && !lockedForSafety && movementState === 'stationary'
     && speedMps !== null && Number.isFinite(speedMps) && speedMps >= 0 && speedMps <= 0.5;

@@ -10,15 +10,19 @@ import { ROUTE_UPDATED_NOTICE } from '../../src/screens/useInAppNavigation';
 
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
 
+let mockHudSpeed: number | null = null;
+jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSpeed: () => mockHudSpeed }));
+
 const step = (instruction: string, maneuver = 'turn-right') => ({
   instruction, maneuver, distanceMeters: 100, durationSeconds: 10, start: { lat: 0, lon: 0 }, end: { lat: 0, lon: 0 }, coordinates: [],
 }) as never;
 
 test('the riding HUD shows speed, the group and glove-sized Mute and Hazard', async () => {
+  mockHudSpeed = 42 / 2.23694;
   const onToggleMute = jest.fn();
   const onReport = jest.fn();
   const view = await render(
-    <RidingHud top={0} bottom={0} inRide rosterCount={3} speed={42} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={onToggleMute} onReport={onReport} />,
+    <RidingHud top={0} bottom={0} inRide rosterCount={3} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={onToggleMute} onReport={onReport} />,
   );
   expect(view.getByText('3 in ride')).toBeTruthy();
   expect(view.getByLabelText('Current speed 42 miles per hour')).toBeTruthy();
@@ -27,8 +31,9 @@ test('the riding HUD shows speed, the group and glove-sized Mute and Hazard', as
   expect(onToggleMute).toHaveBeenCalled();
   expect(onReport).toHaveBeenCalled();
 
+  mockHudSpeed = null;
   await view.rerender(
-    <RidingHud top={0} bottom={0} inRide rosterCount={0} speed={null} unitSystem="km" voiceConnected={false} voiceMuted onToggleMute={onToggleMute} onReport={onReport} />,
+    <RidingHud top={0} bottom={0} inRide rosterCount={0} unitSystem="km" voiceConnected={false} voiceMuted onToggleMute={onToggleMute} onReport={onReport} />,
   );
   expect(view.getByText('Group ride')).toBeTruthy();
   expect(view.getByLabelText('Current speed unavailable')).toBeTruthy();
@@ -602,4 +607,70 @@ test('iPhone driving preview exposes motorway avoidance, but pedal bikes don’t
   );
   expect(view.queryByTestId('route-preview-options')).toBeNull();
   expect(view.queryByRole('switch', { name: 'Avoid motorways' })).toBeNull();
+});
+
+test('iPhone route option failure uses one accessible banner and only the options glow', async () => {
+  const previous = Platform.OS;
+  Platform.OS = 'ios';
+  const failed = 'We couldn’t verify a route without motorways. The route and your setting are unchanged.';
+  const change = jest.fn().mockResolvedValueOnce(failed).mockResolvedValue(null);
+  try {
+    const view = await render(<RoutePreviewTopBar top={0} preview={PREVIEW}
+      avoidance={{ highways: false, tolls: false, ferries: false }} motorwayAvoidanceSupported
+      onBack={jest.fn()} onChangeDestination={jest.fn()} onStyle={jest.fn()} onToggleAvoid={change} />);
+    const options = view.getByTestId('route-preview-options');
+    await fireEvent.press(options);
+    const motorway = view.getByRole('switch', { name: 'Avoid motorways' });
+    await fireEvent.press(motorway);
+    expect(await view.findByRole('alert')).toHaveTextContent(failed);
+    expect(within(options).getByTestId('route-preview-options-glow', { includeHiddenElements: true }).props.pointerEvents).toBe('none');
+    expect(view.queryByTestId('map-warning-glow')).toBeNull();
+    expect(motorway.props.accessibilityState.checked).toBe(false);
+    await fireEvent.press(view.getByRole('button', { name: 'Dismiss route options message' }));
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(view.queryByTestId('route-preview-options-glow', { includeHiddenElements: true })).toBeNull();
+    await fireEvent.press(motorway);
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(view.queryByRole('alert')).toBeNull();
+  } finally {
+    Platform.OS = previous;
+  }
+});
+
+test('failed external directions use one dismissible banner and keep the destination actions available', async () => {
+  const message = 'Couldn’t open Waze on this device.';
+  const props = {
+    bottom: 0, destination: { lat: 51.5, lon: -0.1, label: 'Esso' }, subtitle: 'Holloway Rd',
+    isRegroup: false, eta: null, unitSystem: 'mi' as const, providerLabel: 'Waze',
+    routeAction: 'directions' as const, loading: false, isHost: false, regroupSaving: false, regroupError: false,
+    onDismiss: jest.fn(), onStartRoute: jest.fn(), onToggleRegroup: jest.fn(), onDismissDirectionsIssue: jest.fn(),
+  };
+  const view = await render(<DestinationCard {...props} directionsIssue={message} />);
+  expect(view.getAllByRole('alert')).toHaveLength(1);
+  expect(view.getByRole('alert')).toHaveTextContent(message);
+  const directions = view.getByRole('button', { name: 'Directions to Esso' });
+  expect(within(directions).getByTestId('map-directions-glow', { includeHiddenElements: true }).props.pointerEvents).toBe('none');
+  expect(view.queryByTestId('map-warning-glow', { includeHiddenElements: true })).toBeNull();
+  await fireEvent.press(directions);
+  expect(props.onStartRoute).toHaveBeenCalledTimes(1);
+  await fireEvent.press(view.getByRole('button', { name: 'Dismiss directions message' }));
+  expect(props.onDismissDirectionsIssue).toHaveBeenCalledTimes(1);
+  expect(props.onDismiss).not.toHaveBeenCalled();
+  await view.rerender(<DestinationCard {...props} />);
+  expect(view.queryByRole('alert')).toBeNull();
+  expect(view.queryByTestId('map-directions-glow', { includeHiddenElements: true })).toBeNull();
+});
+
+test('a failed preview stop edit shows a single dismissible banner and highlights only that action', async () => {
+  const onDismiss = jest.fn();
+  const shell = { label: 'Shell', lat: 51.51, lon: -0.1 };
+  const cafe = { label: 'Cafe', lat: 51.52, lon: -0.1 };
+  const view = await render(<RoutePreviewSheet bottom={0} preview={{ ...PREVIEW, stops: [shell, cafe] }} unitSystem="mi"
+    stopEditor={{ onMove: jest.fn(), onRemove: jest.fn(), onDismiss, issue: { index: 1, action: 'earlier', message: 'Couldn’t reorder the stops.' } }}
+    onChoose={jest.fn()} onStart={jest.fn()} onShare={jest.fn()} />);
+  expect(view.getByText('Couldn’t reorder the stops.')).toBeTruthy();
+  expect(view.getAllByTestId('route-preview-stop-glow', { includeHiddenElements: true })).toHaveLength(1);
+  expect(within(view.getByRole('button', { name: 'Move Cafe earlier' })).getByTestId('route-preview-stop-glow', { includeHiddenElements: true })).toBeTruthy();
+  await fireEvent.press(view.getByRole('button', { name: 'Dismiss stop update message' }));
+  expect(onDismiss).toHaveBeenCalledTimes(1);
 });

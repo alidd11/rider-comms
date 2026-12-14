@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors, darkColors, MIN_TOUCH_TARGET, spacing } from '../theme';
 import { navigationGuidancePanelColors } from '../navigationTone';
 import { styles as mapStyles } from './MapScreen.styles';
@@ -48,6 +48,24 @@ export function mapNoticeColor(tone: MapNoticeTone, night: boolean): string {
   return tone === 'positive' ? palette.success : tone === 'warning' ? palette.warning : palette.danger;
 }
 
+/** An inset halo only on the action receiving feedback. It never takes taps
+ * or announces a second status alongside the control's existing label. */
+export function MapControlGlow({ tone, night, testID }: {
+  tone: MapNoticeTone | null;
+  night: boolean;
+  testID: string;
+}): React.JSX.Element | null {
+  if (!tone) return null;
+  const color = mapNoticeColor(tone, night);
+  return (
+    <View testID={testID} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={styles.controlGlow}>
+      <View style={[styles.controlHalo, { borderColor: color }]} />
+      <View testID={`${testID}-rim`} style={[styles.controlRim, { borderColor: color }]} />
+    </View>
+  );
+}
+
 export function mapHeaderPanelColor(night: boolean): string {
   return night ? navigationGuidancePanelColors.night : navigationGuidancePanelColors.day;
 }
@@ -74,6 +92,9 @@ const styles = StyleSheet.create({
   // The outer pixels are clipped by the physical screen corners, so keep all
   // glow layers several points inside the canvas. The overlay never takes taps.
   glow: { ...screenEdges, top: 6, left: 6, right: 6, bottom: 6, zIndex: 25 },
+  controlGlow: { ...screenEdges, top: 1, left: 1, right: 1, bottom: 1 },
+  controlHalo: { ...screenEdges, borderRadius: 12, borderWidth: 5, opacity: 0.24 },
+  controlRim: { ...screenEdges, borderRadius: 12, borderWidth: 2, opacity: 0.95 },
   halo: { ...screenEdges, borderRadius: 52, borderWidth: 10, opacity: 0.16 },
   middle: { ...screenEdges, borderRadius: 52, borderWidth: 5, opacity: 0.30 },
   rim: { ...screenEdges, borderRadius: 52, borderWidth: 2, opacity: 0.86 },

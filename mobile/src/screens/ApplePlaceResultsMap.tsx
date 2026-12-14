@@ -1,9 +1,11 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import MapView, { Marker } from 'react-native-maps';
+import { NavigationNightContext } from '../navigationTone';
 import type { PlaceResult, PlaceSuggestion } from '../api/places';
 
 export function ApplePlaceResultsMap({ places }: { places: readonly (PlaceResult | PlaceSuggestion)[] }) {
+  const mapNight = React.useContext(NavigationNightContext);
   const pins = places.flatMap((place) => {
     const point = 'lat' in place ? place : place.mapCoordinate;
     return point ? [{ id: place.id, latitude: point.lat, longitude: point.lon }] : [];
@@ -30,7 +32,7 @@ export function ApplePlaceResultsMap({ places }: { places: readonly (PlaceResult
   // iOS react-native-maps uses Apple MapKit when a provider is not supplied.
   return (
     <MapView key={singleCamera ? 'single' : 'multiple'} style={styles.map} {...viewport} scrollEnabled={false} zoomEnabled={false}
-      pitchEnabled={false} rotateEnabled={false} accessibilityLabel="Apple map of search results">
+      userInterfaceStyle={mapNight ? 'dark' : undefined} pitchEnabled={false} rotateEnabled={false} accessibilityLabel="Apple map of search results">
       {pins.map(({ id, latitude, longitude }) => <Marker key={id} coordinate={{ latitude, longitude }} />)}
     </MapView>
   );

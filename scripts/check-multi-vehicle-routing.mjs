@@ -74,7 +74,7 @@ const invalidSnapshots = [
 for(const bad of invalidSnapshots) assert.throws(()=>validateResearchGraphSnapshot(bad));
 // Research boundary must never be wired into a released surface or static beta.
 const read=(name)=>readFileSync(new URL(name,import.meta.url),'utf8');
-for (const path of ['../docs/app.js','../docs/map-beta/index.html',
+for (const path of ['../docs/map-beta/index.html',
   '../docs/map-beta/preview.mjs','../mobile/src/screens/SettingsScreen.tsx']) {
   assert.doesNotMatch(read(path), /draftMultiVehicleRoute|validateResearchGraphSnapshot/);
 }

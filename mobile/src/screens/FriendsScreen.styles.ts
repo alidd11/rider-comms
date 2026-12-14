@@ -1,12 +1,12 @@
 import { StyleSheet } from 'react-native';
+import { sheetChrome } from '../components/menuChrome';
 import { colors, spacing, radii, type, MIN_TOUCH_TARGET } from '../theme';
 
 export const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
+  fixedChrome: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20 },
+  listViewport: { flex: 1 },
   scroll: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingBottom: spacing.xxl },
-  errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, backgroundColor: colors.dangerSurface, borderRadius: radii.md, padding: spacing.md, marginBottom: spacing.md },
-  errorText: { ...type.body, color: colors.danger, flex: 1 },
-  retryText: { ...type.button, color: colors.danger },
   section: { backgroundColor: colors.surface, borderRadius: radii.md, overflow: 'hidden', marginBottom: spacing.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   addPanel: { marginTop: spacing.sm, paddingHorizontal: spacing.md, marginBottom: spacing.sm },
   addCard: { paddingTop: spacing.md, paddingBottom: spacing.sm, gap: spacing.xs },
@@ -19,8 +19,6 @@ export const styles = StyleSheet.create({
   addButtonPressed: { backgroundColor: colors.accentPressed },
   addButtonDisabled: { opacity: 0.5 },
   addCaption: { ...type.caption },
-  addInlineError: { ...type.caption, color: colors.danger },
-  addInlineSuccess: { ...type.caption, color: colors.success, fontWeight: '700' },
   yourIdCard: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing.xs, paddingBottom: spacing.xs },
   yourIdRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   yourIdInfo: { flex: 1, gap: spacing.xs },
@@ -55,9 +53,9 @@ export const styles = StyleSheet.create({
   emptyState: { padding: spacing.xl, alignItems: 'center', gap: spacing.sm },
   emptyTitle: { ...type.subheading, color: colors.textPrimary },
   emptyText: { ...type.caption, textAlign: 'center' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.58)', justifyContent: 'flex-end' },
+  modalBackdrop: { ...sheetChrome.modalBackdrop, backgroundColor: 'rgba(0,0,0,0.58)' },
   profileModal: { backgroundColor: colors.background, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0, borderColor: colors.border, padding: spacing.md, paddingBottom: spacing.xl },
-  modalHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: radii.pill, backgroundColor: colors.border, marginBottom: spacing.sm },
+  modalHandle: { ...sheetChrome.modalHandle, marginBottom: spacing.sm },
   modalClose: { position: 'absolute', right: spacing.md, top: spacing.md, zIndex: 4, width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingTop: 0, paddingRight: 46, paddingBottom: 8 },
   profileAvatarWrap: { position: 'relative' },
@@ -66,7 +64,6 @@ export const styles = StyleSheet.create({
   profileModalName: { ...type.heading, color: colors.textPrimary, fontSize: 17 },
   profileModalHandle: { ...type.body, color: colors.textSecondary, marginTop: 1 },
   profileLoader: { marginTop: spacing.sm },
-  profileError: { ...type.caption, color: colors.danger, marginTop: spacing.sm },
   profileActions: { flexDirection: 'row', gap: 7, marginTop: 2 },
   profileAction: { flex: 1, minWidth: 0, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 3, backgroundColor: colors.surface, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   profileActionDisabled: { opacity: 0.38 },

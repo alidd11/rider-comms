@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Platform } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '../theme';
 
 type GlyphName = React.ComponentProps<typeof Ionicons>['name'];
@@ -20,6 +20,7 @@ const actionGlyphs = {
   share: 'share-outline',
   skip: 'play-skip-forward',
   music: 'musical-notes-outline',
+  groupRide: 'people-outline',
   mic: 'mic-outline',
   micOff: 'mic-off-outline',
 } as const satisfies Record<string, GlyphName>;

@@ -19,3 +19,5 @@ export * from './avatars.ts';
 export * from './brand.ts';
 export * from './accountPassword.ts';
 export * from './nearbyRange.ts';
+
+export * from './supportInboxLink.ts';

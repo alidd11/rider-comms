@@ -18,6 +18,11 @@ const KEY = 'rider-comms.auth-v2';
 const mockGetItemAsync = jest.fn();
 const mockSetItemAsync = jest.fn();
 const mockDeleteItemAsync = jest.fn();
+const mockPasskeyAvailable = jest.fn();
+const mockPasskeyAuthorize = jest.fn();
+jest.mock('../../src/auth/nativeRiderPasskeys', () => ({
+  nativeRiderPasskeys: { available: () => mockPasskeyAvailable(), authorize: (...args: unknown[]) => mockPasskeyAuthorize(...args) },
+}));
 const mockAppleAuthorize = jest.fn();
 jest.mock('../../src/auth/nativeAppleAuthorization', () => ({
   nativeAppleAuthorization: { available: async () => true, authorize: (...args: unknown[]) => mockAppleAuthorize(...args) },
@@ -46,6 +51,9 @@ interface MockClient {
   requestPasswordReset: jest.Mock;
   resetPassword: jest.Mock;
   appleAvailability: jest.Mock;
+  passkeyAvailability: jest.Mock;
+  beginPasskeySignIn: jest.Mock;
+  completePasskeySignIn: jest.Mock;
   issueAppleChallenge: jest.Mock;
   completeAppleSignIn: jest.Mock;
 }
@@ -91,8 +99,13 @@ beforeEach(() => {
   mockGetItemAsync.mockReset().mockResolvedValue(null);
   mockSetItemAsync.mockReset().mockResolvedValue(undefined);
   mockDeleteItemAsync.mockReset().mockResolvedValue(undefined);
+  mockPasskeyAvailable.mockReset().mockReturnValue(false);
+  mockPasskeyAuthorize.mockReset();
   mockAppleAuthorize.mockReset().mockResolvedValue({ state: 'a'.repeat(43), identityToken: 'fixture-identity', authorizationCode: 'fixture-code' });
   mockClientImpl = {
+    passkeyAvailability: jest.fn(async () => ({ enabled: true })),
+    beginPasskeySignIn: jest.fn(async () => ({ options: { challenge: 'x'.repeat(43), rpId: 'riders.example.test' } })),
+    completePasskeySignIn: jest.fn(async () => ({ riderId: 'passkey-rider', token: 'test-session', emailVerified: true })),
     getMe: jest.fn(),
     logIn: jest.fn(async () => ({ riderId: 'rider_me', token: 'tok', emailVerified: true })),
     signUp: jest.fn(async () => ({ riderId: 'rider_new', token: 'new-tok', emailVerified: false, emailVerificationSent: true })),
@@ -685,4 +698,47 @@ test('backgrounding closes a suspension notice and aborts a pending appeal', asy
   expect(screen.queryByText('Appeal submitted.')).toBeNull();
   expect(screen.getByLabelText('Password').props.value).toBe('');
   expect(mockSetItemAsync).not.toHaveBeenCalled();
+});
+
+test('passkey keeps password as a fallback and signs in through its own native proof', async () => {
+  mockPasskeyAvailable.mockReturnValue(true);
+  const credential = { id: 'test', type: 'public-key' };
+  mockPasskeyAuthorize.mockResolvedValue(credential);
+  await renderSignedOut();
+  expect(screen.getByLabelText('Password')).toBeTruthy();
+  await press('Sign in with a passkey');
+  expect(mockPasskeyAuthorize).toHaveBeenCalledWith(expect.objectContaining({ rpId: 'riders.example.test' }), 'sign-in');
+  expect(mockClientImpl.completePasskeySignIn).toHaveBeenCalledWith('x'.repeat(43), credential, expect.anything());
+  expect(await screen.findByText('Signed in content')).toBeTruthy();
+});
+
+test('cancelling the system prompt never submits proof; rejected sign-in keeps password visible', async () => {
+  mockPasskeyAvailable.mockReturnValue(true);
+  mockPasskeyAuthorize.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'test' });
+  mockClientImpl.completePasskeySignIn.mockRejectedValueOnce(new Error('fixture rejection'));
+  await renderSignedOut();
+  await press('Sign in with a passkey');
+  expect(mockClientImpl.completePasskeySignIn).not.toHaveBeenCalled();
+  await press('Sign in with a passkey');
+  expect(await screen.findByText('Couldn’t sign in with a passkey. Try again or sign in with your password.')).toBeTruthy();
+  expect(screen.getByLabelText('Password')).toBeTruthy();
+});
+
+test('does not expose passkey sign-in when the server is disabled', async () => {
+  mockPasskeyAvailable.mockReturnValue(true);
+  mockClientImpl.passkeyAvailability.mockResolvedValueOnce({ enabled: false });
+  await renderSignedOut();
+  expect(screen.queryByText('Sign in with a passkey')).toBeNull();
+});
+
+test('changing authentication mode while a passkey prompt is pending discards any late credential', async () => {
+  mockPasskeyAvailable.mockReturnValue(true);
+  let finish: (value: object) => void = () => undefined;
+  mockPasskeyAuthorize.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await renderSignedOut();
+  await press('Sign in with a passkey');
+  expect(mockPasskeyAuthorize).toHaveBeenCalledTimes(1);
+  await press('Create account');
+  await act(async () => { finish({ id: 'late-fixture' }); });
+  expect(mockClientImpl.completePasskeySignIn).not.toHaveBeenCalled();
 });

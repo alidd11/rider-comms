@@ -140,7 +140,7 @@ function page({ title, output, summary }, bodyHtml, updated) {
   <a class="skip" href="#content">Skip to content</a>
   <header class="site">
     <div class="site-inner">
-      <a class="brand" href="./"><img src="icons/icon-192.png" alt="" width="28" height="28"><span>Rider Comms</span></a>
+      <a class="brand" href="https://btslabs.co.uk/apps/rider-comms/"><img src="icons/icon-192.png" alt="" width="28" height="28"><span>Rider Comms</span></a>
       <nav aria-label="Legal and support">${navLinks}</nav>
     </div>
   </header>
@@ -159,7 +159,7 @@ ${bodyHtml}
   <footer class="site-foot">
     <div class="site-inner">
       <nav aria-label="Footer">${PAGES.map((entry) => `<a href="${entry.output}">${entry.title}</a>`).join('')}</nav>
-      <p>© ${new Date(updatedYear(updated)).getFullYear()} Rider Comms · <a href="./">Open the web app</a></p>
+      <p>© ${new Date(updatedYear(updated)).getFullYear()} Rider Comms · <a href="https://btslabs.co.uk/apps/rider-comms/">Rider Comms at BTS Labs</a></p>
     </div>
   </footer>
 </body>

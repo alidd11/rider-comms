@@ -1,15 +1,15 @@
 import * as React from 'react';
 import { View, Text, Pressable, Switch, StyleSheet, Platform, useColorScheme } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { colors, pressedFeedback, spacing, type } from '../theme';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { colors, spacing, type } from '../theme';
+import { HeaderGlyphButton } from '../components/ScreenHeader';
 import { menuChrome } from '../components/menuChrome';
 import { haptics } from '../haptics';
 
 /**
  * Settings: grouped full-width rows on a darker page, coloured
  * round icons on the category list, a centred title between back and
- * close, values in grey before the chevron. The PWA mirrors this in
- * docs/app.css ("Settings (Nov 2026)").
+ * close, values in grey before the chevron.
  */
 const PALETTE = {
   dark: { page: '#000000', group: '#202124', separator: 'rgba(255,255,255,0.1)', segmentTrack: '#3A3B3F', segmentOn: '#000000' },
@@ -35,14 +35,12 @@ export function SettingsHeader({ title, titleTestID, topInset, onBack, onClose }
   const palette = useSettingsPalette();
   return (
     <View style={[ui.header, { paddingTop: topInset + (usesInsetSettings ? spacing.sm : 6), backgroundColor: usesInsetSettings ? colors.background : palette.group, borderBottomColor: usesInsetSettings ? colors.border : palette.separator }, usesInsetSettings && menuChrome.insetContent]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={onBack} hitSlop={8} style={({ pressed }) => [ui.headerButton, usesInsetSettings && menuChrome.headerControl, pressed && pressedFeedback]}>
-        <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
-      </Pressable>
+      <HeaderGlyphButton action="back" label="Go back" onPress={onBack} hitSlop={8} size={26}
+        style={[ui.headerButton, usesInsetSettings && menuChrome.headerControl]} />
       <Text numberOfLines={2} style={[ui.headerTitle, usesInsetSettings && ui.insetHeaderTitle]} accessibilityRole="header" testID={titleTestID}>{title}</Text>
       {onClose ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Close settings" onPress={onClose} hitSlop={8} style={({ pressed }) => [ui.headerButton, usesInsetSettings && menuChrome.headerControl, pressed && pressedFeedback]}>
-          <Ionicons name="close" size={usesInsetSettings ? 24 : 26} color={colors.textPrimary} />
-        </Pressable>
+        <HeaderGlyphButton action="close" label="Close settings" onPress={onClose} hitSlop={8}
+          size={usesInsetSettings ? 24 : 26} style={[ui.headerButton, usesInsetSettings && menuChrome.headerControl]} />
       ) : <View style={ui.headerButton} />}
     </View>
   );

@@ -262,3 +262,18 @@ test('keeps Nearby sorting but only displays mileage for the route itself', asyn
   expect(screen.getByText('Guide distance')).toBeTruthy();
   expect(screen.queryByText(/straight line to start/i)).toBeNull();
 });
+
+test('measures the safe container rather than the physical viewport when sizing route cards', async () => {
+  await render(<CuratedRouteBrowser rideWindow="all" category="all" query={route.name}
+    riderLocation={null} onGuideToStart={jest.fn()} onNavigateFullRoute={jest.fn()} />);
+  const card = () => screen.getByRole('button', { name: `View ${route.name} route overview` });
+  const layout = async (width: number) => fireEvent(screen.getByTestId('scenic-route-card-grid'), 'layout', {
+    nativeEvent: { layout: { x: 0, y: 0, width, height: 210 } },
+  });
+  await layout(364);
+  expect(card()).toHaveStyle({ width: '100%' });
+  await layout(700);
+  expect(card()).toHaveStyle({ width: 345 });
+  await layout(315);
+  expect(card()).toHaveStyle({ width: '100%' });
+});

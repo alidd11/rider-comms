@@ -4,7 +4,7 @@
 import * as React from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { Announcement } from '../api/client';
 import { MIN_TOUCH_TARGET, spacing } from '../theme';
 import { navigationGuidancePanelColors } from '../navigationTone';
@@ -32,10 +32,14 @@ export function useAnnouncement(
 
   React.useEffect(() => {
     let cancelled = false;
+    let generation = 0;
     const refresh = () => {
+      const request = ++generation;
       Promise.resolve()
         .then(() => loadRef.current())
-        .then((data) => { if (!cancelled) setAnnouncement(data?.announcement ?? null); })
+        .then((data) => {
+          if (!cancelled && request === generation) setAnnouncement(data?.announcement ?? null);
+        })
         // Keep what is showing; the next refresh tries again.
         .catch(() => undefined);
     };

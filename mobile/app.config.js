@@ -33,9 +33,14 @@ module.exports = ({ config }) => {
   ) {
     throw new Error('GOOGLE_MAPS_ANDROID_API_KEY must be set for production Android builds, or the map will not load.');
   }
+  const passkeyRP = process.env.RIDER_PASSKEYS_IOS_RP_ID;
+  if (passkeyRP && (passkeyRP === 'staff.btslabs.co.uk' || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(passkeyRP))) {
+    throw new Error('Rider passkeys require an explicit consumer hostname.');
+  }
   return {
     ...config,
-    extra: { ...config.extra, ...(easProjectId ? { eas: { ...config.extra?.eas, projectId: easProjectId } } : {}) },
+    ...(passkeyRP ? { ios: { ...config.ios, associatedDomains: [...new Set([...(config.ios?.associatedDomains ?? []), `webcredentials:${passkeyRP}`])] } } : {}),
+    extra: { ...config.extra, ...(passkeyRP ? { riderPasskeyRP: passkeyRP } : {}), ...(easProjectId ? { eas: { ...config.extra?.eas, projectId: easProjectId } } : {}) },
     plugins: [
       ...config.plugins.map((plugin) => {
         if (plugin === 'react-native-maps') return ['react-native-maps', { androidGoogleMapsApiKey }];

@@ -6,8 +6,7 @@ import { AppState, Platform } from 'react-native';
 /**
  * Push notifications on this phone. The server sends through Expo's push
  * service (backend/src/expoPush.ts), which needs this app's Expo project id:
- * EAS_PROJECT_ID in app.config.js. The PWA does the same with Web Push
- * (docs/app/10-settings.js).
+ * EAS_PROJECT_ID in app.config.js.
  */
 
 // Shown while Rider Comms is open too (as a banner), like the PWA.

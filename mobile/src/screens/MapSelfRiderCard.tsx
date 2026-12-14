@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { navigationGuidancePanelColors } from '../navigationTone';
 import { MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../theme';
 import { MapNoticeSurface } from './MapHeaderWarning';
@@ -36,7 +36,7 @@ export function MapSelfRiderCard({ displayName, locationLabel, top, night, onHei
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel="Dismiss rider card" onPress={onDismiss}
         style={({ pressed }) => [styles.dismiss, pressed && pressedFeedback]}>
-        <Ionicons name="close" size={20} color={navigationGuidancePanelColors.text} />
+        <RiderActionGlyph action="close" size={20} color={navigationGuidancePanelColors.text} />
       </Pressable>
     </MapNoticeSurface>
   );

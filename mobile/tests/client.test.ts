@@ -589,3 +589,52 @@ describe('RiderCommsClient authenticated request hardening', () => {
     assert.deepEqual(await client.getSessions(), { sessions: [] });
   });
 });
+
+describe('RiderCommsClient passkeys', () => {
+  it('submits discoverable proof without an account selector and keeps key changes on the bearer session', async () => {
+    const requests: Array<[string, string | undefined, string | undefined, unknown]> = [];
+    const transport = fakeFetch((url, init) => {
+      requests.push([new URL(url).pathname, init.method, (init.headers as Record<string, string>).Authorization,
+        init.body === undefined ? undefined : JSON.parse(init.body as string)]);
+      return { status: 200, body: {} };
+    });
+    const publicClient = new RiderCommsClient('https://example.test', transport);
+    const riderClient = new RiderCommsClient('https://example.test', transport, 'existing-session-fixture');
+    const signal = new AbortController().signal;
+    const credential = { id: 'fixture', rawId: 'fixture', type: 'public-key' as const, response: {}, clientExtensionResults: {} };
+    await publicClient.passkeyAvailability(signal);
+    await publicClient.beginPasskeySignIn(signal);
+    await publicClient.completePasskeySignIn('fixture-challenge', credential, signal);
+    await riderClient.listPasskeys(signal);
+    await riderClient.beginPasskeyEnrollment(signal);
+    await riderClient.completePasskeyEnrollment(credential, signal);
+    await riderClient.removePasskey('fixture', signal);
+    assert.deepEqual(requests, [
+      ['/auth/passkeys/availability', 'GET', undefined, undefined],
+      ['/auth/passkeys/sign-in/challenge', 'POST', undefined, {}],
+      ['/auth/passkeys/sign-in/complete', 'POST', undefined, { challenge: 'fixture-challenge', credential }],
+      ['/auth/passkeys', 'GET', 'Bearer existing-session-fixture', undefined],
+      ['/auth/passkeys/enrol/challenge', 'POST', 'Bearer existing-session-fixture', {}],
+      ['/auth/passkeys/enrol/complete', 'POST', 'Bearer existing-session-fixture', { credential }],
+      ['/auth/passkeys/remove', 'POST', 'Bearer existing-session-fixture', { id: 'fixture' }],
+    ]);
+  });
+});
+
+it('fetches signed-in hosting allowances and sends only route coordinates for hazard refresh', async () => {
+  const requests: { endpoint: string; method?: string; body: unknown }[] = [];
+  const client = new RiderCommsClient('https://example.test', fakeFetch((url, init) => {
+    assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer synthetic-rider');
+    const endpoint = new URL(url).pathname;
+    requests.push({ endpoint, method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined });
+    return { status: 200, body: endpoint.endsWith('/hosting-allowance') ? { used: 1, limit: 2 } : { hazards: [] } };
+  }), 'synthetic-rider');
+  const origin = { lat: 51, lon: -1, fixtureMetadata: 'not forwarded' };
+  const destination = { lat: 52, lon: -2 };
+  assert.deepEqual(await client.getRideHostAllowance(new AbortController().signal), { used: 1, limit: 2 });
+  assert.deepEqual(await client.getHazardsAlongRoute([origin, destination]), { hazards: [] });
+  assert.deepEqual(requests, [
+    { endpoint: '/rides/hosting-allowance', method: 'GET', body: undefined },
+    { endpoint: '/hazards/along-route', method: 'POST', body: { path: [{ lat: 51, lon: -1 }, destination] } },
+  ]);
+});

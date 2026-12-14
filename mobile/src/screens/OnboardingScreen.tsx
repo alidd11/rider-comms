@@ -4,7 +4,8 @@
 // asks only when a rider first uses a location-dependent feature.
 import * as React from 'react';
 import { Platform, View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, radii, type, elevation, MIN_TOUCH_TARGET } from '../theme';
@@ -79,8 +80,8 @@ function WelcomeContent(): React.JSX.Element {
         <Text style={styles.title} accessibilityRole="header" testID="onboarding-welcome-title">Rider Comms</Text>
         <Text style={styles.body}>
           {Platform.OS === 'ios'
-            ? 'Find your way, ride with your group and stay in touch. Here’s how to get started.'
-            : 'See which riders in your group are nearby, host or join a ride, and talk over group audio while you ride.'}
+            ? 'Search for a destination, start a group ride, or turn on voice.'
+            : 'Find riders nearby, start or join a group ride, and talk to your group during a ride.'}
         </Text>
       </View>
     </>
@@ -99,7 +100,7 @@ function ValuePropStep({ onNext }: { onNext: () => void }): React.JSX.Element {
 
 const IPHONE_TOUR = [
   {
-    title: 'Find your way',
+    title: 'Search and directions',
     pageId: 'onboarding-map',
     icon: 'map-outline',
     nextId: 'onboarding-map-next',
@@ -110,7 +111,7 @@ const IPHONE_TOUR = [
     ],
   },
   {
-    title: 'Ride and talk together',
+    title: 'Group rides and voice',
     pageId: 'onboarding-ride',
     icon: 'mic-outline',
     nextId: 'onboarding-ride-next',

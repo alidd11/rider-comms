@@ -10,12 +10,13 @@ test('native discards GPS subscriptions that resolve after resume or unmount', a
   let onAppState: (state: string) => void = () => {};
   let defaultLocked: boolean | undefined;
   const react = {
-    createContext(value: { lockedForSafety: boolean }) {
-      defaultLocked = value.lockedForSafety;
+    createContext(value: { lockedForSafety: boolean } | null | 'unknown') {
+      if (value && typeof value === 'object') defaultLocked = value.lockedForSafety;
       return { Provider: 'provider' };
     },
     useRef: (current: unknown) => ({ current }),
-    useState: (initial: unknown) => [initial, () => {}],
+    useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useCallback: (callback: () => unknown) => callback,
     useEffect: (effect: () => () => void) => effects.push(effect),
     useMemo: (factory: () => unknown) => factory(),
     createElement: () => null,

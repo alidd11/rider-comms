@@ -17,10 +17,10 @@ export function useDragToDismiss(onDismiss: () => void): {
   translateY: Animated.Value;
   panHandlers: GestureResponderHandlers;
 } {
-  const translateY = React.useRef(new Animated.Value(0)).current;
+  const [translateY] = React.useState(() => new Animated.Value(0));
   const onDismissRef = React.useRef(onDismiss);
   onDismissRef.current = onDismiss;
-  const responder = React.useRef(PanResponder.create({
+  const [responder] = React.useState(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) => gesture.dy > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
     onPanResponderMove: (_event, gesture) => translateY.setValue(Math.max(0, gesture.dy)),
     onPanResponderRelease: (_event, gesture) => {
@@ -36,7 +36,7 @@ export function useDragToDismiss(onDismiss: () => void): {
     onPanResponderTerminate: () => {
       Animated.spring(translateY, { toValue: 0, useNativeDriver: true, bounciness: 6 }).start();
     },
-  })).current;
+  }));
   return { translateY, panHandlers: responder.panHandlers };
 }
 

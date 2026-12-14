@@ -47,3 +47,35 @@ it('correlates an unexpected 500 without exposing private request or exception d
   assert.doesNotMatch(JSON.stringify({ logged, sent, finished }), /synthetic-private|\/billing/);
   assert.deepEqual(finished, []);
 });
+
+it('tags a failed navigation request with a fixed operation without logging coordinates or private details', async (t) => {
+  const sent: string[] = [];
+  const alert = new ErrorAlerter({ recipients: async () => ['fixture@example.test'],
+    send: async (_to, _subject, text) => { sent.push(text); return true; }, environment: 'test' });
+  configureErrorAlerts(alert);
+  const errors = t.mock.method(console, 'error', () => undefined);
+  const ctx = startTestServer({
+    directionsProvider: async () => { throw new Error('synthetic-private-navigation-exception'); },
+    rateLimitStore: { consume: async () => ({ allowed: true, retryAfterSeconds: 0 }) },
+    socialActivityStore: { touch: async () => undefined, getFriendActivity: async () => [] },
+  });
+  t.after(async () => { configureErrorAlerts(undefined); await ctx.close(); });
+  await ctx.ready;
+  const res = await authenticatedFetch(ctx, 'synthetic-private-rider', '/v1/directions?fixture=synthetic-private-query', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'synthetic-private-client-id' },
+    body: JSON.stringify({ origin: { lat: 51.61234, lon: -0.11111 }, destination: { lat: 51.52345, lon: -0.23333 } }),
+  });
+  assert.equal(res.status, 500);
+  assert.deepEqual(await res.json(), { error: 'internal_error' });
+  const id = res.headers.get('X-Request-ID');
+  assert.match(id ?? '', /^[0-9a-f-]{36}$/);
+  // The installed alert instance never uses any production email transport.
+  await alert.flush();
+  const logEntry = JSON.parse(String(errors.mock.calls[0]?.arguments[0]));
+  assert.equal(logEntry.event, 'request_failed');
+  assert.equal(logEntry.requestId, id);
+  assert.equal(logEntry.navigationOperation, 'directions');
+  assert.ok(sent[0]?.includes('directions'));
+  assert.doesNotMatch(JSON.stringify({ logEntry, sent }), /synthetic-private|51\.61234|-0\.23333|\/directions/);
+});

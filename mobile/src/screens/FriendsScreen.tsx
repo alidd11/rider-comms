@@ -1,10 +1,11 @@
 import * as React from 'react';
+import { RiderActionGlow, RiderStatusBanner, type RiderStatusTone } from '../components/RiderStatusBanner';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { listSignature, useListLayoutAnimation } from '../components/useListLayoutAnimation';
-import { Platform, View, Text, TextInput, Pressable, Alert, ActivityIndicator, Modal, Linking, Animated } from 'react-native';
+import { Platform, View, Text, TextInput, Pressable, Alert, ActivityIndicator, Modal, Linking, Animated, type ScrollViewInstance } from 'react-native';
 import { shareRiderId, toggleRideLocationSharing } from '../friends/profileActions';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { CommonActions, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -65,14 +66,16 @@ function FriendIdentityCard(): React.JSX.Element {
             accessibilityRole="button"
             accessibilityLabel={`Copy ${label}`}
           >
+            {feedback?.label === label ? (
+              <RiderActionGlow tone={feedback.copied ? 'positive' : 'error'} testID={`friend-copy-${label === 'handle' ? 'handle' : 'rider-id'}-glow`} />
+            ) : null}
             <Ionicons name={feedback?.label === label && feedback.copied ? 'checkmark' : 'copy-outline'} size={18} color={colors.accent} />
           </Pressable>
         </View>
       ) : null)}
       {feedback ? (
-        <Text style={feedback.copied ? styles.addInlineSuccess : styles.addInlineError} accessibilityLiveRegion="polite">
-          {feedback.copied ? `Copied your ${feedback.label}` : `Couldn’t copy your ${feedback.label}. The text can still be selected.`}
-        </Text>
+        <RiderStatusBanner tone={feedback.copied ? 'positive' : 'error'}
+          message={feedback.copied ? `Copied your ${feedback.label}` : `Couldn’t copy your ${feedback.label}. The text can still be selected.`} />
       ) : null}
     </View>
   );
@@ -102,12 +105,13 @@ function AddFriendCard(): React.JSX.Element {
   }, []);
 
   const handleSend = React.useCallback(async () => {
-    const entered = riderId.trim().replace(/^@+/, '');
+    const raw = riderId.trim();
+    const entered = raw.replace(/^@+/, '');
     if (!entered || sendingRef.current) return;
     sendingRef.current = true;
-    // Handles are stored with an @ prefix; Rider IDs are opaque values such
-    // as rider_123 and must remain unmodified.
-    const target = entered.startsWith('rider_') ? entered : `@${entered}`;
+    // An explicit @ denotes a handle, even when the handle starts with
+    // rider_. Keep an unprefixed Rider ID intact.
+    const target = !raw.startsWith('@') && entered.startsWith('rider_') ? entered : `@${entered}`;
     setSending(true);
     setInlineError(null);
     setSentConfirmation(false);
@@ -164,9 +168,9 @@ function AddFriendCard(): React.JSX.Element {
         </Pressable>
       </View>
       {inlineError ? (
-        <Text style={styles.addInlineError} accessibilityLiveRegion="polite">{inlineError}</Text>
+        <RiderStatusBanner tone="error" message={inlineError} />
       ) : sentConfirmation ? (
-        <Text style={styles.addInlineSuccess} accessibilityLiveRegion="polite">Request sent</Text>
+        <RiderStatusBanner tone="positive" message="Request sent" />
       ) : (
         <Text style={styles.addCaption}>
           Use their exact handle or Rider ID.
@@ -322,7 +326,20 @@ function FriendProfileModal({
   const [error, setError] = React.useState<string | null>(null);
   const [locationShareBusy, setLocationShareBusy] = React.useState(false);
 
+  const [feedback, setFeedback] = React.useState<{
+    control: 'report' | 'instagram' | 'tiktok'; tone: RiderStatusTone; message: string;
+  } | null>(null);
+  const feedbackEpoch = React.useRef(0);
+  const reportPending = React.useRef<symbol | null>(null);
   const friendRiderId = friend?.riderId;
+  const discardFeedback = React.useCallback(() => {
+    feedbackEpoch.current++;
+    reportPending.current = null;
+  }, []);
+  React.useLayoutEffect(() => {
+    setFeedback(null);
+    return discardFeedback;
+  }, [client, discardFeedback, friendRiderId, profileRevision]);
   React.useEffect(() => {
     if (!friendRiderId) {
       setProfile(null);
@@ -345,13 +362,31 @@ function FriendProfileModal({
   if (!friend) return <></>;
   const activityCopy = activityLabel(activity);
   const sharedProfileCount = Number(Boolean(profile?.instagramUsername)) + Number(Boolean(profile?.tiktokUsername));
-  const openSocial = (url: string) => {
-    void Linking.openURL(url).catch(() => Alert.alert('Couldn’t open link', 'This profile link couldn’t be opened.'));
+  const openSocial = (control: 'instagram' | 'tiktok', url: string) => {
+    const request = ++feedbackEpoch.current;
+    setFeedback(null);
+    void Linking.openURL(url).catch(() => {
+      const message = 'This profile link couldn’t be opened.';
+      if (Platform.OS !== 'ios') Alert.alert('Couldn’t open link', message);
+      else if (request === feedbackEpoch.current) setFeedback({ control, tone: 'error', message });
+    });
   };
   const report = (reason: 'harassment' | 'unsafe' | 'spam') => {
+    const ios = Platform.OS === 'ios';
+    if (ios && reportPending.current) return;
+    const operation = Symbol('profile-report');
+    if (ios) reportPending.current = operation;
+    const request = ++feedbackEpoch.current;
+    setFeedback(null);
+    const show = (tone: RiderStatusTone, title: string, message: string) => {
+      if (!ios) Alert.alert(title, message);
+      else if (request === feedbackEpoch.current) setFeedback({ control: 'report', tone, message });
+    };
+    if (ios) show('warning', '', 'Sending your report…');
     void client.reportRider(friend.riderId, reason, 'Reported from the friend profile')
-      .then(() => Alert.alert('Report received', 'Thank you. Our team reviews reports within 24 hours and acts on anything that breaks the Community Guidelines.'))
-      .catch(() => Alert.alert('Couldn’t send report', 'Try again when you have a connection.'));
+      .then(() => show('positive', 'Report received', 'Thank you. Our team reviews reports within 24 hours and acts on anything that breaks the Community Guidelines.'))
+      .catch(() => show('error', 'Couldn’t send report', ios ? 'Couldn’t send your report. Try again when you have a connection.' : 'Try again when you have a connection.'))
+      .finally(() => { if (reportPending.current === operation) reportPending.current = null; });
   };
   const confirmRemove = () => Alert.alert('Remove friend?', `${friend.displayName} will be removed from your friends list.`, [
     { text: 'Cancel', style: 'cancel' },
@@ -418,7 +453,11 @@ function FriendProfileModal({
           {profile?.bio ? <Text testID="friend-profile-bio" style={styles.profileBio}>{profile.bio}</Text> : null}
 
           {loading && <ActivityIndicator style={styles.profileLoader} color={colors.accent} />}
-          {error && <Text style={styles.profileError}>{error}</Text>}
+          {error && <RiderStatusBanner tone="error" message={error} />}
+          {feedback && <RiderStatusBanner tone={feedback.tone} message={feedback.message}
+            action={feedback.tone === 'warning' ? undefined : {
+              label: 'Dismiss profile message', text: 'Dismiss', onPress: () => setFeedback(null),
+            }} />}
 
           <View style={styles.profileActions}>
             <Pressable
@@ -479,6 +518,7 @@ function FriendProfileModal({
               accessibilityLabel="More rider actions"
             >
               <RiderActionGlyph action="more" color={colors.textSecondary} />
+              {feedback?.control === 'report' && <RiderActionGlow tone={feedback.tone} testID="friend-profile-report-glow" />}
               {Platform.OS !== 'ios' && <Text style={styles.profileActionText}>More</Text>}
             </Pressable>
           </View>
@@ -512,14 +552,16 @@ function FriendProfileModal({
               <Text style={styles.profileSectionLabel}>Shared profiles</Text>
               <View style={styles.socialList}>
                 {profile.instagramUsername ? (
-                  <Pressable accessibilityRole="link" style={({ pressed }) => [styles.socialRow, pressed && pressedFeedback]} onPress={() => openSocial(`https://www.instagram.com/${encodeURIComponent(profile.instagramUsername)}/`)}>
+                  <Pressable accessibilityRole="link" style={({ pressed }) => [styles.socialRow, pressed && pressedFeedback]} accessibilityLabel={`Instagram profile @${profile.instagramUsername}`} onPress={() => openSocial('instagram', `https://www.instagram.com/${encodeURIComponent(profile.instagramUsername)}/`)}>
+                    {feedback?.control === 'instagram' && <RiderActionGlow tone={feedback.tone} testID="friend-profile-instagram-glow" />}
                     <Ionicons name="logo-instagram" size={20} color={colors.textPrimary} />
                     <Text style={styles.socialText}>@{profile.instagramUsername}</Text>
                     <Ionicons name="open-outline" size={18} color={colors.textMuted} />
                   </Pressable>
                 ) : null}
                 {profile.tiktokUsername ? (
-                  <Pressable accessibilityRole="link" style={({ pressed }) => [styles.socialRow, pressed && pressedFeedback]} onPress={() => openSocial(`https://www.tiktok.com/@${encodeURIComponent(profile.tiktokUsername)}`)}>
+                  <Pressable accessibilityRole="link" style={({ pressed }) => [styles.socialRow, pressed && pressedFeedback]} accessibilityLabel={`TikTok profile @${profile.tiktokUsername}`} onPress={() => openSocial('tiktok', `https://www.tiktok.com/@${encodeURIComponent(profile.tiktokUsername)}`)}>
+                    {feedback?.control === 'tiktok' && <RiderActionGlow tone={feedback.tone} testID="friend-profile-tiktok-glow" />}
                     <Ionicons name="logo-tiktok" size={20} color={colors.textPrimary} />
                     <Text style={styles.socialText}>@{profile.tiktokUsername}</Text>
                     <Ionicons name="open-outline" size={18} color={colors.textMuted} />
@@ -560,6 +602,11 @@ export function FriendsScreen(): React.JSX.Element {
   const [query, setQuery] = React.useState('');
   const [selectedProfile, setSelectedProfile] = React.useState<FriendSummary | null>(null);
   const [addOpen, setAddOpen] = React.useState(false);
+  const list = React.useRef<ScrollViewInstance>(null);
+  const openAdd = () => {
+    list.current?.scrollTo({ y: 0, animated: false });
+    setAddOpen(true);
+  };
   const { handle: myHandle } = useSettings();
   // Pending requests already fill the screen; the "build your circle"
   // prompt is for a genuinely empty list (and a search still says so).
@@ -597,7 +644,7 @@ export function FriendsScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <FriendsListScroll topInset={insets.top} loading={loading} onRefresh={() => void refresh()}>
+      <View style={[styles.fixedChrome, { paddingTop: insets.top + spacing.md }]}>
         <ScreenHeader
           title="Friends"
           onBack={() => {
@@ -613,8 +660,9 @@ export function FriendsScreen(): React.JSX.Element {
         />
 
         <FriendsSearchTools query={query} onChangeQuery={setQuery} addOpen={addOpen}
-          onToggleAdd={() => setAddOpen(value => !value)} />
-
+          onToggleAdd={() => addOpen ? setAddOpen(false) : openAdd()} />
+      </View>
+      <FriendsListScroll scrollRef={list} loading={loading} onRefresh={() => void refresh()}>
         {addOpen ? (
           <View style={[styles.section, styles.addPanel]}>
             <AddFriendCard />
@@ -623,19 +671,8 @@ export function FriendsScreen(): React.JSX.Element {
         ) : null}
 
         {error && (
-          <View style={styles.errorBox} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-            <Ionicons name="alert-circle" size={18} color={colors.danger} />
-            <Text style={styles.errorText}>{error}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Retry loading friends"
-              accessibilityHint="Reloads your friends and pending requests"
-              onPress={() => void refresh()}
-              hitSlop={8}
-            >
-              <Text style={styles.retryText}>Retry</Text>
-            </Pressable>
-          </View>
+          <RiderStatusBanner tone="error" message={error}
+            action={{ label: 'Retry loading friends', text: 'Retry', onPress: () => void refresh() }} />
         )}
 
         {incomingRequests.length > 0 && (
@@ -696,7 +733,7 @@ export function FriendsScreen(): React.JSX.Element {
         )}
         {/* A short list leaves the screen bare: offer a way to grow it (PWA: #friendInvite). */}
         {friends.length > 0 && friends.length < 4 && !query.trim() ? (
-          <FriendInviteCard handle={myHandle} onAdd={() => setAddOpen(true)} />
+          <FriendInviteCard handle={myHandle} onAdd={openAdd} />
         ) : null}
       </FriendsListScroll>
 

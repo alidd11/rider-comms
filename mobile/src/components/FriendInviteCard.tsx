@@ -2,7 +2,7 @@
 // #friendInvite): share your handle, or add a rider by theirs.
 import * as React from 'react';
 import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors, elevation, MIN_TOUCH_TARGET, pressedFeedback, radii, spacing, type } from '../theme';
 
 export function FriendInviteCard({ handle, onAdd }: { handle: string; onAdd: () => void }): React.JSX.Element {

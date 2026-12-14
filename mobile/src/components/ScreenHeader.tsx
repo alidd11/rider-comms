@@ -1,8 +1,8 @@
 import * as React from 'react';
 import { RiderActionGlyph } from './RiderActionGlyph';
 import { View, Text, StyleSheet, Pressable, Platform } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import type { StyleProp, ViewStyle } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import type { PressableProps, StyleProp, ViewStyle } from 'react-native';
 import { colors, MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../theme';
 
 type ScreenHeaderProps = {
@@ -16,15 +16,32 @@ type ScreenHeaderProps = {
   backTestID?: string;
 };
 
+type HeaderGlyphButtonProps = Pick<PressableProps, 'onPress' | 'testID' | 'hitSlop'> & {
+  action: 'back' | 'close';
+  label: string;
+  size: number;
+  androidSize?: number;
+  style?: StyleProp<ViewStyle>;
+};
+
+/** Decorative glyph; the button alone supplies the accessible name. */
+export function HeaderGlyphButton({ action, label, size, androidSize, style, ...pressable }: HeaderGlyphButtonProps): React.JSX.Element {
+  return (
+    <Pressable {...pressable} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => [style, pressed && pressedFeedback]}>
+      <RiderActionGlyph action={action} size={size} androidSize={androidSize} />
+    </Pressable>
+  );
+}
+
 /** Shared hierarchy for every non-map root screen. */
 export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go back', backTestID }: ScreenHeaderProps): React.JSX.Element {
   const ios = Platform.OS === 'ios';
   return (
     <View style={[styles.header, ios && styles.iosHeader, style]}>
       {onBack ? (
-        <Pressable testID={backTestID} accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={ios ? undefined : 8} style={({ pressed }) => [styles.back, ios && styles.iosBack, pressed && pressedFeedback]}>
-          <RiderActionGlyph action="back" size={24} androidSize={26} />
-        </Pressable>
+        <HeaderGlyphButton action="back" label={backLabel} testID={backTestID} onPress={onBack}
+          hitSlop={ios ? undefined : 8} size={24} androidSize={26} style={[styles.back, ios && styles.iosBack]} />
       ) : null}
       <View style={styles.copy}>
         <Text numberOfLines={ios ? undefined : 1} style={[styles.title, ios && type.title]} accessibilityRole="header">{title}</Text>

@@ -663,6 +663,7 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   },
   navigationNoticeRowInfo: { backgroundColor: colors.surfaceRaised },
   navigationNotice: { ...type.caption, color: colors.textSecondary, flex: 1 },
+  navigationNoticeRetry: { alignItems: 'center', justifyContent: 'center' },
   navigationEndButton: {
     width: MIN_TOUCH_TARGET,
     height: MIN_TOUCH_TARGET,
@@ -735,6 +736,11 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
     ...elevation.raised,
   },
   navigationSummaryFused: { paddingTop: 4 },
+  // The active iPhone dock grows with its labels instead of reserving an
+  // empty band below them. The safe-area space is added as content padding.
+  navigationSummaryDocked: { minHeight: 0 },
+  navigationSummaryDockedToggle: { gap: spacing.xs, paddingBottom: spacing.xs },
+  navigationSummaryDockedDetailsContent: { paddingBottom: spacing.xs },
   navigationSummaryHandle: {
     width: 46,
     height: 5,

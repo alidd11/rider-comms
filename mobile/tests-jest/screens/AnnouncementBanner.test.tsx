@@ -71,6 +71,20 @@ test('checks again when the app comes back, and keeps showing it if a check fail
   expect(remove).toHaveBeenCalled();
 });
 
+test('a slow earlier announcement refresh cannot restore a notice after a newer refresh clears it', async () => {
+  let resolveEarlier!: (response: { announcement: Announcement | null }) => void;
+  const load = jest.fn()
+    .mockImplementationOnce(() => new Promise<{ announcement: Announcement | null }>((resolve) => { resolveEarlier = resolve; }))
+    .mockResolvedValueOnce({ announcement: null });
+  await render(<Harness load={load} />);
+  await flush();
+  await act(async () => { jest.advanceTimersByTime(ANNOUNCEMENT_REFRESH_MS); });
+  await flush();
+  expect(load).toHaveBeenCalledTimes(2);
+  await act(async () => { resolveEarlier({ announcement: winter }); });
+  expect(screen.queryByTestId('announcement-banner')).toBeNull();
+});
+
 test('shows nothing that has already ended, or when storage cannot be read', async () => {
   jest.spyOn(AsyncStorage, 'getItem').mockRejectedValueOnce(new Error('no storage'));
   const load = jest.fn().mockResolvedValue({ announcement: { ...winter, endsAt: Date.now() - 1 } });

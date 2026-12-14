@@ -2,7 +2,7 @@ import type { ThemeColors } from '../theme';
 import { useNavigationPalette, typographyForPalette } from '../navigationTone';
 import * as React from 'react';
 import { View, Text, Pressable, Modal, Platform, StyleSheet, Animated, ScrollView, useWindowDimensions } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { HazardType } from '@rider-comms/shared';
 import { useMapSheetSurface } from './mapSheetSurface';

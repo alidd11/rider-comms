@@ -73,19 +73,14 @@ You take on:
 
 ## Switching Rider Comms over
 
-1. **PWA security policy.** In `docs/index.html`, add `https://voice.yourdomain.com` to the `connect-src` list of the Content-Security-Policy.
-   - `wss:` is already allowed.
-   - LiveKit's browser client also makes an HTTPS check to the server when a connection fails, and without this line the policy blocks it.
-   - Merge this change before step 2.
-
-2. **Backend settings.** In Railway, on the `backend` service, set:
+1. **Backend settings.** In Railway, on the `backend` service, set:
    - `LIVEKIT_URL` = `wss://voice.yourdomain.com`
    - `LIVEKIT_API_KEY` = the key
    - `LIVEKIT_API_SECRET` = the secret
 
    Railway redeploys automatically. Voice calls already in progress on LiveKit Cloud drop, and riders reconnect to the new server on their next token refresh (within about 20 seconds).
 
-3. **Test on two devices:**
+2. **Test on two devices:**
    - a private ride with voice;
    - Nearby Voice between two riders in range;
    - one test on mobile data rather than Wi-Fi.

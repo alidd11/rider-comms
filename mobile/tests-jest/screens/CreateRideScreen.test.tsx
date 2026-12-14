@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { StyleSheet } from 'react-native';
+import { AppState, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ApiError } from '../../src/api/client';
 import { CreateRideScreen } from '../../src/screens/CreateRideScreen';
@@ -10,7 +10,7 @@ const mockRideClient = { createRide: mockCreateRide, getRideHostAllowance: mockG
 const mockStartRide = jest.fn();
 const mockPreflight = jest.fn();
 let mockLockedForSafety = false;
-jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 34 }) }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 59, left: 12, right: 14, bottom: 34 }) }));
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockRideClient }) }));
 jest.mock('../../src/ride/RideContext', () => ({ useRide: () => ({ startRide: mockStartRide }) }));
 jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ lockedForSafety: mockLockedForSafety }) }));
@@ -70,9 +70,12 @@ test('a failed microphone check keeps the host form available without creating a
 
 test('moving riders cannot open the host form', async () => {
   mockLockedForSafety = true;
-  await renderCreate();
+  const goBack = await renderCreate();
   expect(screen.queryByRole('button', { name: 'Create ride' })).toBeNull();
+  expect(screen.queryByTestId('host-ride-action')).toBeNull();
   expect(mockCreateRide).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
+  expect(goBack).toHaveBeenCalledTimes(1);
 });
 
 test('shows a retryable host message after an unexpected failure', async () => {
@@ -141,4 +144,35 @@ test.each([null, {}, { mode: 'limited' }, { mode: 'limited', limit: 2.5, remaini
   mockGetRideHostAllowance.mockResolvedValueOnce(snapshot);
   await renderCreate();
   expect(await screen.findByText(/Couldn’t check hosting allowance/)).toBeTruthy();
+});
+
+test('keeps a sticky host header and puts the verified allowance on the same surface as Create', async () => {
+  const goBack = await renderCreate();
+  const header = screen.getByTestId('host-ride-header');
+  const scroll = screen.getByTestId('host-ride-scroll');
+  expect(header).toHaveStyle({ paddingTop: 75 });
+  expect(header).toContainElement(screen.getByRole('header', { name: 'Host a ride' }));
+  expect(scroll).not.toContainElement(header);
+  const action = screen.getByTestId('host-ride-action');
+  expect(action).toContainElement(screen.getByRole('header', { name: 'Hosting allowance' }));
+  expect(action).toContainElement(screen.getByText(/2 of 2 Free rides left/));
+  expect(action).toContainElement(screen.getByRole('button', { name: 'Create ride' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
+  expect(goBack).toHaveBeenCalledTimes(1);
+});
+
+test('foreground refresh discards an old allowance response instead of showing a guessed balance', async () => {
+  let settle!: (value: unknown) => void;
+  mockGetRideHostAllowance.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+  await renderCreate();
+  expect(screen.getByText('Checking hosting allowance…')).toBeTruthy();
+  const oldRequest = mockGetRideHostAllowance.mock.calls[0]![0] as AbortSignal;
+  const calls = (AppState.addEventListener as jest.Mock).mock.calls;
+  const foreground = calls[calls.length - 1]![1] as (state: string) => void;
+  await act(() => foreground('active'));
+  expect(oldRequest.aborted).toBe(true);
+  expect(await screen.findByText(/2 of 2 Free rides left/)).toBeTruthy();
+  await act(() => settle({ mode: 'limited', remaining: 0, limit: 2, resetsOn: '2026-06-01' }));
+  expect(screen.queryByText(/0 of 2 Free rides left/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Create ride' })).toBeEnabled();
 });

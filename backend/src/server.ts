@@ -46,14 +46,18 @@ import { SocialActivityStore } from './socialActivityStore.ts';
 import { SocialEventStore } from './socialEventStore.ts';
 import { checkDatabaseReady, closeDatabase, ensureMigrated, getPool } from './db.ts';
 import { NOT_HANDLED } from './routes/context.ts';
+import { createPrivateSupportWorkflow, privateSupportProductionOptions, type PrivateSupportOptions } from './privateSupportWorkflow.ts';
+import { handleRiderSupportCase, type FixtureReadPublishedThread, type FixtureSubmitFollowUp } from './routes/riderSupportCase.ts';
 import type { RouteContext, RouteDeps } from './routes/context.ts';
 import { handleAppleAuth } from './routes/appleAuth.ts';
 import type { AppleAuthService } from './routes/appleAuth.ts';
 import { handlePublicRoutes } from './routes/public.ts';
 import { AppleIdentityError } from './appleIdentity.ts';
 import type { createAppleLifecycle } from './appleLifecycle.ts';
-import type { createAppleSignInService } from './appleSignInService.ts';
+import type { createAppleSignInService, AppleLinkService } from './appleSignInService.ts';
 import { handleAccountRoutes } from './routes/account.ts';
+import { handleRiderPasskeyManagement, handleRiderPasskeySignIn } from './routes/riderPasskeys.ts';
+import { createRiderPasskeys, type RiderPasskeyManagement, type RiderPasskeySignIn } from './riderPasskeys.ts';
 import { handleMemberInbox } from './routes/memberInbox.ts';
 import { handleLiveRoutes } from './routes/live.ts';
 import { handleSafetyRoutes } from './routes/safety.ts';
@@ -75,6 +79,7 @@ import { PushStore } from './pushStore.ts';
 import { handleNavigationRoutes } from './routes/navigation.ts';
 import { handleHazardRoutes } from './routes/hazards.ts';
 import { handleModerationRoutes } from './routes/moderation.ts';
+import type { FixtureStaffReadFollowUps } from './routes/adminCases.ts';
 import { handleAdminRoutes } from './routes/admin.ts';
 import { handleBrandReadRoute } from './routes/socialBrand.ts';
 import { handleScenicRouteRoutes } from './routes/scenicRoutes.ts';
@@ -110,6 +115,18 @@ export interface ApiServerOptions {
   allowedOrigins?: readonly string[];
   trustProxy?: boolean;
   supportContactEnabled?: boolean;
+  /** Explicit bootstrap only; unset or invalid configuration disables private support. */
+  privateSupport?: PrivateSupportOptions;
+  /** Local confirmation fixture only; the production entry point never supplies it. */
+  supportReplyTestFetch?: typeof fetch;
+  /** Local proof only. The production entry point does not enable the rider case reader. */
+  riderSupportCaseReaderEnabled?: boolean;
+  /** Programmatic fixture only; not constructed by production startup. */
+  riderSupportCaseReadPublishedThread?: FixtureReadPublishedThread;
+  /** Programmatic fixture only; no production submission is enabled. */
+  riderSupportCaseSubmitFollowUp?: FixtureSubmitFollowUp;
+  /** Programmatic fixture only; no staff read dependency in production. */
+  staffReadRiderFollowUps?: FixtureStaffReadFollowUps;
   logger?: (event: ApiRequestLog) => void;
   /** The API's public address, for the servers list in /openapi.json. */
   publicApiUrl?: string;
@@ -155,6 +172,10 @@ export interface ApiServerOptions {
 export interface CreateAppOptions extends ApiServerOptions {
   /** Opt-in wiring only after the persistent Apple account lifecycle is configured. */
   appleAuth?: AppleAuthService;
+  appleLink?: AppleLinkService;
+  /** Staging dependency only; the production launcher does not construct it. */
+  riderPasskeyManagement?: RiderPasskeyManagement;
+  riderPasskeySignIn?: RiderPasskeySignIn;
   appleLifecycle?: ReturnType<typeof createAppleLifecycle>;
   appleStepUp?: Pick<ReturnType<typeof createAppleSignInService>, 'sessionMethod' | 'issueStepUp' | 'confirmStepUp' | 'recentlyConfirmed'>;
   rideStore?: RideStore;
@@ -220,6 +241,7 @@ async function requireVerifiedEmail(
 }
 
 export function createApp(options: CreateAppOptions = {}): http.Server {
+  const privateSupport = createPrivateSupportWorkflow(options.privateSupport);
   const rideStore = options.rideStore ?? new RideStore();
   const presenceStore = options.presenceStore ?? new PresenceStore();
   const profileStore = options.profileStore ?? new ProfileStore();
@@ -324,12 +346,14 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
     socialRateLimitStore, socialActivityStore, socialEventStore, readinessCheck, directionsProvider,
     placesProvider, placesAlongRouteProvider, placeSuggestionsProvider, placeDetailsProvider, liveKitCredentials, revokeRideVoiceParticipants, revokeProximityVoiceParticipants,
     visibleRideLocationsFor, socialPostStore, socialMedia, socialPostingEnabled, requestMetrics,
+    supportReplyTestFetch: options.supportReplyTestFetch,
   };
   const app = http.createServer(async (req, res) => {
     const startedAt = Date.now();
     const id = requestId(req, REQUEST_ID_PATTERN);
     let actorIdForLog: string | undefined;
     let unexpectedFailure = false;
+    let navigationOperation: 'directions' | 'nearby_hazards' | 'route_hazards' | 'route_places' | undefined;
     const address = clientAddress(req, options.trustProxy === true);
     applyResponsePolicy(res, id);
     res.once('finish', () => {
@@ -343,8 +367,9 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
         const path = apiPath(new URL(req.url ?? '/', 'http://localhost').pathname);
         const durationMs = Date.now() - startedAt;
         requestMetrics.record(method, path, res.statusCode, durationMs);
+        const logPath = /^\/account\/support\/cases\//.test(path) ? '/account/support/cases/{reference}' : path;
         options.logger?.({
-          requestId: id, method, path, route: routeKey(method, path), status: res.statusCode, durationMs, clientAddress: address,
+          requestId: id, method, path: logPath, route: routeKey(method, path), status: res.statusCode, durationMs, clientAddress: address,
           ...(actorIdForLog ? { riderId: actorIdForLog } : {}), ...(error ? { error } : {}),
         });
       } catch (error) {
@@ -355,6 +380,11 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       const url = new URL(req.url ?? '/', 'http://localhost');
       // Every route also answers under /v1, so clients can pin the version.
       url.pathname = apiPath(url.pathname);
+      // Fixed labels only. Never attach a URL, coordinate, query or exception.
+      if (req.method === 'GET' && url.pathname === '/hazards/nearby') navigationOperation = 'nearby_hazards';
+      if (req.method === 'POST' && url.pathname === '/hazards/along-route') navigationOperation = 'route_hazards';
+      if (req.method === 'POST' && url.pathname === '/places/along-route') navigationOperation = 'route_places';
+      if (req.method === 'POST' && url.pathname === '/directions') navigationOperation = 'directions';
       if (url.pathname === '/support/contact') {
         return await handlePublicSupport(req, res, address, options.supportContactEnabled === true, rateLimitStore);
       }
@@ -378,6 +408,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
         }
       }
       if (await handleAppleAuth({ ...deps, req, res, url, address }, options.appleAuth)) return;
+      if ((await handleRiderPasskeySignIn({ ...deps, req, res, url, address }, options.riderPasskeySignIn)) !== NOT_HANDLED) return;
       if ((await handleScopedAppeal({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handlePublicRoutes({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handleBillingNotificationRoutes({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
@@ -402,8 +433,12 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
           });
         }
       }
+      if ((await handleRiderSupportCase(ctx,
+        options.riderSupportCaseReaderEnabled === true, options.riderSupportCaseReadPublishedThread,
+        options.riderSupportCaseSubmitFollowUp, privateSupport)) !== NOT_HANDLED) return;
       if ((await handleRiderDecisions(ctx)) !== NOT_HANDLED) return;
-      if ((await handleAccountRoutes(ctx, options.appleStepUp)) !== NOT_HANDLED) return;
+      if ((await handleRiderPasskeyManagement(ctx, options.riderPasskeyManagement)) !== NOT_HANDLED) return;
+      if ((await handleAccountRoutes(ctx, options.appleStepUp, options.appleLink)) !== NOT_HANDLED) return;
       if ((await handleMemberInbox(ctx)) !== NOT_HANDLED) return;
       // Before the verified-email gate: any signed-in rider can get notifications.
       if ((await handlePushRoutes(ctx)) !== NOT_HANDLED) return;
@@ -422,7 +457,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       if ((await handleHazardRoutes(ctx)) !== NOT_HANDLED) return;
       if ((await handleSocialModerationRoutes(ctx)) !== NOT_HANDLED) return;
       if ((await handleModerationRoutes(ctx)) !== NOT_HANDLED) return;
-      if ((await handleAdminRoutes(ctx)) !== NOT_HANDLED) return;
+      if ((await handleAdminRoutes(ctx, options.staffReadRiderFollowUps, privateSupport)) !== NOT_HANDLED) return;
       if ((await handleScenicRouteRoutes(ctx)) !== NOT_HANDLED) return;
       return sendJson(res, 404, { error: 'not_found' });
     } catch (error) {
@@ -431,8 +466,8 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       unexpectedFailure = true;
       // Even a syntactically valid external request ID can carry private data.
       const failureId = randomUUID();
-      log('error', 'request_failed', { requestId: failureId, status: 500 });
-      reportOperationalError('request_failed', `HTTP 500 (request ${failureId})`);
+      log('error', 'request_failed', { requestId: failureId, status: 500, ...(navigationOperation ? { navigationOperation } : {}) });
+      reportOperationalError('request_failed', `HTTP 500 (request ${failureId})${navigationOperation ? ' · ' + navigationOperation : ''}`);
       if (res.headersSent) return res.destroy();
       res.setHeader('X-Request-ID', failureId);
       return sendJson(res, 500, { error: 'internal_error' });
@@ -455,6 +490,8 @@ async function startProductionServer(): Promise<void> {
   // never advertises itself as ready or receives product traffic.
   await ensureMigrated();
   const appleRuntime = createAppleRuntime(process.env);
+  const passkeys = createRiderPasskeys({ enabled: process.env.RIDER_PASSKEYS_ENABLED === 'true',
+    rpId: process.env.RIDER_PASSKEYS_RP_ID, origin: process.env.RIDER_PASSKEYS_ORIGIN });
   const productionAuthStore = new AuthStore();
   const productionRateLimitStore = new RateLimitStore();
   const productionSocialRateLimitStore = new SocialRateLimitStore();
@@ -526,6 +563,8 @@ async function startProductionServer(): Promise<void> {
 
   const app = createApp({
     ...appleRuntime,
+    riderPasskeyManagement: passkeys,
+    riderPasskeySignIn: passkeys,
     accountDeletionStore: new AccountDeletionStore({ ensureMigrated, getPool, queueAppleRevocation }),
     authStore: productionAuthStore,
     billingStore: productionBillingStore,
@@ -533,6 +572,7 @@ async function startProductionServer(): Promise<void> {
     allowedOrigins,
     trustProxy: process.env.TRUST_PROXY === 'true',
     supportContactEnabled: process.env.BTS_SUPPORT_CONTACT_ENABLED === 'true',
+    privateSupport: privateSupportProductionOptions(process.env),
     logger: (event) => log(requestLogLevel(event), 'http_request', { ...event }),
     rateLimitStore: productionRateLimitStore,
     socialRateLimitStore: productionSocialRateLimitStore,

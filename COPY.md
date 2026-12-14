@@ -3,7 +3,7 @@
 Words in both apps should read as if one rider wrote them for another: plain,
 short and specific. `scripts/check-copy-voice.mjs` (part of `npm run lint`)
 enforces the mechanical rules on every UI string in `docs/app`,
-`docs/index.html` and `mobile/src`.
+`mobile/src`.
 
 ## Rules the lint checks
 - **Contractions, with a curly apostrophe:** Couldn’t, can’t, don’t, isn’t, you’re. Not "Could not", not "don't".
@@ -21,5 +21,5 @@ enforces the mechanical rules on every UI string in `docs/app`,
 - No exclamation marks, emoji, "Oops" or marketing words ("seamless", "unlock", "journey").
 - Web and native say the same thing for the same moment; the parity checks compare the important ones.
 
-The editorial route catalogue (`curatedRoutes.ts`, `docs/routes.js`) and the
+The editorial route catalogue (`curatedRoutes.ts`) and the
 legal pages keep their own, more formal style.

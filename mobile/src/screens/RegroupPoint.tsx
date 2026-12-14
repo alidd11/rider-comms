@@ -5,7 +5,7 @@ import { useNavigationPalette } from '../navigationTone';
 import * as React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Marker } from 'react-native-maps';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { RegroupPoint } from '@rider-comms/shared';
 import { metersBetween } from '../api/directions';
 import { formatNavigationDistance } from '../navigationGuidance';

@@ -78,7 +78,7 @@ This file is the current picture. Older documents are still accurate for their t
 - **Merging, when allowed:**
   - Squash-merge with the `sha` set to the exact head you verified.
   - Then check:
-    - Pages "Deploy PWA";
+    - Pages "Deploy staff and public Pages";
     - CI on `main`;
     - "Social app checks" on `main`;
     - Railway `/health`, whose `commit` should be the new one.
@@ -95,10 +95,8 @@ This file is the current picture. Older documents are still accurate for their t
   - `shared/` (TypeScript used by every client);
   - `backend/` (Node 22, Postgres, plain `http` server);
   - `mobile/` (Expo 58, React Native, the native Rider Comms app).
-- **`docs/`** is the Rider Comms PWA, deployed by GitHub Pages:
-  - Edit `docs/app/*.js`, then run `npm run build:pwa-app` to assemble `docs/app.js`; lint fails if it is stale.
-  - Then run `npm run build:web`.
-  - `docs/admin.*` is the staff dashboard.
+- **`docs/`** contains Staff and public Pages. Run `npm run build:web` for `dist/pwa`.
+- **`docs/admin.*`** is the staff dashboard.
 - **`social/mobile/`** is Rider Social: a separate Expo app with its own `package.json` and lockfile. It is not a root workspace.
 - **`tests/`** holds the root Playwright web tests (visual and behaviour).
 
@@ -113,7 +111,7 @@ This file is the current picture. Older documents are still accurate for their t
      - mobile Jest 99.25%.
 4. `npm run test:jest --workspace=mobile` and `npx tsc --noEmit -p mobile`; also `npx tsc --noEmit -p backend`.
 5. **Web changes:**
-   1. `npm run build:pwa-app && npm run build:web`.
+   1. `npm run build:web && npm run build:web:test`.
    2. `npx playwright test <spec> --project=<a couple of projects>`. WebKit can't launch in the cloud container; CI runs it.
 6. **Social:** from `social/mobile/`:
    1. `npm ci`, `npm run typecheck`, then `npm test` (66 unit tests).
@@ -168,8 +166,9 @@ The feature descriptions in `PROJECT_STATUS.md` still hold. In brief:
 - **Voice:** LiveKit group and proximity voice.
 - **Search:** filled colour place icons, distances on shortcuts, rider categories and voice search.
 
-### Parity
-Every user-facing change must behave the same in the web app (`docs/app/*.js`) and the native app (`mobile/src`). `client-parity.json` and `CLIENT_PARITY.md` track this, and the repo has a `parity-audit` skill. Shared logic belongs in `shared/src`, with the web copies checked by scripts in `scripts/`.
+### Native coverage
+
+Share platform-independent rider logic in `shared/src`. Verify native changes through their iOS and Android entry points.
 
 ### Launch
 Launch is blocked only on owner actions (`LAUNCH_CHECKLIST.md`):
@@ -230,7 +229,7 @@ These rules are in `CLAUDE.md`; keep them:
 - **Screenshot build:** `EXPO_PUBLIC_SOCIAL_TEST_FIXTURES=true` shows fictional sample creators, posts, clubs and listings for screenshots and tests. Production (`false`) never shows them.
 
 ### Hosting
-- Social's web build is a separate Railway web service, **`social-web-preview`**, at `https://social-web-preview-preview.up.railway.app`. `RIDER_SOCIAL_URL` in `shared/src/social.ts` points here, and the web app has its own copy in `docs/app/18-map-init-events.js`.
+- Social's web build is a separate Railway web service, **`social-web-preview`**, at `https://social-web-preview-preview.up.railway.app`. `RIDER_SOCIAL_URL` in `shared/src/social.ts` points here.
 - As far as I know it still auto-deploys the other agent's old development branch, not `main`. **Point it at `main`** once #510 is merged.
 - The Social web origin must be in the backend's `CORS_ALLOWED_ORIGINS`.
 

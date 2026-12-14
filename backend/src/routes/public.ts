@@ -11,6 +11,7 @@ import type { PublicRouteContext } from './context.ts';
 import { parsePartnerApplication } from '../partnerStore.ts';
 import { partnerStore } from './adminPartners.ts';
 import { staffMfa } from '../staffMfa.ts';
+import { staffPasskeys, staffPasskeysAvailable } from '../staffPasskeys.ts';
 
 export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unknown> {
   const { req, res, url, address, profileStore, authStore, rateLimitStore, socialActivityStore, readinessCheck, adminStatsStore } = ctx;
@@ -101,12 +102,35 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
       await authStore.revokeToken(result.token);
       return sendJson(res, 403, { error: 'staff_only' });
     }
+    const canUsePasskeys = staffPasskeysAvailable(req.headers.origin);
+    if (body.passkey !== undefined) {
+      res.setHeader('Cache-Control', 'no-store');
+      let keepSession = false;
+      try {
+        if (!canUsePasskeys) return sendJson(res, 404, { error: 'not_found' });
+        if (body.passkey === 'begin') {
+          const options = await staffPasskeys.beginSignIn(result.riderId);
+          return options ? sendJson(res, 200, { options }) : sendJson(res, 401, { error: 'passkey_unavailable' });
+        }
+        if (body.passkey !== 'verify' || !await staffPasskeys.completeSignIn(result.riderId, result.token, body.credential)) {
+          return sendJson(res, 401, { error: 'invalid_passkey' });
+        }
+        // Account holds or role changes after the password check fail closed.
+        if (!(await authStore.staffRole(result.riderId)) || !(await staffMfa.status(result.riderId)).enabled) {
+          return sendJson(res, 403, { error: 'staff_only' });
+        }
+        keepSession = true;
+        return sendJson(res, 200, result);
+      } finally {
+        if (!keepSession) await authStore.revokeToken(result.token);
+      }
+    }
     // Two-step sign-in: without a valid code the new session is revoked at
     // once, so a stolen password alone never yields a staff session.
     if ((await staffMfa.status(result.riderId)).enabled) {
       if (body.code === undefined || body.code === '') {
         await authStore.revokeToken(result.token);
-        return sendJson(res, 401, { error: 'mfa_required' });
+        return sendJson(res, 401, { error: 'mfa_required', ...(canUsePasskeys ? { passkeyAvailable: (await staffPasskeys.list(result.riderId)).length > 0 } : {}) });
       }
       if (!(await staffMfa.verify(result.riderId, body.code))) {
         await authStore.revokeToken(result.token);

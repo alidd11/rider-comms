@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import type { SocialEvent } from '@rider-comms/shared';
 import {
   socialEventInvalidatesFriendProfile,
-  socialEventInvalidatesOpenChat,
   socialEventNeedsMessageRefresh,
   socialEventNeedsNetworkRefresh,
 } from '../src/friends/socialEventState.ts';
@@ -22,7 +21,6 @@ describe('social event invalidation', () => {
     assert.equal(socialEventNeedsNetworkRefresh(profile, 'me'), true);
     assert.equal(socialEventInvalidatesFriendProfile(profile, 'me'), true);
     assert.equal(socialEventNeedsMessageRefresh(profile), false);
-    assert.equal(socialEventInvalidatesOpenChat(profile), false);
   });
 
   it('keeps self-profile and block-list refreshes out of friend-profile invalidation', () => {
@@ -35,6 +33,5 @@ describe('social event invalidation', () => {
     const removed = event('friend_removed', 'friend-1', 'friend-1');
     assert.equal(socialEventNeedsNetworkRefresh(removed, 'me'), true);
     assert.equal(socialEventNeedsMessageRefresh(removed), true);
-    assert.equal(socialEventInvalidatesOpenChat(removed), true);
   });
 });

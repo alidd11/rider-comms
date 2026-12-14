@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE } from '@rider-comms/shared';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
 import { LEGAL_LINKS } from '../legalLinks';
@@ -35,6 +35,7 @@ import { getNativeMapKitPlaces } from '../api/nativeMapKitPlaces';
 import { pressedFeedback } from '../theme';
 import { AppleAuthButton } from './AppleAuthButton';
 import { createAppleAuthorizationFlow } from './appleAuthorizationFlow';
+import { nativeRiderPasskeys } from './nativeRiderPasskeys';
 import { nativeAppleAuthorization } from './nativeAppleAuthorization';
 import { socialRetryDelayMs } from '../friends/socialRetry';
 import { createSignInReturnCheck } from './returnToSignIn';
@@ -171,6 +172,16 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
 
   const [rememberMe, setRememberMe] = React.useState(true);
   const [agreedToTerms, setAgreedToTerms] = React.useState(false);
+  const [passkeysEnabled, setPasskeysEnabled] = React.useState(false);
+  const passkeyAttempt = React.useRef<AbortController | null>(null);
+  React.useEffect(() => {
+    if (!nativeRiderPasskeys.available()) return;
+    const check = new AbortController();
+    void new RiderCommsClient(API_BASE_URL).passkeyAvailability(check.signal).then(
+      ({ enabled }) => { if (!check.signal.aborted) setPasskeysEnabled(enabled === true); }, () => undefined,
+    );
+    return () => { check.abort(); passkeyAttempt.current?.abort(); passkeyAttempt.current = null; };
+  }, []);
   const [appleEnabled, setAppleEnabled] = React.useState(false);
   const appleActive = React.useRef<ReturnType<typeof createAppleAuthorizationFlow<StoredSession>> | null>(null);
   React.useEffect(() => {
@@ -300,6 +311,31 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
     }
   }
 
+  async function submitPasskey(): Promise<void> {
+    if (busy || mode !== 'login' || !passkeysEnabled || passkeyAttempt.current) return;
+    const active = new AbortController();
+    const client = new RiderCommsClient(API_BASE_URL);
+    passkeyAttempt.current = active;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { options } = await client.beginPasskeySignIn(active.signal);
+      if (active.signal.aborted) return;
+      const credential = await nativeRiderPasskeys.authorize(options, 'sign-in');
+      if (!credential || active.signal.aborted) return;
+      const session = await client.completePasskeySignIn(options.challenge, credential, active.signal);
+      if (!active.signal.aborted) await onAuthenticated(session, rememberMe);
+    } catch {
+      if (!active.signal.aborted) setError('Couldn’t sign in with a passkey. Try again or sign in with your password.');
+    } finally {
+      if (passkeyAttempt.current === active) {
+        passkeyAttempt.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
   async function submitApple(): Promise<void> {
     if (!appleEnabled || isRecovery || busy || appleActive.current) return;
     const normalizedUsername = username.trim();
@@ -347,6 +383,11 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   }
 
   function switchMode(nextMode: 'login' | 'signup' | 'recover' | 'reset'): void {
+    if (passkeyAttempt.current) {
+      passkeyAttempt.current.abort();
+      passkeyAttempt.current = null;
+      setBusy(false);
+    }
     if (appleActive.current) {
       appleActive.current.cancel();
       appleActive.current = null;
@@ -535,6 +576,11 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>{isSignup ? BRAND_COPY.createAccount : BRAND_COPY.signIn}</Text>}
               </Pressable>
 
+              {passkeysEnabled && mode === 'login' && <Pressable accessibilityRole="button" disabled={busy}
+                accessibilityState={{ disabled: busy }} onPress={() => void submitPasskey()}
+                style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
+                <Text style={styles.createAccountText}>Sign in with a passkey</Text>
+              </Pressable>}
               <AppleAuthButton purpose={isSignup ? 'signup' : 'login'} enabled={appleEnabled} busy={busy} onPress={() => void submitApple()} />
 
               {isSignup ? (

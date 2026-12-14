@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Linking } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { NotificationsPage } from '../../src/screens/NotificationsPage';
 import { ApiError } from '../../src/api/client';
@@ -153,12 +153,13 @@ test('denied permission keeps notifications off and offers to open iOS Settings'
     await fireEvent(toggle(), 'valueChange', true);
     expect(toggle()).not.toBeChecked();
     expect(await screen.findByText(/Notifications are blocked/)).toBeTruthy();
-    alert.mock.calls[0]?.[2]?.find(button => button.text === 'Open Settings')?.onPress?.();
+    await act(async () => { alert.mock.calls[0]?.[2]?.find(button => button.text === 'Open Settings')?.onPress?.(); });
     expect(open).toHaveBeenCalledTimes(1);
   } finally { alert.mockRestore(); open.mockRestore(); }
 });
 
-test('blocked notifications have a direct Settings action and recover if that cannot open', async () => {
+test('Android blocked notifications keep the direct Settings action and native failure alert', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
   const open = jest.spyOn(Linking, 'openSettings').mockRejectedValueOnce(new Error('unavailable'));
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   try {
@@ -169,8 +170,8 @@ test('blocked notifications have a direct Settings action and recover if that ca
     expect(mockEnable).not.toHaveBeenCalled();
     await act(async () => mockPublish({ on: false, permission: 'granted' }));
     expect(screen.queryByRole('button', { name: 'Open phone settings' })).toBeNull();
-    expect(toggle()).not.toBeChecked();
-  } finally { open.mockRestore(); alert.mockRestore(); }
+    expect(screen.getByText('Notifications are off on this phone.')).toBeTruthy();
+  } finally { open.mockRestore(); alert.mockRestore(); platform.restore(); }
 });
 
 test.each([
@@ -188,4 +189,27 @@ test.each([
     expect(toggle()).not.toBeChecked();
     expect(alert).toHaveBeenCalledWith('Couldn’t change notifications', expect.stringMatching(message));
   } finally { alert.mockRestore(); }
+});
+
+test('iOS keeps its permission choice but a failed Settings handoff is dismissible, inline and retryable', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const open = jest.spyOn(Linking, 'openSettings').mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(undefined);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    mockEnable.mockResolvedValueOnce(false);
+    await render(<NotificationsPage />);
+    await fireEvent(toggle(), 'valueChange', true);
+    expect(toggle()).not.toBeChecked();
+    expect(alert).toHaveBeenCalledWith('Notifications are off', expect.any(String), expect.any(Array));
+    const openChoice = alert.mock.calls[0]?.[2]?.find(button => button.text === 'Open Settings');
+    expect(openChoice?.onPress).toBeDefined();
+    await act(async () => { openChoice?.onPress?.(); });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/notifications for Rider Comms/i);
+    expect(alert).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Dismiss phone settings message' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Open phone settings' }));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(toggle()).not.toBeChecked();
+  } finally { open.mockRestore(); alert.mockRestore(); platform.restore(); }
 });

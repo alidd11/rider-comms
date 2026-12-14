@@ -18,6 +18,7 @@ test('opens the configured BTS Labs invite and shows no unconfigured networks', 
 });
 
 test('a link failure has a readable message', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('offline'));
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   await render(<MenuSocialFooter />);
@@ -26,6 +27,7 @@ test('a link failure has a readable message', async () => {
 });
 
 test('reports an unavailable Social. link without hiding Discord', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('offline'));
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   await render(<MenuSocialFooter showSocial />);
@@ -41,7 +43,7 @@ test('iPhone filters and riding controls are icon-only with named actions and vi
   const onFilters = jest.fn();
   await render(<>
     <ScreenHeaderAction open={false} onPress={onFilters} label="Filters" closeLabel="Close filters" icon="options-outline" showLabel />
-    <RidingHud top={10} bottom={20} inRide rosterCount={2} speed={25} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={onMute} onReport={onReport} />
+    <RidingHud top={10} bottom={20} inRide rosterCount={2} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={onMute} onReport={onReport} />
   </>);
   for (const copy of ['Filters', 'Hazard', 'Mute']) expect(screen.queryByText(copy)).toBeNull();
   expect(screen.getByText('Ride Safe')).toBeTruthy();

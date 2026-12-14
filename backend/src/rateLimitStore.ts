@@ -21,7 +21,8 @@ export type RateLimitAction =
   | 'hideout_create'
   | 'partner_apply'
   | 'support_contact_ip'
-  | 'support_contact_global';
+  | 'support_contact_global'
+  | 'staff_support_publish';
 
 export interface RateLimitPolicy {
   maxEvents: number;
@@ -42,6 +43,7 @@ export const RATE_LIMIT_POLICIES: Readonly<Record<RateLimitAction, RateLimitPoli
   // Public seller/advertiser applications: a handful per address per hour.
   support_contact_ip: { maxEvents: 5, windowMs: 60 * 60_000 },
   support_contact_global: { maxEvents: 120, windowMs: 60 * 60_000 },
+  staff_support_publish: { maxEvents: 5, windowMs: 60_000 },
   partner_apply: { maxEvents: 5, windowMs: 60 * 60_000 },
   api: { maxEvents: 300, windowMs: 60_000 },
   // A private ride code grants access to live group features, so guessing is

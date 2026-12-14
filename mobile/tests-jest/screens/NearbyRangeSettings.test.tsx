@@ -9,7 +9,7 @@ const mockClient = { getProfile: mockGetProfile, updateProfile: mockUpdateProfil
 const mockSafety = { lockedForSafety: false, movementState: 'stationary', speedMps: 0 };
 let mockRiderId = 'rider';
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient, riderId: mockRiderId }) }));
-jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => mockSafety }));
+jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => mockSafety, useMovementSpeed: () => mockSafety.speedMps }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 
 beforeEach(() => {

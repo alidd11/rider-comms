@@ -23,7 +23,7 @@ export type RevenueStats = {
   generatedAt: number;
   active: number;
   /** Active subscriptions by plan and store, with each product's monthly value. */
-  byProduct: Array<{ productId: string; tier: string; platform: string; active: number; cancelling: number; monthlyPence: number | null }>;
+  byProduct: Array<{ productId: string; tier: string; platform: string; active: number; cancelling: number; monthlyPence: number | null; estimatedMonthlyPence: number | null }>;
   /** Estimated monthly recurring revenue at list price, in pence. */
   estimatedMonthlyPence: number;
   /** Active, but set not to renew. */
@@ -38,7 +38,8 @@ export type RevenueStats = {
 const DAY_MS = 86_400_000;
 
 export async function revenueStats(pool: Pool, days: number, now = Date.now()): Promise<RevenueStats> {
-  const since = now - days * DAY_MS;
+  // Use the same UTC calendar dates as the daily chart, including today.
+  const since = Math.floor(now / DAY_MS) * DAY_MS - (days - 1) * DAY_MS;
   const [products, started, lapsed, daily] = await Promise.all([
     pool.query<{ product_id: string; tier: string; platform: string; active: string; cancelling: string }>(
       `SELECT product_id, tier, platform, count(*) AS active, count(*) FILTER (WHERE NOT will_renew) AS cancelling
@@ -61,7 +62,7 @@ export async function revenueStats(pool: Pool, days: number, now = Date.now()): 
        )
        SELECT days.day,
               (SELECT count(*) FROM store_subscriptions s WHERE s.environment = 'production'
-                 AND s.started_at >= days.start_ms AND s.started_at < days.start_ms + 86400000) AS started,
+                 AND s.started_at >= days.start_ms AND s.started_at < days.start_ms + 86400000 AND s.started_at <= $2) AS started,
               (SELECT count(*) FROM store_subscriptions s WHERE s.environment = 'production' AND NOT s.active
                  AND s.expires_at >= days.start_ms AND s.expires_at < days.start_ms + 86400000 AND s.expires_at <= $2) AS lapsed
          FROM days ORDER BY days.day`,
@@ -69,11 +70,13 @@ export async function revenueStats(pool: Pool, days: number, now = Date.now()): 
     ),
   ]);
   const byProduct = products.rows.map((row) => {
-    const price = LIST_PRICES_PENCE[row.product_id];
+    const price = Object.hasOwn(LIST_PRICES_PENCE, row.product_id) ? LIST_PRICES_PENCE[row.product_id] : undefined;
+    const active = Number(row.active);
     return {
       productId: row.product_id, tier: row.tier, platform: row.platform,
-      active: Number(row.active), cancelling: Number(row.cancelling),
+      active, cancelling: Number(row.cancelling),
       monthlyPence: price ? Math.round(price.pence / price.months) : null,
+      estimatedMonthlyPence: price ? Math.round(price.pence * active / price.months) : null,
     };
   });
   const active = byProduct.reduce((sum, row) => sum + row.active, 0);
@@ -87,7 +90,7 @@ export async function revenueStats(pool: Pool, days: number, now = Date.now()): 
     generatedAt: now,
     active,
     byProduct,
-    estimatedMonthlyPence: byProduct.reduce((sum, row) => sum + (row.monthlyPence ?? 0) * row.active, 0),
+    estimatedMonthlyPence: byProduct.reduce((sum, row) => sum + (row.estimatedMonthlyPence ?? 0), 0),
     cancelling: byProduct.reduce((sum, row) => sum + row.cancelling, 0),
     started: startedCount,
     lapsed: lapsedCount,

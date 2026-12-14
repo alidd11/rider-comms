@@ -236,10 +236,24 @@ appId: com.ridercomms.app
             - tapOn:
                 text: "^(Continue|Open map)$"
                 optional: true
-      - extendedWaitUntil:
-          visible:
-            id: drawer-home
-          timeout: 10000
+      - runFlow:
+          when:
+            platform: iOS
+          commands:
+            - extendedWaitUntil:
+                notVisible:
+                  id: ^onboarding-location-title$
+                timeout: 10000
+      - runFlow:
+          when:
+            platform: Android
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: drawer-home
+                timeout: 10000
+# On iOS, wait for the map separately once the location page closes. A
+# slow initial map draw should use this wait, not retry the onboarding tap.
 # No tab bar: the map's Where to drawer holds search and Home, Work and
 # Petrol; Ride, Friends, Routes and Settings are in the menu behind the
 # rider's avatar. A page opened from the menu goes back to the menu.
@@ -498,31 +512,20 @@ appId: com.ridercomms.app
           visible:
             id: close-menu
           timeout: 10000
-# Find the row before tapping. The destination's purchase button can occupy
-# the same coordinates: do not let Maestro replay a tap during navigation.
-# Retry from a fresh menu selector only after allowing the transition to finish.
+# Wait for the menu to settle, then tap Store exactly once. A purchase
+# button can occupy the same coordinates after the screen changes.
 - scrollUntilVisible:
     element:
       id: menu-your-plan
     direction: DOWN
-- retry:
-    maxRetries: 1
-    commands:
-      - waitForAnimationToEnd
-      - runFlow:
-          when:
-            visible:
-              id: menu-your-plan
-            notVisible:
-              id: billing-screen-title
-          commands:
-            - tapOn:
-                id: menu-your-plan
-                retryTapIfNoChange: false
-      - extendedWaitUntil:
-          visible:
-            id: billing-screen-title
-          timeout: 30000
+- waitForAnimationToEnd
+- tapOn:
+    id: menu-your-plan
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: billing-screen-title
+    timeout: 30000
 - assertNotVisible:
     id: menu-your-plan
 - runFlow:

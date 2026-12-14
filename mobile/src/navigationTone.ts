@@ -3,6 +3,7 @@
 // summary never sit as white slabs over the night map. In dark mode the
 // adaptive theme colours are already dark, so nothing changes.
 import * as React from 'react';
+import { Platform } from 'react-native';
 import { colors, darkColors, lightColors, type } from './theme';
 import type { ThemeColors } from './theme';
 
@@ -25,6 +26,13 @@ export function typographyForPalette(palette: ThemeColors) {
 /** Whether navigation is in its night look, and the colours to draw it with. */
 export function useNavigationPalette(): { night: boolean; palette: ThemeColors } {
   const night = React.useContext(NavigationNightContext);
+  return { night, palette: night ? darkColors : colors };
+}
+
+/** Older map overlays adopt iPhone map night without changing Android or global appearance. */
+export function useMapAttachedPalette(): { night: boolean; palette: ThemeColors } {
+  const navigationNight = React.useContext(NavigationNightContext);
+  const night = Platform.OS === 'ios' && navigationNight;
   return { night, palette: night ? darkColors : colors };
 }
 

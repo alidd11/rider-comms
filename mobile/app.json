@@ -47,6 +47,7 @@
       "expo-status-bar",
       "expo-speech-recognition",
       "react-native-maps",
+      "./plugins/withIosRouteOverlayOrder.cjs",
       "expo-live-activity",
       [
         "expo-iap",

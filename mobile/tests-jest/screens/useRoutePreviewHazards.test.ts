@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react-native';
+import { ApiError } from '../../src/api/client';
 import type { HazardReport } from '@rider-comms/shared';
 import { useRoutePreviewHazards } from '../../src/screens/useRoutePreviewHazards';
 
@@ -43,4 +44,22 @@ test('clears the old route immediately and ignores late reports for a replaced p
   expect(result.current).toEqual([report('new')]);
   await rerender({ routes: undefined });
   expect(result.current).toEqual([]);
+});
+
+test.each(['late success', 'abort', 'HTTP 500'] as const)('leaving the preview to start guidance ignores an in-flight corridor %s', async (outcome) => {
+  const pending = deferred();
+  const client = { getHazardsAlongRoute: jest.fn().mockReturnValue(pending.promise) };
+  const routes = [route(51)];
+  const { result, rerender } = await renderHook(
+    ({ preview }: { preview?: typeof routes }) => useRoutePreviewHazards(client, preview),
+    { initialProps: { preview: routes } as { preview?: typeof routes } },
+  );
+  expect(client.getHazardsAlongRoute).toHaveBeenCalledWith(routes[0]!.coordinates);
+  await rerender({ preview: undefined });
+  await act(async () => {
+    if (outcome === 'late success') pending.resolve({ hazards: [report('old-corridor')] });
+    else pending.reject(outcome === 'HTTP 500' ? new ApiError(500, null) : Object.assign(new Error('aborted'), { name: 'AbortError' }));
+  });
+  expect(result.current).toEqual([]);
+  expect(client.getHazardsAlongRoute).toHaveBeenCalledTimes(1);
 });

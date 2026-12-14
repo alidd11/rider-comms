@@ -17,7 +17,6 @@ if (routeMatches.length === 0) {
 }
 
 const outputRoots = [
-  new URL('../docs/assets/routes/cards/', import.meta.url),
   new URL('../mobile/assets/routes/cards/', import.meta.url),
 ];
 

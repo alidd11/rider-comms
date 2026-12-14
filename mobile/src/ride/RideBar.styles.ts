@@ -1,7 +1,9 @@
 import { StyleSheet } from 'react-native';
-import { colors, spacing, radii, type, elevation, MIN_TOUCH_TARGET } from '../theme';
+import { colors, darkColors, spacing, radii, type, elevation, MIN_TOUCH_TARGET } from '../theme';
 
-export const styles = StyleSheet.create({
+import type { ThemeColors } from '../theme';
+
+const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -43,9 +45,13 @@ export const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.danger,
   },
   compactLeaveText: { ...type.caption, color: colors.danger, fontWeight: '800' },
-  sheet: { flex: 1, backgroundColor: colors.background, padding: spacing.lg, gap: spacing.md },
+  sheetFrame: { flex: 1, backgroundColor: colors.background },
+  voiceSheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.5)' },
+  voiceSheet: { maxHeight: '85%', backgroundColor: colors.background, borderTopLeftRadius: radii.lg, borderTopRightRadius: radii.lg, overflow: 'hidden' },
+  voiceSheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheet: { padding: spacing.lg, gap: spacing.md },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  closeButton: { padding: spacing.xs },
+  closeButton: { minHeight: MIN_TOUCH_TARGET, minWidth: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   statusText: { ...type.label, color: colors.success },
   codeCard: {
@@ -112,3 +118,6 @@ export const styles = StyleSheet.create({
   leaveButtonPressed: { backgroundColor: colors.dangerSurface },
   leaveButtonText: { ...type.button, color: colors.danger },
 });
+
+export const defaultStyles = makeStyles(colors);
+export const nightStyles = makeStyles(darkColors);

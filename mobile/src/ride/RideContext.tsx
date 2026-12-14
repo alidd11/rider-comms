@@ -59,6 +59,20 @@ interface Value {
   setRegroupPoint: (point: { lat: number; lon: number; label: string } | null) => Promise<boolean>;
 }
 
+function sameOrderedRows<T>(a: readonly T[], b: readonly T[], equals: (x: T, y: T) => boolean): boolean {
+  return a.length === b.length && a.every((value, index) => equals(value, b[index]!));
+}
+
+function sameRegroup(a: ActiveRide['regroup'], b: ActiveRide['regroup']): boolean {
+  return a === b || (a != null && b != null
+    && a.lat === b.lat && a.lon === b.lon && a.label === b.label && a.setAt === b.setAt);
+}
+
+function sameLocation(a: RideMemberLocation, b: RideMemberLocation): boolean {
+  return a.riderId === b.riderId && a.lat === b.lat && a.lon === b.lon
+    && a.updatedAt === b.updatedAt && a.batteryLow === b.batteryLow;
+}
+
 const RideContext = React.createContext<Value | null>(null);
 
 export function RideProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
@@ -250,20 +264,33 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
   React.useEffect(() => {
     if (!activeRide) return;
     let cancelled = false;
+    let requestSequence = 0;
+    let lastApplied = 0;
     const refresh = async () => {
       if (cancelled || AppState.currentState !== 'active') return;
       const change = localRideChange.current;
+      const request = ++requestSequence;
       try {
         const ride = await client.getRide(activeRide.rideId);
-        if (!cancelled && change === localRideChange.current) {
-          setRoster(ride.memberIds);
-          setActiveRide((current) => current?.rideId === ride.rideId ? {
-            ...current, isHost: ride.createdBy === riderId,
-            shareRideLocation: ride.shareRideLocation === true,
-            code: ride.code || undefined,
-            regroup: ride.regroup ?? null,
-            ...(ride.createdAt ? { createdAt: ride.createdAt } : {}),
-          } : current);
+        // A slow response must not undo a newer roster or re-enable sharing
+        // after it has been switched off. A confirmed end is still handled below.
+        if (!cancelled && change === localRideChange.current && request > lastApplied) {
+          lastApplied = request;
+          setRoster((current) => sameOrderedRows(current, ride.memberIds, (a, b) => a === b) ? current : ride.memberIds);
+          setActiveRide((current) => {
+            if (current?.rideId !== ride.rideId) return current;
+            const next = {
+              ...current, isHost: ride.createdBy === riderId,
+              shareRideLocation: ride.shareRideLocation === true,
+              code: ride.code || undefined,
+              regroup: ride.regroup ?? null,
+              ...(ride.createdAt ? { createdAt: ride.createdAt } : {}),
+            };
+            if (current.isHost === next.isHost && current.shareRideLocation === next.shareRideLocation
+              && current.code === next.code && sameRegroup(current.regroup, next.regroup)
+              && current.createdAt === next.createdAt) return current;
+            return next;
+          });
         }
       } catch (error) {
         if (!cancelled && change === localRideChange.current && activeRideId.current === activeRide.rideId
@@ -343,7 +370,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
         }
         unreachableTicks = 0;
         if (!cancelled) {
-          setRideLocations(locations);
+          setRideLocations((current) => sameOrderedRows(current, locations, sameLocation) ? current : locations);
           setRideLocationsUnreachable(false);
         }
       } catch {

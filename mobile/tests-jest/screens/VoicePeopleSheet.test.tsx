@@ -51,8 +51,8 @@ test('shows the nearby count and privacy note even before anyone is on voice', a
     nearbySummary: <Text>1 rider nearby · exact locations private</Text>,
   });
   expect(screen.getByText('1 rider nearby · exact locations private')).toBeTruthy();
-  expect(screen.getByText('No riders on voice yet.')).toBeTruthy();
-  expect(screen.getByText('Riders appear here after you connect on Nearby Voice.')).toBeTruthy();
+  expect(screen.getByText('No riders connected')).toBeTruthy();
+  expect(screen.getByText('Riders appear here when they’re connected to Nearby Voice.')).toBeTruthy();
   expect(screen.queryByLabelText(/Report /)).toBeNull();
 });
 

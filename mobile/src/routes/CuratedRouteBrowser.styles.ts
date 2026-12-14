@@ -1,8 +1,10 @@
 import { StyleSheet } from 'react-native';
 import { colors, MIN_TOUCH_TARGET, radii, spacing, type } from '../theme';
 
+export const ROUTE_CARD_GAP = 9;
+
 export const styles = StyleSheet.create({
-  cardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  cardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: ROUTE_CARD_GAP },
   curatedCard: { minHeight: 204, overflow: 'hidden', borderRadius: radii.md, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   cardPressed: { opacity: 0.88, transform: [{ scale: 0.99 }] },
   cardMedia: { position: 'relative', height: 128, backgroundColor: colors.surfaceRaised },

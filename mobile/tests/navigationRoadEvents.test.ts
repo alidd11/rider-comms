@@ -5,6 +5,7 @@ import type { HazardReport } from '@rider-comms/shared';
 import {
   navigationHazardLabel,
   navigationHazardsAhead,
+  createNavigationHazardResolver,
   routeHazards,
   routeHazardsSummary,
   routeHazardStrip,
@@ -18,6 +19,7 @@ const route = [
 
 const mapScreenSource = await readFile(new URL('../src/screens/MapScreen.tsx', import.meta.url), 'utf8');
 const navigationOverlaySource = await readFile(new URL('../src/screens/NavigationOverlay.tsx', import.meta.url), 'utf8');
+const deviceLocationHookSource = await readFile(new URL('../src/screens/useMapDeviceLocation.ts', import.meta.url), 'utf8');
 const hazardReportsHookSource = await readFile(new URL('../src/screens/useHazardReports.ts', import.meta.url), 'utf8');
 const navigationSummaryHookSource = await readFile(new URL('../src/screens/useNavigationSummary.ts', import.meta.url), 'utf8');
 const inAppNavigationHookSource = await readFile(new URL('../src/screens/useInAppNavigation.ts', import.meta.url), 'utf8');
@@ -241,7 +243,8 @@ describe('route-ahead navigation hazard selection', () => {
   });
 
   it('doesn’t turn the high-frequency navigation GPS watcher into a hazard API poll', () => {
-    assert.match(mapScreenSource, /const currentLocationRef = React\.useRef/);
+    assert.match(deviceLocationHookSource, /const currentLocationRef = React\.useRef/);
+    assert.match(mapScreenSource, /useHazardReports\(client, hasCurrentLocation, currentLocationRef,/);
     assert.match(hazardReportsHookSource, /const HAZARD_REFRESH_INTERVAL_MS = 60_000/);
     assert.match(hazardReportsHookSource, /client\.getNearbyHazards\(location\.lat, location\.lon\)/);
     assert.match(hazardReportsHookSource, /setInterval\(\(\) => void fetchHazards\(\), HAZARD_REFRESH_INTERVAL_MS\)/);
@@ -256,7 +259,7 @@ describe('route-ahead navigation hazard selection', () => {
     );
     assert.match(
       navigationSummaryHookSource,
-      /\[activeRoute, currentAccuracyMeters, currentLocation, hazards, navigationNotice, navigationRoadAlertPath\]/,
+      /\[activeRoute, currentAccuracyMeters, currentLocation, hazards, navigationNotice, resolveNavigationHazards\]/,
     );
   });
 
@@ -362,4 +365,22 @@ describe('a route line cut down for the server', () => {
     assert.ok(simplifyRoutePath(winding, 20).length <= 20);
     assert.deepEqual(simplifyRoutePath([{ lat: Number.NaN, lon: 0 }, ...route]), route);
   });
+});
+
+it('reuses route hazard geometry without caching rider progress, accuracy, expiry or vote decisions', () => {
+  const resolve = createNavigationHazardResolver(route);
+  const from = { lat: 51.5001, lon: -0.1 };
+  const reported = hazard('cached', 'accident', 51.5050);
+  const hazards = [{ ...reported, expiresAt: 100_000 }];
+  const live = { nowMs: 500, currentAccuracyMeters: 10 };
+  assert.deepEqual(resolve(from, hazards, live), navigationHazardsAhead(from, route, hazards, live));
+  assert.equal(resolve(from, hazards, live).length, 1);
+  assert.equal(resolve({ lat: 51.509, lon: -0.1 }, hazards, live).length, 0);
+  assert.deepEqual(resolve(from, hazards, { ...live, currentAccuracyMeters: 100 }), []);
+  assert.deepEqual(resolve(from, hazards, { ...live, nowMs: 100_001 }), []);
+  hazards[0]!.denials = 100;
+  assert.deepEqual(resolve(from, hazards, live), []);
+  hazards[0]!.denials = 0;
+  hazards[0]!.lon = -0.6;
+  assert.deepEqual(resolve(from, hazards, live), []);
 });

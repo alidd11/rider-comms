@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { readNativeMapScreenSource } from './native-map-screen-source.mjs';
 
-const [appConfigSource, mobilePackageSource, appSource, rideBarSource, proximitySource, proximityStateSource, proximityAuthorizationSource, voiceActivitySource, audioSessionSource, foregroundServiceSource, foregroundPluginSource, activeSpeakerSource, mapScreenOwnSource, presenceHookSource, mobileClientSource, settingsScreenSource, pwaSource, serverSource] = await Promise.all([
+const [appConfigSource, mobilePackageSource, appSource, rideBarSource, proximitySource, proximityStateSource, proximityAuthorizationSource, voiceActivitySource, audioSessionSource, foregroundServiceSource, foregroundPluginSource, activeSpeakerSource, mapScreenOwnSource, presenceHookSource, mobileClientSource, settingsScreenSource, serverSource] = await Promise.all([
   readFile(new URL('../mobile/app.json', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/package.json', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/App.tsx', import.meta.url), 'utf8'),
@@ -19,7 +19,6 @@ const [appConfigSource, mobilePackageSource, appSource, rideBarSource, proximity
   readFile(new URL('../mobile/src/screens/usePresence.ts', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/api/client.ts', import.meta.url), 'utf8'),
   readFile(new URL('../mobile/src/screens/SettingsScreen.tsx', import.meta.url), 'utf8'),
-  readFile(new URL('../docs/app.js', import.meta.url), 'utf8'),
   // The backend's request handling spans server.ts and its route modules.
   Promise.all([
     readFile(new URL('../backend/src/server.ts', import.meta.url), 'utf8'),
@@ -98,16 +97,6 @@ assert.match(
   'Native VOX must use the shared adaptive VoiceActivityGate',
 );
 assert.match(
-  pwaSource,
-  /new globalThis\.RiderVoiceActivity\.VoiceActivityGate\(\)[\s\S]*voiceActivityGate\.update\(rms, voiceLastLevelAt\)/,
-  'PWA VOX must use the shared adaptive VoiceActivityGate port',
-);
-assert.match(
-  pwaSource,
-  /voiceIsSpeaking && performance\.now\(\) - voiceLastLevelAt > VOICE_LEVEL_STALE_MS/,
-  'PWA VOX must close the mic when the level meter stops',
-);
-assert.match(
   audioSessionSource,
   /audioCategory:\s*'playAndRecord'[\s\S]*audioCategoryOptions:\s*\[[^\]]*'mixWithOthers'[^\]]*'allowBluetoothA2DP'/,
   'iOS voice must preserve external music mixing and A2DP output where the selected route supports it',
@@ -146,7 +135,7 @@ assert.match(
 );
 assert.match(
   proximitySource,
-  /<VoiceActivityBridge[\s\S]*enabled=\{!manuallyMuted\}/,
+  /<VoiceActivityBridge[^>]*enabled=\{!muted\}[\s\S]*<ProximityPeerRoom[^>]*muted=\{manuallyMuted\}/,
   'Native public proximity mute must fail closed by disabling VOX transmission in every authorised pair room',
 );
 assert.match(
@@ -171,13 +160,8 @@ assert.match(
 );
 assert.match(
   proximitySource,
-  /onError=\{\(message\) => setAudioSessionError/,
+  /<VoiceActivityBridge[^>]*onError=\{onVoiceFailure\}[\s\S]*const handleVoiceFailure = React\.useCallback\(\(message: string\) => \{\s*setAudioSessionError\(message[\s\S]*onVoiceFailure=\{handleVoiceFailure\}/,
   'Native VOX microphone failures must use the audio recovery path instead of masquerading as a peer-room transport failure',
-);
-assert.match(
-  pwaSource,
-  /voiceManuallyMuted[\s\S]*async function toggleVoiceMute\(\)/,
-  'PWA public proximity voice must retain the equivalent mute/recovery control',
 );
 assert.match(
   rideBarSource,
@@ -200,38 +184,13 @@ assert.match(
   'Native voice failure UI must expose a rider-initiated retry action',
 );
 assert.match(
-  pwaSource,
-  /shouldRetryVoiceConnection\(error\)[\s\S]*scheduleVoiceReconnect\(requestedTarget\)/,
-  'PWA voice must retry transient token/connect failures that happen before a room exists',
-);
-assert.match(
-  pwaSource,
-  /shouldRetryVoiceConnection\(error\)[\s\S]*NotAllowedError[\s\S]*SecurityError[\s\S]*NotFoundError[\s\S]*return false/,
-  'PWA voice must not timer-retry microphone permission/security/no-device failures',
-);
-assert.match(
-  pwaSource,
-  /async function resumeVoiceMeterContext\(\)[\s\S]*context\.resume\(\)[\s\S]*context\.state === 'running'/,
-  'PWA voice must explicitly resume a suspended Web Audio VOX context',
-);
-assert.match(
-  pwaSource,
-  /context\.onstatechange = \(\) => \{[\s\S]*context\.state !== 'running'\) setVoiceSpeaking\(false\)[\s\S]*renderVoiceStatus\(\)/,
-  'PWA voice must fail closed when Web Audio stops running instead of leaving transmission latched on',
-);
-assert.match(
-  pwaSource,
-  /meterNeedsResume[\s\S]*Resume voice[\s\S]*resumeVoiceMeterContext\(\)/,
-  'PWA voice must expose rider-initiated recovery when its VOX analyser is suspended',
-);
-assert.match(
   activeSpeakerSource,
   /RoomEvent\.ActiveSpeakersChanged/,
   'Native voice must use LiveKit active-speaker events rather than infer remote speaking from mute state',
 );
 assert.match(
   proximitySource,
-  /<ActiveSpeakerBridge[\s\S]*speakerIds\.includes\(connection\.peerId\)/,
+  /onRemoteSpeaking\(peerId, ids\.includes\(peerId\)\)[\s\S]*<ActiveSpeakerBridge[^>]*onSpeakerIdsChange=\{remoteSpeaking\}/,
   'Native proximity voice must surface which authorised nearby peer is actively speaking',
 );
 assert.match(
@@ -273,21 +232,6 @@ assert.match(
   proximityStateSource,
   /localSpeaking[\s\S]*Nearby Voice · You speaking/,
   'Native Nearby Voice status must expose when the local rider is transmitting',
-);
-assert.match(
-  pwaSource,
-  /function expirePublicVoiceAuthorizationLease\(\)[\s\S]*setVoiceSpeaking\(false\)[\s\S]*proximityVoiceRooms\.clear\(\)[\s\S]*scheduleVoiceReconnect\('channel'\)/,
-  'PWA public voice must mute and disconnect stale pair rooms when authorization cannot be renewed',
-);
-assert.match(
-  pwaSource,
-  /renewPublicVoiceAuthorizationLease\(response\.authorizationLeaseMs\)/,
-  'PWA public voice must renew its authorization lease only after a successful server response',
-);
-assert.match(
-  pwaSource,
-  /publicVoiceConnectInFlight[\s\S]*publicVoiceRefreshPending[\s\S]*queueMicrotask\(\(\) => syncVoiceConnection\(\)\)/,
-  'PWA public voice must serialize overlapping authorization/connect refreshes and replay one pending refresh',
 );
 assert.match(
   rideBarSource,
@@ -337,21 +281,6 @@ assert.match(
   'Native Nearby must explain the verified-account prerequisite before opening voice',
 );
 assert.match(
-  pwaSource,
-  /const PRESENCE_REFRESH_MS = 8_000[\s\S]*presenceRefreshInFlight/,
-  'PWA presence must refresh inside the 5–10s product cadence without overlapping GPS/network work',
-);
-assert.match(
-  pwaSource,
-  /schedulePublicVoiceRefresh\(response\.refreshAfterMs\)/,
-  'PWA public voice must renew authorization on the server-advertised cadence instead of every presence ping',
-);
-assert.match(
-  pwaSource,
-  /session\?\.emailVerified === false[\s\S]*Verify your email before joining Nearby Voice/,
-  'PWA Nearby must explain the verified-account prerequisite before requesting microphone/location access',
-);
-assert.match(
   mobileClientSource,
   /resendVerification\(\): Promise<\{ sent: boolean \}>[\s\S]*\/auth\/resend-verification/,
   'Native account client must expose verification resend so Nearby eligibility can recover',
@@ -366,40 +295,5 @@ assert.match(
   /Resend verification email/,
   'Native Settings must expose a verification resend action for Nearby Voice',
 );
-assert.match(
-  pwaSource,
-  /async function resendVerificationEmail\(\)[\s\S]*\/auth\/resend-verification/,
-  'PWA Settings must expose a verification resend action for Nearby Voice',
-);
-assert.match(
-  pwaSource,
-  /const hadPersistedPublicLive = state\.publicLive === true[\s\S]*state\.publicLive = false[\s\S]*apiFetch\('DELETE', '\/presence'\)/,
-  'PWA Nearby must clear persisted public-live state instead of auto-rejoining after reload/cold launch',
-);
-assert.match(
-  pwaSource,
-  /events\.TrackSubscribed[\s\S]*track\.attach\(\)/,
-  'PWA voice must attach subscribed remote audio tracks for playback',
-);
-assert.match(
-  pwaSource,
-  /events\.TrackUnsubscribed[\s\S]*track\.detach\(\)/,
-  'PWA voice must detach remote audio tracks during teardown',
-);
-assert.match(
-  pwaSource,
-  /events\.ActiveSpeakersChanged[\s\S]*voiceRemoteSpeakersByRoom/,
-  'PWA voice must track LiveKit remote active speakers',
-);
-assert.match(
-  pwaSource,
-  /voiceSpeakerChip[\s\S]*remoteSpeakerSummary/,
-  'PWA public voice must render a visible active-speaker indicator',
-);
-assert.match(
-  pwaSource,
-  /ridePillVoiceLabel[\s\S]*remoteSpeakerSummary[\s\S]*You speaking/,
-  'PWA private-ride speaker identity must remain visible in the global ride pill across tabs',
-);
 
-console.log('Native/PWA LiveKit bootstrap, safe microphone, and active-speaker invariants valid');
+console.log('Native LiveKit bootstrap, safe microphone, and active-speaker invariants valid');

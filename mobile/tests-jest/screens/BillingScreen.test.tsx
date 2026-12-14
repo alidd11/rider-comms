@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AppState, Linking } from 'react-native';
+import { AppState, Dimensions, Linking, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import type { NativeBillingStatus } from '../../src/api/client';
 import { BillingProvider } from '../../src/billing/BillingContext';
@@ -7,8 +7,9 @@ import type { StoreAdapter, StoreError, StoreProduct, StorePurchase } from '../.
 import { BillingScreen } from '../../src/screens/BillingScreen';
 import { LEGAL_LINKS } from '../../src/legalLinks';
 
+let mockBottomInset = 0;
 jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  useSafeAreaInsets: () => ({ top: 0, bottom: mockBottomInset, left: 0, right: 0 }),
 }));
 
 let mockLocked = false;
@@ -75,6 +76,7 @@ async function renderScreen(store: StoreAdapter, goBack: () => void = jest.fn())
 
 beforeEach(() => {
   mockLocked = false;
+  mockBottomInset = 0;
   mockRefreshProfile.mockClear();
   mockClient = { getBilling: jest.fn(async () => FREE), verifyPurchase: jest.fn(async () => PREMIUM) };
 });
@@ -83,7 +85,7 @@ describe('BillingScreen', () => {
   it('shows every plan with the store’s prices, the subscription terms and legal links', async () => {
     const { store } = fakeStore();
     await renderScreen(store);
-    expect(screen.getByTestId('billing-screen-title')).toHaveTextContent('Your plan');
+    expect(screen.getByTestId('billing-screen-title')).toHaveTextContent('Store');
     expect(await screen.findByText('£4.49 / month')).toBeTruthy();
     expect(screen.getByText('£8.99 / month')).toBeTruthy();
     expect(screen.getByText('Up to 6 mi of Nearby Voice')).toBeTruthy();
@@ -127,7 +129,7 @@ describe('BillingScreen', () => {
     await screen.findByText('£4.49 / month');
     const scroll = screen.getByTestId('billing-scroll');
     expect(scroll.props.alwaysBounceVertical).toBe(false);
-    expect(scroll.props.scrollEnabled).not.toBe(false);
+    expect(scroll.props.scrollEnabled).toBe(false);
     expect(screen.queryByText('Ride together. Talk farther.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeEnabled();
     expect(screen.getByRole('link', { name: 'Terms of Use' })).toBeTruthy();
@@ -247,7 +249,7 @@ describe('BillingScreen', () => {
     const { store } = fakeStore();
     const goBack = jest.fn();
     await renderScreen(store, goBack);
-    expect(screen.getByRole('header', { name: 'Your plan' })).toHaveTextContent('Your plan');
+    expect(screen.getByRole('header', { name: 'Store' })).toHaveTextContent('Store');
     await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
     expect(goBack).toHaveBeenCalledTimes(1);
   });
@@ -645,4 +647,49 @@ describe('BillingScreen edge cases', () => {
     await fireEvent.press(await screen.findByText('Manage subscription'));
     expect(await screen.findByText(/Open Google Play/)).toBeTruthy();
   });
+});
+
+
+test.each([1, 2])('Store keeps the legal footer reachable above the home indicator at font scale %s', async (fontScale) => {
+  mockBottomInset = 34;
+  const dims = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 393, height: 852, scale: 3, fontScale });
+  try {
+    const { store } = fakeStore();
+    await renderScreen(store);
+    await screen.findByText('£4.49 / month');
+    const scroll = screen.getByTestId('billing-scroll');
+    expect(scroll.props.contentInsetAdjustmentBehavior).toBe('never');
+    expect(StyleSheet.flatten(scroll.props.contentContainerStyle)).toMatchObject({ flexGrow: 1, paddingBottom: 42 });
+    const footer = within(scroll).getByTestId('billing-legal-footer');
+    expect(StyleSheet.flatten(footer.props.style)).toMatchObject({ marginTop: 'auto' });
+    const legal = within(footer);
+    expect(legal.getByText(/cancel at least 24 hours/)).not.toHaveProp('numberOfLines');
+    expect(legal.getByRole('link', { name: 'Terms of Use' })).toBeTruthy();
+    expect(legal.getByRole('link', { name: 'Privacy Policy' })).toBeTruthy();
+    const marks = screen.queryAllByTestId('store-route-mark', { includeHiddenElements: true });
+    expect(marks).toHaveLength(fontScale === 1 ? 3 : 0);
+    for (const mark of marks) {
+      expect(mark.props.accessibilityElementsHidden).toBe(true);
+      expect(mark.props.pointerEvents).toBe('none');
+    }
+    expect(store.purchase).not.toHaveBeenCalled();
+  } finally {
+    dims.mockRestore();
+  }
+});
+
+test('Store only scrolls when the plans and legal footer exceed the available height', async () => {
+  const { store } = fakeStore();
+  await renderScreen(store);
+  await screen.findByText('£4.49 / month');
+  const view = () => screen.getByTestId('billing-scroll');
+  expect(view().props).toMatchObject({ scrollEnabled: false, bounces: false });
+  await fireEvent(view(), 'layout', { nativeEvent: { layout: { height: 700 } } });
+  await fireEvent(view(), 'contentSizeChange', 390, 700.5);
+  expect(view().props).toMatchObject({ scrollEnabled: false, bounces: false });
+  await fireEvent(view(), 'layout', { nativeEvent: { layout: { height: 490 } } });
+  expect(view().props).toMatchObject({ scrollEnabled: true, bounces: true });
+  expect(within(view()).getByRole('link', { name: 'Terms of Use' })).toBeTruthy();
+  await fireEvent(view(), 'layout', { nativeEvent: { layout: { height: 710 } } });
+  expect(view().props).toMatchObject({ scrollEnabled: false, bounces: false });
 });

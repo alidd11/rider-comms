@@ -25,6 +25,7 @@ interface Props {
   requestCurrentLocation: jest.Mock;
   setError: jest.Mock;
   routeEligible?: boolean;
+  beginActionIssue?: jest.Mock;
 }
 
 async function renderPresence(overrides: Partial<Props> = {}) {
@@ -57,6 +58,7 @@ async function renderPresence(overrides: Partial<Props> = {}) {
       p.requestCurrentLocation,
       p.setError,
       p.routeEligible,
+      p.beginActionIssue,
     ),
     { initialProps: props },
   ) };
@@ -463,4 +465,37 @@ test('ending a route cancels a pending join even if another route starts before 
   expect(result.current.publicLive).toBe(false);
   expect(props.client.updateProfile).not.toHaveBeenCalled();
   expect(props.client.updatePresence).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['while moving', { lockedForSafety: true }, 'warning', 'Stop safely'],
+  ['unverified email', { client: { getMe: jest.fn(async () => ({ emailVerified: false })) } }, 'warning', 'Verify your Rider Comms email'],
+  ['account lookup failure', { client: { getMe: jest.fn(async () => { throw new Error('offline'); }) } }, 'error', 'Couldn’t check your account'],
+  ['microphone failure', {}, 'error', 'Microphone unavailable message'],
+  ['no fresh fix', { requestCurrentLocation: jest.fn(async () => null) }, 'warning', 'Waiting for an accurate GPS fix'],
+  ['stale location', { client: { updatePresence: jest.fn(async () => { throw new ApiError(400, { error: 'out_of_order_location_fix' }); }) } }, 'warning', 'Couldn’t get a fresh location'],
+  ['server rejection', { client: { updateProfile: jest.fn(async () => { throw new ApiError(503, {}); }) } }, 'error', 'Couldn’t turn on Nearby Voice'],
+] as const)('iPhone uses the Nearby status callback for %s without showing a modal', async (reason, options, tone, copy) => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  if (reason === 'microphone failure') jest.mocked(preflightVoiceMicrophone).mockRejectedValueOnce(new Error('microphone denied'));
+  const issue = jest.fn();
+  const beginActionIssue = jest.fn(() => issue);
+  const { result, props } = await renderPresence({ ...options as Partial<Props>, beginActionIssue });
+  await act(async () => { await result.current.handleNearbyToggle(); });
+  expect(beginActionIssue).toHaveBeenCalledWith('nearby-join');
+  expect(issue).toHaveBeenCalledTimes(1);
+  expect(issue).toHaveBeenCalledWith({ tone, message: expect.stringContaining(copy) });
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(result.current.publicLive).toBe(false);
+  expect(result.current.nearbyJoinStatus).toBeNull();
+  expect(props.setShareLocation).not.toHaveBeenCalled();
+});
+
+test('Android still uses the native Nearby alert even if a banner callback is passed', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const beginActionIssue = jest.fn();
+  const { result } = await renderPresence({ lockedForSafety: true, beginActionIssue });
+  await act(async () => { await result.current.handleNearbyToggle(); });
+  expect(beginActionIssue).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledWith('Nearby Voice unavailable while moving', expect.any(String));
 });

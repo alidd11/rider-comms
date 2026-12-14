@@ -213,8 +213,8 @@ jobs:
         with:
           path: ~/apt-archives/*.deb
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
-      - name: Run PWA visual smoke audit (shard ${{ matrix.shard }} of 4)
-        run: npm run test:pwa:visual -- --shard=${{ matrix.shard }}/4
+      - name: Run Staff and public Pages visual audit (shard ${{ matrix.shard }} of 4)
+        run: npm run test:pages:visual -- --shard=${{ matrix.shard }}/4
       - name: Advisory Rider Comms Maps live-tile screenshot audit
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 572 && matrix.shard == 1
         continue-on-error: true
@@ -239,7 +239,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pwa-visual-audit-${{ matrix.shard }}
+          name: pages-visual-audit-${{ matrix.shard }}
           path: |
             test-results/playwright
             test-results/maps-beta-live

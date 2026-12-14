@@ -4,6 +4,7 @@ import {
   LIVE_ACTIVITY_MIN_UPDATE_MS,
   NavigationLiveActivity,
   liveActivityImageForManeuver,
+  hasStructuredNavigationManeuver,
   navigationLiveActivityContent,
   rideLiveActivityContent,
   type LiveActivityApi,
@@ -35,6 +36,17 @@ describe('navigation Live Activity', () => {
     assert.equal(liveActivityImageForManeuver(''), undefined);
     assert.equal(liveActivityImageForManeuver('unknown-left'), undefined);
     assert.equal(liveActivityImageForManeuver('arrive'), 'nav_arrive');
+  });
+
+  it('does not publish stale ETA, arrow or progress after losing GPS', () => {
+    assert.deepEqual(navigationLiveActivityContent({ ...input, gpsUnavailable: true }), {
+      title: 'GPS unavailable', subtitle: 'Open Rider Comms to check navigation',
+    });
+    for (const maneuver of ['turn-left', 'merge', 'ferry', 'ferry-train']) {
+      assert.equal(hasStructuredNavigationManeuver(maneuver), true);
+    }
+    assert.equal(hasStructuredNavigationManeuver('unknown-left'), false);
+    assert.equal(hasStructuredNavigationManeuver(undefined), false);
   });
 
   it('builds the lock-screen content', () => {

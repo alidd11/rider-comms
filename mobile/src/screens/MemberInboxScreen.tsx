@@ -1,21 +1,24 @@
 import * as React from 'react';
-import { ActivityIndicator, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RiderStatusBanner } from '../components/RiderStatusBanner';
+import { ActivityIndicator, AppState, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect, usePreventRemove } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RootStackParamList } from '../navigation';
-import { ApiError, type MemberInboxItem, type MemberInboxSnapshot } from '../api/client';
+import { ApiError, type MemberInboxItem, type MemberInboxSnapshot, type PrivateSupportCaseSummary } from '../api/client';
 import { noticeDate, type DecisionNotice } from '../api/decisionNotices';
+import { PrivateSupportInboxDetail } from './PrivateSupportInboxDetail';
 import { DecisionNoticeAppeal } from './DecisionNoticeAppeal';
 import { useAuth } from '../auth/AuthContext';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { menuChrome } from '../components/menuChrome';
 import { colors, MIN_TOUCH_TARGET, pressedFeedback, spacing, type } from '../theme';
 
-type InboxEntry = MemberInboxItem | { id: string; title: string; kind: 'decision'; startsAt: number; readAt: number | null; notice: DecisionNotice };
+type InboxEntry = MemberInboxItem | { id: string; title: string; kind: 'decision'; startsAt: number; readAt: number | null; notice: DecisionNotice }
+  | { id: string; title: string; kind: 'support'; startsAt: number; readAt: null };
 
-const entryKey = (entry: InboxEntry) => (entry.kind === 'decision' ? 'decision:' : 'message:') + entry.id;
+const entryKey = (entry: InboxEntry) => (entry.kind === 'decision' ? 'decision:' : entry.kind === 'support' ? 'support:' : 'message:') + entry.id;
 
 type Props = NativeStackScreenProps<RootStackParamList, 'MemberInbox'>;
 
@@ -26,17 +29,22 @@ function displayDate(ms: number): string | null {
   }) : null;
 }
 
-export function MemberInboxScreen({ navigation }: Props): React.JSX.Element {
+export function MemberInboxScreen({ navigation, route }: Props): React.JSX.Element {
   const { riderId, client } = useAuth();
-  return <InboxContent key={riderId} riderId={riderId} client={client} onBack={navigation.goBack} />;
+  return <InboxContent key={riderId} riderId={riderId} client={client} onBack={navigation.goBack}
+    rootBackLabel={route.params?.fromSupportLink ? 'Back to map' : 'Back to menu'} />;
 }
 
-function InboxContent({ riderId, client, onBack }: { riderId: string; client: ReturnType<typeof useAuth>['client']; onBack: () => void }) {
+function InboxContent({ riderId, client, onBack, rootBackLabel }: {
+  riderId: string; client: ReturnType<typeof useAuth>['client']; onBack: () => void; rootBackLabel: string;
+}) {
   const insets = useSafeAreaInsets();
   const [snapshot, setSnapshot] = React.useState<MemberInboxSnapshot | null>(null);
   const [decisions, setDecisions] = React.useState<DecisionNotice[] | null>(null);
   const [decisionError, setDecisionError] = React.useState<string | null>(null);
   const [openId, setOpenId] = React.useState<string | null>(null);
+  const [supportError, setSupportError] = React.useState<string | null>(null);
+  const [supportCases, setSupportCases] = React.useState<PrivateSupportCaseSummary[]>([]);
   const [readErrorId, setReadErrorId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -63,8 +71,9 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
     }
   }, [riderId]);
 
-  const reload = React.useCallback(() => run('load', async (isCurrent, signal) => {
+  const reload = React.useCallback((mode: 'load' | 'refresh' = 'load') => run(mode, async (isCurrent, signal) => {
     setDecisionError(null);
+    setSupportError(null);
     await Promise.all([
       (async () => {
         try {
@@ -84,12 +93,24 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
         try {
           const loaded = await client.getDecisionNotices(signal);
           if (!isCurrent()) return;
-          setDecisions(loaded);
-          if (loaded === null) setDecisionError('Account decisions aren’t available right now.');
+          // A 404 means this older service does not provide decision notices.
+          // It need not turn an otherwise working inbox into an error.
+          setDecisions(loaded ?? []);
         } catch {
           if (isCurrent()) setDecisionError('Couldn’t load account decisions. Try again.');
         }
       })(),
+      ...(process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED === 'true' ? [(async () => {
+        try {
+          const supported = await client.getPrivateSupportCases(signal);
+          if (isCurrent()) setSupportCases(supported);
+        } catch {
+          if (isCurrent()) {
+            setSupportCases([]);
+            setSupportError('Couldn’t load private support updates. Try again.');
+          }
+        }
+      })()] : []),
     ]);
   }, () => setError('Couldn’t load your inbox. Try again.')), [client, run]);
 
@@ -109,6 +130,7 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
       if (isCurrent()) setDecisions((current) => current?.map((entry) => entry.id === item.id ? { ...entry, readAt: Date.now() } : entry) ?? null);
       return;
     }
+    if (item.kind === 'support') return;
     const receipt = await client.markMemberInboxRead(item.id);
     if (isCurrent()) setSnapshot((current) => current && {
       ...current,
@@ -138,6 +160,7 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
 
   const items: InboxEntry[] = [
     ...(snapshot?.items.filter((item) => item.endsAt > now && (item.kind === 'update' || snapshot.offersEnabled)) ?? []),
+    ...supportCases.map(({ reference, updatedAt }) => ({ id: reference, title: 'Support update', kind: 'support' as const, startsAt: updatedAt, readAt: null })),
     ...(decisions?.map((notice) => ({ id: notice.id, title: notice.title, kind: 'decision' as const, startsAt: notice.createdAt, readAt: notice.readAt, notice })) ?? []),
   ].sort((left, right) => right.startsAt - left.startsAt || entryKey(left).localeCompare(entryKey(right)));
   const detail = openId === null ? undefined : items.find((item) => entryKey(item) === openId);
@@ -154,27 +177,19 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
   const openMessage = (item: InboxEntry) => {
     setContentHeight(0);
     setOpenId(entryKey(item));
-    if (item.readAt === null) void markRead(item);
+    if (item.kind !== 'support' && item.readAt === null) void markRead(item);
   };
-  const loading = Boolean(riderId) && ((!snapshot && !error) || (!decisions && !decisionError));
+  const loading = Boolean(riderId) && busy !== 'refresh' && ((!snapshot && !error) || (!decisions && !decisionError));
   // Let native measure the full content, including large text and safe areas.
   const needsScroll = viewportHeight > 0 && contentHeight > viewportHeight + 1;
 
-  const refreshAction = riderId && (snapshot || decisions || error || decisionError) ? (
-    <Pressable accessibilityRole="button" accessibilityLabel="Refresh inbox"
-      accessibilityState={{ busy: busy === 'load', disabled: busy !== null }}
-      disabled={busy !== null} style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}
-      onPress={() => void reload()}>
-      {busy === 'load' ? <ActivityIndicator color={colors.accent} accessible={false} /> :
-        <Ionicons name="refresh" size={20} color={colors.textPrimary} accessible={false} />}
-    </Pressable>
-  ) : undefined;
+  const canRefresh = Boolean(riderId) && !detail;
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' && detail?.kind === 'decision' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' && (detail?.kind === 'decision' || detail?.kind === 'support') ? 'padding' : undefined}>
       <View testID="member-inbox-fixed-header" style={[menuChrome.insetContent, { paddingTop: insets.top + spacing.sm }]}>
         <ScreenHeader title={detail ? 'Message' : 'Inbox'} onBack={detail ? closeMessage : onBack}
-          backLabel={detail ? 'Back to inbox' : 'Back to menu'} action={detail ? undefined : refreshAction} />
+          backLabel={detail ? 'Back to inbox' : rootBackLabel} />
       </View>
       <ScrollView
         key={detail ? entryKey(detail) : 'message-list'}
@@ -184,9 +199,20 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
         contentInsetAdjustmentBehavior="never"
         onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
         onContentSizeChange={(_width, height) => setContentHeight(height)}
-        scrollEnabled={needsScroll}
+        scrollEnabled={canRefresh || needsScroll}
         keyboardShouldPersistTaps="handled"
-        alwaysBounceVertical={false}
+        // Short iOS lists need a small vertical pull for native refresh; message details do not.
+        alwaysBounceVertical={canRefresh}
+        refreshControl={canRefresh ? (
+          <RefreshControl
+            accessibilityLabel="Refresh inbox"
+            enabled={busy === null || busy === 'refresh'}
+            refreshing={busy === 'refresh'}
+            onRefresh={() => void reload('refresh')}
+            tintColor={colors.accent}
+            colors={[colors.accent]}
+          />
+        ) : undefined}
         alwaysBounceHorizontal={false}
         overScrollMode="auto"
       >
@@ -199,14 +225,12 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
                 <DecisionNoticeAppeal notice={detail.notice} client={client} signal={focus.current?.signal}
                   onAppealed={() => setDecisions((current) => current?.map((notice) =>
                     notice.id === detail.id ? { ...notice, appealed: true } : notice) ?? null)} />
-              ) : <Text style={styles.body}>{detail.body}</Text>}
+              ) : detail.kind === 'support' ? <PrivateSupportInboxDetail key={detail.id} client={client} reference={detail.id} />
+                : <Text style={styles.body}>{detail.body}</Text>}
               {readErrorId === entryKey(detail) && detail.readAt === null ? (
-                <>
-                  <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>Couldn’t mark the message as read.</Text>
-                  <Pressable accessibilityRole="button" disabled={busy !== null} style={({ pressed }) => [styles.action, pressed && pressedFeedback]} onPress={() => void markRead(detail)}>
-                    <Text style={styles.actionText}>Retry marking as read</Text>
-                  </Pressable>
-                </>
+                <RiderStatusBanner tone="error" message="Couldn’t mark the message as read."
+                  action={{ label: 'Retry marking as read', text: 'Retry marking as read',
+                    disabled: busy !== null, onPress: () => void markRead(detail) }} />
               ) : null}
             </View>
           </>
@@ -214,26 +238,28 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
           <>
             {loading ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading inbox" /> : null}
             {!riderId ? <Text style={styles.secondary}>Sign in to view your inbox.</Text> : null}
-            {error || decisionError ? (
-              <View style={[menuChrome.card, styles.card]}>
-                {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
-                {decisionError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{decisionError}</Text> : null}
-              </View>
+            {error || decisionError || supportError ? (
+              <RiderStatusBanner tone="error" message={[error, decisionError, supportError].filter(Boolean).join(' ')}
+                action={{ label: 'Refresh inbox', text: 'Refresh inbox', disabled: busy !== null,
+                  onPress: () => void reload() }} />
             ) : null}
-            {snapshot && decisions && items.length === 0 && !error && !decisionError ? (
-              <View style={[menuChrome.card, styles.card]}><Text style={styles.title}>No messages yet.</Text></View>
+            {snapshot && decisions && items.length === 0 && !error && !decisionError && !supportError ? (
+              <View style={[menuChrome.card, styles.card]}>
+                <Text style={styles.title}>No messages yet.</Text>
+                <Text style={styles.secondary}>Updates and account messages will appear here.</Text>
+              </View>
             ) : null}
             {items.length ? (
               <View style={menuChrome.card}>
                 {items.map((item, index) => {
-                  const unread = item.readAt === null;
+                  const unread = item.kind !== 'support' && item.readAt === null;
                   const disabled = unread && busy !== null;
                   const context = messageContext(item);
                   return (
                     <Pressable
                       key={entryKey(item)}
                       accessibilityRole="button"
-                      accessibilityLabel={`${item.title}, ${context}, ${unread ? 'Unread' : 'Read'}`}
+                      accessibilityLabel={`${item.title}, ${context}${item.kind === 'support' ? '' : unread ? ', Unread' : ', Read'}`}
                       accessibilityState={{ disabled, busy: busy === entryKey(item) }}
                       disabled={disabled}
                       onPress={() => openMessage(item)}
@@ -259,7 +285,7 @@ function InboxContent({ riderId, client, onBack }: { riderId: string; client: Re
 
 function messageContext(item: InboxEntry): string {
   if (item.kind === 'decision') return `Account decision · ${noticeDate(item.startsAt)}`;
-  const kind = item.kind === 'offer' ? 'Offer' : 'Update';
+  const kind = item.kind === 'offer' ? 'Offer' : item.kind === 'support' ? 'Private support' : 'Update';
   const date = displayDate(item.startsAt);
   return date ? `${kind} · ${date}` : kind;
 }
@@ -278,7 +304,4 @@ const styles = StyleSheet.create({
   rowCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
   body: { ...type.body, color: colors.textPrimary },
   secondary: { ...type.caption, color: colors.textSecondary },
-  error: { ...type.body, color: colors.danger },
-  action: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: MIN_TOUCH_TARGET },
-  actionText: { ...type.button, color: colors.accentInk },
 });

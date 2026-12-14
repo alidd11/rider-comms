@@ -144,7 +144,6 @@ assert.throws(() => fromValhallaTrip({trip:{...valhalla.trip,legs:[{shape:'????'
 assert.equal(VALHALLA_MOTORCYCLE_ROUTING_ENABLED, false);
 // This must remain an offline-only research module. Neither the installed PWA
 // nor the static beta launcher may import the routing request constructor.
-assert.doesNotMatch(read('../docs/app.js'), /draftValhallaMotorcycleRequest/);
 assert.doesNotMatch(read('../docs/map-beta/index.html'), /draftValhallaMotorcycleRequest/);
 assert.doesNotMatch(read('../docs/map-beta/preview.mjs'), /draftValhallaMotorcycleRequest/);
 assert.equal(MAX_RESEARCH_ROUTE_LOCATIONS, 8);
@@ -202,37 +201,12 @@ for (const bad of [
   { vehicleCategory: 'scooter', coordinates: researchInput.coordinates, scooterTopSpeedKph: '100' },
 ]) assert.throws(() => draftValhallaMotorcycleRequest(bad));
 
-const webSettings = read('../docs/app/10-settings.js');
 const nativeSettings = read('../mobile/src/screens/SettingsScreen.tsx');
 const nativeClient = read('../mobile/src/api/client.ts');
 const betaHtml = read('../docs/map-beta/index.html');
-assert.match(webSettings, /fresh\?\.role !== 'admin'/);
-assert.match(webSettings, /apiFetch\('GET', '\/admin\/me'\)/);
-assert.match(webSettings, /window\.RiderMovementSafety\.isLockedForSafety/);
 assert.match(nativeSettings, /access\.role === 'admin'/);
 assert.match(nativeSettings, /access\.role !== 'admin'/);
 assert.match(nativeClient, /getStaffAccess\(\).*\/admin\/me/);
-const pwaHtml = read('../docs/index.html');
-const pwaBundle = read('../docs/app.js');
-const pwaStyles = read('../docs/app.css');
-assert.match(pwaHtml, /frame-src 'self' https:\/\/\*\.google\.com/);
-// The admin check disables the clicked button before opening the modal;
-// activeElement may have become <body>. Pass the original button explicitly
-// so close/cancel always restores focus to the correct Settings control.
-assert.match(webSettings, /function openEmbeddedMapBeta\(trigger\)/);
-assert.match(webSettings, /openEmbeddedMapBeta\(button\);/);
-assert.match(pwaBundle, /openEmbeddedMapBeta\(button\);/);
-assert.doesNotMatch(webSettings, /const trigger = document\.activeElement;/);
-assert.match(pwaBundle, /frame\.removeAttribute\('src'\)/);
-assert.match(pwaBundle, /event\.source === frame\.contentWindow/);
-assert.ok(pwaBundle.includes('sandbox="allow-scripts"'), 'The beta iframe must have opaque-origin sandbox');
-assert.ok(pwaBundle.includes("event.origin === 'null'"), 'Only opaque-origin messages allowed');
-assert.ok(pwaBundle.includes("session?.token !== tokenAtOpen"), 'Session switch must close beta');
-assert.ok(pwaBundle.includes('window.clearInterval(roleTimer)'), 'Role timer must be cleaned up');
-assert.ok(pwaBundle.includes("dialog.addEventListener('cancel'"), 'Native dialog cancel must call the common cleanup path');
-assert.ok(pwaBundle.includes("event.stopPropagation();"), 'Modal must prevent Escape reaching Settings');
-assert.ok(read('../docs/app/18-map-init-events.js').includes("$('#riderMapBetaDialog')?.open"), 'Settings must yield keyboard to topmost dialog');
-assert.ok(pwaBundle.includes("window.removeEventListener('storage', onStorage)"), 'Session listener must be removed on close');
 assert.ok(betaHtml.includes("event.source !== mapFrame?.contentWindow"), 'Nested frame messages require source verification');
 assert.ok(betaHtml.includes("event.origin !== 'null'"), 'Nested frame messages require opaque-origin verification');
 assert.ok(js.includes("event.key !== 'Escape'"), 'Sandbox must relay Escape to parent launcher');
@@ -247,7 +221,6 @@ assert.doesNotMatch(betaHtml, /<script[^>]+src=/i, 'Top-level launcher may never
 assert.doesNotMatch(betaHtml, /<link[^>]+unpkg/, 'Top-level launcher may never import third-party styles');
 assert.ok(betaHtml.includes('__RIDER_MAPS_PAYLOAD_HASH__'), 'CSP must validate preview bundle');
 assert.ok(read('../docs/map-beta/preview.mjs').includes('parent.postMessage'), 'Preview must signal close');
-assert.match(pwaStyles, /\.rider-map-beta-dialog/);
 assert.match(read('../docs/map-beta/preview.mjs'), /rider-comms-close-map-beta/);
 assert.match(js, /window\.addEventListener\('keydown'/,
   'Map child must capture Escape before the map renderer keyboard handlers');
@@ -255,9 +228,6 @@ assert.match(js, /document\.documentElement\.dataset\.escapeRelayReady = 'true'/
   'Nested sandbox must mark Escape relay readiness only after installing the listener');
 assert.match(betaHtml, /document\.documentElement\.dataset\.escapeRelayReady = 'true'/,
   'Public launcher must mark its relay readiness after message forwarding is live');
-assert.match(read('../tests/visual/settings-account.spec.js'), /data-escape-relay-ready/,
-  'Escape regression must await sandbox relay setup instead of only map markup');
-assert.doesNotMatch(pwaBundle.slice(pwaBundle.indexOf('function openEmbeddedMapBeta'), pwaBundle.indexOf('async function revealAdminMapBeta')), /google\.maps|Google Directions|Google Places/);
 assert.match(betaHtml, /Use classic map/);
 assert.match(betaHtml, /id="retryMapBeta"/, 'Map preview must offer manual, isolated retry');
 assert.match(betaHtml, /mapFrame\.srcdoc = mapFrame\.srcdoc/, 'Retry must reuse the fixed sandbox payload');

@@ -15,6 +15,9 @@ import { FASTER_ROUTE_CHECK_MS, parseRideHistory, rideHistoryStorageKey } from '
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { saveGuidedRideHistory } from '../../src/ride/rideHistory';
 import { FOREGROUND_ONLY_NAVIGATION_NOTICE, NAVIGATION_KEEP_AWAKE_TAG, useInAppNavigation } from '../../src/screens/useInAppNavigation';
+import { useHazardReports } from '../../src/screens/useHazardReports';
+import { useNavigationSummary } from '../../src/screens/useNavigationSummary';
+import type { HazardReport } from '@rider-comms/shared';
 import { CURATED_ROUTES } from '../../src/routes/curatedRoutes';
 
 const mockSpeakNavigationPrompt = jest.fn();
@@ -114,7 +117,8 @@ function fakeMap() {
 }
 
 interface Props {
-  client: { getDrivingRoute: jest.Mock; getCyclingRoute?: jest.Mock };
+  client: { getDrivingRoute: jest.Mock; getCyclingRoute?: jest.Mock; getNearbyHazards?: jest.Mock };
+  hazardLocationRef?: { current: { lat: number; lon: number } | null };
   mode?: 'drive' | 'cycle';
   mapRef: { current: ReturnType<typeof fakeMap> | null };
   mapReady: boolean;
@@ -151,29 +155,37 @@ async function renderNavigation(overrides: Partial<Props> = {}) {
   };
 
   return { props, ...await renderHook(
-    (p: Props) => useInAppNavigation(
-      p.client as unknown as RiderCommsClient,
-      p.mapRef as never,
-      p.mapReady,
-      p.reduceMotionEnabled,
-      INSETS,
-      SPACING,
-      800,
-      p.navigationBannerHeight ?? 96,
-      72,
-      'km',
-      p.currentLocation,
-      p.currentLocationAccuracyRef,
-      p.requestCurrentLocation,
-      p.setCurrentLocation,
-      p.setSelectedPlace,
-      p.setNavigationTarget,
-      p.setSelectedHazardId,
-      p.routeAvoidance,
-      true,
-      p.lockedForStopEditing,
-      p.mode,
-    ),
+    (p: Props) => {
+      const hazardLocationRef = p.hazardLocationRef ?? { current: null };
+      const { hazards } = useHazardReports(p.client as unknown as RiderCommsClient, Boolean(p.hazardLocationRef),
+        hazardLocationRef, p.requestCurrentLocation);
+      const navigation = useInAppNavigation(
+        p.client as unknown as RiderCommsClient,
+        p.mapRef as never,
+        p.mapReady,
+        p.reduceMotionEnabled,
+        INSETS,
+        SPACING,
+        800,
+        p.navigationBannerHeight ?? 96,
+        72,
+        'km',
+        p.currentLocation,
+        p.currentLocationAccuracyRef,
+        p.requestCurrentLocation,
+        p.setCurrentLocation,
+        p.setSelectedPlace,
+        p.setNavigationTarget,
+        p.setSelectedHazardId,
+        p.routeAvoidance,
+        true,
+        p.lockedForStopEditing,
+        p.mode,
+      );
+      const { navigationRoadAlerts } = useNavigationSummary(navigation.activeRoute, navigation.navigationStepIndex,
+        navigation.navigationDestination, hazardLocationRef.current, navigation.navigationNotice, hazards, 5);
+      return { ...navigation, navigationRoadAlerts };
+    },
     { initialProps: props },
   ) };
 }
@@ -311,8 +323,8 @@ test('a GPS fix updates location, accuracy and speed', async () => {
 
   await sendFix(51.5005, -0.1, 7.5);
 
-  expect(props.setCurrentLocation).toHaveBeenLastCalledWith({ lat: 51.5005, lon: -0.1 });
-  expect(props.currentLocationAccuracyRef.current).toBe(5);
+  expect(props.setCurrentLocation).toHaveBeenLastCalledWith(expect.objectContaining({ lat: 51.5005, lon: -0.1 }));
+  expect(props.setCurrentLocation).toHaveBeenLastCalledWith(expect.objectContaining({ accuracyMeters: 5 }));
   expect(result.current.navigationSpeedMps).toBe(7.5);
 
   await sendFix(51.5006, -0.1, -1);
@@ -743,7 +755,13 @@ test('a stop still being asked for when the route starts (Ride Safe) fails quiet
   let removed = true;
   await act(async () => { removed = await result.current.removeRoutePreviewStop(); });
   expect(removed).toBe(false);
-  expect(Alert.alert).toHaveBeenCalledWith('Couldn’t remove the stop', 'The route shown is unchanged. Try again.');
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(result.current.routePreviewStopIssue).toEqual({
+    action: 'remove', index: 0, message: 'Couldn’t remove the stop. The route shown is unchanged. Try again.',
+  });
+  expect(result.current.routePreview?.stop?.label).toBe('Shell');
+  await act(async () => { result.current.dismissRoutePreviewStopIssue(); });
+  expect(result.current.routePreviewStopIssue).toBeNull();
 });
 
 test('a stop not wanted after all is skipped: the route goes straight on from here', async () => {
@@ -817,6 +835,65 @@ test('reroutes only after staying off route for the grace period', async () => {
   // The new route restarts the GPS feed, but the prompt audio session stays up.
   expect(mockReleaseNavigationAudioSession).not.toHaveBeenCalled();
   expect(mockAcquireNavigationAudioSession).toHaveBeenCalledTimes(1);
+});
+
+test.each(['late success', 'abort', 'HTTP 500'] as const)('iOS reroute keeps guidance independent of an overlapping nearby-hazard %s', async (outcome) => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const origin = { lat: 51.5005, lon: -0.103 };
+  const turn = { lat: 51.503, lon: -0.103 };
+  const alternate: InAppNavigationRoute = {
+    ...ROUTE,
+    coordinates: [origin, turn, DESTINATION],
+    steps: [
+      { ...ROUTE.steps[0]!, start: origin, end: turn, coordinates: [origin, turn] },
+      { ...ROUTE.steps[1]!, start: turn, end: DESTINATION, coordinates: [turn, DESTINATION] },
+    ],
+  };
+  const hazard = (id: string, lon: number): HazardReport => ({
+    id, lat: 51.5012, lon, type: 'road_closure', reportedBy: 'fixture',
+    createdAt: Date.now(), expiresAt: Date.now() + 5 * 60_000, confirmations: 0, denials: 0,
+  });
+  const oldHazard = hazard('old-way', -0.1);
+  const alternateHazard = hazard('alternate-way', origin.lon);
+  let resolveOverlap!: (data: { hazards: HazardReport[] }) => void;
+  let rejectOverlap!: (error: Error) => void;
+  const overlap = new Promise<{ hazards: HazardReport[] }>((yes, no) => { resolveOverlap = yes; rejectOverlap = no; });
+  const client = {
+    getDrivingRoute: jest.fn().mockResolvedValueOnce(ROUTE).mockResolvedValueOnce(alternate),
+    getNearbyHazards: jest.fn().mockReturnValueOnce(overlap).mockResolvedValue({ hazards: [oldHazard, alternateHazard, alternateHazard] }),
+  };
+  const hazardLocationRef = { current: { ...ROUTE.coordinates[0]! } };
+  const { result } = await startNavigation({ client, hazardLocationRef,
+    setCurrentLocation: jest.fn((fix) => { hazardLocationRef.current = fix; }) });
+  expect(result.current.activeRoute).toBe(ROUTE);
+  expect(client.getNearbyHazards).toHaveBeenCalledTimes(1);
+
+  await sendFix(origin.lat, origin.lon);
+  await act(async () => { jest.advanceTimersByTime(11_000); });
+  await sendFix(origin.lat, origin.lon);
+  expect(client.getDrivingRoute).toHaveBeenCalledTimes(2);
+  expect(result.current.activeRoute).toBe(alternate);
+  expect(result.current.navigationNotice).toBe('Route updated.');
+  expect(result.current.navigationRoadAlerts).toEqual([]);
+  expect(client.getNearbyHazards).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    if (outcome === 'late success') resolveOverlap({ hazards: [oldHazard] });
+    else rejectOverlap(outcome === 'HTTP 500' ? new ApiError(500, null) : Object.assign(new Error('aborted'), { name: 'AbortError' }));
+  });
+  expect(result.current.activeRoute).toBe(alternate);
+  expect(result.current.navigationNotice).toBe('Route updated.');
+  expect(result.current.navigationRoadAlerts).toEqual([]);
+
+  // The regular nearby refresh stays independent, using fresh GPS rather
+  // than making an extra route-corridor request on every route commit.
+  await act(async () => { jest.advanceTimersByTime(49_000); });
+  await sendFix(origin.lat + 0.0001, origin.lon);
+  expect(client.getNearbyHazards).toHaveBeenCalledTimes(2);
+  expect(client.getNearbyHazards).toHaveBeenLastCalledWith(origin.lat, origin.lon);
+  expect(result.current.activeRoute).toBe(alternate);
+  expect(result.current.navigationRoadAlerts.map(({ hazard: item }) => item.id)).toEqual(['alternate-way']);
+  expect(mockSpeakNavigationPrompt.mock.calls.filter(([prompt]) => prompt === 'Rerouting.')).toHaveLength(1);
 });
 
 test.each(['ios', 'android'] as const)('%s handles a reliable parallel-street miss in the iOS corridor only', async (platform) => {
@@ -952,13 +1029,14 @@ test('ignores a late GPS permission result from a finished route', async () => {
   expect(result.current.navigationNotice).toBe('You’ve arrived.');
 });
 
-test('reports removed location permission when the GPS watcher fails', async () => {
+test.each(['ios', 'android'] as const)('reports removed location permission on %s when the GPS watcher fails', async (platform) => {
+  jest.replaceProperty(Platform, 'OS', platform);
   mockWatchNavigationLocation.mockImplementation(async () => { throw new Error('denied'); });
   mockGetForegroundPermissionsAsync.mockResolvedValue({ granted: false });
   const { result, props } = await startNavigation({ currentLocationAccuracyRef: { current: 12 } });
 
   expect(result.current.navigationNotice).toBe(NAV_GPS_PERMISSION_NOTICE);
-  expect(props.currentLocationAccuracyRef.current).toBeNull();
+  expect(props.currentLocationAccuracyRef.current).toBe(platform === 'ios' ? 12 : null);
   expect(result.current.navigationSpeedMps).toBeNull();
 });
 
@@ -1201,7 +1279,7 @@ test('places the navigation puck on the route and ahead of a late fix', async ()
     } as never);
   });
   // Off-route checks still see the raw fix.
-  expect(props.setCurrentLocation).toHaveBeenLastCalledWith({ lat: 51.501, lon: -0.09988 });
+  expect(props.setCurrentLocation).toHaveBeenLastCalledWith(expect.objectContaining({ lat: 51.501, lon: -0.09988 }));
   const puck = result.current.navigationPuck!;
   expect(puck.glideMs).toBe(1000);
   // Snapped onto the road...
@@ -1465,6 +1543,23 @@ test('a failed complete scenic-route request leaves navigation stopped', async (
   expect(result.current.navigationLoading).toBe(false);
 });
 
+test('failed iOS scenic calculation passes the detail to the shared banner, with no partial route or modal', async () => {
+  const onFailure = jest.fn();
+  const getDrivingRoute = jest.fn().mockRejectedValue(new Error('route unavailable'));
+  const { result } = await renderNavigation({ client: { getDrivingRoute } });
+  await act(async () => { await result.current.startCuratedNavigation(SCENIC_ROUTE, onFailure); });
+
+  expect(onFailure).toHaveBeenCalledTimes(1);
+  expect(onFailure).toHaveBeenCalledWith(
+    'Couldn’t calculate the full route through every planned stop. Check road conditions and try again.',
+  );
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(getDrivingRoute).toHaveBeenCalledTimes(1);
+  expect(result.current.activeRoute).toBeNull();
+  expect(result.current.curatedRemainingStops).toEqual([]);
+  expect(result.current.navigationLoading).toBe(false);
+});
+
 test('dismissed directions cannot reopen a preview or show a late error', async () => {
   let finish!: (route: InAppNavigationRoute) => void;
   const { result, props } = await renderNavigation();
@@ -1500,6 +1595,58 @@ test('a newer destination wins even if old directions complete first', async () 
   expect(result.current.navigationLoading).toBe(false);
 });
 
+
+test('iOS keeps the full route curve after the first matched fix when step geometry omits roundabout points', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const roundabout = [
+    { lat: 51.5017, lon: -0.1002 },
+    { lat: 51.5019, lon: -0.10035 },
+    { lat: 51.5021, lon: -0.1002 },
+  ];
+  const coordinates = [ROUTE.coordinates[0]!, ...roundabout, ...ROUTE.coordinates.slice(1)];
+  const route: InAppNavigationRoute = {
+    ...ROUTE, coordinates, traffic: [{ speed: 'slow', startIndex: 0, endIndex: coordinates.length - 1 }],
+  };
+  const { result } = await startNavigation({ client: { getDrivingRoute: jest.fn(async () => route) } });
+  expect(result.current.navigationRouteLine).toEqual(coordinates);
+  await sendFix(51.5005, -0.10006);
+  expect(result.current.navigationRouteLine?.[0]?.lat).toBeGreaterThan(51.5);
+  expect(result.current.navigationRouteLine?.slice(1)).toEqual(coordinates.slice(1));
+  const traffic = result.current.navigationTrafficLines[0]?.coordinates;
+  expect(traffic?.slice(1)).toEqual(coordinates.slice(1));
+  expect(traffic?.[0]?.lat).toBeCloseTo(result.current.navigationRouteLine?.[0]?.lat ?? 0, 8);
+  expect(traffic?.[0]?.lon).toBeCloseTo(result.current.navigationRouteLine?.[0]?.lon ?? 0, 8);
+});
+
+test('iOS keeps guidance on a wide roundabout curve but still reroutes after a real departure', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const west = -0.10068;
+  const coordinates = [
+    ROUTE.coordinates[0]!,
+    { lat: 51.5006, lon: -0.10030 },
+    { lat: 51.5010, lon: west },
+    { lat: 51.5016, lon: west },
+    ...ROUTE.coordinates.slice(1),
+  ];
+  const route: InAppNavigationRoute = {
+    ...ROUTE,
+    coordinates,
+    steps: [{ ...ROUTE.steps[0]!, instruction: 'At the roundabout, take the second exit', maneuver: 'roundabout-right' }, ...ROUTE.steps.slice(1)],
+  };
+  const client = { getDrivingRoute: jest.fn(async () => route) };
+  await startNavigation({ client });
+  await sendFix(51.5009, -0.100585, 8, 320);
+  await act(async () => { jest.advanceTimersByTime(2_000); });
+  await sendFix(51.50105, west);
+  await act(async () => { jest.advanceTimersByTime(6_100); });
+  await sendFix(51.50148, west);
+  expect(client.getDrivingRoute).toHaveBeenCalledTimes(1);
+
+  await sendFix(51.50148, -0.102);
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  await sendFix(51.5017, -0.102);
+  expect(client.getDrivingRoute).toHaveBeenCalledTimes(2);
+});
 
 test('iOS stale background fixes cannot clear the GPS warning or restore an old speed', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
@@ -1676,7 +1823,7 @@ test('changing the guidance banner height does not restart the active GPS feed',
   expect(mockWatchNavigationLocation).toHaveBeenCalledTimes(1);
   expect(mockRemove).not.toHaveBeenCalled();
   await sendFix(51.5006, -0.1);
-  expect(props.setCurrentLocation).toHaveBeenLastCalledWith({ lat: 51.5006, lon: -0.1 });
+  expect(props.setCurrentLocation).toHaveBeenLastCalledWith(expect.objectContaining({ lat: 51.5006, lon: -0.1 }));
 });
 
 test('iOS fits a long preview once the map becomes ready and does not snap back on rerenders', async () => {
@@ -1738,4 +1885,53 @@ test('No motorways remains strict when editing stops after Start', async () => {
     { lat: 51.5, lon: -0.1 }, DESTINATION, { highways: true, tolls: false, ferries: false },
     { lat: 51.502, lon: -0.099, label: 'Coffee' },
   );
+});
+
+test('parked iPhone route plan failures go back to the owning Directions control, not an alert', async () => {
+  const onFailure = jest.fn();
+  const client = { getDrivingRoute: jest.fn().mockRejectedValue(new ApiError(404, { error: 'directions_no_route' })) };
+  const { result } = await renderNavigation({ client });
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION, { onFailure }); });
+  expect(onFailure).toHaveBeenCalledWith('No driving route was found for that destination.');
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(result.current.navigationLoading).toBe(false);
+  expect(result.current.routePreview).toBeNull();
+});
+
+test('iPhone route planning uses the refreshed origin instead of the old map position', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await renderNavigation();
+  const newOrigin = { lat: 51.501, lon: -0.101 };
+  const resolveOrigin = jest.fn(async () => newOrigin);
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION, { resolveOrigin }); });
+  expect(props.client.getDrivingRoute.mock.calls[0]?.slice(0, 2)).toEqual([newOrigin, DESTINATION]);
+  expect(props.requestCurrentLocation).not.toHaveBeenCalled();
+  expect(result.current.routePreview?.target).toEqual(DESTINATION);
+});
+
+test('iPhone route planning reports a missing fresh fix without planning from the old dot', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await renderNavigation();
+  const onFailure = jest.fn();
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION, { resolveOrigin: async () => null, onFailure }); });
+  expect(onFailure).toHaveBeenCalledWith('Couldn’t confirm your current location. Try again when you have a GPS signal.');
+  expect(props.client.getDrivingRoute).not.toHaveBeenCalled();
+  expect(result.current.navigationLoading).toBe(false);
+  expect(result.current.routePreview).toBeNull();
+});
+
+test('cancelling iPhone route planning discards a fix that resolves after cancellation', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await renderNavigation();
+  let complete!: (origin: { lat: number; lon: number }) => void;
+  const resolveOrigin = () => new Promise<{ lat: number; lon: number }>(resolve => { complete = resolve; });
+  const onFailure = jest.fn();
+  let planning!: Promise<void>;
+  await act(async () => { planning = result.current.startInAppNavigation(DESTINATION, { resolveOrigin, onFailure }); });
+  expect(result.current.navigationLoading).toBe(true);
+  await act(async () => { result.current.closeRoutePreview(); });
+  await act(async () => { complete({ lat: 51.501, lon: -0.101 }); await planning; });
+  expect(props.client.getDrivingRoute).not.toHaveBeenCalled();
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(result.current.navigationLoading).toBe(false);
 });

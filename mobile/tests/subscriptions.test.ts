@@ -4,6 +4,9 @@ import type { BillingStatus } from '@rider-comms/shared';
 import { PLAN_INFO, isPaidTier, planOptions, renewalLabel } from '../src/settings/plans.ts';
 import {
   linkedElsewhereMessage,
+  canStartStorePurchase,
+  confirmedAnnualProduct,
+  createPurchaseVerifier,
   PRODUCT_IDS,
   productIdsFor,
   purchaseToReplace,
@@ -243,4 +246,38 @@ describe('changing plan on Google Play', () => {
     assert.equal(purchaseToReplace([purchase()], 'premium_plus'), null);
     assert.equal(purchaseToReplace([], 'premium'), null);
   });
+});
+
+
+it('never starts native billing without an enabled store and a non-empty account token', () => {
+  const enabled = { ...FREE, purchasesEnabledByPlatform: { apple: true, google: false } };
+  assert.equal(canStartStorePurchase(enabled, 'apple'), true);
+  assert.equal(canStartStorePurchase(enabled, 'google'), false);
+  assert.equal(canStartStorePurchase(enabled, null), false);
+  assert.equal(canStartStorePurchase(null, 'apple'), false);
+  assert.equal(canStartStorePurchase({ ...enabled, appAccountToken: ' ' }, 'apple'), false);
+});
+
+it('only surfaces an annual plan once StoreKit proves the expected pricing, duration and group', () => {
+  const annual = 'premium_annual';
+  const price = { [annual]: '£29.99' };
+  const terms = {
+    premium_monthly: { period: 'month', groupId: 'test-group' },
+    premium_plus_monthly: { period: 'month', groupId: 'test-group' },
+    [annual]: { period: 'year', groupId: 'test-group' },
+  } as const;
+  assert.equal(confirmedAnnualProduct(annual, price, terms), true);
+  assert.equal(confirmedAnnualProduct(annual, {}, terms), false);
+  assert.equal(confirmedAnnualProduct('unknown_annual', price, terms), false);
+  assert.equal(confirmedAnnualProduct(annual, price, { ...terms, premium_plus_monthly: { period: 'month', groupId: 'other' } }), false);
+  assert.equal(confirmedAnnualProduct(annual, price, { ...terms, [annual]: { period: 'month', groupId: 'test-group' } }), false);
+});
+
+it('keeps unsupported transactions out of the shared server-verification queue', async () => {
+  const store = fakeStore();
+  const api = fakeApi(() => PREMIUM);
+  const verify = createPurchaseVerifier(store, api);
+  assert.equal((await verify(purchase({ productId: 'unrelated_item' }))).kind, 'ignored');
+  assert.deepEqual(api.requests, []);
+  assert.deepEqual(store.finished, []);
 });

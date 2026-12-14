@@ -7,7 +7,7 @@ import * as React from 'react';
 import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { API_BASE_URL } from '../config';
 import { colors, MIN_TOUCH_TARGET, spacing } from '../theme';
 

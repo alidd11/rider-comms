@@ -15,7 +15,7 @@ presence nearby, hazard reports, messaging and navigation. This policy
 explains what personal data we collect, why, who we share it with, how long we
 keep it and your choices.
 
-Contact: [support email] · [postal address] · [Data Protection Officer or EU/UK
+Contact: [BTS Labs support form](https://btslabs.co.uk/support/#help-contact-title) · [postal address] · [Data Protection Officer or EU/UK
 representative, if required]
 
 ## What we collect and why
@@ -142,7 +142,7 @@ Summary of our retention schedule:
 - **Delete your account** in Settings. This permanently deletes your account
   and associated data straight away, except safety reports, moderation
   decisions and backups, as above. If your
-  account is suspended and you can't sign in, contact [support email] to
+  account is suspended and you can't sign in, use the [BTS Labs support form](https://btslabs.co.uk/support/#help-contact-title) to
   request deletion.
 - Depending on where you live, you may have rights to access, correct,
   export, restrict or object to processing of your data, and to complain to
@@ -153,7 +153,7 @@ Summary of our retention schedule:
 
 Reports are reviewed by our moderators. We may suspend accounts that break our
 [Terms](TERMS_DRAFT.md) and [Community Guidelines](COMMUNITY_GUIDELINES.md). We review reports within 24 hours. A suspension revokes all sign-ins. Decisions are
-logged, and you can appeal by contacting [support email].
+logged, and you can appeal through the [BTS Labs support form](https://btslabs.co.uk/support/#help-contact-title).
 
 ## Security
 

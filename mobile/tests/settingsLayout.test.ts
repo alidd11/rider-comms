@@ -13,7 +13,7 @@ assert.match(settingsScreenSource, /page === 'notifications' \? <><Notifications
 describe('Settings mockup contract', () => {
   it('has a root of categories, each opening its own page', () => {
     const root = settingsSource.slice(settingsSource.indexOf('export function SettingsScreen()'), settingsSource.indexOf('function GeneralPage('));
-    const categories = ['title="General"', 'title="Map & navigation"', 'title="Voice and sound"', 'title="Notifications"', 'title="Riding"', 'title="Ride Safe"', 'title="Vehicle details"', 'title="Account"', 'title="Account and login"', 'title="Privacy"', 'title="Your plan"', 'title="Help & Support"'];
+    const categories = ['title="General"', 'title="Map & navigation"', 'title="Voice and sound"', 'title="Notifications"', 'title="Riding"', 'title="Ride Safe"', 'title="Vehicle details"', 'title="Account"', 'title="Account and login"', 'title="Privacy"', 'title="Store"', 'title="Help & Support"'];
     let cursor = -1;
     for (const label of categories) {
       const next = root.indexOf(label, cursor + 1);
@@ -23,7 +23,7 @@ describe('Settings mockup contract', () => {
     assert.equal((root.match(/<CategoryRow /g) ?? []).length, 10);
     // The root shows the current choice where there is one.
     assert.match(root, /title="Vehicle details" value=\{riderVehicleSummary\(riderVehicle, Platform\.OS\)\} spokenValue=\{riderVehicleLabel\(riderVehicle, Platform\.OS\)\}/);
-    assert.match(root, /title="Your plan" value=\{PLAN_INFO\[zoneTier\]\.name\} onPress=\{\(\) => navigation\.push\('Billing'\)\}/);
+    assert.match(root, /title="Store" value=\{PLAN_INFO\[zoneTier\]\.name\} onPress=\{\(\) => navigation\.push\('Billing'\)\}/);
     // The version is on the About page, not under the list.
     assert.doesNotMatch(root, /Version \{appVersion\}/);
     // The pages, in the same order as the PWA's.
@@ -54,10 +54,11 @@ describe('Settings mockup contract', () => {
     assert.match(pages, /title="Delete account" danger chevron=\{false\}/);
   assert.match(pages, /Account deletion is permanent\. See the Privacy Policy for details on what may be retained\./);
   assert.doesNotMatch(pages, /permanently removes it and its data straight away/);
-    // Sub-pages have back and an X that closes every Settings level.
+    // Back follows the stack; the iPhone only offers Close for a distinct
+    // Settings shortcut (the stack permutations are covered in Jest).
     assert.match(settingsSource, /const fromMenu = MENU_PAGES\.has\(page\)/);
-    assert.match(settingsSource, /usesInsetSettings && fromMenu \? undefined\s+: fromMenu \? \(\) => navigation\.popToTop\(\) : \(\) => navigation\.popTo\('Settings'\)/);
-    assert.match(settingsSource, /onClose=\{close\}/);
+    assert.match(settingsSource, /navigation\.popTo\('Settings'\)/);
+    assert.match(settingsSource, /onBack=\{\(\) => navigation\.goBack\(\)\} onClose=\{close\}/);
     for (const old of ['Communication', 'Units & Preferences', 'accountHub', 'unitsPreferences']) {
       assert.ok(!settingsSource.includes(old), `Old Settings category still present: ${old}`);
     }
@@ -114,7 +115,9 @@ describe('Settings mockup contract', () => {
     assert.ok(!settingsSource.includes('<SettingsSheet'));
     assert.ok(!settingsSource.includes('setActiveSheet('));
     assert.match(settingsSource, /function MyProfilePage\(\)[\s\S]*title="Connected profiles"/);
-    assert.match(settingsSource, /function EditProfilePage\(\)[\s\S]*title="Avatar"[\s\S]*title="Name"[\s\S]*title="Connected profiles"/);
+    const edit = settingsSource.slice(settingsSource.indexOf('function EditProfilePage()'), settingsSource.indexOf('function EmailPage()'));
+    assert.match(edit, /title="Profile preview"[\s\S]*<RiderProfileIdentity[\s\S]*accessibilityLabel="Change profile avatar"/);
+    assert.match(edit, /title="Profile details"[\s\S]*accessibilityLabel="Rider name"[\s\S]*accessibilityLabel="Rider handle"[\s\S]*title="Connected profiles"/);
     assert.match(settingsSource, /function DevicesPage\(\)[\s\S]*Refresh devices/);
     assert.match(settingsSource, /function EmailPage\(\)[\s\S]*Resend verification email/);
     // No settings for features that don't work yet (App Review 2.1):

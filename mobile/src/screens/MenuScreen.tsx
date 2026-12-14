@@ -1,12 +1,14 @@
 import * as React from 'react';
 import { Linking, Platform, View, Text, Pressable, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation';
 import { useSettings } from '../settings/SettingsContext';
 import { PLAN_INFO } from '../settings/plans';
 import { RiderAvatar } from '../components/RiderAvatar';
+import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
+import { RiderProfileIdentity } from '../components/RiderProfileIdentity';
 import { menuChrome } from '../components/menuChrome';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { MenuSocialFooter } from '../components/MenuSocialFooter';
@@ -37,8 +39,15 @@ export function menuRideStats(history: readonly RideHistoryEntry[], unit: 'mi' |
   };
 }
 
-/** The last Rider Social access answer for each signed-in client. */
-const socialAccess = new WeakMap<object, boolean>();
+/** Only a current server answer can make the private link available.
+ * A null answer means this session has not confirmed access yet. */
+const socialAccess = new WeakMap<object, { riderId: string; allowed: boolean | null; check: number }>();
+const SOCIAL_LOADING_MS = 1_500;
+
+function isSocialAccessRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500
+    && error.status !== 408 && error.status !== 429;
+}
 
 function MenuRow({ icon, label, detail, divided = false, active = false, stackDetail = false, onPress, testID }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
@@ -103,22 +112,46 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
   const { activeRide } = useRide();
   const { incomingRequests, unreadMessageCount } = useFriends();
   const friendsCount = incomingRequests.length + unreadMessageCount;
-  // Rider Social is listed only for riders the server lets in. The last
-  // answer for this session shows straight away, so the row doesn't flicker
-  // while the check runs; a refusal removes it, a lost connection doesn't.
-  const [socialAllowed, setSocialAllowed] = React.useState(() => socialAccess.get(client) === true);
+  // The last answer for this rider and client remains valid across Menu
+  // remounts until the server refuses it; a cold check starts without a link.
+  const [socialResult, setSocialResult] = React.useState(() => {
+    const cached = socialAccess.get(client);
+    return { client, riderId, allowed: cached && cached.riderId === riderId ? cached.allowed : null };
+  });
+  const socialMatchesAccount = socialResult.client === client && socialResult.riderId === riderId;
+  const socialAllowed = Boolean(riderId && socialMatchesAccount && socialResult.allowed === true);
+  const socialChecking = Boolean(riderId && (!socialMatchesAccount || socialResult.allowed === null));
   React.useEffect(() => {
+    if (!riderId) return;
     let live = true;
-    client.getSocialBootstrap().then(() => {
-      socialAccess.set(client, true);
-      if (live) setSocialAllowed(true);
+    const previous = socialAccess.get(client);
+    const entry = previous?.riderId === riderId ? previous : { riderId, allowed: null, check: 0 };
+    const check = ++entry.check;
+    socialAccess.set(client, entry);
+    setSocialResult(current => current.client === client && current.riderId === riderId && current.allowed === entry.allowed
+      ? current : { client, riderId, allowed: entry.allowed });
+    const currentCheck = () => socialAccess.get(client) === entry && entry.check === check;
+    // Bound the neutral placeholder, not the request: only an actual
+    // positive answer can fill its slot, even if it arrives after the timer.
+    const finishColdLoading = () => {
+      if (live && currentCheck() && entry.allowed === null) setSocialResult({ client, riderId, allowed: false });
+    };
+    const loadingTimer = compactHistory && entry.allowed === null ? setTimeout(finishColdLoading, SOCIAL_LOADING_MS) : undefined;
+    function remember(allowed: boolean) {
+      if (!currentCheck()) return;
+      entry.allowed = allowed;
+      if (live) setSocialResult({ client, riderId, allowed });
+    }
+    client.getSocialBootstrap().then((result) => {
+      clearTimeout(loadingTimer);
+      remember(result?.entitlement === 'pilot' || result?.entitlement === 'beta');
     }, (error: unknown) => {
-      if (!(error instanceof ApiError)) return;
-      socialAccess.delete(client);
-      if (live) setSocialAllowed(false);
+      clearTimeout(loadingTimer);
+      if (isSocialAccessRefusal(error)) remember(false);
+      else finishColdLoading();
     });
-    return () => { live = false; };
-  }, [client]);
+    return () => { live = false; clearTimeout(loadingTimer); };
+  }, [client, riderId, compactHistory]);
 
   return (
     <View style={styles.container}>
@@ -164,25 +197,32 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             }}
             style={({ pressed }) => [styles.profileIdentity, compactHistory && styles.profileIdentityCompact, pressed && styles.rowPressed]}
           >
-            <View style={[styles.identityRow, compactHistory && styles.identityRowCompact]}>
-              <RiderAvatar avatarId={avatarId} size={compactHistory ? 48 : 40} />
-              <View style={styles.profileCopy}>
-                <Text numberOfLines={compactHistory ? undefined : 1} style={[menuChrome.profileName, compactHistory && styles.profileName]}>{displayName}</Text>
-                <Text numberOfLines={compactHistory ? undefined : 1} style={menuChrome.profileHandle}>{handle}</Text>
+            {compactHistory ? (
+              <RiderProfileIdentity avatarId={avatarId} avatarSize={stackMenuContent ? 48 : 56} displayName={displayName}
+                handle={handle} nameIsHeading={false} testID="menu-profile-identity"
+                action={<Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />} />
+            ) : (
+              <View style={styles.identityRow}>
+                <RiderAvatar avatarId={avatarId} size={40} />
+                <View style={styles.profileCopy}>
+                  <Text numberOfLines={1} style={menuChrome.profileName}>{displayName}</Text>
+                  <Text numberOfLines={1} style={menuChrome.profileHandle}>{handle}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />
               </View>
-              {!compactHistory && <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />}
-            </View>
+            )}
             {compactHistory && (
               <View style={styles.historyPreview} testID="menu-profile-history">
                 <View style={[menuChrome.iconTile, styles.lastRideGlyph]}>
-                  <Ionicons name={!latest ? 'time-outline' : latest.kind === 'guided_nearby' ? 'mic-outline' : latest.kind === 'guided' ? 'navigate-outline' : 'people-outline'} size={20} color={colors.accentInk} accessible={false} />
+                  {latest?.kind === 'guided_nearby'
+                    ? <NearbyRidersIcon size={20} color={colors.accentInk} />
+                    : <Ionicons name={!latest ? 'time-outline' : latest.kind === 'guided' ? 'navigate-outline' : 'people-outline'} size={20} color={colors.accentInk} accessible={false} />}
                 </View>
                 <View style={styles.profileCopy}>
                   <Text style={styles.sectionTitle}>{latest ? 'Last ride' : 'Recent rides'}</Text>
                   {latest ? <Text style={styles.rideDate}>{latestKind}</Text> : null}
                   <Text style={styles.rideDetails}>{latestDistance ? `${latestSummary} · ${latestDistance}` : latestSummary}</Text>
                 </View>
-                <Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />
               </View>
             )}
           </Pressable>
@@ -218,11 +258,12 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
         </View>
 
         <View style={[styles.navigationSections, compactHistory && styles.navigationSectionsCompact]}>
-          {riderId ? (
-            <View style={menuChrome.card}>
+          <View style={menuChrome.card}>
+            {riderId ? (
               <MenuRow icon="mail-outline" label="Inbox" testID="menu-member-inbox" onPress={() => navigation.navigate('MemberInbox')} />
-            </View>
-          ) : null}
+            ) : null}
+            <MenuRow icon="card-outline" label="Store" divided={Boolean(riderId)} stackDetail={stackMenuContent} testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
+          </View>
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Ride &amp; explore</Text>
             <View style={menuChrome.card}>
@@ -235,8 +276,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Account &amp; support</Text>
             <View style={menuChrome.card}>
-              <MenuRow icon="card-outline" label="Your plan" stackDetail={stackMenuContent} testID="menu-your-plan" detail={PLAN_INFO[zoneTier].name} onPress={() => navigation.navigate('Billing')} />
-              <MenuRow icon="settings-outline" label="Settings" divided onPress={() => navigation.navigate('Settings')} />
+              <MenuRow icon="settings-outline" label="Settings" onPress={() => navigation.navigate('Settings')} />
               <MenuRow icon="help-circle-outline" label="Help & Support" divided onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
             </View>
           </View>
@@ -247,7 +287,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             </View>
           ) : null}
         </View>
-        {compactHistory && <MenuSocialFooter showSocial={socialAllowed} />}
+        {compactHistory && <MenuSocialFooter key={riderId} showSocial={socialAllowed} checkingSocial={socialChecking} />}
       </ScrollView>
     </View>
   );
@@ -261,9 +301,7 @@ const styles = StyleSheet.create({
   profile: { marginTop: spacing.sm },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 12, paddingHorizontal: 12, paddingVertical: spacing.xs },
   profileIdentityCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingHorizontal: 12, paddingVertical: spacing.sm },
-  profileName: { fontWeight: '800', fontSize: 21, lineHeight: 26 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', flexGrow: 1 },
-  identityRowCompact: { gap: 12 },
   historyPreview: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   lastRideGlyph: { backgroundColor: colors.accentSoft },
   history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },

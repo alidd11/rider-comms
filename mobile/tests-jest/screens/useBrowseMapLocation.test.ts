@@ -76,3 +76,28 @@ test('clears the old dot on background and ignores watch samples predating the r
   await act(async () => { after(sample(12_000, 52.1)); });
   expect(result.current?.lat).toBe(52.1);
 });
+
+test('reuses the browse watch for repeated post-arrival stop samples without requesting permission', async () => {
+  permission.mockResolvedValue({ granted: true } as Location.LocationPermissionResponse);
+  const { result, rerender } = await renderHook(({ arrival }: { arrival: number | null }) => useBrowseMapLocation(true, arrival), {
+    initialProps: { arrival: null } as { arrival: number | null },
+  });
+  expect(watch.mock.calls[0]?.[0]).toMatchObject({ distanceInterval: 4 });
+  const arrival = Date.now();
+  await rerender({ arrival });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(watch.mock.calls[1]?.[0]).toMatchObject({ distanceInterval: 0, timeInterval: 1000 });
+  const receive = watch.mock.calls[1]![1];
+  const sample = (speed: number | null, timestamp: number) => ({
+    coords: { latitude: 51.6, longitude: -0.1, accuracy: 8, altitude: null, altitudeAccuracy: null, heading: null, speed },
+    timestamp,
+  });
+  await act(() => receive(sample(0, arrival - 1)));
+  expect(result.current).toBeNull();
+  await act(() => receive(sample(0, arrival)));
+  expect(result.current).toMatchObject({ speedMps: 0, timestamp: arrival });
+  expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  await rerender({ arrival: null });
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(watch.mock.calls[2]?.[0]).toMatchObject({ distanceInterval: 4 });
+});

@@ -6,11 +6,12 @@ type Access = 'checking' | 'permission' | 'unknown' | 'moving' | 'parked';
 const FRESH_MS = 5_000;
 const CONFIRM_MS = 6_000;
 
-/** An on-demand, foreground-only safety check for the music panel. It never
+/** An on-demand, foreground-only safety check for advanced music actions. It never
  * requests permission, persists a position or relies on the Ride Safe setting. */
-export function useParkedMusicAccess(close: () => void): Access {
+export function useParkedMusicAccess(close: () => void, enabled = true): Access {
   const [access, setAccess] = React.useState<Access>('checking');
   React.useEffect(() => {
+    if (!enabled) { setAccess('checking'); return; }
     let running = true;
     let watch: Location.LocationSubscription | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -68,6 +69,6 @@ export function useParkedMusicAccess(close: () => void): Access {
       }
     })();
     return () => { stop(); lifecycle.remove(); };
-  }, [close]);
-  return access;
+  }, [close, enabled]);
+  return enabled ? access : 'checking';
 }

@@ -1,8 +1,7 @@
 /**
  * The Rider Comms avatar collection and its artwork geometry, shared by the
  * native app, the backend's accepted IDs and any app on the same account
- * (Rider Social). docs/avatar-system.js mirrors this for the PWA, and
- * scripts/check-avatar-system.mjs fails CI if the two drift.
+ * (Rider Social). The avatar check verifies the native catalogue and backend IDs.
  */
 export type AvatarFamily = 'helmet' | 'motorbike' | 'car';
 
