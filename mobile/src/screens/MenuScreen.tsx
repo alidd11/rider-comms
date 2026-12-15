@@ -192,7 +192,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             testID="menu-profile-card"
             accessibilityLabel={compactHistory ? `Recent rides, ${displayName}, ${handle}, ${latestSummary}` : `View profile, ${displayName}, ${handle}`}
             onPress={() => {
-              if (compactHistory) navigation.navigate('RideHistory');
+              if (compactHistory) navigation.navigate('RideHistory', { fromMap: false });
               else navigation.navigate('SettingsPage', { page: 'myProfile' });
             }}
             style={({ pressed }) => [styles.profileIdentity, compactHistory && styles.profileIdentityCompact, pressed && styles.rowPressed]}

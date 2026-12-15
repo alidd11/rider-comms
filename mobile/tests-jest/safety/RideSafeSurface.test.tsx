@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { RideSafeSurface } from '../../src/safety/RideSafeSurface';
+import { RideSafeSurface } from '../../src/safety/RideSafeSurface.tsx';
 
 const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: mockNavigate }) }));

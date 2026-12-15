@@ -18,6 +18,7 @@ type Failure = 'permission' | 'location';
 /** An explicit iPhone browse-map camera action, independent of guidance and sharing. */
 export function useBrowseMapRecentre(
   enabled: boolean, foregroundFix: BrowseMapFix | null, onCentre: (fix: BrowseMapFix) => void, onFailure: (reason: Failure) => void,
+  maxAccuracy = Number.POSITIVE_INFINITY,
 ) {
   const [pending, setPending] = React.useState(false);
   const generation = React.useRef(0);
@@ -63,9 +64,10 @@ export function useBrowseMapRecentre(
 
   const recentre = React.useCallback(async () => {
     if (!latest.current.enabled || wasBackgrounded.current || inFlight.current) return;
-    const now = Date.now();
+    const usable = (fix: BrowseMapFix | null): fix is BrowseMapFix =>
+      freshBrowseRecentreFix(fix, foregroundSince.current, Date.now()) && fix.accuracy <= maxAccuracy;
     const cached = latest.current.foregroundFix;
-    if (freshBrowseRecentreFix(cached, foregroundSince.current, now)) {
+    if (maxAccuracy === Number.POSITIVE_INFINITY && usable(cached)) {
       latest.current.onCentre(cached);
       return;
     }
@@ -85,7 +87,7 @@ export function useBrowseMapRecentre(
         return;
       }
       const watchedAfterPermission = latest.current.foregroundFix;
-      if (freshBrowseRecentreFix(watchedAfterPermission, foregroundSince.current, Date.now())) {
+      if (usable(watchedAfterPermission)) {
         latest.current.onCentre(watchedAfterPermission);
         return;
       }
@@ -99,7 +101,7 @@ export function useBrowseMapRecentre(
           resolve(candidate);
         };
         const accept = (candidate: BrowseMapFix | null) => {
-          if (!isCurrent() || !freshBrowseRecentreFix(candidate, foregroundSince.current, Date.now())) return false;
+          if (!isCurrent() || !usable(candidate)) return false;
           finish(candidate);
           return true;
         };
@@ -135,7 +137,7 @@ export function useBrowseMapRecentre(
         setPending(false);
       }
     }
-  }, []);
+  }, [maxAccuracy]);
 
   return { pending, recentre };
 }

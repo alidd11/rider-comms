@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AppState, Linking, Text } from 'react-native';
+import { AppState, Linking, Platform, Text } from 'react-native';
 import { act, render, renderHook, waitFor } from '@testing-library/react-native';
 import { MovementSafetyProvider, useMovementPace, useMovementSafety, useMovementSpeed } from '../../src/safety/MovementSafetyContext';
 
@@ -33,6 +33,7 @@ async function renderMovementSafety() {
 }
 
 beforeEach(() => {
+  jest.replaceProperty(Platform, 'OS', 'android');
   mockSettingsValue = { rideSafeEnabled: true, rideSafeLoaded: true };
   AppState.currentState = 'active';
   mockHasServicesEnabledAsync.mockReset().mockResolvedValue(true);
@@ -308,4 +309,16 @@ test('the map pace consumer stays stable across different speed readings in the 
   expect(app.getByTestId('pace')).toHaveTextContent('stopped');
   await act(async () => { onPosition(fix(51.5, -0.1, 6_500, -1)); });
   expect(app.getByTestId('pace')).toHaveTextContent('unknown');
+});
+
+test('iPhone still tracks GPS but never locks when an old Ride Safe preference is on', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockSettingsValue = { rideSafeEnabled: true, rideSafeLoaded: false };
+  const { result } = await renderMovementSafety();
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalled());
+  const onPosition = mockWatchPositionAsync.mock.calls[0]![1] as (position: unknown) => void;
+  await act(async () => { onPosition(fix(51.5, -0.1, 1000, 10)); onPosition(fix(51.5, -0.1, 3500, 10)); });
+  expect(result.current.movementState).toBe('moving');
+  expect(result.current.lockedForSafety).toBe(false);
+  expect(result.current.locationAccess).toBe('granted');
 });

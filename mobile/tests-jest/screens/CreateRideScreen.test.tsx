@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AppState, StyleSheet } from 'react-native';
+import { Alert, AppState, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ApiError } from '../../src/api/client';
 import { CreateRideScreen } from '../../src/screens/CreateRideScreen';
@@ -175,4 +175,23 @@ test('foreground refresh discards an old allowance response instead of showing a
   await act(() => settle({ mode: 'limited', remaining: 0, limit: 2, resetsOn: '2026-06-01' }));
   expect(screen.queryByText(/0 of 2 Free rides left/)).toBeNull();
   expect(screen.getByRole('button', { name: 'Create ride' })).toBeEnabled();
+});
+
+test('iPhone hosting preserves the optional choice and reports a ride that started without sharing', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    mockStartRide.mockResolvedValueOnce(false);
+    const back = await renderCreate();
+    const share = screen.getByLabelText('Share my live location with this ride');
+    expect(share).toHaveProp('value', false);
+    await fireEvent(share, 'valueChange', true);
+    await fireEvent.press(screen.getByRole('button', { name: 'Create ride' }));
+    expect(mockStartRide).toHaveBeenCalledWith({ rideId: 'hosted', code: 'ABC234', isHost: true }, true);
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith('Location not shared', expect.any(String));
+  } finally {
+    platform.restore();
+    alert.mockRestore();
+  }
 });

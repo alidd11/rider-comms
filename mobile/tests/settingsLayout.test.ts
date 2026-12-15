@@ -30,7 +30,7 @@ describe('Settings mockup contract', () => {
     const pages = settingsSource.slice(settingsSource.indexOf('function GeneralPage('), settingsSource.indexOf('const VISIBILITY_LABELS'));
     const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"', 'title="Ride Safe auto-lock"', 'title={heading}',
       'title="Nearby rider visibility"', 'title="Blocked riders"', 'title="Login info"', 'title="Email"', 'title="Signed-in devices"',
-      'title="Advanced"', 'title="Sign out"', 'title="Reset settings"', 'title="Delete account"'];
+      'title="Advanced"', "title={signingOut ? 'Signing out…' : 'Sign out'}", 'title="Reset settings"', 'title="Delete account"'];
     cursor = -1;
     for (const label of rows) {
       const next = pages.indexOf(label, cursor + 1);

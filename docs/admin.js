@@ -5961,15 +5961,14 @@
       '.sidebar-panel button:not([disabled]), .sidebar-panel a[href], .sidebar-panel input:not([disabled])',
     )].filter((element) => !element.closest('[hidden]') && element.getClientRects().length > 0);
     if (!focusables.length) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (event.shiftKey && (document.activeElement === first || !focusables.includes(document.activeElement))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || !focusables.includes(document.activeElement))) {
-      event.preventDefault();
-      first.focus();
-    }
+    // WebKit can skip links during native Tab navigation, depending on
+    // keyboard settings. Inside the modal, use the same order for every item.
+    const current = focusables.indexOf(document.activeElement);
+    const next = event.shiftKey
+      ? (current <= 0 ? focusables.length - 1 : current - 1)
+      : (current + 1) % focusables.length;
+    event.preventDefault();
+    focusables[next].focus();
   });
   for (const tab of navEl.querySelectorAll('[data-group-tab]')) tab.addEventListener('click', () => {
     const first = sectionPages(tab.dataset.groupTab)[0];

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AppState, Linking } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import {
   MovementStateTracker,
@@ -35,6 +35,9 @@ const MovementPaceContext = React.createContext<MovementPace>('unknown');
 
 export function MovementSafetyProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { rideSafeEnabled, rideSafeLoaded } = useSettings();
+  const safetyApplies = Platform.OS !== 'ios';
+  const trackMovement = !safetyApplies || rideSafeEnabled;
+  const movementReady = !safetyApplies || rideSafeLoaded;
   const [tracker] = React.useState(() => new MovementStateTracker());
   const [movementState, setMovementState] = React.useState<MovementState>('unknown');
   const [speedMps, setSpeedMps] = React.useState<number | null>(null);
@@ -80,7 +83,7 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
         }
         setLocationAccess('granted');
         setTrackingError(null);
-        if (!rideSafeEnabled) {
+        if (!trackMovement) {
           setMovementState(tracker.markUnavailable());
           return;
         }
@@ -128,7 +131,7 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
       }
     };
 
-    if (!rideSafeLoaded) {
+    if (!movementReady) {
       setLocationAccess('checking');
       setTrackingError(null);
       setMovementState(tracker.markUnavailable());
@@ -157,20 +160,20 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
       clearInterval(staleTimer);
       appStateSubscription.remove();
     };
-  }, [rideSafeEnabled, rideSafeLoaded, tracker]);
+  }, [movementReady, trackMovement, tracker]);
 
   const refreshTracking = React.useCallback(() => startRef.current(), []);
   const requestLocationAccess = React.useCallback(() => requestRef.current(), []);
   const openLocationSettings = React.useCallback(() => Linking.openSettings(), []);
   const value = React.useMemo(() => ({
     movementState,
-    lockedForSafety: rideSafeEnabled && isLockedForSafety(movementState),
+    lockedForSafety: safetyApplies && rideSafeEnabled && isLockedForSafety(movementState),
     locationAccess,
     trackingError,
     refreshTracking,
     requestLocationAccess,
     openLocationSettings,
-  }), [locationAccess, movementState, rideSafeEnabled, trackingError, refreshTracking, requestLocationAccess, openLocationSettings]);
+  }), [locationAccess, movementState, rideSafeEnabled, safetyApplies, trackingError, refreshTracking, requestLocationAccess, openLocationSettings]);
 
   const usableSpeed = movementState === 'unknown' ? null : speedMps;
   // The map needs to know when its 0.5 m/s safety gate changes, not each GPS number.

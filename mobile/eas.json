@@ -14,6 +14,11 @@
         "EXPO_PUBLIC_API_URL": "https://backend-production-7fa0.up.railway.app"
       }
     },
+    "testflight-diagnostics": {
+      "extends": "production",
+      "environment": "preview",
+      "distribution": "store"
+    },
     "production": {
       "environment": "production",
       "autoIncrement": true,

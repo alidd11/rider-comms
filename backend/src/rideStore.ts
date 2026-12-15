@@ -4,7 +4,7 @@ import {
   createRideCodeRecord,
   isRideCodeExpired,
 } from '@rider-comms/shared';
-import type { RegroupPoint, RideCodeRecord } from '@rider-comms/shared';
+import type { RegroupPoint, RideCodeRecord, SharedRideRoute } from '@rider-comms/shared';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { effectiveZoneTier, ProfileStore } from './profileStore.ts';
 
@@ -14,6 +14,7 @@ export interface Ride {
   createdAt: number;
   memberIds: Set<string>;
   regroup: RegroupPoint | null;
+  sharedRoute?: SharedRideRoute | null;
 }
 
 export interface RideSession {
@@ -95,6 +96,7 @@ interface RideRow {
   regroup_lon: number | null;
   regroup_label: string | null;
   regroup_set_at: string | number | null;
+  shared_route: SharedRideRoute | null;
 }
 
 function regroupFromRow(row: RideRow): RegroupPoint | null {
@@ -162,6 +164,7 @@ export class RideStore {
       createdAt: Number(rows[0].created_at),
       memberIds: new Set(memberRows.map((row) => row.rider_id)),
       regroup: regroupFromRow(rows[0]),
+      sharedRoute: rows[0].shared_route ?? null,
     };
   }
 
@@ -422,6 +425,26 @@ export class RideStore {
       [rideId, regroup?.lat ?? null, regroup?.lon ?? null, regroup?.label ?? null, regroup?.setAt ?? null],
     );
     return { ok: true, ride: { ...ride, regroup } };
+  }
+
+  async setSharedRoute(rideId: string, actorId: string, route: Omit<SharedRideRoute, 'setAt'> | null): Promise<RideActionResult> {
+    await ensureMigrated();
+    return withTransaction(async (db) => {
+      const { rows: [ride] } = await db.query<RideRow>('SELECT * FROM rides WHERE id = $1 FOR UPDATE', [rideId]);
+      if (!ride) return { ok: false, reason: 'not_found' };
+      const { rows: members } = await db.query<{ rider_id: string }>(
+        'SELECT rider_id FROM ride_members WHERE ride_id = $1', [rideId],
+      );
+      const memberIds = new Set(members.map((member) => member.rider_id));
+      if (!memberIds.has(actorId)) return { ok: false, reason: 'not_found' };
+      if (ride.created_by !== actorId) return { ok: false, reason: 'forbidden' };
+      const sharedRoute = route ? { ...route, setAt: Math.max(this.now(), (ride.shared_route?.setAt ?? 0) + 1) } : null;
+      await db.query('UPDATE rides SET shared_route = $2 WHERE id = $1', [rideId, sharedRoute]);
+      return { ok: true, ride: {
+        id: rideId, createdBy: ride.created_by, createdAt: Number(ride.created_at),
+        memberIds, regroup: regroupFromRow(ride), sharedRoute,
+      } };
+    });
   }
 
   async endRide(rideId: string, actorId: string): Promise<RideActionResult> {

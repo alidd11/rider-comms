@@ -21,7 +21,7 @@ const SAFE_AREA_METRICS = {
 const mockClient = {
   searchPlaces: jest.fn<Promise<{ places: PlaceSummary[] }>, [string, { lat: number; lon: number }]>(),
   searchNearbyPlaces: jest.fn<Promise<{ places: PlaceSummary[] }>, [readonly string[], { lat: number; lon: number }]>(),
-  suggestPlaces: jest.fn<Promise<{ suggestions: PlaceSuggestionSummary[] }>, [string, { lat: number; lon: number } | null, string]>(),
+  suggestPlaces: jest.fn<Promise<{ suggestions: PlaceSuggestionSummary[]; unconfirmed?: PlaceSuggestionSummary[] }>, [string, { lat: number; lon: number } | null, string]>(),
   placeDetails: jest.fn<Promise<{ place: PlaceSummary }>, [string, string]>(),
 };
 
@@ -633,4 +633,23 @@ test('keeps previous recent places visible alongside the new search history', as
   await fireEvent.press(screen.getByLabelText('Clear recent searches'));
   expect(screen.queryByLabelText('Search again: London cafe')).toBeNull();
   expect(await screen.findByText('Old rendezvous')).toBeTruthy();
+});
+
+test('iPhone leaves an uncertain Apple result available by explicit choice without calling it a match', async () => {
+  const platform = jest.spyOn(Platform, 'OS', 'get').mockReturnValue('ios');
+  try {
+    mockClient.suggestPlaces.mockResolvedValue({ suggestions: [], unconfirmed: [suggestion('apple:ny', 'New York')] });
+    await renderSearchBar();
+    await openSearch();
+    await typeQuery('Big Apple');
+    expect(screen.queryByText('New York')).toBeNull();
+    expect(screen.getByText('No matching places')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show unconfirmed Apple results' }));
+    expect(screen.getByText('New York')).toBeTruthy();
+    expect(screen.getByText('Unconfirmed')).toBeTruthy();
+    expect(screen.queryByText('1 match')).toBeNull();
+    expect(mockClient.suggestPlaces).toHaveBeenCalledTimes(1);
+  } finally {
+    platform.mockRestore();
+  }
 });

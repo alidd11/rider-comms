@@ -405,7 +405,7 @@ export function SettingsScreen(): React.JSX.Element {
           <View style={styles.profileSaveStatus} accessibilityLiveRegion="polite">
             <Ionicons name="alert-circle" size={17} color={colors.danger} />
             <Text style={styles.profileSaveError}>{profileError}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss settings error" onPress={clearProfileError} hitSlop={8}><Ionicons name="close" size={18} color={colors.textMuted} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss settings error" onPress={clearProfileError} hitSlop={8} style={usesInsetSettings ? menuChrome.headerControl : undefined}><Ionicons name="close" size={18} color={colors.textMuted} /></Pressable>
           </View>
         ) : null}
 
@@ -417,8 +417,10 @@ export function SettingsScreen(): React.JSX.Element {
         </SettingsGroup>
 
         <SettingsGroup compact title="Riding">
-          <CategoryRow first icon="shield-checkmark" tint="#F2802A" title="Ride Safe" value={rideSafeEnabled ? 'On' : 'Off'} onPress={() => openPage('rideSafe')} />
-          <CategoryRow customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleSummary(riderVehicle, Platform.OS)} spokenValue={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
+          {Platform.OS !== 'ios' ? (
+            <CategoryRow first icon="shield-checkmark" tint="#F2802A" title="Ride Safe" value={rideSafeEnabled ? 'On' : 'Off'} onPress={() => openPage('rideSafe')} />
+          ) : null}
+          <CategoryRow first={Platform.OS === 'ios'} customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleSummary(riderVehicle, Platform.OS)} spokenValue={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
         </SettingsGroup>
 
         <SettingsGroup compact title="Account">
@@ -695,17 +697,32 @@ function PrivacyPage(): React.JSX.Element {
   );
 }
 
+// The same rider can leave Account and reopen it while cleanup is pending.
+const pendingSignOuts = new Map<string, Promise<void>>();
+
 /** Account and login: email, devices, then sign out, reset and delete. */
 function AccountPage(): React.JSX.Element {
   const { resetAll } = useSettings();
   const { logOut, emailVerified, deleteAccount, client, riderId } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [subscriptionLinkFailed, setSubscriptionLinkFailed] = React.useState(false);
+  const [signingOut, setSigningOut] = React.useState(() => pendingSignOuts.has(riderId));
+  const signOutConfirmation = React.useRef(false);
+  React.useEffect(() => {
+    const pending = pendingSignOuts.get(riderId);
+    setSigningOut(Boolean(pending));
+    if (!pending) return;
+    let current = true;
+    void pending.then(() => { if (current) setSigningOut(false); });
+    return () => { current = false; };
+  }, [riderId]);
 
   function confirmReset() {
     Alert.alert(
       'Reset Rider Comms settings?',
-      'This resets your Rider Comms profile and synced preferences to their defaults, and clears this device’s saved navigation and Ride Safe preferences.',
+      Platform.OS === 'ios'
+        ? 'This resets your Rider Comms profile and synced preferences to their defaults, and clears this device’s saved navigation preferences.'
+        : 'This resets your Rider Comms profile and synced preferences to their defaults, and clears this device’s saved navigation and Ride Safe preferences.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Reset settings', style: 'destructive', onPress: () => resetAll() },
@@ -753,15 +770,29 @@ function AccountPage(): React.JSX.Element {
   }
 
   function confirmLogOut() {
+    if (signOutConfirmation.current || pendingSignOuts.has(riderId)) return;
+    signOutConfirmation.current = true;
     Alert.alert(
       'Sign out?',
       'You’ll need to sign in again to use your account on this device.',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel', onPress: () => { signOutConfirmation.current = false; } },
         { text: 'Sign out', style: 'destructive', onPress: () => {
-          // This phone stops getting the account's notifications first, while
-          // the session can still authorise removing it (PWA: signOut).
-          void disablePush(client, riderId).catch(() => undefined).then(() => logOut()).catch(() => Alert.alert('Signed out on this device', 'You’re signed out here. If this phone still shows in Signed-in devices on another phone, sign it out there.'));
+          if (!signOutConfirmation.current || pendingSignOuts.has(riderId)) return;
+          signOutConfirmation.current = false;
+          setSigningOut(true);
+          // Remove this device's push registration while the session can
+          // still authorise it. Auth handles local sign-out even offline.
+          const pending = Promise.resolve()
+            .then(() => disablePush(client, riderId))
+            .catch(() => undefined)
+            .then(() => logOut())
+            .catch(() => Alert.alert('Signed out on this device', 'You’re signed out here. If this phone still shows in Signed-in devices on another phone, sign it out there.'))
+            .finally(() => {
+              pendingSignOuts.delete(riderId);
+              setSigningOut(false);
+            });
+          pendingSignOuts.set(riderId, pending);
         } },
       ]
     );
@@ -786,7 +817,7 @@ function AccountPage(): React.JSX.Element {
           action={{ text: 'Dismiss', label: 'Dismiss App Store message', onPress: () => setSubscriptionLinkFailed(false) }} />
       )}
       <SettingsGroup title="Advanced" note="Account deletion is permanent. See the Privacy Policy for details on what may be retained.">
-        <PlainRow first title="Sign out" chevron={false} onPress={confirmLogOut} />
+        <PlainRow first title={signingOut ? 'Signing out…' : 'Sign out'} busy={signingOut} chevron={false} onPress={confirmLogOut} />
         <PlainRow title="Reset settings" chevron={false} onPress={confirmReset} />
         <PlainRow title="Download my data" chevron={false} onPress={confirmExportAccount} />
         <PlainRow title="Delete account" danger chevron={false} onPress={confirmDeleteAccount} />
@@ -1172,8 +1203,8 @@ export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['I didn’t get the verification email', 'Check your spam folder, then open Settings → Account and login → Email and send a new one.'],
   ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings.'],
   ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
-  ['I can’t see my location on the map', 'Check that location access is allowed for Rider Comms in your device settings. Then tap Re-centre on the map. If the position is still missing or inaccurate, try again somewhere with a clearer view of the sky.'],
-  ['Other riders can’t see my location', 'Location sharing is off until you turn it on. Tap Go live for Nearby, or use the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
+  ['I can’t see my location on the map', usesInsetSettings ? 'Allow location access in iPhone Settings, then tap Centre on my location on the map. If the position is still inaccurate, try somewhere with a clearer view of the sky.' : 'Check that location access is allowed for Rider Comms in your device settings. Then tap Re-centre on the map. If the position is still missing or inaccurate, try again somewhere with a clearer view of the sky.'],
+  ['Other riders can’t see my location', usesInsetSettings ? 'Location sharing is off until you turn it on. Start navigation before joining Nearby Voice, or use Share my location in a group ride. Allow location access in iPhone Settings.' : 'Location sharing is off until you turn it on. Tap Go live for Nearby, or use the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
   ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports are kept until closed, then for two years. Moderation decisions are kept for two years. Encrypted backups expire within 30 days.'],
 ];
 
@@ -1246,6 +1277,9 @@ type SettingsPageProps = NativeStackScreenProps<RootStackParamList, 'SettingsPag
 /** One full page per Settings option, everything for it shown directly. */
 export function SettingsPageScreen({ route }: SettingsPageProps): React.JSX.Element {
   const { page } = route.params;
+  if (Platform.OS === 'ios' && page === 'rideSafe') {
+    return <SettingsPageLayout title="General" page="general"><GeneralPage /></SettingsPageLayout>;
+  }
   // Guard direct/internal navigation as well as the entry row until launch.
   if (page === 'tollsExemptions' && !TOLLS_EXEMPTIONS_RELEASED) {
     return <SettingsPageLayout title="Map & navigation" page="mapNavigation"><MapNavigationPage /></SettingsPageLayout>;

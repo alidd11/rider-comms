@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Text, Pressable, Switch, StyleSheet, Platform, useColorScheme } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { colors, spacing, type } from '../theme';
+import { colors, MIN_TOUCH_TARGET, spacing, type } from '../theme';
 import { HeaderGlyphButton } from '../components/ScreenHeader';
 import { menuChrome } from '../components/menuChrome';
 import { haptics } from '../haptics';
@@ -96,16 +96,17 @@ export function CategoryRow({ icon, customIcon, tint, title, value, spokenValue,
 }
 
 /** A plain row: title, optional grey value, chevron when it opens a page. */
-export function PlainRow({ title, value, danger = false, chevron = true, first = false, onPress }: {
+export function PlainRow({ title, value, danger = false, chevron = true, first = false, busy = false, onPress }: {
   title: string;
   value?: string;
   danger?: boolean;
   chevron?: boolean;
   first?: boolean;
+  busy?: boolean;
   onPress: () => void;
 }): React.JSX.Element {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, pressed && ui.pressed]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} disabled={busy} accessibilityState={{ disabled: busy, busy }} onPress={onPress} style={({ pressed }) => [ui.row, pressed && ui.pressed]}>
       {first ? null : <Separator inset={16} />}
       <Text style={[ui.rowTitle, danger && ui.danger]}>{title}</Text>
       {value ? <Text numberOfLines={1} style={ui.rowValue}>{value}</Text> : null}
@@ -235,7 +236,7 @@ const ui = StyleSheet.create({
   danger: { color: usesInsetSettings ? colors.danger : '#F07474' },
   stackRow: { flexDirection: 'column', alignItems: 'stretch', gap: 10, paddingVertical: 14 },
   segmented: { flexDirection: 'row', padding: 3, borderRadius: 999 },
-  segment: { flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  segment: { flex: 1, minHeight: usesInsetSettings ? MIN_TOUCH_TARGET : 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   segmentText: { fontSize: 15, fontWeight: '600', color: colors.textSecondary },
   segmentTextOn: { color: colors.textPrimary },
 });

@@ -5,6 +5,7 @@ import type {
   BillingPlatform,
   BillingStatus,
   RegroupPoint,
+  SharedRideRoute,
   DirectMessage,
   Difficulty,
   FriendActivity,
@@ -65,7 +66,7 @@ export interface SignUpSession extends LoginSession { emailVerificationSent: boo
 export interface AccountSessionSummary { id: string; deviceName: string; createdAt: string; lastSeenAt: string; expiresAt: string; current: boolean }
 export interface CreateRideResponse { rideId: string; code: string; expiresAt: number; createdBy: string; memberIds: string[] }
 export interface JoinRideResponse { rideId: string }
-export interface RideResponse { rideId: string; createdBy: string; createdAt: number; memberIds: string[]; shareRideLocation: boolean; code: string | null; regroup?: RegroupPoint | null }
+export interface RideResponse { rideId: string; createdBy: string; createdAt: number; memberIds: string[]; shareRideLocation: boolean; code: string | null; regroup?: RegroupPoint | null; sharedRoute?: SharedRideRoute | null }
 export interface RideMemberLocation { riderId: string; lat: number; lon: number; updatedAt: number; batteryLow?: boolean }
 export interface PresenceResponse { inZoneWith: string[]; transitions: Array<{ a: string; b: string; type: 'entered' | 'left' }>; radiusMiles: number }
 export interface PlaceSummary { id: string; name: string; address: string; lat: number; lon: number; appleIdentifier?: string; phone?: string; website?: string }
@@ -251,6 +252,10 @@ export class RiderCommsClient {
   leaveRide(id: string): Promise<Record<string, never>> { return this.request('POST', `/rides/${encodeURIComponent(id)}/leave`, {}); }
   endRide(id: string): Promise<Record<string, never>> { return this.request('DELETE', `/rides/${encodeURIComponent(id)}`); }
   removeRideMember(id: string, memberId: string): Promise<RideResponse> { return this.request('DELETE', `/rides/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}`); }
+  setSharedRideRoute(id: string, route: Omit<SharedRideRoute, 'setAt'> | null): Promise<{ sharedRoute: SharedRideRoute | null }> {
+    const path = `/rides/${encodeURIComponent(id)}/route`;
+    return route ? this.request('PUT', path, route) : this.request('DELETE', path);
+  }
   setRideRegroup(id: string, point: { lat: number; lon: number; label: string }): Promise<{ regroup: RegroupPoint }> { return this.request('PUT', `/rides/${encodeURIComponent(id)}/regroup`, point); }
   clearRideRegroup(id: string): Promise<{ regroup: null }> { return this.request('DELETE', `/rides/${encodeURIComponent(id)}/regroup`); }
   setRideLocationSharing(id: string, enabled: boolean): Promise<{ enabled: boolean }> { return this.request('PUT', `/rides/${encodeURIComponent(id)}/location-sharing`, { enabled }); }
@@ -308,7 +313,7 @@ export class RiderCommsClient {
     return this.request('POST', '/places/nearby', { includedTypes, near: { lat: near.lat, lon: near.lon } });
   }
   /** Search as you type: suggestions within one search session. */
-  suggestPlaces(input: string, near: RouteCoordinate | null, sessionToken: string): Promise<{ suggestions: PlaceSuggestionSummary[] }> {
+  suggestPlaces(input: string, near: RouteCoordinate | null, sessionToken: string): Promise<{ suggestions: PlaceSuggestionSummary[]; unconfirmed?: PlaceSuggestionSummary[] }> {
     if (this.placesProvider) return this.placesProvider.suggestPlaces(input, near, sessionToken);
     if (!near) return Promise.resolve({ suggestions: [] });
     return this.request('POST', '/places/autocomplete', { input, near: { lat: near.lat, lon: near.lon }, sessionToken });
@@ -389,7 +394,7 @@ export class RiderCommsClient {
     if (!trimmed || trimmed.length > APPEAL_STATEMENT_LIMIT) return 'invalid_statement';
     return this.sendAppeal(`/account/decisions/${id}/appeal`, trimmed, signal);
   }
-  getMemberInbox(): Promise<MemberInboxSnapshot> { return this.request('GET', '/inbox'); }
+  getMemberInbox(signal?: AbortSignal): Promise<MemberInboxSnapshot> { return this.request('GET', '/inbox', undefined, 10_000, signal); }
   async getPrivateSupportCases(signal: AbortSignal): Promise<PrivateSupportCaseSummary[]> {
     try {
       const result = await this.request<{ items: PrivateSupportCaseSummary[] }>('GET', '/account/support/cases', undefined, 10_000, signal);
@@ -416,8 +421,8 @@ export class RiderCommsClient {
   setMemberInboxOffers(offersEnabled: boolean): Promise<{ offersEnabled: boolean }> {
     return this.request('PATCH', '/inbox/preferences', { offersEnabled });
   }
-  markMemberInboxRead(id: string): Promise<{ readAt: number }> {
-    return this.request('POST', `/inbox/${encodeURIComponent(id)}/read`);
+  markMemberInboxRead(id: string, signal?: AbortSignal): Promise<{ readAt: number }> {
+    return this.request('POST', `/inbox/${encodeURIComponent(id)}/read`, undefined, 10_000, signal);
   }
 
   /** Push notifications on this phone (backend/src/routes/push.ts). */

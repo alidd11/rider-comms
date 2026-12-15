@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Alert, AppState, Share, StyleSheet, type AppStateStatus } from 'react-native';
+import { Alert, AppState, Platform, Share, StyleSheet, type AppStateStatus } from 'react-native';
 import { ApiError } from '../../src/api/client';
 import { parseRideInviteLink } from '../../src/ride/rideInvite';
 import { HostPanel } from '../../src/ride/HostPanel';
@@ -20,6 +20,7 @@ const mockClipboard = jest.fn(async () => undefined);
 const mockLeave = jest.fn<Promise<boolean>, []>();
 const mockSetSharing = jest.fn(async () => false);
 const mockSpeakers = jest.fn();
+let mockTransportState = 'connected';
 const mockRoom = jest.fn();
 type RoomProps = {
   children: React.ReactNode; token?: string; connect: boolean;
@@ -68,6 +69,7 @@ jest.mock('../../src/voice/VoiceMuteContext', () => ({
   useVoiceMute: () => ({ muted: mockMuted, setMuted: mockSetMuted, reportConnected: mockReportConnected }),
 }));
 jest.mock('@livekit/react-native', () => ({
+  useConnectionState: () => mockTransportState,
   LiveKitRoom: (props: RoomProps) => {
     mockRoom(props);
     const { connect, token, onError, onConnected, onDisconnected, onMediaDeviceFailure } = props;
@@ -89,6 +91,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   (AppState.addEventListener as jest.Mock).mockImplementation(() => ({ remove: () => {} }));
   mockRide = null;
+  mockTransportState = 'connected';
   mockLocked = false;
   mockMuted = false;
   mockSharing = false;
@@ -301,9 +304,6 @@ test('connected ride announces remote speakers and preserves existing mute and m
   await fireEvent.press(screen.getByLabelText('Open ride controls'));
   await fireEvent.press(screen.getByLabelText('Unmute your microphone'));
   expect(mockSetMuted).toHaveBeenCalledWith(expect.any(Function));
-  await fireEvent.press(screen.getByLabelText('Share my live location with this ride'));
-  expect(mockSetSharing).toHaveBeenCalledWith(false);
-  expect(screen.getByText(/Couldn’t update ride location sharing/)).toBeTruthy();
   const share = jest.spyOn(Share, 'share').mockRejectedValue(new Error('dismissed'));
   try {
     await fireEvent.press(screen.getByLabelText('Copy ride code'));
@@ -560,14 +560,26 @@ test('the Host panel retains the sole invite and consent surface beside a compac
   expect(screen.getByLabelText('Leave ride')).toBeTruthy();
 });
 
-test('the standalone map drawer still includes invite and consent controls', async () => {
-  mockRide = { rideId: 'ride-one', isHost: false, code: 'ABC234' };
-  await render(<RideBar rideDetailsVisible={false} />);
-  await fireEvent.press(screen.getByLabelText('Open ride controls'));
-  expect(screen.getByTestId('full-ride-controls-sheet')).toBeTruthy();
-  expect(screen.getByLabelText('Copy ride code')).toBeTruthy();
-  expect(screen.getByLabelText('Share ride code')).toBeTruthy();
-  expect(screen.getByLabelText('Share my live location with this ride')).toBeTruthy();
+test.each(['ios', 'android'] as const)('the %s standalone map drawer retains the invite', async (os) => {
+  const platform = jest.replaceProperty(Platform, 'OS', os);
+  try {
+    mockRide = { rideId: 'ride-one', isHost: false, code: 'ABC234' };
+    mockSharing = true;
+    await render(<RideBar rideDetailsVisible={false} />);
+    await fireEvent.press(screen.getByLabelText('Open ride controls'));
+    expect(screen.getByTestId('full-ride-controls-sheet')).toBeTruthy();
+    expect(screen.getByLabelText('Copy ride code')).toBeTruthy();
+    expect(screen.getByLabelText('Share ride code')).toBeTruthy();
+    if (os === 'ios') {
+      expect(screen.queryByLabelText('Share my live location with this ride')).toBeNull();
+    } else {
+      await fireEvent.press(screen.getByLabelText('Share my live location with this ride'));
+      expect(mockSetSharing).toHaveBeenCalledWith(false);
+      expect(screen.getByText(/Couldn’t update ride location sharing/)).toBeTruthy();
+    }
+  } finally {
+    platform.restore();
+  }
 });
 
 test('locking the rider closes the compact sheet and does not reopen it when parked', async () => {
@@ -612,4 +624,46 @@ test('iPhone map group tile opens existing private controls without opting in th
   await app.rerender(<RideBar controlsVisible={false} mapVoiceTile={tile} />);
   expect(control().props.accessibilityState.disabled).toBe(true);
   expect(screen.queryByTestId('full-ride-controls-sheet')).toBeNull();
+});
+
+test('iPhone Group Ride reports SDK reconnecting without replacing the room or changing mute intent', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    mockRide = { rideId: 'ride-one', isHost: true };
+    mockMuted = true;
+    const view = await render(<RideBar />);
+    await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+    await roomEvent('onConnected');
+    const roomCount = mockConnectionSetup.mock.calls.length;
+    mockTransportState = 'reconnecting';
+    await view.rerender(<RideBar />);
+    expect(screen.getByText('Reconnecting voice · Mic muted')).toBeTruthy();
+    expect(mockConnectionSetup).toHaveBeenCalledTimes(roomCount);
+    expect(mockSetMuted).not.toHaveBeenCalled();
+    expect(mockRelease).not.toHaveBeenCalled();
+    mockTransportState = 'connected';
+    await view.rerender(<RideBar />);
+    expect(screen.getByText('Mic muted')).toBeTruthy();
+    expect(mockConnectionSetup).toHaveBeenCalledTimes(roomCount);
+  } finally { platform.restore(); }
+});
+
+
+test('iPhone view-only riders see stale group positions and recovery without a Live sharing badge', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    mockRide = { rideId: 'ride-one', isHost: false };
+    mockOffline = true;
+    const app = await render(<><HostPanel /><RideBar rideDetailsVisible /></>);
+    expect(screen.getByLabelText('Can’t reach Rider Comms. Group positions are out of date.')).toBeTruthy();
+    expect(screen.getByText('Can’t reach Rider Comms. Group positions are out of date.')).toBeTruthy();
+    expect(screen.queryByText('Live')).toBeNull();
+    mockOffline = false;
+    await app.rerender(<><HostPanel /><RideBar rideDetailsVisible /></>);
+    expect(screen.queryByText('Offline')).toBeNull();
+    expect(screen.queryByText('Can’t reach Rider Comms. Group positions are out of date.')).toBeNull();
+    expect(screen.queryByText('Live')).toBeNull();
+  } finally {
+    platform.restore();
+  }
 });

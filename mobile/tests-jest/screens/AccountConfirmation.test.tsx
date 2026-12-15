@@ -23,8 +23,8 @@ jest.mock('../../src/security/accountExportFiles', () => ({
   createTemporaryAccountExport: (...args: unknown[]) => mockExportFile(...args),
 }));
 
-function Harness() {
-  const { startSensitiveAction, renderConfirmation } = useAccountConfirmation(mockClient, mockDelete);
+function Harness({ client = mockClient }: { client?: typeof mockClient }) {
+  const { startSensitiveAction, renderConfirmation } = useAccountConfirmation(client, mockDelete);
   return <>
     <Pressable onPress={() => startSensitiveAction('delete')}><Text>Test delete trigger</Text></Pressable>
     <Pressable onPress={() => startSensitiveAction('export')}><Text>Test export trigger</Text></Pressable>
@@ -125,4 +125,34 @@ test('an unreachable account endpoint fails closed', async () => {
   expect(screen.getByText(/Couldn’t check your sign-in method/)).toBeTruthy();
   expect(screen.queryByText('Continue with Apple')).toBeNull();
   expect(mockDelete).not.toHaveBeenCalled();
+});
+
+test('an account client refresh closes a pending Apple confirmation and ignores its late result', async () => {
+  mockGetMe.mockResolvedValue({ confirmationMethod: 'apple' });
+  let finishOldApple!: (proof: { state: string; identityToken: string; authorizationCode: string }) => void;
+  mockAuthorize.mockImplementationOnce(() => new Promise((resolve) => { finishOldApple = resolve; }));
+  const view = await render(<Harness />);
+  await fireEvent.press(screen.getByText('Test delete trigger'));
+  await fireEvent.press(screen.getByText('Continue with Apple'));
+  expect(screen.getByText('Confirming…')).toBeTruthy();
+  expect(mockAuthorize).toHaveBeenCalledTimes(1);
+
+  let finishPassword!: (confirmation: { reauthenticated: true }) => void;
+  const refreshed = {
+    ...mockClient,
+    getMe: jest.fn().mockResolvedValue({ confirmationMethod: 'password' }),
+    reauthenticate: jest.fn(() => new Promise((resolve) => { finishPassword = resolve; })),
+  };
+  await view.rerender(<Harness client={refreshed} />);
+  expect(screen.queryByText('Confirming…')).toBeNull();
+  await fireEvent.press(screen.getByText('Test delete trigger'));
+  await fireEvent.changeText(screen.getByLabelText('Account password for deletion'), 'fixture-password');
+  await fireEvent.press(screen.getByText('Delete account permanently'));
+
+  await act(async () => { finishOldApple({ state: 'x'.repeat(43), identityToken: 'fixture-id', authorizationCode: 'fixture-code' }); });
+  expect(mockClient.completeAppleStepUp).not.toHaveBeenCalled();
+  expect(mockDelete).not.toHaveBeenCalled();
+  expect(screen.getByText('Confirming…')).toBeTruthy();
+  await act(async () => { finishPassword({ reauthenticated: true }); });
+  expect(mockDelete).toHaveBeenCalledTimes(1);
 });

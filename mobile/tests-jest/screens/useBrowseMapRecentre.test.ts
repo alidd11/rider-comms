@@ -20,11 +20,11 @@ function sample(lat: number, timestamp: number): Location.LocationObject {
   return { timestamp, coords: { latitude: lat, longitude: -0.1, accuracy: 20,
     altitude: null, altitudeAccuracy: null, speed: null, heading: null } };
 }
-async function harness(fix: BrowseMapFix | null = null) {
+async function harness(fix: BrowseMapFix | null = null, maxAccuracy?: number) {
   const centre = jest.fn();
   const failure = jest.fn();
   const initialProps: { enabled: boolean; live: BrowseMapFix | null } = { enabled: true, live: fix };
-  const view = await renderHook(({ enabled, live }: typeof initialProps) => useBrowseMapRecentre(enabled, live, centre, failure), { initialProps });
+  const view = await renderHook(({ enabled, live }: typeof initialProps) => useBrowseMapRecentre(enabled, live, centre, failure, maxAccuracy), { initialProps });
   return { ...view, centre, failure };
 }
 beforeEach(() => {
@@ -226,4 +226,20 @@ test('an actual recenter uses the newer shared device fix and a late permission 
   expect(result.current.device.currentLocation).toEqual({ lat: watchFix.lat, lon: watchFix.lon });
   expect(result.current.device.currentLocationAccuracyRef.current).toBe(8);
   expect(failure).not.toHaveBeenCalled();
+});
+
+test('guidance Re-centre checks permission, then waits for a fresh accurate fix before moving the camera', async () => {
+  const view = await harness({ ...point(51, begin), accuracy: 120 }, 50);
+  permission.mockResolvedValueOnce({ granted: false } as Location.LocationPermissionResponse);
+  await act(async () => { await view.result.current.recentre(); });
+  expect(view.failure).toHaveBeenCalledWith('permission');
+  expect(position).not.toHaveBeenCalled();
+  const weak = sample(51.1, begin);
+  weak.coords.accuracy = 120;
+  position.mockResolvedValueOnce(weak).mockResolvedValueOnce(sample(51.5, begin + 1_000));
+  await act(async () => { void view.result.current.recentre(); });
+  expect(view.centre).not.toHaveBeenCalled();
+  await act(async () => { await jest.advanceTimersByTimeAsync(1_000); });
+  expect(view.centre.mock.calls).toEqual([[point(51.5, begin + 1_000)]]);
+  expect(view.result.current.pending).toBe(false);
 });

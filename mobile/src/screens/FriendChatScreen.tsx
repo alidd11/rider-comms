@@ -96,7 +96,9 @@ function HideoutRow({
 
 export function FriendChatScreen(props: Props): React.JSX.Element {
   const { lockedForSafety } = useMovementSafety();
-  return lockedForSafety ? <RideSafeSurface /> : <FriendChatScreenContent {...props} />;
+  const { riderId: ownerId } = useAuth();
+  return lockedForSafety ? <RideSafeSurface />
+    : <FriendChatScreenContent key={JSON.stringify([ownerId, props.route.params.riderId])} {...props} />;
 }
 
 function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Element {
@@ -126,6 +128,21 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
   const [conversationUnavailable, setConversationUnavailable] = React.useState(false);
   const listRef = React.useRef<FlatList<LocalMessage>>(null);
   const focusedRef = React.useRef(false);
+  const mounted = React.useRef(true);
+  const readSequence = React.useRef(0);
+  const headRequest = React.useRef(0);
+  const olderRequest = React.useRef<number | null>(null);
+  const appliedReceipt = React.useRef(0);
+  const mutationVersion = React.useRef(0);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const applyReceipt = React.useCallback((request: number, receipt: string | null) => {
+    if (request < appliedReceipt.current) return;
+    appliedReceipt.current = request;
+    setPeerReadThroughMessageId(receipt);
+  }, []);
   const actionNoticeVersion = React.useRef(0);
   const [actionNotice, setActionNotice] = React.useState<{ tone: RiderStatusTone; message: string; hideoutId?: string } | null>(null);
   const dismissActionNotice = React.useCallback(() => {
@@ -181,10 +198,13 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       text: 'Delete',
       style: 'destructive' as const,
       onPress: () => {
+        if (!mounted.current) return;
         void client.deleteMessage(message.id).then(() => {
+          if (!mounted.current) return;
+          mutationVersion.current += 1;
           setMessages((current) => current.filter((entry) => entry.id !== message.id));
           void refreshMessages();
-        }).catch(() => setError('Couldn’t delete the message. Try again.'));
+        }).catch(() => { if (mounted.current) setError('Couldn’t delete the message. Try again.'); });
       },
     };
     Alert.alert('Message', undefined, mine ? [copy, remove, { text: 'Cancel', style: 'cancel' }] : [copy, { text: 'Cancel', style: 'cancel' }]);
@@ -197,25 +217,30 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
   const [planOpen, setPlanOpen] = React.useState(false);
 
   const loadMessages = React.useCallback(async (showLoading = false) => {
+    const request = ++readSequence.current;
+    headRequest.current = request;
+    const version = mutationVersion.current;
+    const ownsRequest = () => focusedRef.current && headRequest.current === request;
+    const isCurrent = () => ownsRequest() && mutationVersion.current === version;
     if (showLoading) setLoading(true);
     try {
       const page = await client.getMessages(riderId, { limit: 100 });
+      if (!isCurrent()) return;
       setMessages((current) => hasLoadedOlderRef.current
         ? mergeOlderMessagePage(current, page.messages)
         : reconcileMessageThread(current, page.messages));
       if (!hasLoadedOlderRef.current) setNextCursor(page.nextCursor);
-      setPeerReadThroughMessageId(page.peerReadThroughMessageId);
+      applyReceipt(request, page.peerReadThroughMessageId);
       setConversationUnavailable(false);
       setError(null);
       try {
         await client.markMessagesRead(riderId);
-        await refreshMessages();
+        if (isCurrent()) await refreshMessages();
       } catch {
-        // The thread itself loaded successfully. Keep it usable even if the
-        // secondary read acknowledgement/unread-summary refresh is transiently
-        // unavailable; the realtime provider will reconcile it on recovery.
+        // The thread loaded. The realtime provider can reconcile the unread summary on recovery.
       }
     } catch (err) {
+      if (!isCurrent()) return;
       if (err instanceof ApiError && err.status === 403) {
         setConversationUnavailable(true);
         setError('This conversation is no longer available.');
@@ -223,23 +248,30 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
         setError('Couldn’t refresh messages. Check your connection and try again.');
       }
     } finally {
-      setLoading(false);
+      if (ownsRequest()) setLoading(false);
     }
-  }, [client, refreshMessages, riderId]);
+  }, [applyReceipt, client, refreshMessages, riderId]);
 
   const loadOlderMessages = React.useCallback(async () => {
-    if (!nextCursor || loadingOlder) return;
+    if (!nextCursor || olderRequest.current !== null) return;
+    const request = ++readSequence.current;
+    olderRequest.current = request;
+    const version = mutationVersion.current;
+    const ownsRequest = () => focusedRef.current && olderRequest.current === request;
+    const isCurrent = () => ownsRequest() && mutationVersion.current === version;
     setLoadingOlder(true);
     try {
       const page = await client.getMessages(riderId, { before: nextCursor, limit: 100 });
+      if (!isCurrent()) return;
       if (page.messages.length > 0) preserveViewportOnNextContentChange.current = true;
       hasLoadedOlderRef.current = true;
       setMessages((current) => mergeOlderMessagePage(current, page.messages));
       setNextCursor(page.nextCursor);
-      setPeerReadThroughMessageId(page.peerReadThroughMessageId);
+      applyReceipt(request, page.peerReadThroughMessageId);
       setConversationUnavailable(false);
       setError(null);
     } catch (err) {
+      if (!isCurrent()) return;
       if (err instanceof ApiError && err.status === 403) {
         setConversationUnavailable(true);
         setError('This conversation is no longer available.');
@@ -247,9 +279,12 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
         setError('Couldn’t load older messages. Check your connection and try again.');
       }
     } finally {
-      setLoadingOlder(false);
+      if (ownsRequest()) {
+        olderRequest.current = null;
+        setLoadingOlder(false);
+      }
     }
-  }, [client, loadingOlder, nextCursor, riderId]);
+  }, [applyReceipt, client, nextCursor, riderId]);
 
   const loadHideouts = React.useCallback(async (showError = false) => {
     const version = ++hideoutRequestVersion.current;
@@ -266,10 +301,13 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
   useFocusEffect(
     React.useCallback(() => {
       focusedRef.current = true;
+      setLoadingOlder(false);
       void loadMessages(true);
       void loadHideouts();
       return () => {
         focusedRef.current = false;
+        headRequest.current = 0;
+        olderRequest.current = null;
         hideoutRequestVersion.current += 1;
         dismissActionNotice();
       };
@@ -313,15 +351,18 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       // The temp id doubles as the client id, so a retry after a lost reply
       // can't post the message twice.
       const sent = await client.sendMessage(riderId, text, tempId);
+      if (!mounted.current) return;
+      mutationVersion.current += 1;
       setMessages((current) => acknowledgeOptimisticMessage(current, tempId, sent));
       setError(null);
       haptics.tap();
     } catch {
+      if (!mounted.current) return;
       setMessages((current) => current.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m)));
       haptics.warning();
     } finally {
       sendingRef.current = false;
-      setSending(false);
+      if (mounted.current) setSending(false);
     }
   }, [client, conversationUnavailable, draft, riderId, currentRiderId]);
 
@@ -333,8 +374,11 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       setMessages((current) => current.map((m) => (m.id === localId ? { ...m, status: 'pending' } : m)));
       try {
         const sent = await client.sendMessage(riderId, target.text, localId);
+        if (!mounted.current) return;
+        mutationVersion.current += 1;
         setMessages((current) => acknowledgeOptimisticMessage(current, localId, sent));
       } catch {
+        if (!mounted.current) return;
         setMessages((current) => current.map((m) => (m.id === localId ? { ...m, status: 'failed' } : m)));
       } finally {
         retryingMessages.current.delete(localId);

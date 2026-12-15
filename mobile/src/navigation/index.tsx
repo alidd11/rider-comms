@@ -63,7 +63,7 @@ export type RootStackParamList = {
   // Opened from the rider's avatar on the map, not tabs.
   Menu: undefined;
   MemberInbox: { fromSupportLink?: true } | undefined;
-  RideHistory: undefined;
+  RideHistory: { fromMap?: boolean } | undefined;
   Routes: undefined;
   Settings: undefined;
   SettingsPage: { page: SettingsPageKey };

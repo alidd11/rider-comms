@@ -144,6 +144,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   const [saveAs, setSaveAs] = React.useState<SavedPlaceSlot | null>(null);
   const [savedCurrent, setSavedCurrent] = React.useState<PlaceResult | null>(null);
   const [results, setResults] = React.useState<PlaceResult[]>([]);
+  const [unconfirmed, setUnconfirmed] = React.useState<PlaceSuggestion[]>([]);
+  const [showUnconfirmed, setShowUnconfirmed] = React.useState(false);
   // Typing: suggestions within one search session; picking one fetches its
   // details, which ends the session.
   const [suggestions, setSuggestions] = React.useState<PlaceSuggestion[]>([]);
@@ -245,6 +247,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
       return;
     }
     setSearchError(null);
+    setUnconfirmed([]);
+    setShowUnconfirmed(false);
     setLoading(true);
     setResults([]);
     setSuggestions([]);
@@ -271,6 +275,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         .then((result) => {
           if (requestId !== requestRef.current) return;
           setSuggestions(result.suggestions);
+          setUnconfirmed(appleSearch && result.status === 'ok' ? result.unconfirmed ?? [] : []);
           setSearchError(result.status === 'ok' ? null : result.status);
         })
         .finally(() => {
@@ -278,15 +283,20 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
         });
     }, category ? PLACE_SEARCH_DEBOUNCE_MS : PLACE_SUGGEST_DEBOUNCE_MS);
     return () => {
+      requestRef.current += 1;
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [open, query, activeCategory, near, client, retryToken, locationRequired, appleSearch]);
+
+  React.useLayoutEffect(() => () => { pickRef.current += 1; }, [client]);
 
   const invalidateSearch = React.useCallback(() => {
     // Invalidate work synchronously, before React runs the next search effect.
     if (debounceRef.current) clearTimeout(debounceRef.current);
     requestRef.current += 1;
     pickRef.current += 1;
+    setUnconfirmed([]);
+    setShowUnconfirmed(false);
     setPickingId(null);
     setResults([]);
     setSuggestions([]);
@@ -414,7 +424,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     if (!open) setVoiceProblem(null);
   }, [open, toggleVoice, voiceConnected, voiceListening]);
 
-  const visibleResults = loading || searchError ? [] : activeCategory ? results : suggestions;
+  const visibleResults = loading || searchError ? [] : activeCategory ? results : showUnconfirmed ? unconfirmed : suggestions;
   const canShowResultsMap = appleSearch && !saveAs && visibleResults.some((item) => isPlaceResult(item) || Boolean(item.mapCoordinate));
   const discoveryHeader = idleDiscovery
     ? <NearbyDiscovery onChoose={(label) => {
@@ -698,7 +708,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                       <Text style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
                     </View>
                     <View>
-                      {visibleResults.length ? <Text style={styles.resultsCount}>{visibleResults.length} {visibleResults.length === 1 ? 'match' : 'matches'}</Text> : null}
+                      {visibleResults.length ? <Text style={styles.resultsCount}>{showUnconfirmed ? 'Unconfirmed' : `${visibleResults.length} ${visibleResults.length === 1 ? 'match' : 'matches'}`}</Text> : null}
                       {canShowResultsMap ? (
                         <Pressable accessibilityRole="button" accessibilityState={{ expanded: mapPreviewOpen }} onPress={() => setMapPreviewOpen((value) => !value)}>
                           <Text style={styles.clearRecent}>{mapPreviewOpen ? 'Hide map' : 'Show map'}</Text>
@@ -734,7 +744,10 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                     }}
                   />
                 ) : isSearchQueryValid(query) ? (
-                  <SearchState compact icon="search-outline" title="No matching places" copy="Check the spelling, or try a nearby street or postcode." />
+                  <SearchState compact icon="search-outline" title="No matching places"
+                    copy="Check the spelling, or try a nearby street or postcode."
+                    actionLabel={unconfirmed.length ? 'Show unconfirmed Apple results' : undefined}
+                    onAction={unconfirmed.length ? () => setShowUnconfirmed(true) : undefined} />
                 ) : <SearchState compact icon="search-outline" title="Keep typing" copy="Enter at least two characters to search." />
               }
               renderItem={({ item }) => {

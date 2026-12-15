@@ -327,6 +327,7 @@ test('a GPS fix updates location, accuracy and speed', async () => {
   expect(props.setCurrentLocation).toHaveBeenLastCalledWith(expect.objectContaining({ accuracyMeters: 5 }));
   expect(result.current.navigationSpeedMps).toBe(7.5);
 
+  await act(async () => { jest.advanceTimersByTime(1); });
   await sendFix(51.5006, -0.1, -1);
   expect(result.current.navigationSpeedMps).toBeNull();
 });
@@ -1350,6 +1351,24 @@ test('curated navigation starts from a fresh GPS fix through every unfinished st
   expect(result.current.navigationLoading).toBe(false);
 });
 
+test('a newer iPhone destination wins over an unfinished scenic route', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await renderNavigation();
+  let finishScenic!: (route: typeof ROUTE) => void;
+  jest.mocked(props.client.getDrivingRoute).mockImplementationOnce(
+    () => new Promise(resolve => { finishScenic = resolve; }),
+  );
+  let scenic!: Promise<void>;
+  await act(async () => { scenic = result.current.startCuratedNavigation(SCENIC_ROUTE); });
+  expect(result.current.navigationLoading).toBe(true);
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION); });
+  expect(result.current.routePreview?.target).toEqual(DESTINATION);
+  await act(async () => { finishScenic(ROUTE); await scenic; });
+  expect(result.current.activeRoute).toBeNull();
+  expect(result.current.routePreview?.target).toEqual(DESTINATION);
+  expect(result.current.navigationLoading).toBe(false);
+});
+
 test('uncertain start GPS keeps the route start in the itinerary', async () => {
   const requestCurrentLocation = jest.fn(async () => ({ lat: 51.5, lon: -0.1, accuracyMeters: 120 }));
   const { result, props } = await renderNavigation({ requestCurrentLocation });
@@ -1616,6 +1635,17 @@ test('iOS keeps the full route curve after the first matched fix when step geome
   expect(traffic?.slice(1)).toEqual(coordinates.slice(1));
   expect(traffic?.[0]?.lat).toBeCloseTo(result.current.navigationRouteLine?.[0]?.lat ?? 0, 8);
   expect(traffic?.[0]?.lon).toBeCloseTo(result.current.navigationRouteLine?.[0]?.lon ?? 0, 8);
+
+  // Match on the curve and again at the exit, not just on the approach.
+  for (const point of roundabout.slice(1)) {
+    await sendFix(point.lat, point.lon);
+    const blue = result.current.navigationRouteLine;
+    const slow = result.current.navigationTrafficLines[0]?.coordinates;
+    expect(blue?.length).toBeGreaterThanOrEqual(2);
+    expect(slow?.slice(1)).toEqual(blue?.slice(1));
+    expect(slow?.[0]?.lat).toBeCloseTo(blue?.[0]?.lat ?? 0, 8);
+    expect(slow?.[0]?.lon).toBeCloseTo(blue?.[0]?.lon ?? 0, 8);
+  }
 });
 
 test('iOS keeps guidance on a wide roundabout curve but still reroutes after a real departure', async () => {
@@ -1934,4 +1964,30 @@ test('cancelling iPhone route planning discards a fix that resolves after cancel
   expect(props.client.getDrivingRoute).not.toHaveBeenCalled();
   expect(onFailure).not.toHaveBeenCalled();
   expect(result.current.navigationLoading).toBe(false);
+});
+
+test('iPhone speed ignores duplicate and stale samples and clears on an inaccurate newer fix', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const { result } = await startNavigation();
+    const now = Date.now();
+    await sendFix(51.5005, -0.1, 8, 0, 5, now);
+    expect(result.current.navigationSpeedMps).toBe(8);
+    await sendFix(51.5005, -0.1, 0, 0, 5, now);
+    await sendFix(51.5005, -0.1, null, 0, 5, now);
+    await sendFix(51.5005, -0.1, 0, 0, 5, now - 1);
+    await sendFix(51.5005, -0.1, 0, 0, 5, now + 10_000);
+    expect(result.current.navigationSpeedMps).toBe(8);
+    await act(async () => { jest.advanceTimersByTime(1); });
+    await sendFix(51.5005, -0.1, 0, 0, 150, now + 1);
+    expect(result.current.navigationSpeedMps).toBeNull();
+    const oldWatch = lastPositionCallback();
+    await act(async () => {
+      result.current.finishInAppNavigation();
+      oldWatch({ timestamp: Date.now(), coords: { latitude: 51.501, longitude: -0.1, accuracy: 5, speed: 22, heading: 0 } });
+    });
+    expect(result.current.navigationSpeedMps).toBeNull();
+  } finally {
+    platform.restore();
+  }
 });

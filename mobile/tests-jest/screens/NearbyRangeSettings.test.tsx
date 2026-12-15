@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { RiderProfile } from '@rider-comms/shared';
 import { NearbyRangeSettings } from '../../src/screens/NearbyRangeSettings';
 
@@ -47,14 +47,19 @@ test('does not show the narrower choice until the server confirms the save', asy
   expect(screen.getByRole('radio', { name: '½ mile', selected: true })).toBeTruthy();
 });
 
-test('does not save while moving or without a usable parked reading', async () => {
-  Object.assign(mockSafety, { lockedForSafety: true, movementState: 'moving', speedMps: 7 });
-  const app = await render(<NearbyRangeSettings />);
-  await fireEvent.press(await screen.findByRole('radio', { name: '½ mile', disabled: true }));
-  expect(mockUpdateProfile).not.toHaveBeenCalled();
+test('iPhone can save from a focused page without GPS proof, but cannot save in the background', async () => {
+  mockUpdateProfile.mockResolvedValue({ zoneTier: 'free', unitSystem: 'mi', nearbyRangeMiles: 0.5 });
   Object.assign(mockSafety, { lockedForSafety: false, movementState: 'unknown', speedMps: null });
-  await app.rerender(<NearbyRangeSettings />);
-  expect(screen.getByRole('radio', { name: '½ mile', disabled: true })).toBeTruthy();
+  await render(<NearbyRangeSettings />);
+  const choose = async () => fireEvent.press(await screen.findByRole('radio', { name: '½ mile' }));
+  AppState.currentState = 'background';
+  try {
+    await choose();
+    expect(mockUpdateProfile).not.toHaveBeenCalled();
+    AppState.currentState = 'active';
+    await choose();
+    expect(mockUpdateProfile).toHaveBeenCalledWith('rider', { nearbyRangeMiles: 0.5 });
+  } finally { AppState.currentState = 'active'; }
 });
 
 test('reopens and retries a failed read; a failed save keeps the prior range', async () => {

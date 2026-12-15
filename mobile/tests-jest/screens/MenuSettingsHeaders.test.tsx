@@ -186,12 +186,13 @@ test('Settings routes each visible category and subscription row to the right sc
   await openPage();
   for (const [label, page] of [
     [/^General/, 'general'], [/^Map & navigation/, 'mapNavigation'], [/^Voice and sound/, 'voiceSound'],
-    [/^Notifications/, 'notifications'], [/^Ride Safe/, 'rideSafe'], [/^Vehicle details/, 'vehicle'],
+    [/^Notifications/, 'notifications'], [/^Vehicle details/, 'vehicle'],
     [/^Account and login/, 'account'], [/^Privacy/, 'privacy'], [/^Help & Support/, 'help'],
   ] as const) {
     await tap(label);
     expect(mockPush).toHaveBeenLastCalledWith('SettingsPage', { page });
   }
+  expect(screen.queryByRole('button', { name: /^Ride Safe/ })).toBeNull();
   await tap(/^Store/);
   expect(mockPush).toHaveBeenLastCalledWith('Billing');
   await tap('Go back');
@@ -251,14 +252,22 @@ test('iPhone vehicle settings describe suggested rides before the choices and on
   expect(mockSetNavigation).not.toHaveBeenCalled();
 });
 
-test('protects turning Ride Safe off and saves Nearby visibility separately', async () => {
+test('iPhone old Ride Safe links open General, and Nearby consent is still independent', async () => {
   const ride = await openPage('rideSafe');
-  await setSwitch('Ride Safe auto-lock', true);
-  await setSwitch('Ride Safe auto-lock', false);
-  expect(mockRideSafe).toHaveBeenCalledTimes(1);
-  await acceptAlert('Turn off Automatic Ride Safe?', 'Turn off');
-  expect(mockRideSafe).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByLabelText('Ride Safe auto-lock')).toBeNull();
+  expect(screen.getByText('Distance units')).toBeTruthy();
   await ride.unmount();
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const androidRide = await openPage('rideSafe');
+    const toggle = screen.getByLabelText('Ride Safe auto-lock', { includeHiddenElements: true });
+    await fireEvent(toggle, 'valueChange', true);
+    await fireEvent(toggle, 'valueChange', false);
+    expect(mockRideSafe).toHaveBeenCalledTimes(1);
+    await acceptAlert('Turn off Automatic Ride Safe?', 'Turn off');
+    expect(mockRideSafe).toHaveBeenLastCalledWith(false);
+    await androidRide.unmount();
+  } finally { platform.restore(); }
   mockMapClient.getBlockedRiders.mockResolvedValueOnce({ blocked: [{ riderId: 'r1' }] });
   const privacy = await openPage('privacy');
   await setSwitch('Nearby rider visibility', false);
@@ -289,6 +298,30 @@ test('account rows navigate, confirm sensitive actions and unregister push at si
   await acceptAlert('Sign out?', 'Sign out');
   expect(mockDisablePush).toHaveBeenCalledTimes(1);
   expect(mockLogOut).toHaveBeenCalledTimes(1);
+});
+
+test('sign-out shows progress through slow push cleanup, rejects duplicate confirmation and still logs out on cleanup failure', async () => {
+  let rejectPush!: (error: Error) => void;
+  let finishLogOut!: (value: undefined) => void;
+  mockDisablePush.mockImplementationOnce(() => new Promise((_, reject) => { rejectPush = reject; }));
+  mockLogOut.mockImplementationOnce(() => new Promise((resolve) => { finishLogOut = resolve; }));
+  const first = await openPage('account');
+  await tap('Sign out');
+  await tap('Sign out');
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  await acceptAlert('Sign out?', 'Sign out');
+  await acceptAlert('Sign out?', 'Sign out');
+  expect(screen.getByRole('button', { name: 'Signing out…', busy: true, disabled: true })).toBeTruthy();
+  expect(mockDisablePush).toHaveBeenCalledTimes(1);
+  expect(mockLogOut).not.toHaveBeenCalled();
+  await first.unmount();
+  await openPage('account');
+  expect(screen.getByRole('button', { name: 'Signing out…', busy: true, disabled: true })).toBeTruthy();
+  await act(async () => { rejectPush(new Error('offline')); });
+  expect(mockLogOut).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', { name: 'Signing out…', busy: true, disabled: true })).toBeTruthy();
+  await act(async () => { finishLogOut(undefined); });
+  expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
 });
 
 test('iPhone deletion offers Apple subscription management without making it a prerequisite', async () => {
@@ -526,7 +559,7 @@ test('Help expands a FAQ and opens each legal document', async () => {
   await tap('I can’t sign in');
   expect(screen.getByText(/Use Forgot password/)).toBeTruthy();
   await tap('I can’t see my location on the map');
-  expect(screen.getByText(/Then tap Re-centre on the map/)).toBeTruthy();
+  expect(screen.getByText(/Centre on my location on the map/)).toBeTruthy();
   expect(screen.queryByText(/Location sharing is off/)).toBeNull();
   await tap('Other riders can’t see my location');
   expect(screen.getByText(/Location sharing is off/)).toBeTruthy();

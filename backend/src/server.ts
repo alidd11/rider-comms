@@ -587,11 +587,11 @@ async function startProductionServer(): Promise<void> {
   app.headersTimeout = 10_000;
   app.keepAliveTimeout = 5_000;
   app.maxRequestsPerSocket = 1_000;
-  // The web app and the privacy page the stores link to. The first check
+  // The branded product and privacy pages the stores link to. The first check
   // waits one interval, so a deploy restart never alerts.
-  const publicAppUrl = new URL(process.env.PUBLIC_APP_URL ?? DEFAULT_PUBLIC_APP_URL);
+  const productUrl = process.env.PUBLIC_APP_URL || DEFAULT_PUBLIC_APP_URL;
   const siteMonitor = new SiteMonitor({
-    urls: [publicAppUrl.href, new URL('privacy.html', publicAppUrl).href],
+    urls: [productUrl, 'https://btslabs.co.uk/privacy/'],
     report: (summary) => reportOperationalError('web_app_down', summary),
     log: ({ level, event, ...fields }) => log(level === 'warn' ? 'warn' : 'info', String(event), fields),
   });

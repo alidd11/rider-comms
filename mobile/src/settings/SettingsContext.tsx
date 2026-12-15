@@ -10,7 +10,7 @@ import {
   navigationProviderForPlatform,
   type NavigationProvider,
 } from '../navigationPreference';
-import { DEFAULT_RIDE_SAFE_ENABLED, parseRideSafeEnabled, rideSafeStorageKey } from '../rideSafePreference';
+import { DEFAULT_RIDE_SAFE_ENABLED, loadRideSafePreference, saveRideSafePreference, resetRideSafePreference } from './rideSafeStorage';
 import {
   DEFAULT_RIDER_VEHICLE,
   DEFAULT_SPOKEN_DIRECTIONS,
@@ -149,10 +149,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
   }, [riderId]);
   React.useEffect(() => {
     let cancelled = false;
+    if (Platform.OS === 'ios') {
+      setRideSafeEnabledState(false);
+      setRideSafeLoaded(true);
+      return;
+    }
     setRideSafeLoaded(false);
     setRideSafeEnabledState(DEFAULT_RIDE_SAFE_ENABLED);
-    AsyncStorage.getItem(rideSafeStorageKey(riderId))
-      .then((value) => { if (!cancelled) { setRideSafeEnabledState(parseRideSafeEnabled(value)); setRideSafeLoaded(true); } })
+    loadRideSafePreference(riderId)
+      .then((value) => { if (!cancelled) { setRideSafeEnabledState(value); setRideSafeLoaded(true); } })
       .catch(() => { if (!cancelled) { setRideSafeEnabledState(DEFAULT_RIDE_SAFE_ENABLED); setRideSafeLoaded(true); } });
     return () => { cancelled = true; };
   }, [riderId]);
@@ -273,8 +278,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     tollExemptionsStorage.current.enqueue(() => AsyncStorage.setItem(tollExemptionsStorageKey(riderId), JSON.stringify(next)));
   }, [riderId]);
   const setRideSafeEnabled = React.useCallback((value: boolean) => {
+    if (Platform.OS === 'ios') return;
     setRideSafeEnabledState(value);
-    void AsyncStorage.setItem(rideSafeStorageKey(riderId), String(value));
+    void saveRideSafePreference(riderId, value);
   }, [riderId]);
   const setSpokenDirections = React.useCallback((value: boolean) => {
     setSpokenDirectionsState(value);
@@ -311,7 +317,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     void AsyncStorage.removeItem(navigationProviderStorageKey(riderId));
     void AsyncStorage.removeItem(routeAvoidanceStorageKey(riderId));
     tollExemptionsStorage.current.enqueue(() => AsyncStorage.removeItem(tollExemptionsStorageKey(riderId)));
-    void AsyncStorage.removeItem(rideSafeStorageKey(riderId));
+    if (Platform.OS !== 'ios') void resetRideSafePreference(riderId);
     void client.updateProfile(riderId, resettable).catch(() => setProfileError('Couldn’t reset your settings. Check your connection and try again.'));
   }, [client, riderId]);
   const clearProfileError = React.useCallback(() => setProfileError(null), []);

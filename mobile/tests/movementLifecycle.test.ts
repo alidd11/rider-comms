@@ -31,6 +31,7 @@ test('native discards GPS subscriptions that resolve after resume or unmount', a
     require(name: string) {
       if (name === 'react') return react;
       if (name === 'react-native') return {
+        Platform: { OS: 'ios' },
         AppState: { addEventListener: (_: string, callback: typeof onAppState) => {
           onAppState = callback;
           return { remove() {} };

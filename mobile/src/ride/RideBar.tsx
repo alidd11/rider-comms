@@ -9,13 +9,15 @@ import { userFacingError } from '../errors/userFacingError';
 // auto-publishes an open mic.
 import * as React from 'react';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
-import { View, Text, Pressable, Modal, Alert, AppState, Share, ScrollView, type ViewStyle } from 'react-native';
+import { View, Text, Pressable, Modal, Alert, AppState, Platform, Share, ScrollView, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused, useRoute } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { LiveKitRoom } from '@livekit/react-native';
+import { LiveKitRoom, useConnectionState } from '@livekit/react-native';
+import type { DisconnectReason } from 'livekit-client';
+import { isVoiceTransportReconnecting, traceVoiceTransport } from '../voice/voiceTransportTrace';
 import { ApiError } from '../api/client';
 import { audioEngine } from '../audio/audioEngine';
 import { LiveKitAudioPriorityBridge } from '../audio/LiveKitAudioPriorityBridge';
@@ -68,6 +70,7 @@ function useVoiceAudioSession(active: boolean, retryKey: number): { ready: boole
     return () => {
       if (stopped) return;
       stopped = true;
+      traceVoiceTransport('group', 'audio-session-released');
       void releaseVoiceAudioSession('private-ride').catch(() => {});
     };
   }, [active, retryKey]);
@@ -146,10 +149,19 @@ function VoiceActivityBridge({
   onSpeakingChange: (speaking: boolean) => void;
   onError: (message: string) => void;
 }): null {
-  const isSpeaking = useVoiceActivity(enabled, onError);
+  const isSpeaking = useVoiceActivity(enabled, onError, 'group');
   React.useEffect(() => {
     onSpeakingChange(isSpeaking);
   }, [isSpeaking, onSpeakingChange]);
+  return null;
+}
+
+function GroupVoiceTransport({ onReconnecting }: { onReconnecting: (reconnecting: boolean) => void }): null {
+  const state = useConnectionState();
+  const reconnecting = isVoiceTransportReconnecting(state);
+  React.useEffect(() => {
+    if (Platform.OS === 'ios') onReconnecting(reconnecting);
+  }, [onReconnecting, reconnecting]);
   return null;
 }
 
@@ -240,6 +252,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   const voiceConnected = connectVoice && Boolean(voice.token && voice.url && audioSession.ready);
   const roomAttempt = React.useMemo(() => ({ token: voice.token, url: voice.url, version: voiceRetryVersion }), [voice.token, voice.url, voiceRetryVersion]);
   const currentRoomAttempt = React.useRef<object | null>(null);
+  const [reconnectingAttempt, setReconnectingAttempt] = React.useState<object | null>(null);
   currentRoomAttempt.current = voiceConnected ? roomAttempt : null;
   const isCurrentRoom = React.useCallback(() => mounted.current && currentRoomAttempt.current === roomAttempt, [roomAttempt]);
   React.useEffect(() => {
@@ -290,6 +303,20 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
 
   // LiveKit keys its connection effect on onError and its room listeners
   // on all of these handlers. Keep them stable for the life of this attempt.
+  const handleTransportStatus = React.useCallback((reconnecting: boolean) => {
+    if (!isCurrentRoom()) return;
+    setReconnectingAttempt(reconnecting ? roomAttempt : null);
+  }, [isCurrentRoom, roomAttempt]);
+  const transportReconnecting = voiceConnected && reconnectingAttempt === roomAttempt && roomStatus === 'connected';
+  const wasTransportReconnecting = React.useRef(false);
+  React.useEffect(() => {
+    if (transportReconnecting) traceVoiceTransport('group', 'sdk-reconnecting');
+    else if (wasTransportReconnecting.current && roomStatus === 'connected' && voiceConnected) {
+      traceVoiceTransport('group', 'sdk-recovered');
+    }
+    wasTransportReconnecting.current = transportReconnecting;
+  }, [roomStatus, transportReconnecting, voiceConnected]);
+
   const handleRoomConnected = React.useCallback(() => {
     if (!isCurrentRoom()) return;
     if (voiceRetryTimer.current) {
@@ -300,19 +327,23 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
     setRoomStatus('connected');
     setRoomError(null);
   }, [isCurrentRoom]);
-  const handleRoomDisconnected = React.useCallback(() => {
+  const handleRoomDisconnected = React.useCallback((reason?: DisconnectReason) => {
     if (!isCurrentRoom()) return;
+    traceVoiceTransport('group', 'sdk-disconnected', reason);
     setRoomStatus('disconnected');
     setRemoteSpeakerIds(new Set());
     scheduleVoiceRetry();
   }, [isCurrentRoom, scheduleVoiceRetry]);
   const handleRoomError = React.useCallback(() => {
     if (!isCurrentRoom()) return;
+    traceVoiceTransport('group', 'sdk-connect-error');
     handleVoiceRuntimeError('Voice connection dropped. Reconnecting…');
     scheduleVoiceRetry();
   }, [handleVoiceRuntimeError, isCurrentRoom, scheduleVoiceRetry]);
   const handleRoomMediaFailure = React.useCallback(() => {
-    if (isCurrentRoom()) handleVoiceRuntimeError('Microphone or audio device became unavailable.');
+    if (!isCurrentRoom()) return;
+    traceVoiceTransport('group', 'media-unavailable');
+    handleVoiceRuntimeError('Microphone or audio device became unavailable.');
   }, [handleVoiceRuntimeError, isCurrentRoom]);
 
   // Audio-session permission/device failures are not safe to hammer in an
@@ -466,11 +497,13 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
         ? manuallyMuted ? 'Mic muted' : 'Voice enabled'
         : roomStatus === 'disconnected'
           ? 'Voice disconnected'
-          : !roomIsConnected
-            ? 'Connecting voice'
-            : manuallyMuted
-              ? 'Mic muted'
-              : 'Voice connected';
+          : transportReconnecting
+            ? manuallyMuted ? 'Reconnecting voice · Mic muted' : 'Reconnecting voice'
+            : !roomIsConnected
+              ? 'Connecting voice'
+              : manuallyMuted
+                ? 'Mic muted'
+                : 'Voice connected';
   // Keep speaker activity visible in the persistent ride UI without
   // disguising the rider's own mute state or stale local VOX.
   const activeSpeakerLabel = voiceLabel === 'Mic muted' && remoteSpeakerLabel
@@ -492,6 +525,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
     >
       {connectVoice && (
         <>
+          {Platform.OS === 'ios' && voiceConnected ? <GroupVoiceTransport onReconnecting={handleTransportStatus} /> : null}
           <VoiceActivityBridge
             enabled={voiceConnected && !manuallyMuted}
             onSpeakingChange={handleSpeakingChange}
@@ -506,7 +540,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
         <View testID="ios-map-group-voice-tile" pointerEvents="box-none" style={mapVoiceTile}>
           <IOSMapControlTile
             accessibilityLabel="Group ride microphone"
-            accessibilityHint={roomIsConnected ? 'Tap to mute or unmute the private ride microphone' : 'Opens private ride voice controls when parked'}
+            accessibilityHint={roomIsConnected ? 'Tap to mute or unmute the private ride microphone' : 'Opens private ride voice controls'}
             accessibilityValue={{ text: activeSpeakerLabel ?? voiceLabel }}
             accessibilityState={{ selected: roomIsConnected && !manuallyMuted, disabled: !roomIsConnected && !canShowControls }}
             disabled={!roomIsConnected && !canShowControls}
@@ -556,7 +590,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
             accessibilityRole="button"
             accessibilityLabel={rideDetailsVisible ? 'Open ride voice controls' : 'Open ride controls'}
             accessibilityValue={{ text: activeSpeakerLabel ?? voiceLabel }}
-            accessibilityHint={rideDetailsVisible ? 'Shows voice and leave-ride controls' : 'Shows voice, location sharing and leave-ride controls'}
+            accessibilityHint={rideDetailsVisible || Platform.OS === 'ios' ? 'Shows voice and leave-ride controls' : 'Shows voice, location sharing and leave-ride controls'}
             style={({ pressed }) => [styles.bar, pressed && styles.barPressed]}
             onPress={() => { if (canTurnOnVoice.current) setExpanded(true); }}
           >
@@ -568,7 +602,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
                 <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
               )}
             </View>
-            {shareRideLocation && (rideLocationsUnreachable ? (
+            {(shareRideLocation || Platform.OS === 'ios') && rideLocationsUnreachable ? (
               <View
                 style={styles.locationLivePill}
                 accessible
@@ -578,12 +612,12 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
                 <Ionicons name="cloud-offline" size={13} color={colors.warning} />
                 <Text style={styles.locationStaleText}>Offline</Text>
               </View>
-            ) : (
+            ) : shareRideLocation ? (
               <View style={styles.locationLivePill}>
                 <Ionicons name="location" size={13} color={colors.success} />
                 <Text style={styles.locationLiveText}>Live</Text>
               </View>
-            ))}
+            ) : null}
             <Ionicons name="chevron-up" size={18} color={colors.textSecondary} />
           </Pressable>}
 
@@ -635,7 +669,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
                   <Text style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
                   {(voicePermissionError ?? voiceFailure) && <Text style={styles.voiceError}>{voicePermissionError ?? voiceFailure}</Text>}
 
-                  {!rideDetailsVisible && (
+                  {!rideDetailsVisible && Platform.OS !== 'ios' && (
                     <>
                       <View style={styles.locationCard}>
                         <View style={styles.locationCardCopy}>

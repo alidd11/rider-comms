@@ -34,7 +34,7 @@ test.each([
   [' alirides ', '@alirides'],
 ])('the Add Friend field sends %s to the intended target', async (text, target) => {
   await render(<FriendsScreen />);
-  await fireEvent.press(screen.getByRole('button', { name: 'Add friend' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Add Rider' }));
   await fireEvent.changeText(screen.getByLabelText('Friend handle or Rider ID'), text);
   await fireEvent.press(screen.getByRole('button', { name: 'Send friend request' }));
   expect(mockSendRequest).toHaveBeenCalledTimes(1);
@@ -49,5 +49,5 @@ test('Friends keeps Back, search and Add reachable outside the scrolling list', 
   expect(screen.getByLabelText('Search friends')).toBeTruthy();
   expect(list.queryByRole('button', { name: 'Back to map' })).toBeNull();
   expect(list.queryByLabelText('Search friends')).toBeNull();
-  expect(list.queryByRole('button', { name: 'Add friend' })).toBeNull();
+  expect(list.queryByRole('button', { name: 'Add Rider' })).toBeNull();
 });

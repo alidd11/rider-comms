@@ -27,11 +27,12 @@ jobs:
     timeout-minutes: 5
     env:
       API: https://backend-production-7fa0.up.railway.app
-      SITE: https://alidd11.github.io/rider-comms
+      PRODUCT_SITE: https://btslabs.co.uk/apps/rider-comms/
+      PRIVACY_SITE: https://btslabs.co.uk/privacy/
       GH_TOKEN: ${{ github.token }}
       ISSUE_TITLE: Production is down
     steps:
-      - name: Check API, database and web app
+      - name: Check API, database and public pages
         id: probe
         run: |
           # A check fails only after three attempts 20 s apart, so a single
@@ -53,7 +54,8 @@ jobs:
           }
           probe "API" "$API/health"
           probe "Database (API readiness)" "$API/ready"
-          probe "Web app" "$SITE/"
+          probe "Rider Comms product page" "$PRODUCT_SITE"
+          probe "Privacy policy" "$PRIVACY_SITE"
           if [ -n "$failures" ]; then
             printf "%b" "$failures" > failures.md
             echo "down=true" >> "$GITHUB_OUTPUT"

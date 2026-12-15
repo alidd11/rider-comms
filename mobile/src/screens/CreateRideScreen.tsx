@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { RiderStatusBanner } from '../components/RiderStatusBanner';
-import { View, Text, Pressable, ScrollView, StyleSheet, ActivityIndicator, AppState } from 'react-native';
+import { View, Text, Pressable, ScrollView, StyleSheet, ActivityIndicator, AppState, Platform } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -13,6 +13,7 @@ import type { RideHostAllowance } from '../ride/rideHosting';
 import { userFacingError } from '../errors/userFacingError';
 import { colors, spacing, radii, type, elevation, MIN_TOUCH_TARGET } from '../theme';
 import { useRide } from '../ride/RideContext';
+import { RideLocationChoice, showRideLocationUnavailable } from '../ride/RideLocationChoice';
 import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { microphoneErrorMessage, preflightVoiceMicrophone } from '../audio/microphone';
 import { RideSafeSurface } from '../safety/RideSafeSurface';
@@ -37,6 +38,7 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
   const { startRide } = useRide();
   const { client } = useAuth();
   const { bottom } = useSafeAreaInsets();
+  const [shareOnCreate, setShareOnCreate] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const createInFlight = React.useRef(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -78,8 +80,8 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
         return;
       }
       const { rideId, code } = await client.createRide();
-      // Live location is chosen on the ride page once the ride exists.
-      await startRide({ rideId, code, isHost: true }, false);
+      const sharing = await startRide({ rideId, code, isHost: true }, shareOnCreate);
+      if (shareOnCreate && sharing === false) showRideLocationUnavailable();
       navigation.goBack();
     } catch (err) {
       setError(err instanceof ApiError && err.status === 403 ? rideRefusalMessage(err, 'host') : userFacingError(err, 'Couldn’t start the ride.'));
@@ -88,7 +90,7 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
       createInFlight.current = false;
       setLoading(false);
     }
-  }, [checkAllowance, client, navigation, startRide]);
+  }, [checkAllowance, client, navigation, shareOnCreate, startRide]);
 
   return (
     <ScrollView alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto"
@@ -100,7 +102,7 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
         </View>
         <Text style={styles.body}>
           Share a code with your riders and manage who joins. Rides expire after 12 hours of inactivity.
-          Choose whether to share your live location once the ride starts.
+          {Platform.OS === 'android' ? ' Choose whether to share your live location once the ride starts.' : null}
         </Text>
       </View>
 
@@ -119,6 +121,7 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
           <RiderStatusBanner tone="error" message={error} />
         )}
 
+        {Platform.OS === 'ios' ? <RideLocationChoice value={shareOnCreate} onChange={setShareOnCreate} disabled={loading} /> : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={loading ? 'Creating ride' : exhausted ? 'Check allowance' : 'Create ride'}

@@ -9,6 +9,7 @@ const mockUseTrackVolume = jest.fn();
 jest.mock('@livekit/react-native', () => ({
   useConnectionState: () => mockUseConnectionState(),
   useLocalParticipant: () => mockUseLocalParticipant(),
+  useRemoteParticipants: () => [],
   useTrackVolume: (...args: unknown[]) => mockUseTrackVolume(...args),
 }));
 
@@ -132,6 +133,20 @@ test('opens the mic once speech holds above the learnt noise floor', async () =>
   expect(track.unmute).toHaveBeenCalled();
 });
 
+test('reports speaking only after the actual transmit operation resolves', async () => {
+  let confirm!: () => void;
+  const track = fakeTrack({ unmute: jest.fn(() => new Promise<void>(resolve => { confirm = resolve; })) });
+  setParticipant({ track });
+  const { result, rerender } = await renderVoiceActivity({ enabled: true });
+  await openMic(rerender);
+  expect(track.unmute).toHaveBeenCalledTimes(1);
+  expect(result.current).toBe(false);
+  await act(async () => { confirm(); });
+  expect(result.current).toBe(true);
+  await rerender({ enabled: false });
+  expect(result.current).toBe(false);
+});
+
 test('doesn’t open the mic for a bump shorter than the attack hold', async () => {
   const track = fakeTrack();
   setParticipant({ track });
@@ -163,6 +178,34 @@ test('stays closed through steady wind or engine noise', async () => {
 
   expect(result.current).toBe(false);
   expect(track.unmute).not.toHaveBeenCalled();
+});
+
+test('rejects fluctuating background and a single loud sample while retaining quiet speech and explicit mute', async () => {
+  const track = fakeTrack();
+  setParticipant({ track });
+  mockUseTrackVolume.mockReturnValue(0.048);
+  const { result, rerender } = await renderVoiceActivity({ enabled: true });
+  const sample = async (level: number, ms = 40, enabled = true) => {
+    mockUseTrackVolume.mockReturnValue(level);
+    await rerender({ enabled });
+    await act(async () => { jest.advanceTimersByTime(ms); });
+  };
+
+  await warmUp();
+  for (const level of [0.051, 0.042, 0.06, 0.24, 0.047, 0.055, 0.049]) await sample(level);
+  expect(track.unmute).not.toHaveBeenCalled();
+  expect(result.current).toBe(false);
+
+  await sample(0.003, 1_350);
+  await sample(0.004, 600);
+  await sample(0.04, 40);
+  await sample(0.041, 80);
+  expect(result.current).toBe(true);
+  expect(track.unmute).toHaveBeenCalledTimes(1);
+
+  await sample(0.24, 120, false);
+  expect(result.current).toBe(false);
+  expect(track.unmute).toHaveBeenCalledTimes(1);
 });
 
 test('keeps the mic open through the release hangtime, then closes it once volume stays low', async () => {

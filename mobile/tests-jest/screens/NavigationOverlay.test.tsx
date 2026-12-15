@@ -1,11 +1,20 @@
 import * as React from 'react';
 import { PanResponder, Platform, StyleSheet, type PanResponderGestureState } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
+import { ROAD_REPORT_FG, ROAD_REPORT_LABEL, RoadHazardIcon } from '../../src/components/RoadHazardIcon';
+import { IOSMapHazardTile } from '../../src/screens/IOSMapControlTile';
 import { NavigationRoadAhead } from '../../src/components/NavigationRoadAhead';
+import { MATERIAL_NAVIGATION_PATHS } from '../../src/components/materialNavigationPaths';
 import { NavigationNightContext } from '../../src/navigationTone';
-import { darkColors, lightColors, spacing } from '../../src/theme';
+import { colors, darkColors, lightColors, spacing } from '../../src/theme';
 import { NavigationBanner, NavigationControls, NavigationNearbySwitch, NavigationSpeedBadge, NavigationTripSummary, mapControlNoticeTone, selectNavigationMapControlNotice, type NavigationMapControlNotice } from '../../src/screens/NavigationOverlay';
 import { MAP_ACTION_SIZE, NAVIGATION_ACTION_SIZE, NAVIGATION_SPEED_SIZE } from '../../src/screens/MapScreen.styles';
+jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => {
+  const { Text } = jest.requireActual('react-native');
+  return ({ name, size, color }: { name: string; size: number; color: string }) => (
+    <Text testID={`material-icon-${name}`} style={{ color, fontSize: size }}>{name}</Text>
+  );
+});
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
 const ROUTE_UPDATED_NOTICE = 'Route updated.';
 
@@ -66,20 +75,20 @@ test('iOS text-only route cues display the provider instruction without inventin
     const view = await render(
       <NavigationBanner
         top={0}
-        upcomingStep={{ ...(step('Turn right at the lights onto Camden Rd') as object), distanceMeters: 100 } as never}
-        followingStep={step('At the junction, keep left towards Caledonian Rd', 'unrecognised')}
+        upcomingStep={{ ...(step('At the roundabout, take the second exit onto Camden Rd') as object), distanceMeters: 100 } as never}
+        followingStep={step('Follow signs for Caledonian Rd', 'unrecognised')}
         distanceToStepEnd={965}
         unitSystem="mi"
         roadName="Camden Rd"
         glanceAction="Arrive"
-        guidanceInstruction="Turn right at the lights onto Camden Rd"
+        guidanceInstruction="At the roundabout, take the second exit onto Camden Rd"
         roadAlerts={[]}
         notice={null}
         onHeight={() => {}}
       />,
     );
-    expect(view.getByText('Turn right at the lights onto Camden Rd')).toBeTruthy();
-    expect(view.getByText('At the junction, keep left towards Caledonian Rd')).toBeTruthy();
+    expect(view.getByText('At the roundabout, take the second exit onto Camden Rd')).toBeTruthy();
+    expect(view.getByText('Follow signs for Caledonian Rd')).toBeTruthy();
     expect(view.queryByText('Arrive')).toBeNull();
     expect(view.queryByTestId('navigation-current-maneuver')).toBeNull();
     expect(view.queryByTestId('navigation-following-maneuver')).toBeNull();
@@ -89,6 +98,48 @@ test('iOS text-only route cues display the provider instruction without inventin
     expect(view.getByTestId('navigation-following-maneuver')).toBeTruthy();
   } finally {
     jest.restoreAllMocks();
+  }
+});
+
+test('iPhone shows the upcoming left turn separately from the following bear right', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const banner = (instruction: string, maneuver?: string, nextInstruction = "Bear right onto Baker’s Lane") => (
+      <NavigationBanner top={0} topSafeInset={59}
+        upcomingStep={{ ...(step(instruction, maneuver) as object), distanceMeters: 100 } as never}
+        followingStep={step(nextInstruction)}
+        distanceToStepEnd={644} unitSystem="mi" roadName="Archway Road" glanceAction="Turn left"
+        guidanceInstruction={instruction} roadAlerts={[]} notice={null} onHeight={() => {}} />
+    );
+    const view = await render(banner('Turn left onto Archway Road', 'turn-left'));
+    const cue = (id: string) => view.getByTestId(id).queryAll((node) => node.type === 'RNSVGPath')[0]?.props.d;
+    expect(view.getByTestId('navigation-approach-distance')).toHaveTextContent('0.4 mi');
+    expect(view.getByTestId('navigation-turn-road')).toHaveTextContent('Archway Road');
+    expect(view.getByLabelText('Turn left onto Archway Road')).toBeTruthy();
+    expect(cue('navigation-current-maneuver')).toBe(MATERIAL_NAVIGATION_PATHS.left);
+    expect(view.getByLabelText("Bear right onto Baker’s Lane")).toBeTruthy();
+    expect(cue('navigation-following-maneuver')).toBe(MATERIAL_NAVIGATION_PATHS['slight-right']);
+
+    await view.rerender(banner('At the fork, keep left onto Archway Road', 'fork-left'));
+    expect(cue('navigation-current-maneuver')).toBe(MATERIAL_NAVIGATION_PATHS['slight-left']);
+
+    await view.rerender(banner('Turn right onto Archway Road', 'turn-left'));
+    expect(view.queryByTestId('navigation-current-maneuver')).toBeNull();
+    expect(view.getByText('Turn right onto Archway Road')).toBeTruthy();
+    expect(cue('navigation-following-maneuver')).toBe(MATERIAL_NAVIGATION_PATHS['slight-right']);
+
+    await view.rerender(banner('Turn left onto Archway Road, then turn right onto Watford Way', 'turn-left',
+      'At the roundabout, take the second exit onto Baker’s Lane'));
+    expect(view.queryByTestId('navigation-current-maneuver')).toBeNull();
+    expect(view.queryByTestId('navigation-following-maneuver')).toBeNull();
+    expect(view.getByText('Turn left onto Archway Road, then turn right onto Watford Way')).toBeTruthy();
+    expect(view.getByText('At the roundabout, take the second exit onto Baker’s Lane')).toBeTruthy();
+
+    await view.rerender(banner('Turn left onto Archway Road. Bear right onto Watford Way.', 'turn-left'));
+    expect(view.queryByTestId('navigation-current-maneuver')).toBeNull();
+    expect(view.getByText('Turn left onto Archway Road. Bear right onto Watford Way.')).toBeTruthy();
+  } finally {
+    platform.restore();
   }
 });
 
@@ -491,4 +542,61 @@ test('the shared alert selects only its actual tile, including a banner-only haz
   expect(view.getByTestId('navigation-map-control-notice').props.accessibilityLiveRegion).toBe('polite');
   expect(view.getByRole('alert', { name: 'GPS signal lost.' })).toBeTruthy();
   expect(view.queryByTestId('navigation-queued-hazard-reports')).toBeNull();
+});
+
+test('iPhone trip details show the host route to a guest and expose a separate host share action', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const onShareRideRoute = jest.fn();
+    const details = { upcomingSteps: [], destinationLabel: 'Own destination', onAddStop: jest.fn(), onShareEta: jest.fn() };
+    const summary = (tripDetails: typeof details & { hostRouteLabel?: string; onShareRideRoute?: () => void }) => (
+      <NavigationTripSummary bottomPadding={0} arrivalLabel="11:08" remainingSeconds={600} remainingMeters={2000}
+        unitSystem="mi" onHeight={jest.fn()} onEnd={jest.fn()} tripDetails={tripDetails} />
+    );
+    const view = await render(summary({ ...details, hostRouteLabel: 'Fixture Road' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
+    expect(view.getByText('Host’s route · Fixture Road')).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Share route with ride' })).toBeNull();
+    await view.rerender(summary({ ...details, onShareRideRoute }));
+    await fireEvent.press(view.getByRole('button', { name: 'Share route with ride' }));
+    expect(onShareRideRoute).toHaveBeenCalledTimes(1);
+  } finally { platform.restore(); }
+});
+
+test('the iPhone Hazard tile uses the shared day and night glyph tint and keeps its glow', async () => {
+  const onPress = jest.fn();
+  const rail = (night: boolean) => (
+    <NavigationNightContext.Provider value={night}>
+      <IOSMapHazardTile accessibilityLabel={ROAD_REPORT_LABEL} onPress={onPress}
+        testID="rail-hazard" tone="warning" glowTestID="rail-hazard-glow" />
+    </NavigationNightContext.Provider>
+  );
+  const view = await render(rail(false));
+  const glyphStyle = () => StyleSheet.flatten(view.getByTestId('material-icon-alert-outline', { includeHiddenElements: true }).props.style);
+  expect(glyphStyle()).toMatchObject({ fontSize: 24, color: colors.textPrimary });
+  await view.rerender(rail(true));
+  expect(glyphStyle()).toMatchObject({ fontSize: 24, color: darkColors.textPrimary });
+  expect(view.getByTestId('rail-hazard-glow', { includeHiddenElements: true })).toBeTruthy();
+  const control = view.getByRole('button', { name: ROAD_REPORT_LABEL });
+  expect(StyleSheet.flatten(control.props.style)).toMatchObject({
+    width: MAP_ACTION_SIZE, height: MAP_ACTION_SIZE, alignItems: 'center', justifyContent: 'center',
+  });
+  await fireEvent.press(control);
+  expect(onPress).toHaveBeenCalledTimes(1);
+  await view.rerender(<RoadHazardIcon size={28} />);
+  expect(glyphStyle()).toMatchObject({ fontSize: 28, color: ROAD_REPORT_FG });
+});
+
+test('the iPhone Nearby switch describes the route and focus requirement without a parking status', async () => {
+  const onToggle = jest.fn();
+  const view = await render(<NavigationNearbySwitch iosMapTile live={false} canJoin={false}
+    pending={null} onToggle={onToggle} />);
+  const control = () => view.getByRole('switch', { name: 'Nearby Voice' });
+  expect(control().props.accessibilityValue.text).toBe('Unavailable');
+  expect(control().props.accessibilityHint).toBe('Nearby Voice needs active directions and the map in view');
+  await view.rerender(<NavigationNearbySwitch iosMapTile live={false} canJoin
+    pending={null} onToggle={onToggle} />);
+  expect(control().props.accessibilityValue.text).toBe('Off');
+  await fireEvent.press(control());
+  expect(onToggle).toHaveBeenCalledTimes(1);
 });

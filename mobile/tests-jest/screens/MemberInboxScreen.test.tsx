@@ -15,9 +15,9 @@ const mockClient = {
   getPrivateSupportCases: jest.fn(),
   getPrivateSupportCase: jest.fn(),
   submitPrivateSupportFollowUp: jest.fn(),
-  getMemberInbox: jest.fn<Promise<MemberInboxSnapshot>, []>(),
+  getMemberInbox: jest.fn<Promise<MemberInboxSnapshot>, [AbortSignal]>(),
   setMemberInboxOffers: jest.fn<Promise<{ offersEnabled: boolean }>, [boolean]>(),
-  markMemberInboxRead: jest.fn<Promise<{ readAt: number }>, [string]>(),
+  markMemberInboxRead: jest.fn<Promise<{ readAt: number }>, [string, AbortSignal]>(),
 };
 jest.mock('@expo/vector-icons/Ionicons', () => () => null);
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: mockRiderId, client: mockClient }) }));
@@ -69,13 +69,15 @@ test('shows titles only, opens full detail, and only clears unread after a confi
   await fireEvent.press(message);
   expect(screen.getByRole('header', { name: update.title })).toBeTruthy();
   expect(screen.getByText(update.body)).toBeTruthy();
-  expect(mockClient.markMemberInboxRead).toHaveBeenCalledWith('update');
+  expect(mockClient.markMemberInboxRead).toHaveBeenCalledWith('update', expect.any(AbortSignal));
 
   await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
   expect(goBack).not.toHaveBeenCalled();
   expect(screen.queryByText(update.body)).toBeNull();
-  expect(screen.getByRole('button', { name: /App update,.*Unread/, disabled: true })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: /App update,.*Unread/, busy: true }));
+  expect(screen.getByText(update.body)).toBeTruthy();
   expect(mockClient.markMemberInboxRead).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
 
   await act(async () => { finish({ readAt: Date.now() }); });
   await fireEvent.press(screen.getByRole('button', { name: /App update,.* Read$/ }));
@@ -173,6 +175,56 @@ test('keeps a failed mark unread and lets the rider retry', async () => {
   expect(screen.queryByText('Couldn’t mark the message as read.')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
   expect(screen.getByRole('button', { name: /App update,.* Read$/ })).toBeTruthy();
+});
+
+test('read and unread messages open during refresh and an older snapshot cannot undo a receipt', async () => {
+  const read = { ...update, id: 'read', title: 'Earlier update', readAt: referenceTime };
+  const snapshot = { items: [update, read], offersEnabled: false };
+  let finishRefresh!: (value: MemberInboxSnapshot) => void;
+  mockClient.getMemberInbox.mockResolvedValueOnce(snapshot)
+    .mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+  await render(<MemberInboxScreen {...props()} />);
+  await screen.findByText(update.title);
+  await act(() => screen.getByTestId('member-inbox-scroll').props.refreshControl.props.onRefresh());
+  await fireEvent.press(screen.getByRole('button', { name: /Earlier update,.* Read$/ }));
+  expect(screen.getByRole('header', { name: read.title })).toBeTruthy();
+  expect(mockClient.markMemberInboxRead).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
+  await fireEvent.press(screen.getByRole('button', { name: /App update,.*Unread/ }));
+  expect(screen.getByRole('header', { name: update.title })).toBeTruthy();
+  expect(mockClient.markMemberInboxRead).toHaveBeenCalledTimes(1);
+  await act(async () => { finishRefresh(snapshot); });
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
+  expect(screen.getByRole('button', { name: /App update,.* Read$/ })).toBeTruthy();
+});
+
+test('aborts list and read work on account switch and aborts the new list on exit', async () => {
+  let finishRefresh!: (value: MemberInboxSnapshot) => void;
+  let finishRead!: (value: { readAt: number }) => void;
+  mockClient.getMemberInbox.mockImplementationOnce(async () => ({ items: [update], offersEnabled: false }))
+    .mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  mockClient.markMemberInboxRead.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+  const view = await render(<MemberInboxScreen {...props()} />);
+  await screen.findByText(update.title);
+  await act(() => screen.getByTestId('member-inbox-scroll').props.refreshControl.props.onRefresh());
+  await fireEvent.press(screen.getByRole('button', { name: /App update,.*Unread/ }));
+  const [, [listSignal]] = mockClient.getMemberInbox.mock.calls;
+  const [[, readSignal]] = mockClient.markMemberInboxRead.mock.calls;
+  expect(listSignal.aborted).toBe(false);
+  expect(readSignal.aborted).toBe(false);
+  mockRiderId = 'replacement';
+  await view.rerender(<MemberInboxScreen {...props()} />);
+  expect(listSignal.aborted).toBe(true);
+  expect(readSignal.aborted).toBe(true);
+  await act(async () => {
+    finishRefresh({ items: [update], offersEnabled: false });
+    finishRead({ readAt: referenceTime });
+  });
+  expect(screen.queryByText(update.title)).toBeNull();
+  const [, , [replacementListSignal]] = mockClient.getMemberInbox.mock.calls;
+  await view.unmount();
+  expect(replacementListSignal.aborted).toBe(true);
 });
 
 test('manual refresh reconciles withdrawn messages without polling or overlapping requests', async () => {

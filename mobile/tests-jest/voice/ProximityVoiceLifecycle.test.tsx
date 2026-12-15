@@ -35,6 +35,7 @@ const mockSpeakers = new Map<string, (ids: string[]) => void>();
 const mockRoomToken = React.createContext('');
 let mockParticipants: Record<string, { identity: string }[]> = {};
 let mockSpeaking = false;
+let mockTransportState = ConnectionState.Connected;
 let mockLocked = false;
 let mockMovement: 'stationary' | 'moving' = 'stationary';
 let mockSheet: Sheet | null = null;
@@ -84,7 +85,7 @@ jest.mock('@livekit/react-native', () => ({
     }, [token, onError, onConnected, onDisconnected, onMediaDeviceFailure]);
     return <mockRoomToken.Provider value={props.token}>{props.children}</mockRoomToken.Provider>;
   },
-  useConnectionState: () => 'connected',
+  useConnectionState: () => mockTransportState,
   useRemoteParticipants: () => {
     const token = jest.requireActual('react').useContext(mockRoomToken) as string;
     return mockParticipants[token] ?? [];
@@ -109,6 +110,7 @@ async function showPeople() {
 beforeEach(() => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   mockRooms.clear();
+  mockTransportState = ConnectionState.Connected;
   mockConnectionSetup.mockClear();
   mockListenerSetup.mockClear();
   mockSpeakers.clear();
@@ -322,7 +324,7 @@ test('an expired server lease removes the pair before recovery, even if a refres
   await view.unmount();
 });
 
-test('Trip details opens the report controls without covering the map header and loses access when moving', async () => {
+test('Trip details opens the report controls without covering the map header and keeps controls available to a moving iPhone', async () => {
   mockClient.getChannelVoiceToken.mockResolvedValue(fixture(['A']));
   mockParticipants.A = [{ identity: 'A' }];
   const close = jest.fn();
@@ -337,9 +339,9 @@ test('Trip details opens the report controls without covering the map header and
   expect(close).toHaveBeenCalledTimes(1);
   mockMovement = 'moving';
   await view.rerender(tree({ showTripPeople: true, onCloseTripPeople: close }));
-  expect(mockSheet?.visible).toBe(false);
-  expect(mockSheet?.canReport?.('A')).toBe(false);
-  expect(report('A')).toBe(false);
+  expect(mockSheet?.visible).toBe(true);
+  expect(mockSheet?.canReport?.('A')).toBe(true);
+  expect(report('A')).toBe(true);
 });
 
 test('the Nearby Voice map control tracks iPhone night appearance without remounting voice', async () => {
@@ -354,4 +356,29 @@ test('the Nearby Voice map control tracks iPhone night appearance without remoun
   await app.rerender(withNight(true));
   expect(details()).toHaveStyle({ backgroundColor: darkColors.surface });
   expect(mockClient.getChannelVoiceToken).toHaveBeenCalledTimes(tokenRequests);
+});
+
+test('iPhone keeps the same Nearby pair and badge during SDK-only reconnection', async () => {
+  mockClient.getChannelVoiceToken.mockResolvedValue(fixture(['A']));
+  mockParticipants.A = [{ identity: 'A' }];
+  const view = await render(tree({ showHeaderDetails: true }));
+  await flush();
+  await roomConnected('A');
+  await showPeople();
+  expect(mockSheet?.statusOf('A')).toBe('On voice');
+  const tokenCalls = mockClient.getChannelVoiceToken.mock.calls.length;
+
+  mockTransportState = ConnectionState.SignalReconnecting;
+  mockParticipants.A = [];
+  await view.rerender(tree({ showHeaderDetails: true }));
+  expect(mockSheet?.statusOf('A')).toBe('On voice');
+  expect(mockClient.getChannelVoiceToken).toHaveBeenCalledTimes(tokenCalls);
+  expect(mockConnectionSetup).toHaveBeenCalledTimes(1);
+  expect(mockRelease).not.toHaveBeenCalled();
+
+  mockTransportState = ConnectionState.Connected;
+  mockParticipants.A = [{ identity: 'A' }];
+  await view.rerender(tree({ showHeaderDetails: true }));
+  expect(mockSheet?.statusOf('A')).toBe('On voice');
+  expect(mockConnectionSetup).toHaveBeenCalledTimes(1);
 });
