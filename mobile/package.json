@@ -68,6 +68,11 @@
   },
   "_NOTE": "Expo Go is suitable for UI/map testing only. LiveKit voice requires a native development/preview build because its WebRTC modules are not available in Expo Go. Standalone Android map tiles still require a restricted Maps SDK key and a rebuilt binary.",
   "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": ["@sentry/react-native"]
+      }
+    },
     "doctor": {
       "reactNativeDirectoryCheck": {
         "exclude": [

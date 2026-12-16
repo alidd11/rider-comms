@@ -952,3 +952,70 @@ test('iPhone rechecks an unchanged peer once they age out on a successful poll',
   await act(async () => { emit('active'); });
   expect(result.current.rideLocations).toBe(agedRows);
 });
+
+test('iPhone falls back to authorized peer reads if the server revokes publication before the roster refresh', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+  const ownLocation = { ...peer, riderId: RIDER_ID };
+  const ride = fakeRide({ shareRideLocation: true, memberIds: [RIDER_ID, peer.riderId] });
+  const client = {
+    getCurrentRide: async () => ({ ride }),
+    updateRideLocation: jest.fn(async () => { throw new ApiError(403, { error: 'location_sharing_disabled' }); }),
+    getRideLocations: jest.fn(async () => ({ locations: [peer, ownLocation] })),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(result.current.rideLocations).toEqual([peer]));
+  expect(client.updateRideLocation).toHaveBeenCalledTimes(1);
+  expect(client.getRideLocations).toHaveBeenCalledTimes(1);
+  expect(client.getRideLocations).toHaveBeenCalledWith(ride.rideId);
+  expect(result.current.rideLocationsUnreachable).toBe(false);
+});
+
+const hostRoute = {
+  points: [{ lat: 51.5, lon: -0.1 }, { lat: 51.6, lon: -0.11 }],
+  destination: { lat: 51.6, lon: -0.11, label: 'Cafe' },
+};
+
+test('only the host can publish a route and clear it after the server acknowledges the write', async () => {
+  const published = { ...hostRoute, setAt: 100 };
+  let finishPublish!: (response: { sharedRoute: typeof published }) => void;
+  const setSharedRideRoute = jest.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { finishPublish = resolve; }))
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValueOnce({ sharedRoute: null });
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride: null }), setSharedRideRoute });
+  await act(async () => { await result.current.startRide({ rideId: 'guest', isHost: false, code: 'ABC123' }); });
+  await act(async () => { expect(await result.current.setSharedRideRoute(hostRoute)).toBe(false); });
+  expect(setSharedRideRoute).not.toHaveBeenCalled();
+
+  await act(async () => { await result.current.startRide({ rideId: 'host', isHost: true, code: 'ABC123' }); });
+  let publishing!: Promise<boolean>;
+  await act(async () => { publishing = result.current.setSharedRideRoute(hostRoute); });
+  await act(async () => { expect(await result.current.setSharedRideRoute(null)).toBe(false); });
+  expect(setSharedRideRoute).toHaveBeenCalledTimes(1);
+  expect(setSharedRideRoute).toHaveBeenCalledWith('host', hostRoute);
+  await act(async () => { finishPublish({ sharedRoute: published }); expect(await publishing).toBe(true); });
+  expect(result.current.activeRide?.sharedRoute).toEqual(published);
+
+  await act(async () => { expect(await result.current.setSharedRideRoute(null)).toBe(false); });
+  expect(result.current.activeRide?.sharedRoute).toEqual(published);
+  await act(async () => { expect(await result.current.setSharedRideRoute(null)).toBe(true); });
+  expect(setSharedRideRoute).toHaveBeenLastCalledWith('host', null);
+  expect(result.current.activeRide?.sharedRoute).toBeNull();
+});
+
+test('a host route acknowledged after switching rides never changes the replacement ride', async () => {
+  const published = { ...hostRoute, setAt: 100 };
+  let finishPublish!: (response: { sharedRoute: typeof published }) => void;
+  const { result } = await renderRide({
+    getCurrentRide: async () => ({ ride: null }),
+    setSharedRideRoute: () => new Promise(resolve => { finishPublish = resolve; }),
+  });
+  await act(async () => { await result.current.startRide({ rideId: 'old', isHost: true, code: 'ABC123' }); });
+  let publishing!: Promise<boolean>;
+  await act(async () => { publishing = result.current.setSharedRideRoute(hostRoute); });
+  await act(async () => { await result.current.startRide({ rideId: 'new', isHost: true, code: 'XYZ789' }); });
+  await act(async () => { finishPublish({ sharedRoute: published }); expect(await publishing).toBe(false); });
+  expect(result.current.activeRide).toMatchObject({ rideId: 'new' });
+  expect(result.current.activeRide?.sharedRoute).toBeUndefined();
+});

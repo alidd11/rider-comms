@@ -196,7 +196,6 @@ jobs:
             # A driver crash can also surface only as JUnit "Unknown error"; then
             # this run's own Maestro log shows the XCTest driver refusing
             # connections (PR #572). A real assertion never matches either test.
-            flow_log="$attempt_artifacts/maestro.log"
             transport=false
             if grep -Eq 'DeviceUnreachableException|Transport unreachable|Unreachable while processing deviceInfo' "$report" "$output" 2>/dev/null; then
               transport=true
@@ -204,9 +203,14 @@ jobs:
             # Recover the simulator once, but never match a recorded assertion.
             elif [ ! -s "$report" ] && grep -Eq 'IOSDriverTimeoutException: iOS driver not ready in time|^iOS driver not ready in time' "$output"; then
               transport=true
-            elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null && [ -f "$flow_log" ] \
-              && grep -Eq 'xcTestDriverStatusCheck: \[Failed\]|Failed to connect to /127\.0\.0\.1' "$flow_log"; then
-              transport=true
+            elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null; then
+              # Maestro can put this attempt's log under the timestamp and flow name.
+              for flow_log in "$attempt_artifacts/maestro.log" "$attempt_artifacts"/*/authenticated-smoke/logs/maestro.log; do
+                if [ -f "$flow_log" ] && grep -Eq 'xcTestDriverStatusCheck: \[Failed\]|Failed to connect to /127\.0\.0\.1' "$flow_log"; then
+                  transport=true
+                  break
+                fi
+              done
             fi
             if [ "$attempt" -eq 2 ] || [ "$transport" != true ]; then
               break

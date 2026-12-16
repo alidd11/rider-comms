@@ -1991,3 +1991,53 @@ test('iPhone speed ignores duplicate and stale samples and clears on an inaccura
     platform.restore();
   }
 });
+
+test('an iPhone planning error from the old destination cannot stop the current request', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  let rejectPrevious!: (error: Error) => void;
+  let completeCurrent!: (route: InAppNavigationRoute) => void;
+  const client = {
+    getDrivingRoute: jest.fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectPrevious = reject; }))
+      .mockImplementationOnce(() => new Promise(resolve => { completeCurrent = resolve; })),
+  };
+  const { result } = await renderNavigation({ client });
+  const oldFailure = jest.fn();
+  const currentTarget = { ...DESTINATION, label: 'New destination', lon: -0.095 };
+  let previous!: Promise<void>;
+  let current!: Promise<void>;
+  await act(async () => { previous = result.current.startInAppNavigation(DESTINATION, { onFailure: oldFailure }); });
+  await act(async () => { current = result.current.startInAppNavigation(currentTarget); });
+  await act(async () => { rejectPrevious(new Error('Old directions failed')); await previous; });
+  expect(oldFailure).not.toHaveBeenCalled();
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(result.current.navigationLoading).toBe(true);
+  await act(async () => { completeCurrent(ROUTE); await current; });
+  expect(result.current.navigationLoading).toBe(false);
+  expect(result.current.routePreview?.target).toEqual(currentTarget);
+});
+
+test('a native location subscription that finishes starting after guidance ends is removed', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  let finishWatch!: (watch: { background: boolean; remove: () => void }) => void;
+  mockWatchNavigationLocation.mockImplementationOnce(() => new Promise(resolve => { finishWatch = resolve; }));
+  const { result } = await startNavigation();
+  expect(mockWatchNavigationLocation).toHaveBeenCalledTimes(1);
+
+  await act(async () => { result.current.finishInAppNavigation(); });
+  await act(async () => { finishWatch({ background: false, remove: mockRemove }); });
+  expect(mockRemove).toHaveBeenCalledTimes(1);
+  expect(result.current.activeRoute).toBeNull();
+  expect(result.current.navigationPuck).toBeNull();
+});
+
+test('iPhone does not request a second route for a duplicate stop', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await renderNavigation();
+  const stop = { lat: 51.501, lon: -0.1, name: 'Coffee' };
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION); });
+  await act(async () => { expect(await result.current.addNavigationStop(stop)).toBe(true); });
+  const requests = props.client.getDrivingRoute.mock.calls.length;
+  await act(async () => { expect(await result.current.addNavigationStop({ ...stop, name: 'Same place' })).toBe(false); });
+  expect(props.client.getDrivingRoute).toHaveBeenCalledTimes(requests);
+});

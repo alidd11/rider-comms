@@ -1,15 +1,21 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { createVoiceTransmitController, useVoiceActivity } from '../../src/audio/useVoiceActivity';
 import type { LocalAudioTrack } from 'livekit-client';
+import { Platform } from 'react-native';
+import { audioEngine } from '../../src/audio/audioEngine';
+import { reportPrivateDiagnostic } from '../../src/errors/privateDiagnostics';
 
 const mockUseConnectionState = jest.fn();
 const mockUseLocalParticipant = jest.fn();
 const mockUseTrackVolume = jest.fn();
+const mockUseRemoteParticipants = jest.fn();
+
+jest.mock('../../src/errors/privateDiagnostics', () => ({ reportPrivateDiagnostic: jest.fn() }));
 
 jest.mock('@livekit/react-native', () => ({
   useConnectionState: () => mockUseConnectionState(),
   useLocalParticipant: () => mockUseLocalParticipant(),
-  useRemoteParticipants: () => [],
+  useRemoteParticipants: () => mockUseRemoteParticipants(),
   useTrackVolume: (...args: unknown[]) => mockUseTrackVolume(...args),
 }));
 
@@ -54,6 +60,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   mockUseConnectionState.mockReturnValue(CONNECTED);
   mockUseTrackVolume.mockReturnValue(0);
+  mockUseRemoteParticipants.mockReturnValue([]);
   mockCreateLocalAudioTrack.mockReset();
   setParticipant(undefined);
 });
@@ -442,4 +449,60 @@ test('does not replace a muted microphone that finished publishing across reconn
   expect(mockCreateLocalAudioTrack).toHaveBeenCalledTimes(1);
   expect(publishTrack).toHaveBeenCalledTimes(1);
   expect(track.unmute).not.toHaveBeenCalled();
+});
+
+test('iPhone diagnostics distinguish a missing mic publication from disabled subscribed playback and cap repeat reports', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const gain = jest.spyOn(audioEngine, 'getIncomingChatPlaybackGain').mockReturnValue(0);
+  const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+  const report = jest.mocked(reportPrivateDiagnostic);
+  report.mockClear();
+  mockUseRemoteParticipants.mockReturnValue([
+    { audioTrackPublications: new Map([['synthetic', { isSubscribed: true }]]) },
+  ]);
+  mockCreateLocalAudioTrack.mockImplementation(() => new Promise(() => {}));
+  try {
+    const { result, unmount } = await renderHook(() => useVoiceActivity(true, undefined, 'group'));
+    await act(async () => { jest.advanceTimersByTime(8_000); });
+    expect(report.mock.calls).toEqual([
+      ['voice-microphone-unpublished', 'group'],
+      ['voice-playback-disabled', 'group'],
+    ]);
+    await act(async () => { jest.advanceTimersByTime(4 * 35_000); });
+    expect(report).toHaveBeenCalledTimes(8);
+    expect(result.current).toBe(false);
+    await unmount();
+    await act(async () => { jest.advanceTimersByTime(35_000); });
+    expect(report).toHaveBeenCalledTimes(8);
+  } finally {
+    info.mockRestore();
+    gain.mockRestore();
+    platform.restore();
+  }
+});
+
+test('iPhone reports a silent published mic only while listening for speech', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+  const report = jest.mocked(reportPrivateDiagnostic);
+  report.mockClear();
+  const track = fakeTrack();
+  setParticipant({ track });
+  try {
+    const { rerender } = await renderHook((enabled: boolean) => useVoiceActivity(enabled, undefined, 'nearby'), {
+      initialProps: false,
+    });
+    await act(async () => { jest.advanceTimersByTime(8_000); });
+    expect(report).not.toHaveBeenCalled();
+    await rerender(true);
+    // The earlier muted health sample suppresses another sample within 25 seconds.
+    await act(async () => { jest.advanceTimersByTime(8_000); });
+    expect(report).not.toHaveBeenCalled();
+    await act(async () => { jest.advanceTimersByTime(27_000); });
+    expect(report.mock.calls).toEqual([['voice-input-unavailable', 'nearby']]);
+    expect(track.unmute).not.toHaveBeenCalled();
+  } finally {
+    info.mockRestore();
+    platform.restore();
+  }
 });
