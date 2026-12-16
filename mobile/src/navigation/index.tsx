@@ -1,13 +1,12 @@
 import * as React from 'react';
-import { Linking, useColorScheme } from 'react-native';
-import { DarkTheme, DefaultTheme, NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
-import type { LinkingOptions, NavigatorScreenParams } from '@react-navigation/native';
+import { useColorScheme } from 'react-native';
+import { DarkTheme, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
+import type { NavigatorScreenParams } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { withScreenBoundary } from '../errors/ScreenErrorBoundary';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MapScreen } from '../screens/MapScreen';
 import { SettingsPageScreen, SettingsScreen, type SettingsPageKey } from '../screens/SettingsScreen';
 import { MemberInboxScreen } from '../screens/MemberInboxScreen';
@@ -19,20 +18,19 @@ import { FriendChatScreen } from '../screens/FriendChatScreen';
 import { ScenicRoutesScreen } from '../screens/ScenicRoutesScreen';
 import { BillingScreen } from '../screens/BillingScreen';
 import { LegalScreen } from '../screens/LegalScreen';
-import { OnboardingScreen, ONBOARDING_COMPLETED_KEY } from '../screens/OnboardingScreen';
 import { RideProvider } from '../ride/RideContext';
 import { SettingsProvider } from '../settings/SettingsContext';
 import { BillingProvider } from '../billing/BillingContext';
 import { FriendsProvider } from '../friends/FriendsContext';
-import { AuthProvider, AuthSplash } from '../auth/AuthContext';
+import { AuthProvider } from '../auth/AuthContext';
 import { UpdateGate } from '../screens/UpdateGate';
-import { parseNavigationLink } from '../navigationLinks';
 import { colors, useConcreteThemeColors } from '../theme';
 import { MovementSafetyProvider, useMovementSafety } from '../safety/MovementSafetyContext';
 import { VoiceMuteProvider } from '../voice/VoiceMuteContext';
 import { PushNotificationRouter } from '../notifications/PushNotificationRouter';
 import { RideSafeSurface } from '../safety/RideSafeSurface';
 import { SupportInboxLinkProvider } from './SupportInboxLink';
+import { AppNavigationContainer, OnboardingGate } from './AppNavigationEntry';
 
 export type TabParamList = {
   // `at` is a change nonce, not app state — it exists only so tapping
@@ -73,36 +71,6 @@ const Tab = createBottomTabNavigator<TabParamList>();
 // Lets a tapped notification open the right screen (PushNotificationRouter).
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
-
-const linking: LinkingOptions<RootStackParamList> = {
-  prefixes: ['ridercomms://', 'https://alidd11.github.io/rider-comms'],
-  config: {
-    screens: {
-      Tabs: {
-        screens: {
-          Map: {
-            path: 'navigate',
-            parse: {
-              lat: Number,
-              lon: Number,
-              label: String,
-            },
-          },
-        },
-      },
-    },
-  },
-  async getInitialURL() {
-    const url = await Linking.getInitialURL();
-    return parseNavigationLink(url) ? url : null;
-  },
-  subscribe(listener) {
-    const subscription = Linking.addEventListener('url', ({ url }) => {
-      if (parseNavigationLink(url)) listener(url);
-    });
-    return () => subscription.remove();
-  },
-};
 
 function LockedTabScreen(): React.JSX.Element {
   return <RideSafeSurface />;
@@ -168,32 +136,6 @@ function Tabs(): React.JSX.Element {
   );
 }
 
-/**
- * Gates the real app behind the first-launch onboarding flow. Checked once
- * on mount with a single AsyncStorage read (kept deliberately simple: no
- * loading spinner, just the start-up splash for the instant that read
- * takes) so a first-time user sees onboarding instead of being dropped
- * straight into MapScreen — whose location polling otherwise surfaces an
- * immediate "no location yet" notice before they've done anything at all.
- */
-function OnboardingGate({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const [completed, setCompleted] = React.useState<boolean | null>(null);
-
-  React.useEffect(() => {
-    AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)
-      .then((value) => setCompleted(value === 'true'))
-      .catch(() => setCompleted(false));
-  }, []);
-
-  if (completed === null) {
-    return <AuthSplash />;
-  }
-  if (!completed) {
-    return <OnboardingScreen onDone={() => setCompleted(true)} />;
-  }
-  return <>{children}</>;
-}
-
 export function AppNavigator(): React.JSX.Element {
   const scheme = useColorScheme();
   const concreteColors = useConcreteThemeColors();
@@ -228,7 +170,7 @@ export function AppNavigator(): React.JSX.Element {
             <OnboardingGate>
               <MovementSafetyProvider>
               <VoiceMuteProvider>
-              <NavigationContainer ref={navigationRef} theme={navigationTheme} linking={linking}>
+              <AppNavigationContainer navigationRef={navigationRef} theme={navigationTheme}>
                 <Stack.Navigator
                   screenOptions={{
                     headerStyle: { backgroundColor: colors.surface },
@@ -275,7 +217,7 @@ export function AppNavigator(): React.JSX.Element {
                   <Stack.Screen name="Settings" component={SettingsStackScreen} options={{ headerShown: false }} />
                   <Stack.Screen name="SettingsPage" component={SettingsPageStackScreen} options={{ headerShown: false }} />
                 </Stack.Navigator>
-              </NavigationContainer>
+              </AppNavigationContainer>
               <ConnectionBanner />
               <PushNotificationRouter navigationRef={navigationRef} />
               </VoiceMuteProvider>
