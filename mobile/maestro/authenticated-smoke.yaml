@@ -48,17 +48,27 @@ appId: com.ridercomms.app
 # A missed focus change must be caught before submitting, not reported
 # later as a missing onboarding screen. Do not capture credential entry.
 - assertVisible: "^${TEST_USERNAME}$"
-- hideKeyboard:
-    optional: true
-# Hiding the keyboard on iOS can send the password field's Go key, which
-# signs in on its own; tap Sign in only if the form is still showing.
+# On iOS the password keyboard's Go key calls the same sign-in handler
+# as the form button. Submit directly instead of waiting for hideKeyboard,
+# which can stall as iOS brings up its Save Password sheet.
 - runFlow:
     when:
-      visible:
-        id: auth-submit
+      platform: iOS
     commands:
-      - tapOn:
-          id: auth-submit
+      - tapOn: '^Go$'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard:
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: auth-submit
+          commands:
+            - tapOn:
+                id: auth-submit
 # The iOS simulator has dropped keystrokes from the masked password, and
 # then sign-in is refused. Retype it and sign in again; a real refusal fails
 # the next step all the same.
@@ -81,11 +91,20 @@ appId: com.ridercomms.app
             - eraseText: 40
             - inputText: ${TEST_PASSWORD}
             - waitForAnimationToEnd
-            - hideKeyboard:
-                optional: true
-            - tapOn:
-                id: auth-submit
-                optional: true
+            - runFlow:
+                when:
+                  platform: iOS
+                commands:
+                  - tapOn: '^Go$'
+            - runFlow:
+                when:
+                  platform: Android
+                commands:
+                  - hideKeyboard:
+                      optional: true
+                  - tapOn:
+                      id: auth-submit
+                      optional: true
             - extendedWaitUntil:
                 notVisible: "The username or password is incorrect.*"
                 timeout: 15000
