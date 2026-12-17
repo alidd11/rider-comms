@@ -187,23 +187,15 @@ appId: com.ridercomms.app
       - assertVisible:
           id: ^onboarding-map-title$
       - waitForAnimationToEnd
-      # A dropped tap may leave us on this page. Never tap the later page
-      # during a retry, even though it has the same visible button label.
-      - retry:
-          maxRetries: 2
-          commands:
-            - runFlow:
-                when:
-                  visible:
-                    id: ^onboarding-map-next$
-                commands:
-                  - tapOn:
-                      id: ^onboarding-map-next$
-                      retryTapIfNoChange: false
-            - extendedWaitUntil:
-                visible:
-                  id: ^onboarding-ride-next$
-                timeout: 15000
+      # The next page puts Continue at the same coordinates. Send only
+      # one tap and wait for Ride; a late transition must not get a second tap.
+      - tapOn:
+          id: ^onboarding-map-next$
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible:
+            id: ^onboarding-ride-next$
+          timeout: 45000
       - assertVisible:
           id: ^onboarding-ride-title$
       - assertVisible: '^Nearby Voice(,.*)?$'
@@ -211,21 +203,13 @@ appId: com.ridercomms.app
           id: ^onboarding-tour-back$
       - takeScreenshot: authenticated-onboarding-ride
       - waitForAnimationToEnd
-      - retry:
-          maxRetries: 2
-          commands:
-            - runFlow:
-                when:
-                  visible:
-                    id: ^onboarding-ride-next$
-                commands:
-                  - tapOn:
-                      id: ^onboarding-ride-next$
-                      retryTapIfNoChange: false
-            - extendedWaitUntil:
-                visible:
-                  id: ^onboarding-continue$
-                timeout: 25000
+      - tapOn:
+          id: ^onboarding-ride-next$
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible:
+            id: ^onboarding-continue$
+          timeout: 45000
       - assertVisible:
           id: ^onboarding-location-title$
       - takeScreenshot: authenticated-onboarding-location
