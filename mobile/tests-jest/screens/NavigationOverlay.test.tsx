@@ -233,7 +233,7 @@ test('the trip card opens while parked with the turns left, Add stop, Share ETA 
   expect(onAddStop).toHaveBeenCalledTimes(1);
   expect(view.queryByTestId('navigation-trip-details')).toBeNull();
 
-  // Ride Safe folds full details away; iOS keeps an End-only panel.
+  // An omitted details payload leaves the End-only panel.
   await fireEvent.press(view.getByLabelText('Show trip details'));
   expect(view.getByTestId('navigation-trip-details')).toBeTruthy();
   await view.rerender(summary(undefined));
@@ -268,7 +268,7 @@ test('solid guidance reaches the screen edge while instructions stay below the s
 });
 
 
-test('the icon-only Nearby switch exposes status, joins parked and can leave while moving', async () => {
+test('the icon-only Nearby switch exposes eligibility and can always leave while active', async () => {
   const onToggle = jest.fn();
   const widget = (live: boolean, canJoin: boolean, pending: string | null = null) => (
     <NavigationNearbySwitch bottom={120} live={live} canJoin={canJoin} pending={pending} onToggle={onToggle} />
@@ -276,8 +276,8 @@ test('the icon-only Nearby switch exposes status, joins parked and can leave whi
   const view = await render(widget(false, false));
   const control = () => view.getByRole('switch', { name: 'Nearby Voice' });
   expect(view.queryByText('Nearby')).toBeNull();
-  expect(view.queryByText('Park to join')).toBeNull();
-  expect(control().props.accessibilityValue.text).toBe('Park to join');
+  expect(view.queryByText('Unavailable')).toBeNull();
+  expect(control().props.accessibilityValue.text).toBe('Unavailable');
   expect(control().props.accessibilityState.disabled).toBe(true);
   await fireEvent.press(control());
   expect(onToggle).not.toHaveBeenCalled();
@@ -456,7 +456,7 @@ test('iPhone turn list uses the banner’s approach distance, not each manoeuvre
   }
 });
 
-test('iPhone can end navigation with Ride Safe on without revealing parked actions', async () => {
+test('iPhone can end navigation from a reduced detail panel', async () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'ios');
   const onEnd = jest.fn();
   try {

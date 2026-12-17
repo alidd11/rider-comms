@@ -21,8 +21,7 @@ export const STOP_KINDS = [
 type Status = 'loading' | 'ready' | 'error';
 
 /**
- * Nearby categories or a typed stop, only while parked (Ride Safe hides
- * the button). Show known detours; adding a stop keeps the destination.
+ * Nearby categories or a typed stop, while route editing is available.
  */
 export function StopsOnTheWaySheet({
   visible,

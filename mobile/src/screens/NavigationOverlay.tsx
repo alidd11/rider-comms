@@ -304,7 +304,7 @@ export function NavigationTripSummary({
   onEnd: () => void;
   /**
    * The card's expanded half (PWA: #navTripDetails): the turns left, Add
-   * stop and Share ETA. The Android Ride Safe lock folds it away.
+   * stop and Share ETA.
    */
   tripDetails?: {
     upcomingSteps: readonly Step[];
@@ -351,7 +351,7 @@ export function NavigationTripSummary({
     setExpanded(next);
   }, [open]);
   // The header owns panel swipes; the turns list and trip actions keep their
-  // normal scroll and touch responders. On iOS, Ride Safe leaves only End Trip available.
+  // normal scroll and touch responders.
   const tripSwipe = React.useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, { dx, dy }) =>
       canOpenRef.current && Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
@@ -547,7 +547,7 @@ export function NavigationNearbySwitch({ bottom, live, canJoin, pending, onToggl
   const blocked = !live && !canJoin;
   const disabled = Boolean(pending) || (blocked && !onBlocked);
   const foreground = live ? colors.accentText : colors.textPrimary;
-  const status = pending ?? (live ? 'On' : canJoin ? 'Off' : iosMapTile ? 'Unavailable' : 'Park to join');
+  const status = pending ?? (live ? 'On' : canJoin ? 'Off' : 'Unavailable');
   if (iosMapTile) return (
     <IOSMapControlTile testID="navigation-nearby-switch" accessibilityRole="switch" accessibilityLabel="Nearby Voice"
       accessibilityState={{ checked: live, disabled, busy: Boolean(pending) }} accessibilityValue={{ text: status }}
@@ -568,7 +568,7 @@ export function NavigationNearbySwitch({ bottom, live, canJoin, pending, onToggl
       accessibilityRole="switch"
       accessibilityLabel="Nearby Voice"
       accessibilityState={{ checked: live, disabled, busy: Boolean(pending) }}
-      accessibilityHint={live ? 'Leaves Nearby Voice and stops sharing your nearby presence without ending directions' : blocked && onBlocked ? 'Explains why joining is unavailable' : 'Shares your nearby presence and joins when parked'}
+      accessibilityHint={live ? 'Leaves Nearby Voice and stops sharing your nearby presence without ending directions' : blocked && onBlocked ? 'Explains why joining is unavailable' : 'Shares your nearby presence and joins Nearby Voice'}
       accessibilityValue={{ text: status }}
       disabled={disabled}
       onPress={blocked && onBlocked ? onBlocked : onToggle}

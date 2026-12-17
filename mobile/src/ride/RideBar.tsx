@@ -32,7 +32,6 @@ import { defaultStyles, nightStyles } from './RideBar.styles';
 import { useNavigationPalette } from '../navigationTone';
 import { useRide } from './RideContext';
 import { buildRideInviteLink } from './rideInvite';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { haptics } from '../haptics';
 
 /**
@@ -188,7 +187,6 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   const styles = night ? nightStyles : defaultStyles;
   const { activeRide, leaveRide, enableGuestRideVoice, roster, shareRideLocation, setRideLocationSharing, rideLocationsUnreachable } = useRide();
   const { client, riderId } = useAuth();
-  const { lockedForSafety } = useMovementSafety();
   const insets = useSafeAreaInsets();
   const [expanded, setExpanded] = React.useState(false);
   const [leaveBusy, setLeaveBusy] = React.useState(false);
@@ -208,7 +206,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   const route = useRoute();
   const focused = useIsFocused();
   const hasRenderedControls = controlsVisible || Boolean(mapVoiceTile);
-  const canShowControls = focused && hasRenderedControls && !lockedForSafety;
+  const canShowControls = focused && hasRenderedControls;
   React.useEffect(() => {
     if (!canShowControls) setExpanded(false);
   }, [canShowControls]);
@@ -561,30 +559,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
         </View>
       ) : null}
 
-      {!mapVoiceTile && controlsVisible && lockedForSafety ? (
-        <View style={styles.lockedBar} accessibilityLiveRegion="polite">
-          <View style={[styles.liveDot, voiceFailure && styles.errorDot]} />
-          <MaterialCommunityIcons name="motorbike" size={18} color={colors.accent} />
-          <View style={styles.barCopy}>
-            <Text numberOfLines={1} style={styles.barText}>In ride{activeRide.code ? ` · ${activeRide.code}` : ''}</Text>
-            <Text numberOfLines={1} style={[styles.voiceStatusText, voiceFailure && styles.voiceError]}>{activeSpeakerLabel ?? voiceLabel}</Text>
-            {shareRideLocation && rideLocationsUnreachable && (
-              <Text style={styles.locationStaleStatusText}>Can’t reach Rider Comms · positions out of date</Text>
-            )}
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={leaveStatus}
-            accessibilityState={{ disabled: leaveBusy, busy: leaveBusy }}
-            disabled={leaveBusy}
-            style={({ pressed }) => [styles.compactLeaveButton, pressed && pressedFeedback]}
-            onPress={handleLeave}
-          >
-            <Ionicons name="exit-outline" size={20} color={colors.danger} />
-            <Text style={styles.compactLeaveText}>{isHost ? (leaveBusy ? 'Ending…' : 'End') : (leaveBusy ? 'Leaving…' : 'Leave')}</Text>
-          </Pressable>
-        </View>
-      ) : hasRenderedControls ? (
+      {hasRenderedControls ? (
         <>
           {!mapVoiceTile && <Pressable
             accessibilityRole="button"

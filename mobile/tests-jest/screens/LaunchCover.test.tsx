@@ -56,3 +56,12 @@ test('fades out when motion is allowed', async () => {
   await settle(500);
   expect(screen.queryByTestId('launch-cover', { includeHiddenElements: true })).toBeNull();
 });
+
+test('removes the cover at the hard deadline even if the native accessibility call never returns', async () => {
+  (AccessibilityInfo.isReduceMotionEnabled as jest.Mock).mockImplementation(() => new Promise(() => {}));
+  await render(<LaunchCover mapReady hasFix />);
+  await settle(300);
+  expect(screen.getByTestId('launch-cover', { includeHiddenElements: true })).toBeTruthy();
+  await settle(LAUNCH_COVER_MAX_MS - 300);
+  expect(screen.queryByTestId('launch-cover', { includeHiddenElements: true })).toBeNull();
+});

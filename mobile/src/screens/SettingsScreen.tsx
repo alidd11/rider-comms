@@ -38,6 +38,7 @@ import { PlaceSearchBar } from './PlaceSearchBar';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
+import { withNativeDeadline } from '../navigation/startupDeadline';
 import { disablePush } from '../notifications/pushNotifications';
 import { NotificationsPage } from './NotificationsPage';
 import { MemberInboxOffersSettings } from './MemberInboxOffersSettings';
@@ -225,7 +226,7 @@ function AvatarPickerModal({
 /** The pages a settings row opens (the Settings list itself holds the
  * switches). Keys match the PWA's page tokens, see
  * the native Settings layout tests. */
-export type SettingsPageKey = 'myProfile' | 'editProfile' | 'general' | 'mapNavigation' | 'voiceSound' | 'rideSafe' | 'vehicle' | 'notifications' | 'account' | 'privacy' | 'navigationApp' | 'tollsExemptions' | 'distanceUnits' | 'blockedRiders' | 'email' | 'devices' | 'help';
+export type SettingsPageKey = 'myProfile' | 'editProfile' | 'general' | 'mapNavigation' | 'voiceSound' | 'vehicle' | 'notifications' | 'account' | 'privacy' | 'navigationApp' | 'tollsExemptions' | 'distanceUnits' | 'blockedRiders' | 'email' | 'devices' | 'help';
 
 export const SETTINGS_PAGE_TITLES: Record<SettingsPageKey, string> = {
   myProfile: 'Profile',
@@ -233,7 +234,6 @@ export const SETTINGS_PAGE_TITLES: Record<SettingsPageKey, string> = {
   general: 'General',
   mapNavigation: 'Map & navigation',
   voiceSound: 'Voice and sound',
-  rideSafe: 'Ride Safe',
   vehicle: 'Vehicle details',
   notifications: 'Notifications',
   account: 'Account and login',
@@ -299,12 +299,12 @@ function PageSection({ title, children, note }: { title?: string; children: Reac
 }
 
 // Settings uses the same title hierarchy and side inset as Menu on iOS.
-const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
+const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'vehicle', 'notifications', 'account', 'privacy']);
 const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'help']);
 // Forms that own a keyboard, expandable help, and unbounded lists keep
 // native scrolling. Compact settings only take gestures when they overflow.
 const MEASURED_SETTINGS_PAGES = new Set<SettingsPageKey>([
-  'general', 'mapNavigation', 'voiceSound', 'rideSafe', 'vehicle', 'notifications',
+  'general', 'mapNavigation', 'voiceSound', 'vehicle', 'notifications',
   'account', 'privacy', 'navigationApp', 'distanceUnits', 'email',
 ]);
 
@@ -378,7 +378,7 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
 /** The Settings root: categories only, each opening its own
  * page (the PWA's SETTINGS_CATEGORIES has the same rows and tints). */
 export function SettingsScreen(): React.JSX.Element {
-  const { profileError, clearProfileError, unitSystem, navigationProvider, rideSafeEnabled, riderVehicle, zoneTier, spokenDirections } = useSettings();
+  const { profileError, clearProfileError, unitSystem, navigationProvider, riderVehicle, zoneTier, spokenDirections } = useSettings();
   const insets = useSafeAreaInsets();
   const palette = useSettingsPalette();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -417,10 +417,7 @@ export function SettingsScreen(): React.JSX.Element {
         </SettingsGroup>
 
         <SettingsGroup compact title="Riding">
-          {Platform.OS !== 'ios' ? (
-            <CategoryRow first icon="shield-checkmark" tint="#F2802A" title="Ride Safe" value={rideSafeEnabled ? 'On' : 'Off'} onPress={() => openPage('rideSafe')} />
-          ) : null}
-          <CategoryRow first={Platform.OS === 'ios'} customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleSummary(riderVehicle, Platform.OS)} spokenValue={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
+          <CategoryRow first customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleSummary(riderVehicle, Platform.OS)} spokenValue={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
         </SettingsGroup>
 
         <SettingsGroup compact title="Account">
@@ -456,29 +453,6 @@ function MapNavigationPage(): React.JSX.Element {
   const { navigationProvider, routeAvoidance, setRouteAvoidance } = useSettings();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const navigationAppLabel = NAVIGATION_PROVIDER_OPTIONS.find((option) => option.id === navigationProvider)?.label ?? '';
-  const { riderId, client } = useAuth();
-  const [adminBetaAllowed, setAdminBetaAllowed] = React.useState(false);
-  React.useEffect(() => {
-    let current = true;
-    setAdminBetaAllowed(false);
-    void client.getStaffAccess().then((access) => {
-      if (current) setAdminBetaAllowed(access.role === 'admin');
-    }).catch(() => { if (current) setAdminBetaAllowed(false); });
-    return () => { current = false; };
-  }, [client, riderId]);
-  const openMapBeta = async () => {
-    try {
-      const access = await client.getStaffAccess();
-      if (access.role !== 'admin') {
-        setAdminBetaAllowed(false);
-        Alert.alert('Admin access required', 'Rider Comms Maps beta is only available to admin accounts.');
-        return;
-      }
-      await Linking.openURL('https://alidd11.github.io/rider-comms/map-beta/');
-    } catch {
-      Alert.alert('Beta map unavailable', 'Couldn’t verify admin access or open the beta map. Check your connection and try again.');
-    }
-  };
   return (
     <>
       <SettingsGroup note={TOLLS_EXEMPTIONS_RELEASED ? 'Choose your navigation provider and configure road charges.' : 'Choose where to open directions.'}>
@@ -499,11 +473,6 @@ function MapNavigationPage(): React.JSX.Element {
           }} />
         ) : null}
       </SettingsGroup>
-      {adminBetaAllowed ? (
-        <SettingsGroup title="Admin beta" note="Opens an experimental map-only preview in your browser. Classic Rider Comms remains responsible for navigation and live ride features.">
-          <PlainRow first title="Rider Comms Maps (beta)" onPress={() => void openMapBeta()} />
-        </SettingsGroup>
-      ) : null}
       <SavedPlacesGroup />
     </>
   );
@@ -639,43 +608,6 @@ function VehiclePage(): React.JSX.Element {
   );
 }
 
-/** What Ride Safe does while moving (PWA: RIDE_SAFE_SUMMARY). */
-const RIDE_SAFE_SUMMARY: ReadonlyArray<readonly [string, readonly string[]]> = [
-  ['Locked while you’re moving', ['Messages and friends', 'Map search and Where to', 'Routes, Settings and the menu', 'Starting a new ride']],
-  ['Still works', ['Group ride voice and Nearby Voice', 'Turn-by-turn directions and the map']],
-];
-
-/** Ride Safe: the automatic lock while moving. */
-function RideSafePage(): React.JSX.Element {
-  const { rideSafeEnabled, setRideSafeEnabled } = useSettings();
-  function changeRideSafe(enabled: boolean) {
-    if (enabled) {
-      setRideSafeEnabled(true);
-      return;
-    }
-    Alert.alert(
-      'Turn off Automatic Ride Safe?',
-      'Distracting controls will no longer lock automatically while this device is moving. Only change this while safely stopped.',
-      [
-        { text: 'Keep on', style: 'cancel' },
-        { text: 'Turn off', style: 'destructive', onPress: () => setRideSafeEnabled(false) },
-      ]
-    );
-  }
-  return (
-    <>
-      <SettingsGroup note="Ride Safe locks distracting controls at 8 mph and above. Only change it while safely stopped.">
-        <SwitchRow first title="Ride Safe auto-lock" value={rideSafeEnabled} onValueChange={changeRideSafe} />
-      </SettingsGroup>
-      {RIDE_SAFE_SUMMARY.map(([heading, items]) => (
-        <SettingsGroup key={heading} title={heading}>
-          {items.map((item, index) => <InfoRow key={item} first={index === 0} title={item} />)}
-        </SettingsGroup>
-      ))}
-    </>
-  );
-}
-
 /** Privacy: Nearby visibility and blocked riders. */
 function PrivacyPage(): React.JSX.Element {
   const { shareLocation, setShareLocation } = useSettings();
@@ -698,6 +630,7 @@ function PrivacyPage(): React.JSX.Element {
 }
 
 // The same rider can leave Account and reopen it while cleanup is pending.
+const SIGN_OUT_PUSH_GRACE_MS = 2_000;
 const pendingSignOuts = new Map<string, Promise<void>>();
 
 /** Account and login: email, devices, then sign out, reset and delete. */
@@ -720,9 +653,7 @@ function AccountPage(): React.JSX.Element {
   function confirmReset() {
     Alert.alert(
       'Reset Rider Comms settings?',
-      Platform.OS === 'ios'
-        ? 'This resets your Rider Comms profile and synced preferences to their defaults, and clears this device’s saved navigation preferences.'
-        : 'This resets your Rider Comms profile and synced preferences to their defaults, and clears this device’s saved navigation and Ride Safe preferences.',
+      'This resets your Rider Comms profile and synced preferences to their defaults, and clears this device’s saved navigation preferences.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Reset settings', style: 'destructive', onPress: () => resetAll() },
@@ -784,7 +715,7 @@ function AccountPage(): React.JSX.Element {
           // Remove this device's push registration while the session can
           // still authorise it. Auth handles local sign-out even offline.
           const pending = Promise.resolve()
-            .then(() => disablePush(client, riderId))
+            .then(() => withNativeDeadline(disablePush(client, riderId), SIGN_OUT_PUSH_GRACE_MS))
             .catch(() => undefined)
             .then(() => logOut())
             .catch(() => Alert.alert('Signed out on this device', 'You’re signed out here. If this phone still shows in Signed-in devices on another phone, sign it out there.'))
@@ -1277,9 +1208,6 @@ type SettingsPageProps = NativeStackScreenProps<RootStackParamList, 'SettingsPag
 /** One full page per Settings option, everything for it shown directly. */
 export function SettingsPageScreen({ route }: SettingsPageProps): React.JSX.Element {
   const { page } = route.params;
-  if (Platform.OS === 'ios' && page === 'rideSafe') {
-    return <SettingsPageLayout title="General" page="general"><GeneralPage /></SettingsPageLayout>;
-  }
   // Guard direct/internal navigation as well as the entry row until launch.
   if (page === 'tollsExemptions' && !TOLLS_EXEMPTIONS_RELEASED) {
     return <SettingsPageLayout title="Map & navigation" page="mapNavigation"><MapNavigationPage /></SettingsPageLayout>;
@@ -1292,7 +1220,6 @@ export function SettingsPageScreen({ route }: SettingsPageProps): React.JSX.Elem
       {page === 'mapNavigation' ? <MapNavigationPage /> : null}
       {page === 'tollsExemptions' ? <TollsExemptionsPage /> : null}
       {page === 'voiceSound' ? <VoiceSoundPage /> : null}
-      {page === 'rideSafe' ? <RideSafePage /> : null}
       {page === 'vehicle' ? <VehiclePage /> : null}
       {page === 'notifications' ? <><NotificationsPage /><MemberInboxOffersSettings /></> : null}
       {page === 'account' ? <AccountPage /> : null}

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('the public Pages root and Rider browser assets are absent', async ({ request }) => {
-  for (const path of ['/', '/index.html', '/app.js', '/manifest.json', '/?verifyToken=fixture', '/?resetToken=fixture']) {
+  for (const path of ['/', '/index.html', '/app.js', '/manifest.json', '/map-beta/', '/map-beta/index.html', '/?verifyToken=fixture', '/?resetToken=fixture']) {
     const response = await request.get(path, { maxRedirects: 0 });
     expect(response.status(), path).toBe(404);
     expect(response.headers().location, path).toBeUndefined();

@@ -205,8 +205,13 @@ export function ProximityVoice({
   const [mutedPeers, setMutedPeers] = React.useState<Set<string>>(new Set());
   const [recentPeers, setRecentPeers] = React.useState<Map<string, string>>(new Map());
   const [peopleOpen, setPeopleOpen] = React.useState(false);
-  const { lockedForSafety, movementState } = useMovementSafety();
-  const headerDetailsAvailable = showHeaderDetails && !lockedForSafety;
+  const { movementState, canReportWhileStopped, setNearbyMotionTracking } = useMovementSafety();
+  React.useEffect(() => {
+    if (Platform.OS !== 'android' || !active) return;
+    setNearbyMotionTracking(true);
+    return () => setNearbyMotionTracking(false);
+  }, [active, setNearbyMotionTracking]);
+  const headerDetailsAvailable = showHeaderDetails;
   React.useEffect(() => {
     if (!headerDetailsAvailable) setPeopleOpen(false);
   }, [headerDetailsAvailable]);
@@ -218,12 +223,13 @@ export function ProximityVoice({
   const connectedPeers = React.useMemo(() => prunePeerSet(roomConnectedPeers, eligiblePeerIds), [roomConnectedPeers, eligiblePeerIds]);
   const availablePeers = React.useMemo(() => prunePeerSet(remotePeers, connectedPeers), [remotePeers, connectedPeers]);
   const reportHistory = useRecentVoiceReports(riderId, active, Platform.OS === 'ios' && !activeRide, availablePeers, peerNames);
-  const tripPeopleAvailable = active && showTripPeople && !lockedForSafety && (Platform.OS === 'ios' || movementState !== 'moving');
+  const tripPeopleAvailable = active && showTripPeople;
   const reportAvailable = (headerDetailsAvailable || tripPeopleAvailable)
-    && (Platform.OS === 'ios' || (movementState !== 'moving' && (active || movementState === 'stationary')));
+    && (Platform.OS === 'ios' || (active && movementState === 'stationary'));
   const reportAllowed = React.useRef(reportAvailable);
   reportAllowed.current = reportAvailable;
-  const canReport = (id: string) => reportAllowed.current && reportHistory.canReport(id);
+  const canReport = (id: string) => reportAllowed.current
+    && (Platform.OS === 'ios' ? reportHistory.canReport(id) : canReportWhileStopped());
   const hasRecentReports = reportHistory.peers.size > 0;
   React.useEffect(() => {
     if (!active && (!reportAvailable || !hasRecentReports)) setPeopleOpen(false);
@@ -676,7 +682,7 @@ export function ProximityVoice({
         speakerStatus={speakerStatus}
         client={client}
         peers={recentPeers}
-        canReport={Platform.OS === 'ios' ? canReport : undefined}
+        canReport={canReport}
         mutedPeers={mutedPeers}
         statusOf={(peerId) => proximityPeerVoiceStatus({
           muted: mutedPeers.has(peerId),

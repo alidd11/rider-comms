@@ -5,6 +5,7 @@ import { createNavigatorFactory, StackRouter, useNavigationBuilder } from '@reac
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppNavigationContainer, OnboardingGate } from '../../src/navigation/AppNavigationEntry';
+import { ANDROID_LAUNCH_URL_DEADLINE_MS, STARTUP_STORAGE_DEADLINE_MS } from '../../src/navigation/startupDeadline';
 import { ONBOARDING_COMPLETED_KEY } from '../../src/screens/OnboardingScreen';
 
 jest.mock('../../src/auth/AuthContext', () => {
@@ -78,6 +79,15 @@ test.each([
   expect(await screen.findByTestId('drawer-home')).toHaveTextContent(destination);
 });
 
+test.each(['ios', 'android'] as const)('%s ignores a retired Pages URL passed to navigation at startup', async (platform) => {
+  jest.replaceProperty(Platform, 'OS', platform);
+  await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true');
+  jest.spyOn(Linking, 'getInitialURL')
+    .mockResolvedValue('https://alidd11.github.io/rider-comms/navigate?lat=51.5&lon=-0.1&label=Legacy');
+  await render(<Fixture />);
+  expect(await screen.findByTestId('drawer-home')).toHaveTextContent('Home');
+});
+
 test('iPhone still opens a valid navigation link received while Map is showing', async () => {
   let openLink: (event: { url: string }) => void = () => {};
   await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true');
@@ -89,6 +99,8 @@ test('iPhone still opens a valid navigation link received while Map is showing',
   await render(<Fixture />);
   expect(await screen.findByTestId('drawer-home')).toHaveTextContent('Home');
   await act(async () => { openLink({ url: 'ridercomms://untrusted/navigate?lat=51.5&lon=-0.1&label=Invalid' }); });
+  expect(screen.getByTestId('drawer-home')).toHaveTextContent('Home');
+  await act(async () => { openLink({ url: 'https://alidd11.github.io/rider-comms/navigate?lat=51.5&lon=-0.1&label=Legacy' }); });
   expect(screen.getByTestId('drawer-home')).toHaveTextContent('Home');
   await act(async () => { openLink({ url: 'ridercomms://navigate?lat=51.5&lon=-0.1&label=Cafe' }); });
   expect(screen.getByTestId('drawer-home')).toHaveTextContent('Cafe');
@@ -107,4 +119,29 @@ test('Android retains its existing launch-link lookup when the URL takes more th
   expect(screen.queryByTestId('drawer-home')).toBeNull();
   await act(async () => { await jest.advanceTimersByTimeAsync(100); });
   expect(screen.getByTestId('drawer-home')).toHaveTextContent('Cafe');
+});
+
+test('a stalled setup read offers retry without silently rerunning onboarding', async () => {
+  jest.useFakeTimers();
+  let late: (value: string | null) => void = () => {};
+  jest.spyOn(AsyncStorage, 'getItem').mockImplementationOnce(() => new Promise(resolve => { late = resolve; }))
+    .mockResolvedValueOnce('true');
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(null);
+  await render(<Fixture />);
+  await act(async () => { await jest.advanceTimersByTimeAsync(STARTUP_STORAGE_DEADLINE_MS); });
+  expect(screen.queryByTestId('onboarding-get-started')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry setup' }));
+  await act(async () => { late(null); });
+  expect(screen.getByTestId('drawer-home')).toHaveTextContent('Home');
+});
+
+test('Android opens Map when the native launch URL never settles', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true');
+  jest.useFakeTimers();
+  jest.spyOn(Linking, 'getInitialURL').mockImplementation(() => new Promise(() => {}));
+  await render(<Fixture />);
+  expect(screen.getByText('Loading Rider Comms')).toBeTruthy();
+  await act(async () => { await jest.advanceTimersByTimeAsync(ANDROID_LAUNCH_URL_DEADLINE_MS); });
+  expect(screen.getByTestId('drawer-home')).toHaveTextContent('Home');
 });

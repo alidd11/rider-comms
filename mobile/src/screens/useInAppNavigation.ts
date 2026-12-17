@@ -277,11 +277,8 @@ export function useInAppNavigation(
   setSelectedHazardId: (id: null) => void,
   routeAvoidance: RouteAvoidance = DEFAULT_ROUTE_AVOIDANCE,
   spokenDirections = true,
-  lockedForStopEditing = false,
   mode: NavigationMode = 'drive',
 ): InAppNavigation {
-  const stopEditingLocked = React.useRef(lockedForStopEditing);
-  stopEditingLocked.current = lockedForStopEditing;
   const stopEditPending = React.useRef(false);
   const [editingRouteStops, setEditingRouteStops] = React.useState(false);
   // Settings → Voice and sound: each new route starts muted or not.
@@ -813,8 +810,7 @@ export function useInAppNavigation(
     const progress = latestRouteProgress.current;
     const here = progress?.route === activeRoute ? progress.here : currentLocation;
     const target = navigationDestination;
-    if (!activeRoute || !here || !target || stopEditPending.current
-      || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+    if (!activeRoute || !here || !target || stopEditPending.current) return false;
     stopEditPending.current = true;
     setEditingRouteStops(true);
     const previous = navigationStopsRef.current;
@@ -824,13 +820,13 @@ export function useInAppNavigation(
       const [via, ...ordered] = next;
       const route = await getRouteThroughStops(here, target, via ?? null, [...ordered, ...checkpoints]);
       if (update !== navRouteUpdate.current || navigationStopsRef.current !== previous
-        || checkpoints !== curatedStopsRef.current || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+        || checkpoints !== curatedStopsRef.current) return false;
       setNavigationStops(next);
       applyInAppRoute(route, here, target, true, message);
       if (!navigationMutedRef.current) speakNavigationPrompt(message);
       return true;
     } catch {
-      if (update === navRouteUpdate.current && !(Platform.OS === 'ios' && stopEditingLocked.current)) setNavigationNotice(failure);
+      if (update === navRouteUpdate.current) setNavigationNotice(failure);
       return false;
     } finally {
       stopEditPending.current = false;
@@ -846,14 +842,14 @@ export function useInAppNavigation(
     owner?: RoutePreviewStopAction,
   ): Promise<boolean> => {
     const planning = routePreviewRef.current;
-    if (!planning || stopEditPending.current || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+    if (!planning || stopEditPending.current) return false;
     stopEditPending.current = true;
     setEditingRouteStops(true);
     dismissRoutePreviewStopIssue();
     const issueVersion = previewStopIssueVersion.current;
     try {
       const applied = await planRoutePreviewRef.current(routeAvoidanceRef.current, planning.style, next);
-      if (!applied && !inlineFailure && routePreviewRef.current === planning && !stopEditingLocked.current
+      if (!applied && !inlineFailure && routePreviewRef.current === planning
         && issueVersion === previewStopIssueVersion.current) {
         const detail = 'The route shown is unchanged. Try again.';
         if (Platform.OS === 'ios' && owner) setRoutePreviewStopIssue({ ...owner, message: `${failure}. ${detail}` });
@@ -1032,8 +1028,7 @@ export function useInAppNavigation(
       const routing = { mode: planning.routing.mode, avoidance: asked };
       const [via, ...ordered] = stops;
       const planned = await getRouteThroughStops(planning.origin, planning.target, via ?? null, ordered, routing);
-      if (request !== routePlanRequest.current || routePreviewRef.current !== planning
-        || (Platform.OS === 'ios' && stopEditPending.current && stopEditingLocked.current)) return false;
+      if (request !== routePlanRequest.current || routePreviewRef.current !== planning) return false;
       const routes = [planned, ...(planned.alternatives ?? [])].map(withoutAlternatives);
       const preview = { ...planning, routing, style, stop: via ?? null, stops, routes, choices: routeChoices(routes), index: routeIndexForStyle(routes, style) };
       routePreviewRef.current = preview;

@@ -1,15 +1,17 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Linking, Platform } from 'react-native';
+import { Linking, Platform, Pressable, Text, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import type { LinkingOptions, NavigationContainerRefWithCurrent, Theme } from '@react-navigation/native';
 import { AuthSplash } from '../auth/AuthContext';
 import { parseNavigationLink } from '../navigationLinks';
 import { OnboardingScreen, ONBOARDING_COMPLETED_KEY } from '../screens/OnboardingScreen';
+import { colors, spacing, type as typography } from '../theme';
+import { ANDROID_LAUNCH_URL_DEADLINE_MS, STARTUP_STORAGE_DEADLINE_MS, withNativeDeadline } from './startupDeadline';
 import type { RootStackParamList } from './index';
 
 const linking: LinkingOptions<RootStackParamList> = {
-  prefixes: ['ridercomms://', 'https://alidd11.github.io/rider-comms'],
+  prefixes: ['ridercomms://'],
   filter: (url) => parseNavigationLink(url) !== null,
   config: {
     screens: {
@@ -27,7 +29,7 @@ const linking: LinkingOptions<RootStackParamList> = {
 
 const androidLinking: LinkingOptions<RootStackParamList> = {
   ...linking,
-  getInitialURL: () => Linking.getInitialURL(),
+  getInitialURL: () => withNativeDeadline(Linking.getInitialURL(), ANDROID_LAUNCH_URL_DEADLINE_MS).catch(() => null),
 };
 
 export function AppNavigationContainer({ navigationRef, theme, children }: {
@@ -43,7 +45,7 @@ export function AppNavigationContainer({ navigationRef, theme, children }: {
       ref={navigationRef}
       theme={theme}
       linking={ios ? linking : androidLinking}
-      fallback={ios ? <AuthSplash /> : undefined}
+      fallback={<AuthSplash />}
     >
       {children}
     </NavigationContainer>
@@ -51,15 +53,27 @@ export function AppNavigationContainer({ navigationRef, theme, children }: {
 }
 
 export function OnboardingGate({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const [completed, setCompleted] = React.useState<boolean | null>(null);
+  const [completed, setCompleted] = React.useState<boolean | 'retry' | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
 
   React.useEffect(() => {
-    AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)
-      .then((value) => setCompleted(value === 'true'))
-      .catch(() => setCompleted(false));
-  }, []);
+    let active = true;
+    void withNativeDeadline(AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY), STARTUP_STORAGE_DEADLINE_MS)
+      .then((value) => { if (active) setCompleted(value === 'true'); })
+      .catch(() => { if (active) setCompleted('retry'); });
+    return () => { active = false; };
+  }, [attempt]);
 
   if (completed === null) return <AuthSplash />;
+  if (completed === 'retry') {
+    return <View style={{ flex: 1, justifyContent: 'center', padding: spacing.lg, gap: spacing.md, backgroundColor: colors.background }}>
+      <Text accessibilityRole="alert" style={typography.body}>Couldn’t load setup. Try again.</Text>
+      <Pressable accessibilityRole="button" style={{ alignSelf: 'flex-start', padding: spacing.md }}
+        onPress={() => { setCompleted(null); setAttempt((value) => value + 1); }}>
+        <Text style={[typography.body, { color: colors.accentInk }]}>Retry setup</Text>
+      </Pressable>
+    </View>;
+  }
   if (!completed) return <OnboardingScreen onDone={() => setCompleted(true)} />;
   return <>{children}</>;
 }

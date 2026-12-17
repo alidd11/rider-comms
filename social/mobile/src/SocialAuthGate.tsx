@@ -2,7 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { RiderAccountClient, AccountApiError, AccountConnectionError, accountErrorMessage, RESET_SENT_TEXT, SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL } from './authClient';
+import { RiderAccountClient, AccountApiError, AccountConnectionError, accountErrorMessage, RESET_SENT_TEXT, SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL, SOCIAL_PRIVACY_URL, SOCIAL_SUPPORT_URL } from './authClient';
 import type { AccountIdentity } from './authClient';
 import { accountTokenStorage } from './authStorage';
 import { clearLocalDemo } from './demoStorage';
@@ -478,8 +478,8 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
         </>}
         <View style={{ borderTopWidth: 1, borderTopColor: border, paddingTop: 12, gap: 4 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 20 }}>
-            {[['Privacy policy', 'https://alidd11.github.io/rider-comms/privacy.html'],
-              ['Help & support', 'https://alidd11.github.io/rider-comms/support.html']].map(([label, url]) =>
+            {[['Privacy policy', SOCIAL_PRIVACY_URL],
+              ['Help & support', SOCIAL_SUPPORT_URL]].map(([label, url]) =>
               <Pressable key={label} accessibilityRole="link" accessibilityLabel={label} onPress={() => void openPolicy(label, url)}
                 style={{ minHeight: 44, justifyContent: 'center' }}>
                 <Text style={{ color: muted, fontSize: 13, fontWeight: '600' }}>{label}</Text>

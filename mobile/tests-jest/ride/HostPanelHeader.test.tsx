@@ -19,7 +19,6 @@ jest.mock('../../src/ride/RideContext', () => ({
 }));
 jest.mock('../../src/ride/RecentRides', () => ({ RecentRides: () => null }));
 jest.mock('../../src/ride/RideRoster', () => ({ RideRoster: () => null }));
-jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ lockedForSafety: false }) }));
 
 test('the Ride header keeps its heading and full-size back target in one safe-area row before and after joining', async () => {
   const back = jest.fn();

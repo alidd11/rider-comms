@@ -13,7 +13,6 @@ const mockPopTo = jest.fn();
 const mockSetUnit = jest.fn();
 const mockSetVehicle = jest.fn();
 const mockSetNavigation = jest.fn();
-const mockRideSafe = jest.fn();
 const mockSpoken = jest.fn();
 const mockShare = jest.fn();
 const mockExempt = jest.fn();
@@ -25,7 +24,6 @@ const mockLogOut = jest.fn(async () => undefined);
 const mockDisablePush = jest.fn(async () => undefined);
 const mockProfileSet = { setAvatarId: jest.fn(), setHandle: jest.fn(), setDisplayName: jest.fn(), setBio: jest.fn(), setInstagramUsername: jest.fn(), setInstagramVisibility: jest.fn(), setTiktokUsername: jest.fn(), setTiktokVisibility: jest.fn() };
 const mockMapClient = {
-  getStaffAccess: jest.fn(async () => ({ role: 'rider' })),
   getBlockedRiders: jest.fn(async () => ({ blocked: [] as unknown[] })),
   getSessions: jest.fn(async () => ({ sessions: [] as unknown[] })),
   revokeSession: jest.fn(async (_id: string) => undefined),
@@ -54,7 +52,6 @@ jest.mock('../../src/settings/SettingsContext', () => ({
     navigationProvider: 'in_app', setNavigationProvider: mockSetNavigation,
     unitSystem: 'mi', loaded: true, setUnitSystem: mockSetUnit,
     riderVehicle: 'motorcycle', setRiderVehicle: mockSetVehicle,
-    rideSafeEnabled: true, setRideSafeEnabled: mockRideSafe,
     shareLocation: true, setShareLocation: mockShare,
     spokenDirections: true, setSpokenDirections: mockSpoken,
     tollExemptions: ['london_ulez'], tollExemptionsLoaded: true, setTollExemptions: mockExempt,
@@ -252,22 +249,7 @@ test('iPhone vehicle settings describe suggested rides before the choices and on
   expect(mockSetNavigation).not.toHaveBeenCalled();
 });
 
-test('iPhone old Ride Safe links open General, and Nearby consent is still independent', async () => {
-  const ride = await openPage('rideSafe');
-  expect(screen.queryByLabelText('Ride Safe auto-lock')).toBeNull();
-  expect(screen.getByText('Distance units')).toBeTruthy();
-  await ride.unmount();
-  const platform = jest.replaceProperty(Platform, 'OS', 'android');
-  try {
-    const androidRide = await openPage('rideSafe');
-    const toggle = screen.getByLabelText('Ride Safe auto-lock', { includeHiddenElements: true });
-    await fireEvent(toggle, 'valueChange', true);
-    await fireEvent(toggle, 'valueChange', false);
-    expect(mockRideSafe).toHaveBeenCalledTimes(1);
-    await acceptAlert('Turn off Automatic Ride Safe?', 'Turn off');
-    expect(mockRideSafe).toHaveBeenLastCalledWith(false);
-    await androidRide.unmount();
-  } finally { platform.restore(); }
+test('Nearby consent and the blocked riders list remain available', async () => {
   mockMapClient.getBlockedRiders.mockResolvedValueOnce({ blocked: [{ riderId: 'r1' }] });
   const privacy = await openPage('privacy');
   await setSwitch('Nearby rider visibility', false);
@@ -322,6 +304,21 @@ test('sign-out shows progress through slow push cleanup, rejects duplicate confi
   expect(screen.getByRole('button', { name: 'Signing out…', busy: true, disabled: true })).toBeTruthy();
   await act(async () => { finishLogOut(undefined); });
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+});
+
+test('a hung notification unregister cannot strand sign-out', async () => {
+  jest.useFakeTimers();
+  try {
+    mockDisablePush.mockImplementationOnce(() => new Promise(() => {}));
+    await openPage('account');
+    await tap('Sign out');
+    await acceptAlert('Sign out?', 'Sign out');
+    expect(mockLogOut).not.toHaveBeenCalled();
+    await act(async () => { await jest.advanceTimersByTimeAsync(2_000); });
+    expect(mockLogOut).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test('iPhone deletion offers Apple subscription management without making it a prerequisite', async () => {
@@ -455,13 +452,16 @@ test('device settings reports fetching and revocation errors and then removes on
   }
 });
 
-test('existing profile fields validate and save while new users get no social add buttons', async () => {
+test('new users get no social add buttons and cannot save unchanged fields', async () => {
   const first = await openPage('editProfile');
   expect(screen.queryByLabelText('Instagram username')).toBeNull();
   expect(screen.getByRole('button', { name: 'Save changes' }).props.accessibilityState.disabled).toBe(true);
   await tap('Save changes');
   expect(mockGoBack).not.toHaveBeenCalled();
   await first.unmount();
+});
+
+test('an existing profile previews the bio and linked account without an edit button', async () => {
   mockExisting = true;
   mockBio = 'Weekend rider';
   const preview = await openPage('myProfile');
@@ -469,6 +469,10 @@ test('existing profile fields validate and save while new users get no social ad
   expect(screen.getByText(/Instagram · @rider1/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Edit profile/ })).toBeNull();
   await preview.unmount();
+});
+
+test('edit profile validates the name, handle and social fields', async () => {
+  mockExisting = true;
   await openPage('editProfile');
   const change = async (label: string, value: string) => fireEvent.changeText(screen.getByLabelText(label), value);
   await change('Rider name', ' ');
@@ -482,6 +486,14 @@ test('existing profile fields validate and save while new users get no social ad
   await change('Instagram username', '!');
   await tap('Save changes');
   expect(screen.getByText(/Use up to 30/)).toBeTruthy();
+});
+
+test('edit profile saves normalized fields and scoped social visibility', async () => {
+  mockExisting = true;
+  await openPage('editProfile');
+  const change = async (label: string, value: string) => fireEvent.changeText(screen.getByLabelText(label), value);
+  await change('Rider name', 'Alex');
+  await change('Rider handle', 'alex_ride');
   await change('Instagram username', '@new1');
   await change('TikTok username', 'new2');
   await change('Bio', 'A new bio');
@@ -509,10 +521,9 @@ test('avatar picker can close, change group and apply a preset', async () => {
   expect(mockProfileSet.setAvatarId).toHaveBeenCalledTimes(1);
 });
 
-test('map preferences guard unreleased tolls, verify admin on entry and on click, and manage saved places', async () => {
+test('map preferences guard unreleased tolls, manage saved places and omit the retired browser launcher', async () => {
   mockSavedHome = true;
   jest.mocked(Location.getForegroundPermissionsAsync).mockResolvedValueOnce({ granted: true } as Location.PermissionResponse);
-  mockMapClient.getStaffAccess.mockResolvedValueOnce({ role: 'admin' });
   const map = await openPage('tollsExemptions');
   expect(await screen.findByRole('header', { name: 'Map & navigation' })).toBeTruthy();
   await tap(/^Navigation app/);
@@ -529,14 +540,6 @@ test('map preferences guard unreleased tolls, verify admin on entry and on click
   expect(mockSearchOpen).toHaveBeenLastCalledWith(expect.objectContaining({ saveAs: 'work' }));
   await tap('Request search location');
   expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
-  mockMapClient.getStaffAccess.mockResolvedValueOnce({ role: 'admin' });
-  await tap('Rider Comms Maps (beta)');
-  await waitFor(() => expect(Linking.openURL).toHaveBeenCalledWith(expect.stringContaining('/map-beta/')));
-  mockMapClient.getStaffAccess.mockRejectedValueOnce(new Error('offline'));
-  await tap('Rider Comms Maps (beta)');
-  await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Beta map unavailable', expect.any(String)));
-  await tap('Rider Comms Maps (beta)');
-  await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Admin access required', expect.any(String)));
   expect(screen.queryByRole('button', { name: 'Rider Comms Maps (beta)' })).toBeNull();
   await map.unmount();
   jest.requireMock('../../src/tollExemptionPreference').TOLLS_EXEMPTIONS_RELEASED = true;
@@ -581,7 +584,7 @@ test('Edit profile from the iPhone Profile only goes back, and the preview penci
   expect(mockPopTo).not.toHaveBeenCalled();
 });
 
-test.each(['mapNavigation', 'rideSafe'] as const)('iPhone %s uses Back when it already returns to Settings', async (page) => {
+test.each(['mapNavigation', 'voiceSound'] as const)('iPhone %s uses Back when it already returns to Settings', async (page) => {
   await openPage(page);
   expect(screen.queryByRole('button', { name: 'Close settings' })).toBeNull();
   await tap('Go back');

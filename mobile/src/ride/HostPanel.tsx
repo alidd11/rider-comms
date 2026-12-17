@@ -25,7 +25,6 @@ import { RideLocationChoice, showRideLocationUnavailable } from './RideLocationC
 import { RideRoster } from './RideRoster';
 import { RecentRides } from './RecentRides';
 import { buildRideInviteLink, isCompleteRideCode, normalizeRideCodeInput } from './rideInvite';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { haptics } from '../haptics';
 
 
@@ -257,7 +256,6 @@ function RideLocationSharing(): React.JSX.Element {
  * and Copy / Share. Anyone in the ride can invite; locked while moving. */
 function RideTicket(): React.JSX.Element {
   const { activeRide, roster } = useRide();
-  const { lockedForSafety } = useMovementSafety();
   const [copied, setCopied] = React.useState(false);
   const copiedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   React.useEffect(() => () => {
@@ -265,7 +263,7 @@ function RideTicket(): React.JSX.Element {
   }, []);
   const code = activeRide?.code ?? null;
   const riders = `${roster.length} ${roster.length === 1 ? 'rider' : 'riders'}`;
-  const disabled = !code || lockedForSafety;
+  const disabled = !code;
 
   const copy = async () => {
     if (!code) return;

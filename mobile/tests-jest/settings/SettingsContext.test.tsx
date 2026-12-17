@@ -1,6 +1,5 @@
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { RiderProfile } from '@rider-comms/shared';
 import { ApiError } from '../../src/api/client';
@@ -8,7 +7,6 @@ import type { RiderCommsClient } from '../../src/api/client';
 import { SettingsProvider, useSettings } from '../../src/settings/SettingsContext';
 
 // This suite drives both platform settings through the same provider.
-jest.mock('../../src/settings/rideSafeStorage', () => jest.requireActual('../../src/settings/rideSafeStorage.ts'));
 
 const RIDER_ID = 'me';
 
@@ -214,30 +212,9 @@ test('migrates non-Apple iOS navigation choices, preserves Apple Maps and ignore
   expect(result.current.navigationProvider).toBe('in_app');
 });
 
-test('Android Ride Safe defaults on, restores a saved choice and persists changes', async () => {
-  const platform = jest.replaceProperty(Platform, 'OS', 'android');
-  try {
-    await seedCache({});
-    await AsyncStorage.setItem(`@rider-comms/settings/ride-safe/${RIDER_ID}`, 'false');
-    const { result } = await renderSettings({ getProfile: jest.fn(async () => fakeProfile()) });
-    await waitFor(() => expect(result.current.rideSafeLoaded).toBe(true));
-    expect(result.current.rideSafeEnabled).toBe(false);
 
-    await act(async () => { result.current.setRideSafeEnabled(true); });
-    expect(result.current.rideSafeEnabled).toBe(true);
-    expect(await AsyncStorage.getItem(`@rider-comms/settings/ride-safe/${RIDER_ID}`)).toBe('true');
-  } finally { platform.restore(); }
-});
 
-test('iPhone ignores old stored Ride Safe choices and does not write a new choice', async () => {
-  const key = `@rider-comms/settings/ride-safe/${RIDER_ID}`;
-  await AsyncStorage.setItem(key, 'true');
-  const { result } = await renderSettings({ getProfile: jest.fn(async () => fakeProfile()) });
-  await waitFor(() => expect(result.current.rideSafeLoaded).toBe(true));
-  expect(result.current.rideSafeEnabled).toBe(false);
-  await act(async () => { result.current.setRideSafeEnabled(false); });
-  expect(await AsyncStorage.getItem(key)).toBe('true');
-});
+
 
 test('normalises names, handles and social usernames before saving', async () => {
   await seedCache({});
@@ -316,8 +293,7 @@ test('falls back to defaults when stored preferences can’t be read', async () 
   try {
     const client = { getProfile: jest.fn(async () => fakeProfile()) };
     const { result } = await renderSettings(client);
-    await waitFor(() => expect(result.current.rideSafeLoaded).toBe(true));
-    expect(result.current.rideSafeEnabled).toBe(false);
+    await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.navigationProvider).toBeTruthy();
     expect(result.current.routeAvoidance).toEqual({ highways: false, tolls: false, ferries: false });
   } finally {
@@ -478,4 +454,14 @@ test('a handle change saves cooldown on acknowledgement without overwriting othe
   await act(async () => { result.current.setHandle('@second'); });
   await waitFor(() => expect(result.current.handleChangeAvailableAt).toBe(until));
   expect(result.current.displayName).toBe('Keep this');
+});
+
+test('an upgrade clears only the signed-in rider’s old automatic-lock preference', async () => {
+  const retired = ['@rider-comms/settings', 'ride-safe', RIDER_ID].join('/');
+  const other = ['@rider-comms/settings', 'ride-safe', 'other-rider'].join('/');
+  await AsyncStorage.setItem(retired, 'false');
+  await AsyncStorage.setItem(other, 'true');
+  await renderSettings({ getProfile: jest.fn(async () => fakeProfile()) });
+  await waitFor(async () => expect(await AsyncStorage.getItem(retired)).toBeNull());
+  expect(await AsyncStorage.getItem(other)).toBe('true');
 });

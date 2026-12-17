@@ -14,22 +14,19 @@ import { userFacingError } from '../errors/userFacingError';
 import { colors, spacing, radii, type, elevation, MIN_TOUCH_TARGET } from '../theme';
 import { useRide } from '../ride/RideContext';
 import { RideLocationChoice, showRideLocationUnavailable } from '../ride/RideLocationChoice';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { microphoneErrorMessage, preflightVoiceMicrophone } from '../audio/microphone';
-import { RideSafeSurface } from '../safety/RideSafeSurface';
 import { ScreenHeader } from '../components/ScreenHeader';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'CreateRide'>;
 
 export function CreateRideScreen(props: Props): React.JSX.Element {
-  const { lockedForSafety } = useMovementSafety();
   const { top, left, right } = useSafeAreaInsets();
   return (
     <View style={[styles.container, { paddingLeft: left, paddingRight: right }]}>
       <View style={[styles.frameWidth, styles.header, { paddingTop: top + spacing.md }]} testID="host-ride-header">
         <ScreenHeader title="Host a ride" onBack={() => props.navigation.goBack()} />
       </View>
-      {lockedForSafety ? <RideSafeSurface /> : <CreateRideScreenContent {...props} />}
+      <CreateRideScreenContent {...props} />
     </View>
   );
 }

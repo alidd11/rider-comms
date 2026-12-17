@@ -73,7 +73,7 @@ for (const bad of [[],Array(1),[edge,edge],[{...edge,fee:0}],[{...edge,direction
   assert.throws(()=>draftMapsChargeTraversal(input,bad));
 }
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-for (const path of ['../docs/map-beta/preview.mjs',
+for (const path of ['../map-lab/preview.mjs',
   '../mobile/src/screens/SettingsScreen.tsx']) {
   assert.doesNotMatch(read(path), /draftMapsChargeIdentity|draftMapsChargeTraversal|charge-handoff\.mjs/);
 }

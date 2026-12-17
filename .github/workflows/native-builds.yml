@@ -251,8 +251,24 @@ jobs:
           API_URL: https://backend-production-7fa0.up.railway.app
           TEST_TOKEN: ${{ steps.test-account.outputs.token }}
         run: |
-          curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
-            -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w 'Account deletion: HTTP %{http_code}\n' || true
+          # Report cleanup separately so a failure cannot be mistaken for confirmed deletion.
+          delete_test_account() {
+            curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
+              -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w '%{http_code}'
+          }
+          curl_status=0
+          http_status="$(delete_test_account)" || curl_status=$?
+          # Curl exits 5/6 before making the request. Retry those DNS failures once.
+          if [ "$curl_status" -eq 5 ] || [ "$curl_status" -eq 6 ]; then
+            printf 'Cleanup DNS resolution failed; retrying once.\n'
+            curl_status=0
+            http_status="$(delete_test_account)" || curl_status=$?
+          fi
+          if [ "$curl_status" -eq 0 ] && [[ "$http_status" == 2[0-9][0-9] ]]; then
+            printf 'Test account deletion confirmed: HTTP %s\n' "$http_status"
+          else
+            printf '::warning title=Smoke fixture cleanup unconfirmed::Test account deletion returned HTTP %s (curl exit %s). This is separate from the smoke test result.\n' "${http_status:-000}" "$curl_status"
+          fi
       - name: Upload iOS smoke evidence
         # Cancellations can interrupt log redaction. Never archive partial logs.
         if: always() && steps.ios-maestro.outputs.artifacts_sanitized == 'true'
@@ -488,8 +504,24 @@ jobs:
           API_URL: https://backend-production-7fa0.up.railway.app
           TEST_TOKEN: ${{ steps.test-account.outputs.token }}
         run: |
-          curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
-            -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w 'Account deletion: HTTP %{http_code}\n' || true
+          # Report cleanup separately so a failure cannot be mistaken for confirmed deletion.
+          delete_test_account() {
+            curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
+              -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w '%{http_code}'
+          }
+          curl_status=0
+          http_status="$(delete_test_account)" || curl_status=$?
+          # Curl exits 5/6 before making the request. Retry those DNS failures once.
+          if [ "$curl_status" -eq 5 ] || [ "$curl_status" -eq 6 ]; then
+            printf 'Cleanup DNS resolution failed; retrying once.\n'
+            curl_status=0
+            http_status="$(delete_test_account)" || curl_status=$?
+          fi
+          if [ "$curl_status" -eq 0 ] && [[ "$http_status" == 2[0-9][0-9] ]]; then
+            printf 'Test account deletion confirmed: HTTP %s\n' "$http_status"
+          else
+            printf '::warning title=Smoke fixture cleanup unconfirmed::Test account deletion returned HTTP %s (curl exit %s). This is separate from the smoke test result.\n' "${http_status:-000}" "$curl_status"
+          fi
       - name: Upload authenticated Android screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

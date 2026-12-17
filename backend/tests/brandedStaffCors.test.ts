@@ -127,3 +127,31 @@ test('rehearses branded and legacy Staff Hub sign-in with real role, MFA and rec
     await resetDbForTests();
   }
 });
+
+test('branded site can submit the public partner form without gaining staff API access', async () => {
+  const server = startTestServer({ allowedOrigins: [branded] });
+  const site = 'https://btslabs.co.uk';
+  try {
+    await server.ready;
+    for (const [origin, path, method, status] of [
+      [site, '/partners/apply', 'POST', 204],
+      [site, '/partners/apply', 'GET', 403],
+      [site, '/admin/partners/summary', 'GET', 403],
+      ['https://preview.btslabs.co.uk', '/partners/apply', 'POST', 403],
+    ] as const) {
+      const res = await fetch(server.baseUrl() + path, { method: 'OPTIONS', headers: {
+        Origin: origin, 'Access-Control-Request-Method': method,
+        'Access-Control-Request-Headers': 'content-type',
+      } });
+      assert.equal(res.status, status, path);
+      assert.equal(res.headers.get('access-control-allow-origin'), status === 204 ? site : null);
+    }
+    const rejected = await fetch(server.baseUrl() + '/partners/apply', {
+      method: 'POST', headers: { Origin: site, 'Content-Type': 'application/json' }, body: '{}',
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal((await rejected.json()).error, 'terms_not_accepted');
+  } finally {
+    await server.close();
+  }
+});

@@ -2,10 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C, s } from './styles';
-import { AccountApiError, SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL } from './authClient';
+import { AccountApiError, SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL, SOCIAL_PRIVACY_URL, SOCIAL_SUPPORT_URL } from './authClient';
 import type { RiderAccountClient } from './authClient';
 
-const PRIVACY_URL = 'https://alidd11.github.io/rider-comms/privacy.html';
 
 function PolicyLink({ label, url, onOpenError }: {
   label: string;
@@ -286,9 +285,9 @@ export function SocialSettings({ username, emailVerified, feedSummary, onOpenFee
 
     <View style={sectionStyle}>
       <Text style={s.cardHeading}>Help & policies</Text>
-      <PolicyLink label="Support" url="https://alidd11.github.io/rider-comms/support.html"
+      <PolicyLink label="Support" url={SOCIAL_SUPPORT_URL}
         onOpenError={(label, url) => setFailedPolicy({ label, url })}/>
-      <PolicyLink label="Privacy policy" url={PRIVACY_URL}
+      <PolicyLink label="Privacy policy" url={SOCIAL_PRIVACY_URL}
         onOpenError={(label, url) => setFailedPolicy({ label, url })}/>
       <PolicyLink label="Terms of service" url={SOCIAL_TERMS_URL}
         onOpenError={(label, url) => setFailedPolicy({ label, url })}/>

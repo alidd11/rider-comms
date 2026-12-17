@@ -29,7 +29,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-test('holds a ride link until guidance and Ride Safe no longer block it, then prefills just once', async () => {
+test('holds a ride link until guidance no longer blocks it, then prefills just once', async () => {
   const open = jest.fn();
   const view = await renderHook(({ blocked }: { blocked: boolean }) => useDeferredMapLink(true, blocked, open), { initialProps: { blocked: true }, wrapper });
   await act(async () => deliver({ url: earlier }));

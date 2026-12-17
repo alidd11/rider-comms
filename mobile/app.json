@@ -212,23 +212,6 @@
       "package": "com.ridercomms.app",
       "versionCode": 1,
       "backgroundColor": "#080D10",
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [
-            {
-              "scheme": "https",
-              "host": "alidd11.github.io",
-              "pathPrefix": "/rider-comms/navigate"
-            }
-          ],
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ]
-        }
-      ],
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",

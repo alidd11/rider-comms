@@ -1,8 +1,7 @@
 name: Deploy staff and public Pages
 
+# A native release merge must not retire public URLs for installed builds.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +14,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
       pages: write

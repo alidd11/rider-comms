@@ -9,12 +9,9 @@ const mockGetRideHostAllowance = jest.fn();
 const mockRideClient = { createRide: mockCreateRide, getRideHostAllowance: mockGetRideHostAllowance };
 const mockStartRide = jest.fn();
 const mockPreflight = jest.fn();
-let mockLockedForSafety = false;
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 59, left: 12, right: 14, bottom: 34 }) }));
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockRideClient }) }));
 jest.mock('../../src/ride/RideContext', () => ({ useRide: () => ({ startRide: mockStartRide }) }));
-jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ lockedForSafety: mockLockedForSafety }) }));
-jest.mock('../../src/safety/RideSafeSurface', () => ({ RideSafeSurface: () => null }));
 jest.mock('../../src/audio/microphone', () => ({
   preflightVoiceMicrophone: () => mockPreflight(),
   microphoneErrorMessage: () => 'Microphone unavailable',
@@ -28,7 +25,6 @@ async function renderCreate() {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockLockedForSafety = false;
   mockPreflight.mockResolvedValue(undefined);
   mockGetRideHostAllowance.mockResolvedValue({ mode: 'limited', remaining: 2, limit: 2, resetsOn: '2026-06-01' });
   mockCreateRide.mockResolvedValue({ rideId: 'hosted', code: 'ABC234' });
@@ -68,15 +64,7 @@ test('a failed microphone check keeps the host form available without creating a
   expect(screen.getByRole('button', { name: 'Create ride', disabled: false })).toBeTruthy();
 });
 
-test('moving riders cannot open the host form', async () => {
-  mockLockedForSafety = true;
-  const goBack = await renderCreate();
-  expect(screen.queryByRole('button', { name: 'Create ride' })).toBeNull();
-  expect(screen.queryByTestId('host-ride-action')).toBeNull();
-  expect(mockCreateRide).not.toHaveBeenCalled();
-  await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
-  expect(goBack).toHaveBeenCalledTimes(1);
-});
+
 
 test('shows a retryable host message after an unexpected failure', async () => {
   mockCreateRide.mockRejectedValueOnce(new Error('Network not responding'));

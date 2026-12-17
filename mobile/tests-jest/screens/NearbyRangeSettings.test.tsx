@@ -6,7 +6,7 @@ import { NearbyRangeSettings } from '../../src/screens/NearbyRangeSettings';
 const mockGetProfile = jest.fn();
 const mockUpdateProfile = jest.fn();
 const mockClient = { getProfile: mockGetProfile, updateProfile: mockUpdateProfile };
-const mockSafety = { lockedForSafety: false, movementState: 'stationary', speedMps: 0 };
+const mockSafety = { movementState: 'stationary', speedMps: 0 };
 let mockRiderId = 'rider';
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient, riderId: mockRiderId }) }));
 jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => mockSafety, useMovementSpeed: () => mockSafety.speedMps }));
@@ -16,7 +16,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.replaceProperty(Platform, 'OS', 'ios');
   mockRiderId = 'rider';
-  Object.assign(mockSafety, { lockedForSafety: false, movementState: 'stationary', speedMps: 0 });
+  Object.assign(mockSafety, { movementState: 'stationary', speedMps: 0 });
   mockGetProfile.mockResolvedValue({ zoneTier: 'free', unitSystem: 'mi', nearbyRangeMiles: null });
 });
 afterEach(() => jest.restoreAllMocks());
@@ -49,7 +49,7 @@ test('does not show the narrower choice until the server confirms the save', asy
 
 test('iPhone can save from a focused page without GPS proof, but cannot save in the background', async () => {
   mockUpdateProfile.mockResolvedValue({ zoneTier: 'free', unitSystem: 'mi', nearbyRangeMiles: 0.5 });
-  Object.assign(mockSafety, { lockedForSafety: false, movementState: 'unknown', speedMps: null });
+  Object.assign(mockSafety, { movementState: 'unknown', speedMps: null });
   await render(<NearbyRangeSettings />);
   const choose = async () => fireEvent.press(await screen.findByRole('radio', { name: '½ mile' }));
   AppState.currentState = 'background';

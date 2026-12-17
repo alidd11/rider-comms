@@ -25,7 +25,7 @@ import type { RootStackParamList, TabParamList } from '../navigation';
 import { HIDDEN_TAB_BAR_STYLE, TAB_BAR_STYLE } from '../navigation/tabBarStyle';
 import { useAuth } from '../auth/AuthContext';
 import { colors as adaptiveColors, darkColors, spacing, MIN_TOUCH_TARGET, pressedFeedback } from '../theme';
-import { BOTTOM_BAR_HEIGHT, HUD_ACTION_HEIGHT, MAP_ACTION_SIZE, NAVIGATION_SPEED_SIZE, NAVIGATION_SUMMARY_BASE_HEIGHT, styles as defaultStyles, nightStyles } from './MapScreen.styles';
+import { BOTTOM_BAR_HEIGHT, MAP_ACTION_SIZE, NAVIGATION_SPEED_SIZE, NAVIGATION_SUMMARY_BASE_HEIGHT, styles as defaultStyles, nightStyles } from './MapScreen.styles';
 import { RideBar } from '../ride/RideBar';
 import { saveGuidedRideHistory } from '../ride/rideHistory';
 import { useRide } from '../ride/RideContext';
@@ -55,7 +55,7 @@ import { simplifyRoutePath } from '../navigationRoadEvents';
 import { isNavigationGpsNotice } from '../navigationGpsHealth';
 import { buildNavigationProviderUrl, openNavigationUrl } from '../navigationLinks';
 import type { NavigationTarget } from '../navigationLinks';
-import { useMovementSafety, useMovementPace } from '../safety/MovementSafetyContext';
+import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
 import { useDarkOutside } from './useDarkOutside';
 import { NavigationRouteOverlay } from './NavigationRouteOverlay';
@@ -69,7 +69,6 @@ import { RiderAvatar } from '../components/RiderAvatar';
 import { HazardMarker, NavigationPuckMarker, SmoothSelfMarker, SmoothRideMemberMarker, riderPuckScale, selfMarkerLocationLabel } from './mapMarkers';
 import { RegroupChip, RegroupMarker, isRegroupSpot, regroupTitle } from './RegroupPoint';
 import { AnnouncementBanner, useAnnouncement } from './AnnouncementBanner';
-import { RidingHud } from './RidingHud';
 import { NavigationBanner, NavigationControls, NavigationNearbySwitch, NavigationRecentreButton, NavigationSpeedBadge, NavigationTripSummary, mapControlNoticeTone, selectNavigationMapControlNotice, type NavigationMapControlNotice } from './NavigationOverlay';
 import { GLANCE_TEXT_MAX_SCALE, NavigationNightContext } from '../navigationTone';
 import { ArrivalCard, DestinationCard, RoutePreviewSheet, RoutePreviewTopBar } from './MapPlaceCards';
@@ -141,8 +140,7 @@ export function MapScreen(): React.JSX.Element {
   const cyclingRoute = Platform.OS === 'ios' && riderVehicle === 'pedal_bike';
   // An external handoff can't preserve our verified motorway constraint.
   const mustRouteInApp = cyclingRoute || (Platform.OS === 'ios' && routeAvoidance.highways);
-  const { lockedForSafety, movementState, locationAccess, refreshTracking } = useMovementSafety();
-  const movementPace = useMovementPace();
+  const { locationAccess, refreshTracking } = useMovementSafety();
   const announcement = useAnnouncement(React.useCallback(() => client.getCurrentAnnouncement(), [client]));
   const { muted: voiceMuted, toggleMuted: toggleVoiceMuted, voiceConnected } = useVoiceMute();
   const [rideBarHeight, setRideBarHeight] = React.useState(0);
@@ -296,7 +294,7 @@ export function MapScreen(): React.JSX.Element {
   // Dark basemap from sunset to sunrise, even with the phone in light mode.
   const darkOutside = useDarkOutside(currentLocation);
   const mapIsDark = colorScheme === 'dark' || darkOutside;
-  const mapChromeNight = Platform.OS === 'ios' && (segment === 'public' || lockedForSafety) && mapIsDark;
+  const mapChromeNight = Platform.OS === 'ios' && segment === 'public' && mapIsDark;
   const colors = mapChromeNight ? darkColors : adaptiveColors;
   const styles = mapChromeNight ? nightStyles : defaultStyles;
 
@@ -389,19 +387,18 @@ export function MapScreen(): React.JSX.Element {
     setSelectedHazardId,
     routeAvoidance,
     spokenDirections,
-    lockedForSafety,
     cyclingRoute ? 'cycle' : 'drive',
   );
 
   const [activeVoiceIssue, setActiveVoiceIssue] = React.useState<NavigationMapControlNotice | null>(null);
-  const canJoinNearbyOnMap = !lockedForSafety && (Platform.OS !== 'ios'
+  const canJoinNearbyOnMap = (Platform.OS !== 'ios'
     || (mapFocused && Boolean(activeRoute)));
   const { publicLive, ridersInZone, nearbyJoinStatus, nearbyResumeVersion, handleNearbyToggle } = usePresence(
     client,
     activeRide,
     shareLocation,
     setShareLocation,
-    !canJoinNearbyOnMap,
+    canJoinNearbyOnMap,
     riderId,
     requestCurrentLocation,
     setError,
@@ -439,10 +436,10 @@ export function MapScreen(): React.JSX.Element {
       + spacing.md + 2 * spacing.sm + navigationSummaryHeight <= viewportHeight ? speedTopCandidate : undefined;
 
   const allowsExtraStops = Platform.OS !== 'ios' || manualStops.length < IOS_ROUTE_STOP_LIMIT;
-  const canAddRouteStop = allowsExtraStops && !editingRouteStops && !navigationLoading && !lockedForSafety;
+  const canAddRouteStop = allowsExtraStops && !editingRouteStops && !navigationLoading;
   React.useEffect(() => {
-    if (lockedForSafety || !hasStopRoute || segment !== 'public') setStopsSheetOpen(false);
-  }, [hasStopRoute, lockedForSafety, segment]);
+    if (!hasStopRoute || segment !== 'public') setStopsSheetOpen(false);
+  }, [hasStopRoute, segment]);
   const stopSearchDestination = activeRoute ? navigationDestination : routePreview?.target ?? null;
   const findNamedStops = React.useCallback(async (query: string) => {
     const { suggestions } = await client.suggestPlaces(query, currentLocationRef.current, newPlaceSearchSession());
@@ -525,15 +522,15 @@ export function MapScreen(): React.JSX.Element {
     setSegment('host');
     setDrawerOpen(false);
   }, []);
-  const deferIncomingMapSelection = Boolean(activeRoute || navigationArrival) || lockedForSafety || !mapFocused;
+  const deferIncomingMapSelection = Boolean(activeRoute || navigationArrival) || !mapFocused;
   const openSupportInbox = React.useCallback(() => rootNavigation?.navigate('MemberInbox', { fromSupportLink: true }), [rootNavigation]);
   useDeferredMapLink(route.name === 'Map', deferIncomingMapSelection, openRideInvite, rootNavigation ? openSupportInbox : undefined);
 
   // The tab bar gives the map the whole screen during turn-by-turn
   // navigation (and while moving, see Tabs in navigation/index.tsx).
   React.useEffect(() => {
-    navigation.setOptions({ tabBarStyle: activeRoute || lockedForSafety ? HIDDEN_TAB_BAR_STYLE : TAB_BAR_STYLE });
-  }, [activeRoute, lockedForSafety, navigation]);
+    navigation.setOptions({ tabBarStyle: activeRoute ? HIDDEN_TAB_BAR_STYLE : TAB_BAR_STYLE });
+  }, [activeRoute, navigation]);
 
   // Reacts to the "Group Ride" tab bar shortcut (see navigation/index.tsx),
   // which navigates here with a fresh `at` nonce each press so a repeat tap
@@ -574,7 +571,7 @@ export function MapScreen(): React.JSX.Element {
       // This selection came from Routes rather than a live map button, so
       // report it in the existing scenic banner without lighting another control.
       void startCuratedNavigation(curated, Platform.OS === 'ios' ? (message) => {
-        if (request === scenicRequest.current && !lockedForSafety) setScenicRouteIssue(message);
+        if (request === scenicRequest.current) setScenicRouteIssue(message);
       } : undefined);
     }
     else if (Platform.OS !== 'ios') Alert.alert('Route unavailable', unavailable);
@@ -648,8 +645,7 @@ export function MapScreen(): React.JSX.Element {
     ]);
   }, [activeRide, activeRoute, navigationDestination, setSharedRideRoute]);
 
-  // The Android Ride Safe lock keeps the expanded trip controls out of view.
-  const tripDetails = React.useMemo(() => (activeRoute && !lockedForSafety ? {
+  const tripDetails = React.useMemo(() => (activeRoute ? {
     upcomingSteps: activeRoute.steps.slice(navigationStepIndex + 1),
     distanceToUpcomingTurn: distanceToCurrentStepEnd,
     onOpenNearbyRiders: tripNearbyAvailable ? openTripNearby : undefined,
@@ -670,7 +666,7 @@ export function MapScreen(): React.JSX.Element {
       const message = navigationEtaShareText(navigationDestination?.label ?? '', navigationArrivalLabel, remainingNavigationMeters, unitSystem);
       void Share.share({ message }).then(() => haptics.success()).catch(() => undefined);
     },
-  } : undefined), [activeRoute, lockedForSafety, navigationStepIndex, distanceToCurrentStepEnd, navigationDestination, navigationArrivalLabel, navigationStop, navigationStops, editingRouteStops, canAddRouteStop, moveRouteStop, removeRouteStop, remainingNavigationMeters, skipNavigationStop, unitSystem, tripNearbyAvailable, openTripNearby, activeRide?.isHost, hostRoute, shareActiveRideRoute]);
+  } : undefined), [activeRoute, navigationStepIndex, distanceToCurrentStepEnd, navigationDestination, navigationArrivalLabel, navigationStop, navigationStops, editingRouteStops, canAddRouteStop, moveRouteStop, removeRouteStop, remainingNavigationMeters, skipNavigationStop, unitSystem, tripNearbyAvailable, openTripNearby, activeRide?.isHost, hostRoute, shareActiveRideRoute]);
   useTripLiveActivity(
     activeRoute && currentNavigationStep
       ? {
@@ -811,7 +807,7 @@ export function MapScreen(): React.JSX.Element {
   // Press and hold the map to drop a pin there and get directions, like
   // other map apps; it works without place search (web: dropPin).
   function dropPin(coordinate: { latitude: number; longitude: number }): void {
-    if (!canDropPin(lockedForSafety, Boolean(activeRoute))) return;
+    if (!canDropPin(Boolean(activeRoute))) return;
     haptics.select();
     selectPlace(droppedPinPlace(coordinate.latitude, coordinate.longitude));
   }
@@ -936,14 +932,14 @@ export function MapScreen(): React.JSX.Element {
     JSON.stringify([target.lat, target.lon, target.label, navigationProvider]);
   const selectedDirectionsKey = selectedDestination ? directionsTargetKey(selectedDestination) : null;
   React.useEffect(() => {
-    if (!mapFocused || lockedForSafety || segment !== 'public') {
+    if (!mapFocused || segment !== 'public') {
       directionsRequest.current++;
       setDirectionsIssue(null);
       scenicRequest.current++;
       setScenicRouteIssue(null);
       dismissRoutePreviewStopIssue();
     }
-  }, [mapFocused, lockedForSafety, segment, dismissRoutePreviewStopIssue]);
+  }, [mapFocused, segment, dismissRoutePreviewStopIssue]);
   React.useEffect(() => {
     setDirectionsIssue(current => current && current.targetKey !== selectedDirectionsKey ? null : current);
   }, [selectedDirectionsKey]);
@@ -960,15 +956,15 @@ export function MapScreen(): React.JSX.Element {
       }
     };
     if (mustRouteInApp || navigationProvider === 'in_app') {
-      // Parked: the ways there first. On the move: straight onto the fastest.
+      // Show route options before starting in-app guidance.
       await startInAppNavigation(target, {
-        preview: !lockedForSafety,
+        preview: true,
         ...(Platform.OS === 'ios' ? {
           resolveOrigin: () => resolveFreshRouteOrigin(latestFix(), () => requestCurrentLocation(
-            !lockedForSafety, Location.Accuracy.High, true, lockedForSafety ? 'check' : 'request',
+            true, Location.Accuracy.High, true, 'request',
           )),
         } : { origin: currentLocationRef.current }),
-        onFailure: lockedForSafety ? undefined : (message) => showFailure('Couldn’t start navigation', message),
+        onFailure: (message) => showFailure('Couldn’t start navigation', message),
       });
       return;
     }
@@ -1006,8 +1002,7 @@ export function MapScreen(): React.JSX.Element {
     if (Platform.OS === 'android' && !mapFocused) drawerSearchRef.current?.closeInlineSearch();
   }, [mapFocused]);
 
-  // The drawer steps aside while navigating, while Ride Safe locks the
-  // controls, and while a place or hazard card owns the bottom of the map.
+  // The drawer steps aside during guidance or while a place/hazard card is open.
   const friendsAttention = incomingRequests.length + unreadMessageCount;
   // The route preview's hazards: the whole of each way, not only the 40
   // miles round the rider that the map's reports cover (PWA:
@@ -1019,11 +1014,10 @@ export function MapScreen(): React.JSX.Element {
     return [...byId.values()];
   }, [hazards, routeHazardReports]);
 
-  const canInspectMapHazards = !activeRoute && !routePreview && !lockedForSafety;
-  const showMapHeader = segment === 'public' && !lockedForSafety && !activeRoute && !routePreview;
+  const canInspectMapHazards = !activeRoute && !routePreview;
+  const showMapHeader = segment === 'public' && !activeRoute && !routePreview;
   const canOpenMapPlace = Platform.OS === 'ios' && mapFocused && showMapHeader
     && !drawerOpen && !reportSheetOpen && !selectedHazard && !navigationArrival && !navigationLoading;
-  const hideMapPlaceWhileMoving = lockedForSafety && Boolean(selectedPlace?.id.startsWith('map-feature:'));
 
   const inlineMapWarnings = Platform.OS === 'ios' && mapFocused && showMapHeader;
   const actionIssueScopeKey = JSON.stringify([
@@ -1058,13 +1052,11 @@ export function MapScreen(): React.JSX.Element {
     if (!canShowNearbyRouteHint) setNearbyRouteHint(false);
   }, [canShowNearbyRouteHint]);
   const selfMapApproximate = Platform.OS === 'ios' && (currentLocationAccuracy ?? 0) > 80;
-  const movingForSelfCard = Platform.OS !== 'ios'
-    && (movementState === 'moving' || movementPace === 'above-stop-speed');
   const selfRiderCard = useMapSelfRiderCard(canOpenMapPlace && Boolean(selfMapLocation)
-    && !movingForSelfCard && !selectedDestination && !error && !voiceNoticeTone && !showNearbyRouteHint && !showScenicRouteIssue && !musicIssue);
+    && !selectedDestination && !error && !voiceNoticeTone && !showNearbyRouteHint && !showScenicRouteIssue && !musicIssue);
   const canShowMusicIssue = inlineMapWarnings && !error && !voiceNoticeTone && !showNearbyRouteHint && !showScenicRouteIssue;
   const showMusicIssue = canShowMusicIssue && musicIssue;
-  const showAnnouncement = !showScenicRouteIssue && !showMusicIssue && !selfRiderCard.open && segment === 'public' && !lockedForSafety && !activeRoute && !selectedDestination && !selectedHazard
+  const showAnnouncement = !showScenicRouteIssue && !showMusicIssue && !selfRiderCard.open && segment === 'public' && !activeRoute && !selectedDestination && !selectedHazard
     && (Platform.OS !== 'ios' || (inlineMapWarnings && !error && !voiceNoticeTone && !showNearbyRouteHint));
   const showIosActionIssue = inlineMapWarnings && !error && !voiceNoticeTone
     && !showScenicRouteIssue && !showMusicIssue && !showNearbyRouteHint && !selectedDestination && !selectedHazard
@@ -1081,26 +1073,22 @@ export function MapScreen(): React.JSX.Element {
   const nearbyIssueTone = selectMapNoticeTone(error && !recentreFailed ? 'error' : null, voiceNoticeTone);
   const nearbyGlow = selectMapNoticeTone(nearbyIssueTone, showNearbyRouteHint || nearbyTogglePending ? 'warning' : null, publicLive ? 'positive' : null);
   const mapNoticeTone = selectMapNoticeTone(
-    error && !inlineMapWarnings && !activeRoute && !lockedForSafety ? 'error' : null,
+    error && !inlineMapWarnings && !activeRoute ? 'error' : null,
     showAnnouncement && announcement.announcement ? (announcement.announcement.tone === 'warning' ? 'warning' : 'positive') : null,
   );
   const mapNoticeNight = mapIsDark;
   const belowMapHeader = mapHeaderTop + Math.max(MAP_HEADER_BUTTON_SIZE, inlineMapWarnings ? inlineWarningHeight : 0) + spacing.sm;
-  const drawerVisible = segment === 'public' && !lockedForSafety && !activeRoute && !routePreview && !selectedDestination && !selectedHazard && !navigationArrival;
-  // Moving off with the route preview open: go, on the route it shows.
-  React.useEffect(() => {
-    if (lockedForSafety && routePreview) startRoutePreview();
-  }, [lockedForSafety, routePreview, startRoutePreview]);
+  const drawerVisible = segment === 'public' && !activeRoute && !routePreview && !selectedDestination && !selectedHazard && !navigationArrival;
   const bottomInset = drawerVisible && drawerPeek > 0 ? drawerPeek : insets.bottom;
   // Bottom controls sit above the drawer, and above the ride bar while a
   // group ride is showing.
   const bottomBarOffset = activeRide && rideBarHeight > 0 && !(drawerVisible && drawerOpen) ? rideBarHeight : bottomInset + spacing.sm;
 
-  const musicBrowsing = Platform.OS === 'ios' && mapFocused && segment === 'public' && !lockedForSafety && !drawerOpen
+  const musicBrowsing = Platform.OS === 'ios' && mapFocused && segment === 'public' && !drawerOpen
     && !reportSheetOpen && !selectedHazard && !selectedDestination && !activeRoute && !routePreview && !navigationArrival;
   const musicGuiding = Platform.OS === 'ios' && mapFocused && !reportSheetOpen && !stopsSheetOpen && !tripNearbyOpen;
-  const canShowGuidanceMusicIssue = musicGuiding && !lockedForSafety;
-  const mapControlsBottom = bottomBarOffset + (lockedForSafety ? HUD_ACTION_HEIGHT : BOTTOM_BAR_HEIGHT) + spacing.sm;
+  const canShowGuidanceMusicIssue = musicGuiding;
+  const mapControlsBottom = bottomBarOffset + BOTTOM_BAR_HEIGHT + spacing.sm;
   // The active iPhone panel paints through the home-indicator area. Its
   // measured height already includes that inset, so don't add it to the rail.
   const iosTripBottomPadding = Math.max(insets.bottom, spacing.xs);
@@ -1114,7 +1102,7 @@ export function MapScreen(): React.JSX.Element {
     canShowGuidanceMusicIssue && musicNotice ? { source: 'music', tone: musicNotice.warning ? 'warning' : 'error', message: musicNotice.message } : null,
     queuedReportCount > 0 ? { source: 'hazard', tone: 'warning', message: queuedReportsText(queuedReportCount), passive: true } : null,
   );
-  const iosBrowseControls = Platform.OS === 'ios' && mapFocused && segment === 'public' && !activeRoute && !lockedForSafety
+  const iosBrowseControls = Platform.OS === 'ios' && mapFocused && segment === 'public' && !activeRoute
     && !drawerOpen && !selectedDestination && !selectedHazard && !routePreview && !navigationArrival && !reportSheetOpen;
   const iosGuidanceControls = Platform.OS === 'ios' && mapFocused && iosGuidance && segment === 'public'
     && !reportSheetOpen && !stopsSheetOpen && !tripNearbyOpen;
@@ -1128,7 +1116,7 @@ export function MapScreen(): React.JSX.Element {
     <NavigationNightContext.Provider value={mapChromeNight}>
     <View style={styles.container}>
       {mapFocused && mapChromeNight && !(activeRoute && currentNavigationStep) ? <StatusBar barStyle="light-content" /> : null}
-      {segment === 'public' || lockedForSafety ? (
+      {segment === 'public' ? (
         <View style={styles.mapFill}>
           <MapView
             ref={mapRef}
@@ -1258,8 +1246,8 @@ export function MapScreen(): React.JSX.Element {
                       lineCap="round"
                       lineJoin="round"
                       zIndex={chosen ? 6 : 5}
-                      tappable={!chosen && !navigationLoading && !lockedForSafety}
-                      onPress={navigationLoading || lockedForSafety ? undefined : () => chooseRoutePreview(index)}
+                      tappable={!chosen && !navigationLoading}
+                      onPress={navigationLoading ? undefined : () => chooseRoutePreview(index)}
                     />
                   </React.Fragment>
                 );
@@ -1277,7 +1265,7 @@ export function MapScreen(): React.JSX.Element {
               />
             )) : null}
             {!activeRoute && routePreview ? (
-              <RoutePreviewMapLabels preview={routePreview} locked={navigationLoading || lockedForSafety} onChoose={chooseRoutePreview} />
+              <RoutePreviewMapLabels preview={routePreview} locked={navigationLoading} onChoose={chooseRoutePreview} />
             ) : null}
             {Platform.OS === 'ios' ? <RouteStopPins stops={manualStops} /> : null}
             {activeRoute && routeLineCoordinates && (
@@ -1490,11 +1478,11 @@ export function MapScreen(): React.JSX.Element {
         />
       )}
 
-      {(Platform.OS !== 'ios' || lockedForSafety) && segment === 'public' && !selectedDestination
+      {Platform.OS !== 'ios' && segment === 'public' && !selectedDestination
         && !activeRoute && !navigationArrival && queuedReportCount > 0 && (
         <View
           pointerEvents="none"
-          style={[styles.queuedReports, { bottom: bottomBarOffset + (lockedForSafety ? HUD_ACTION_HEIGHT : BOTTOM_BAR_HEIGHT) + spacing.sm }]}
+          style={[styles.queuedReports, { bottom: bottomBarOffset + BOTTOM_BAR_HEIGHT + spacing.sm }]}
           testID="queued-hazard-reports"
         >
           <Ionicons name="cloud-upload-outline" size={16} color={colors.warning} />
@@ -1503,7 +1491,7 @@ export function MapScreen(): React.JSX.Element {
       )}
 
       {!iosBrowseControls && segment === 'public' && !selectedDestination && !activeRoute && !routePreview && !navigationArrival
-        && (Platform.OS !== 'ios' || lockedForSafety) && (
+        && Platform.OS !== 'ios' && (
         <View pointerEvents="box-none" style={[styles.mapActions, { bottom: mapControlsBottom }]}>
           <Pressable
             style={({ pressed }) => [styles.mapActionButton, pressed && styles.mapActionButtonPressed]}
@@ -1528,7 +1516,7 @@ export function MapScreen(): React.JSX.Element {
               {iosGuidance ? (
                 <NavigationNearbySwitch iosMapTile live={publicLive} canJoin={canJoinNearbyOnMap} pending={nearbyJoinStatus}
                   onToggle={toggleNearbyDuringNavigation} onVoiceOptions={openNavigationVoiceOptions}
-                  showStatusGlow={!lockedForSafety && (!navigationControlNotice || navigationControlNotice.source === 'nearby')}
+                  showStatusGlow={(!navigationControlNotice || navigationControlNotice.source === 'nearby')}
                   issueTone={mapControlNoticeTone(navigationControlNotice, 'nearby')} />
               ) : (
                 <IOSMapControlTile testID="nearby-route-hint-button" accessibilityLabel="Nearby Voice"
@@ -1549,7 +1537,6 @@ export function MapScreen(): React.JSX.Element {
             <IOSMapHazardTile
               testID={iosGuidance ? 'navigation-hazard' : 'map-hazard'}
               accessibilityLabel={ROAD_REPORT_LABEL} accessibilityHint={ROAD_REPORT_HINT}
-              accessibilityState={{ disabled: lockedForSafety }} disabled={lockedForSafety}
               onPress={() => { haptics.tap(); void openReportSheet(); }}
               tone={mapControlNoticeTone(navigationControlNotice ?? showIosActionIssue, 'hazard')
                 ?? (showIosHazardQueue ? 'warning' : null)}
@@ -1568,7 +1555,7 @@ export function MapScreen(): React.JSX.Element {
               {(color) => locatePending ? <ActivityIndicator size="small" color={color} /> : <RiderActionGlyph action="location" color={color} size={24} />}
             </IOSMapControlTile>
           </View>
-          <NavigationMusicControls playbackOnly={Boolean(activeRoute)} canControl={!lockedForSafety}
+          <NavigationMusicControls playbackOnly={Boolean(activeRoute)} canControl={true}
             onHeaderIssue={setMusicIssue}
             showStatusGlow={iosGuidance ? !navigationControlNotice || navigationControlNotice.source === 'music'
               : !musicIssue || Boolean(showMusicIssue)}
@@ -1580,7 +1567,7 @@ export function MapScreen(): React.JSX.Element {
         </>
       ) : null}
 
-      {Platform.OS !== 'ios' && segment === 'public' && !selectedDestination && !activeRoute && !routePreview && !navigationArrival && !lockedForSafety && (
+      {Platform.OS !== 'ios' && segment === 'public' && !selectedDestination && !activeRoute && !routePreview && !navigationArrival && (
         <View style={[styles.mapBottomBar, { bottom: bottomBarOffset }]} testID="map-bottom-bar">
           <Pressable
             style={({ pressed }) => [styles.mapHazardButton, pressed && styles.mapActionButtonPressed]}
@@ -1601,23 +1588,9 @@ export function MapScreen(): React.JSX.Element {
         </View>
       )}
 
-      {segment === 'public' && lockedForSafety && !activeRoute && (
-        <RidingHud
-          top={insets.top + spacing.sm}
-          bottom={bottomBarOffset}
-          inRide={Boolean(activeRide)}
-          rosterCount={roster.length}
-          unitSystem={unitSystem}
-          voiceConnected={voiceConnected}
-          voiceMuted={voiceMuted}
-          onToggleMute={toggleVoiceMuted}
-          onReport={() => void openReportSheet()}
-        />
-      )}
-
       {Platform.OS !== 'ios' && activeRoute && currentNavigationStep && (
         <NavigationControls bottom={navigationSummaryHeight + spacing.md}
-          canReport={!lockedForSafety}
+          canReport={true}
           muted={navigationMuted}
           following={navigationFollowing}
           onReport={() => void openReportSheet()}
@@ -1632,7 +1605,7 @@ export function MapScreen(): React.JSX.Element {
 
       <StopsOnTheWaySheet
         key={`${(activeRoute ? navigationDestination : routePreview?.target)?.lat ?? ''},${(activeRoute ? navigationDestination : routePreview?.target)?.lon ?? ''}`}
-        visible={stopsSheetOpen && hasStopRoute && !lockedForSafety && segment === 'public'}
+        visible={stopsSheetOpen && hasStopRoute && segment === 'public'}
         onClose={() => setStopsSheetOpen(false)}
         findStops={findStopsOnTheWay}
         findPlaceStops={Platform.OS === 'ios' ? findNamedStops : undefined}
@@ -1650,7 +1623,7 @@ export function MapScreen(): React.JSX.Element {
 
       <HazardReportSheet
         visible={reportSheetOpen}
-        confirmBeforeSending={!activeRoute && !lockedForSafety}
+        confirmBeforeSending={!activeRoute}
         onClose={closeReportSheet}
         onReport={handleReport}
       />
@@ -1682,7 +1655,7 @@ export function MapScreen(): React.JSX.Element {
         />
       )}
 
-      {segment === 'public' && !activeRoute && !lockedForSafety && routePreview && (
+      {segment === 'public' && !activeRoute && routePreview && (
         <>
           <RoutePreviewTopBar
             key={`${routePreview.target.lat}:${routePreview.target.lon}`}
@@ -1722,7 +1695,7 @@ export function MapScreen(): React.JSX.Element {
             hazards={previewHazards}
             onRemoveStop={() => { void removeRoutePreviewStop(); }}
             stopEditor={Platform.OS === 'ios' ? {
-              issue: mapFocused && !lockedForSafety ? routePreviewStopIssue : null,
+              issue: mapFocused ? routePreviewStopIssue : null,
               onDismiss: dismissRoutePreviewStopIssue,
               onMove: (index, direction) => { void moveRouteStop(index, direction); },
               onRemove: (index) => { void removeRouteStop(index); },
@@ -1734,18 +1707,18 @@ export function MapScreen(): React.JSX.Element {
         </>
       )}
 
-      {segment === 'public' && !activeRoute && !routePreview && selectedDestination && !selectedHazard && !hideMapPlaceWhileMoving && (
+      {segment === 'public' && !activeRoute && !routePreview && selectedDestination && !selectedHazard && (
         <DestinationCard
-          fused={Platform.OS === 'ios' && !lockedForSafety}
+          fused={Platform.OS === 'ios'}
           bottom={insets.bottom + spacing.sm}
           destination={selectedDestination}
           subtitle={selectedDestinationSubtitle}
-          phone={lockedForSafety ? undefined : selectedPlace?.phone}
-          website={lockedForSafety ? undefined : selectedPlace?.website}
+          phone={selectedPlace?.phone}
+          website={selectedPlace?.website}
           isRegroup={selectedIsRegroup}
           eta={destinationEta}
           etaUnavailable={destinationEtaUnavailable}
-          routeAction={Platform.OS === 'ios' && !lockedForSafety ? 'directions' : 'start'}
+          routeAction={Platform.OS === 'ios' ? 'directions' : 'start'}
           unitSystem={unitSystem}
           providerLabel={selectedDestinationProvider}
           loading={navigationLoading}
@@ -1759,7 +1732,7 @@ export function MapScreen(): React.JSX.Element {
             setNavigationTarget(null);
             setSelectedPlace(null);
           }}
-          directionsIssue={mapFocused && !lockedForSafety && directionsIssue?.targetKey === selectedDirectionsKey
+          directionsIssue={mapFocused && directionsIssue?.targetKey === selectedDirectionsKey
             ? directionsIssue?.message : undefined}
           onDismissDirectionsIssue={() => setDirectionsIssue(null)}
           onStartRoute={() => void openDirections(selectedDestination)}
@@ -1869,11 +1842,11 @@ export function MapScreen(): React.JSX.Element {
       {/* Faded, not unmounted, while the drawer is open: the ride bar holds
           the group voice connection. */}
       <View
-        style={showIosGroupTile ? StyleSheet.absoluteFill : [styles.rideBarSlot, (segment === 'public' || lockedForSafety) && styles.rideBarSlotFloating, { paddingBottom: bottomInset + spacing.sm }, drawerVisible && drawerOpen && styles.rideBarHidden]}
+        style={showIosGroupTile ? StyleSheet.absoluteFill : [styles.rideBarSlot, segment === 'public' && styles.rideBarSlotFloating, { paddingBottom: bottomInset + spacing.sm }, drawerVisible && drawerOpen && styles.rideBarHidden]}
         pointerEvents={drawerVisible && drawerOpen ? 'none' : 'box-none'}
         onLayout={showIosGroupTile ? undefined : (event) => setRideBarHeight(event.nativeEvent.layout.height)}
       >
-        <RideBar controlsVisible={!activeRoute && !showIosGroupTile} rideDetailsVisible={!lockedForSafety && segment === 'host'}
+        <RideBar controlsVisible={!activeRoute && !showIosGroupTile} rideDetailsVisible={segment === 'host'}
           mapVoiceTile={showIosGroupTile ? iosMapTilePosition(iosRailBottom, 'left', true, insets.left) : undefined} />
       </View>
       <ProximityVoice

@@ -130,7 +130,6 @@ interface Props {
   setSelectedPlace: jest.Mock;
   setNavigationTarget: jest.Mock;
   setSelectedHazardId: jest.Mock;
-  lockedForStopEditing?: boolean;
   navigationBannerHeight?: number;
   routeAvoidance?: { highways: boolean; tolls: boolean; ferries: boolean };
 }
@@ -179,7 +178,6 @@ async function renderNavigation(overrides: Partial<Props> = {}) {
         p.setSelectedHazardId,
         p.routeAvoidance,
         true,
-        p.lockedForStopEditing,
         p.mode,
       );
       const { navigationRoadAlerts } = useNavigationSummary(navigation.activeRoute, navigation.navigationStepIndex,
@@ -727,7 +725,7 @@ test('adds a stop before Start: searched along the way shown, kept through style
   expect(result.current.navigationStop).toEqual(shell);
 });
 
-test('a stop still being asked for when the route starts (Ride Safe) fails quietly', async () => {
+test('a stop still being asked for when navigation starts fails quietly', async () => {
   let answer: (route: InAppNavigationRoute) => void = () => undefined;
   const client = {
     getDrivingRoute: jest.fn()
@@ -1782,9 +1780,9 @@ test('iOS keeps two stops in order before and after Start, then reaches only the
   expect(result.current.navigationStops).toEqual([fuel]);
 });
 
-test('iOS keeps the last good route if editing fails or becomes locked while pending', async () => {
+test('iOS keeps the last good route if editing fails', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
-  const { result, props, rerender } = await startNavigation();
+  const { result, props } = await startNavigation();
   const first = { lat: 51.501, lon: -0.1, name: 'Fuel' };
   const second = { lat: 51.502, lon: -0.099, name: 'Coffee' };
   await act(async () => { expect(await result.current.addNavigationStop(first)).toBe(true); });
@@ -1796,17 +1794,6 @@ test('iOS keeps the last good route if editing fails or becomes locked while pen
   expect(result.current.navigationStops).toBe(retained);
   expect(result.current.activeRoute).toBe(route);
 
-  let complete: (route: InAppNavigationRoute) => void = () => {};
-  props.client.getDrivingRoute.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
-  let editing = Promise.resolve(false);
-  await act(async () => { editing = result.current.removeRouteStop(1); });
-  expect(result.current.editingRouteStops).toBe(true);
-  await rerender({ ...props, lockedForStopEditing: true });
-  await act(async () => { complete(ROUTE); expect(await editing).toBe(false); });
-  expect(result.current.navigationStops).toBe(retained);
-  expect(result.current.activeRoute).toBe(route);
-  await act(async () => { expect(await result.current.moveRouteStop(1, -1)).toBe(false); });
-  await rerender({ ...props, lockedForStopEditing: false });
   await act(async () => { expect(await result.current.skipNavigationStop()).toBe(true); });
   expect(result.current.navigationStops).toEqual([retained[1]]);
   expect(props.client.getDrivingRoute).toHaveBeenLastCalledWith(expect.anything(), DESTINATION, expect.anything(), retained[1]);

@@ -64,7 +64,7 @@ test('never invents an alternative or a duration for a missing or undrawable est
   expect(screen.getByRole('button', { name: 'Alternative route, Time unavailable, comparison unavailable' })).toBeTruthy();
 });
 
-test('uses a neutral caption for sub-minute differences while locking selection during replanning or Ride Safe', async () => {
+test('uses a neutral caption for sub-minute differences while locking selection during replanning', async () => {
   const choose = jest.fn();
   await render(<RoutePreviewMapLabels preview={{ routes: [road(720), road(741)], index: 0 }} locked onChoose={choose} />);
   expect(screen.getByText('Similar time')).toBeTruthy();

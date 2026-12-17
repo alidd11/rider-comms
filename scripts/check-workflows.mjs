@@ -57,6 +57,9 @@ assert.match(welcomeGate, /maxRetries: 2\n {10}commands:/, 'Bound late credentia
 assert.match(welcomeGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n {16}commands:\n {18}- tapOn: '\^Not Now\(,\.\*\)\?\$'\n {12}- extendedWaitUntil:\n {16}visible:\n {18}id: \^onboarding-get-started\$/,
   'Recheck and dismiss the system prompt before every required welcome assertion');
 const pages = workflows.find(({ path }) => path.endsWith('pages.yml'))?.source ?? '';
+assert.match(pages, /^on:\n {2}workflow_dispatch:\n/m, 'Pages must be manually dispatched after cutover prerequisites are verified');
+assert.doesNotMatch(pages, /^ {2}push:/m, 'A native merge must not automatically publish Pages');
+
 assert.match(pages, /- run: npm ci(?:\n|$)/, 'Pages deployment must install the exact lockfile with npm ci');
 assert.doesNotMatch(pages, /- run: npm install(?:\n|$)/, 'Pages deployment must not mutate dependency resolution');
 

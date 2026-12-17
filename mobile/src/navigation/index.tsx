@@ -25,10 +25,9 @@ import { FriendsProvider } from '../friends/FriendsContext';
 import { AuthProvider } from '../auth/AuthContext';
 import { UpdateGate } from '../screens/UpdateGate';
 import { colors, useConcreteThemeColors } from '../theme';
-import { MovementSafetyProvider, useMovementSafety } from '../safety/MovementSafetyContext';
+import { MovementSafetyProvider } from '../safety/MovementSafetyContext';
 import { VoiceMuteProvider } from '../voice/VoiceMuteContext';
 import { PushNotificationRouter } from '../notifications/PushNotificationRouter';
-import { RideSafeSurface } from '../safety/RideSafeSurface';
 import { SupportInboxLinkProvider } from './SupportInboxLink';
 import { AppNavigationContainer, OnboardingGate } from './AppNavigationEntry';
 
@@ -72,19 +71,6 @@ const Tab = createBottomTabNavigator<TabParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-function LockedTabScreen(): React.JSX.Element {
-  return <RideSafeSurface />;
-}
-
-/** Stack screens with distracting controls show the Ride Safe surface while
- * the rider is moving, as their tabs used to. */
-function rideSafe<P extends object>(Screen: React.ComponentType<P>): React.ComponentType<P> {
-  function RideSafeScreen(props: P): React.JSX.Element {
-    const { lockedForSafety } = useMovementSafety();
-    return lockedForSafety ? <RideSafeSurface /> : <Screen {...props} />;
-  }
-  return RideSafeScreen;
-}
 /** Each menu page measures its own insets. When the menu was a full-screen
  * modal its pages showed as iOS sheets, which start below the status bar,
  * and the app-wide insets added the status bar's height again (an empty
@@ -99,12 +85,12 @@ function ownSafeArea<P extends object>(Screen: React.ComponentType<P>): (props: 
 // Each screen off the map has its own error boundary, so a fault in one
 // shows a "didn't load" page there instead of restarting the whole app
 // (and with it the ride, voice and navigation the map is running).
-const RoutesStackScreen = ownSafeArea(withScreenBoundary('routes', rideSafe(ScenicRoutesScreen)));
-const SettingsStackScreen = ownSafeArea(withScreenBoundary('settings', rideSafe(SettingsScreen)));
-const SettingsPageStackScreen = ownSafeArea(withScreenBoundary('settings-page', rideSafe(SettingsPageScreen)));
-const MemberInboxStackScreen = ownSafeArea(withScreenBoundary('member-inbox', rideSafe(MemberInboxScreen)));
-const MenuStackScreen = ownSafeArea(withScreenBoundary('menu', rideSafe(MenuScreen)));
-const RideHistoryStackScreen = ownSafeArea(withScreenBoundary('ride-history', rideSafe(RideHistoryScreen)));
+const RoutesStackScreen = ownSafeArea(withScreenBoundary('routes', ScenicRoutesScreen));
+const SettingsStackScreen = ownSafeArea(withScreenBoundary('settings', SettingsScreen));
+const SettingsPageStackScreen = ownSafeArea(withScreenBoundary('settings-page', SettingsPageScreen));
+const MemberInboxStackScreen = ownSafeArea(withScreenBoundary('member-inbox', MemberInboxScreen));
+const MenuStackScreen = ownSafeArea(withScreenBoundary('menu', MenuScreen));
+const RideHistoryStackScreen = ownSafeArea(withScreenBoundary('ride-history', RideHistoryScreen));
 const BillingStackScreen = ownSafeArea(withScreenBoundary('billing', BillingScreen));
 const LegalStackScreen = ownSafeArea(withScreenBoundary('legal', LegalScreen));
 const FriendsTabScreen = withScreenBoundary('friends', FriendsScreen);
@@ -117,7 +103,6 @@ const CreateRideStackScreen = withScreenBoundary('create-ride', CreateRideScreen
  * the map's Where to drawer and the menu move between them, as in the PWA.
  */
 function Tabs(): React.JSX.Element {
-  const { lockedForSafety } = useMovementSafety();
   return (
     <Tab.Navigator tabBar={() => null} screenOptions={{ headerShown: false }}>
       <Tab.Screen name="Map" component={MapScreen} options={{ title: 'Map' }} />
@@ -131,7 +116,7 @@ function Tabs(): React.JSX.Element {
           focus: () => navigation.navigate('Map', { segment: 'host', at: Date.now() }),
         })}
       />
-      <Tab.Screen name="Friends" component={lockedForSafety ? LockedTabScreen : FriendsTabScreen} options={{ title: 'Friends' }} />
+      <Tab.Screen name="Friends" component={FriendsTabScreen} options={{ title: 'Friends' }} />
     </Tab.Navigator>
   );
 }

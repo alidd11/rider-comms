@@ -11,6 +11,6 @@ export function droppedPinPlace(lat: number, lon: number): PlaceResult {
 }
 
 /** A pin can be dropped only on a parked map: never while riding or navigating. */
-export function canDropPin(lockedForSafety: boolean, navigating: boolean): boolean {
-  return !lockedForSafety && !navigating;
+export function canDropPin(navigating: boolean): boolean {
+  return !navigating;
 }

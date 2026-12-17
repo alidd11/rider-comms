@@ -32,8 +32,6 @@ import { PlanHideoutModal } from './PlanHideoutModal';
 import { buildNavigationProviderUrl, openNavigationUrl } from '../navigationLinks';
 import { formatMessageDay, startsNewDay } from '../friends/messageDay';
 import { acknowledgeOptimisticMessage, mergeOlderMessagePage, reconcileMessageThread, type LocalDirectMessage } from '../friends/messageState';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
-import { RideSafeSurface } from '../safety/RideSafeSurface';
 import { useFriends } from '../friends/FriendsContext';
 import { useSettings } from '../settings/SettingsContext';
 import { navigationProviderLabel } from '../navigationPreference';
@@ -95,10 +93,8 @@ function HideoutRow({
 }
 
 export function FriendChatScreen(props: Props): React.JSX.Element {
-  const { lockedForSafety } = useMovementSafety();
   const { riderId: ownerId } = useAuth();
-  return lockedForSafety ? <RideSafeSurface />
-    : <FriendChatScreenContent key={JSON.stringify([ownerId, props.route.params.riderId])} {...props} />;
+  return <FriendChatScreenContent key={JSON.stringify([ownerId, props.route.params.riderId])} {...props} />;
 }
 
 function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Element {

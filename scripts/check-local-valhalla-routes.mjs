@@ -175,7 +175,7 @@ await assert.rejects(()=>runLocalRouteSuite({...suite,service:{path:failing,sha2
 const mismatch=join(root,'mock-valhalla-mismatch');
 writeFileSync(mismatch,'#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({trip:{status:0,units:"kilometers",summary:{length:1,time:100},legs:[{shape:"_p~iF~ps|U_ulLnnqC"}]}}));\n',{mode:0o755});
 await assert.rejects(()=>runLocalRouteSuite({...suite,service:{path:mismatch,sha256:hash(readFileSync(mismatch))}}));
-for(const surface of ['../docs/map-beta/preview.mjs','../mobile/src/screens/SettingsScreen.tsx']) {
+for(const surface of ['../map-lab/preview.mjs','../mobile/src/screens/SettingsScreen.tsx']) {
   const data=readFileSync(new URL(surface,import.meta.url),'utf8');
   assert.doesNotMatch(data,/runLocalRouteSuite|verifyLocalRouteEvidence/);
 }

@@ -392,7 +392,14 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
         enabled: process.env.ACCOUNT_WEB_ACTIONS_ENABLED === 'true',
         origin: req.headers.origin, method: req.method, pathname: url.pathname, existing: allowedOrigins,
       });
-      if (!applyCors(req, res, requestOrigins)) return sendJson(res, 403, { error: 'origin_not_allowed' });
+      // The branded marketing site may submit the existing public partner form.
+      // Do not grant that origin access to any staff or rider API route.
+      const isBrandedPartnerForm = req.headers.origin === 'https://btslabs.co.uk'
+        && url.pathname === '/partners/apply' && (req.method === 'POST'
+          || (req.method === 'OPTIONS' && req.headers['access-control-request-method'] === 'POST'));
+      if (!applyCors(req, res, isBrandedPartnerForm ? new Set(['https://btslabs.co.uk']) : requestOrigins)) {
+        return sendJson(res, 403, { error: 'origin_not_allowed' });
+      }
       if (req.method === 'OPTIONS') return sendEmpty(res, 204);
       if (req.method === 'GET' && url.pathname === '/openapi.json') return sendJson(res, 200, openApiDocument(options.publicApiUrl ?? process.env.PUBLIC_API_URL));
       if (req.method === 'POST' && url.pathname === '/auth/apple/notifications') {
