@@ -48,14 +48,12 @@ appId: com.ridercomms.app
 # A missed focus change must be caught before submitting, not reported
 # later as a missing onboarding screen. Do not capture credential entry.
 - assertVisible: "^${TEST_USERNAME}$"
-# On iOS the password keyboard's Go key calls the same sign-in handler
-# as the form button. Submit directly instead of waiting for hideKeyboard,
-# which can stall as iOS brings up its Save Password sheet.
+# Submit using the iOS keyboard when it is present, or the form button
+# when iOS has already dismissed it. Both use the same sign-in handler.
 - runFlow:
     when:
       platform: iOS
-    commands:
-      - tapOn: '^Go$'
+    file: submit-ios-sign-in.yaml
 - runFlow:
     when:
       platform: Android
@@ -94,8 +92,7 @@ appId: com.ridercomms.app
             - runFlow:
                 when:
                   platform: iOS
-                commands:
-                  - tapOn: '^Go$'
+                file: submit-ios-sign-in.yaml
             - runFlow:
                 when:
                   platform: Android
