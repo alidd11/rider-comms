@@ -232,7 +232,7 @@ jobs:
             # Emit only numeric codes from the app process, not raw CFNetwork logs.
             python3 scripts/ios-smoke-network-codes.py || true
             # What was on screen when the flow failed, readable in the job log.
-            echo "::group::Screen at failure"
+            echo "::group::Post-failure hierarchy (later than exact step trace)"
             maestro hierarchy 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const texts=new Set();const walk=(n)=>{if(!n||typeof n!=="object")return;const a=n.attributes||{};for(const k of ["text","accessibilityText","hintText","resource-id"])if(a[k])texts.add(k+": "+a[k]);(n.children||[]).forEach(walk);};try{walk(JSON.parse(s));}catch{console.log(s.slice(0,4000));}console.log([...texts].join("\n"));})' || true
             echo "::endgroup::"
           fi

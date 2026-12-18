@@ -267,8 +267,8 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Ride &amp; explore</Text>
             <View style={menuChrome.card}>
-              <MenuRow icon="bicycle-outline" label="Ride" stackDetail={stackMenuContent} active={Boolean(activeRide)} detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
-              <MenuRow icon="people-outline" label="Friends" stackDetail={stackMenuContent} divided detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
+              <MenuRow icon="bicycle-outline" label="Ride" testID="menu-ride" stackDetail={stackMenuContent} active={Boolean(activeRide)} detail={activeRide ? 'Live' : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Map', params: { segment: 'host', at: Date.now(), fromMenu: true } })} />
+              <MenuRow icon="people-outline" label="Friends" testID="menu-friends" stackDetail={stackMenuContent} divided detail={friendsCount > 0 ? `${friendsCount > 99 ? '99+' : friendsCount} new` : undefined} onPress={() => navigation.navigate('Tabs', { screen: 'Friends', params: { fromMenu: true } })} />
               <MenuRow icon="flag-outline" label="Routes" divided onPress={() => navigation.navigate('Routes')} />
             </View>
           </View>
@@ -276,7 +276,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           <View>
             <Text style={styles.groupTitle} accessibilityRole="header">Account &amp; support</Text>
             <View style={menuChrome.card}>
-              <MenuRow icon="settings-outline" label="Settings" onPress={() => navigation.navigate('Settings')} />
+              <MenuRow icon="settings-outline" label="Settings" testID="menu-settings" onPress={() => navigation.navigate('Settings')} />
               <MenuRow icon="help-circle-outline" label="Help & Support" divided onPress={() => navigation.navigate('SettingsPage', { page: 'help' })} />
             </View>
           </View>

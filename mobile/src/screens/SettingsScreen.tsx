@@ -354,7 +354,7 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
   }
   return (
     <View style={[styles.container, { backgroundColor: usesInsetSettings ? colors.background : palette.page }]}>
-      <SettingsHeader title={title} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
+      <SettingsHeader title={title} titleTestID={`settings-title-${page}`} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
       <SettingsScroll
         key={page}
         testID="settings-page-scroll"
@@ -421,7 +421,7 @@ export function SettingsScreen(): React.JSX.Element {
         </SettingsGroup>
 
         <SettingsGroup compact title="Account">
-          <CategoryRow first icon="person" tint="#2A8196" title="Account and login" onPress={() => openPage('account')} />
+          <CategoryRow first icon="person" tint="#2A8196" title="Account and login" testID="settings-open-account" onPress={() => openPage('account')} />
           <CategoryRow icon="lock-closed" tint="#1E95E8" title="Privacy" onPress={() => openPage('privacy')} />
           <CategoryRow icon="card" tint="#E0A100" title="Store" value={PLAN_INFO[zoneTier].name} onPress={() => navigation.push('Billing')} />
         </SettingsGroup>
@@ -736,7 +736,7 @@ function AccountPage(): React.JSX.Element {
       </SettingsGroup>
       <SettingsGroup title="Login info">
         <PlainRow first title="Email" value={emailVerified ? 'Verified' : 'Not verified'} onPress={() => navigation.push('SettingsPage', { page: 'email' })} />
-        <PlainRow title="Signed-in devices" onPress={() => navigation.push('SettingsPage', { page: 'devices' })} />
+        <PlainRow title="Signed-in devices" testID="settings-open-devices" onPress={() => navigation.push('SettingsPage', { page: 'devices' })} />
         {Platform.OS === 'ios' && <>
           <ConnectAppleSettings client={client} />
           <RiderPasskeySettings client={client} />

@@ -1,0 +1,19 @@
+appId: com.ridercomms.app
+---
+# Confirm a real Map return and no notification over its avatar before opening Menu.
+- extendedWaitUntil:
+    visible:
+      id: ^open-menu$
+    timeout: 30000
+- extendedWaitUntil:
+    notVisible: "Ready for Apple Intelligence.*"
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn:
+    id: ^open-menu$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^close-menu$
+    timeout: 30000
+- waitForAnimationToEnd
