@@ -105,6 +105,16 @@ appId: com.ridercomms.app
             - extendedWaitUntil:
                 notVisible: "The username or password is incorrect.*"
                 timeout: 15000
+# The hosted simulator completed login only after the short checks ended.
+# Wait for the real welcome control or the Apple sheet before recovery.
+# A stalled or rejected login still fails; the wait never resubmits.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: '^(Save Password[?](,.*)?|[Gg]et [Ss]tarted)$'
+          timeout: 120000
 # A locally signed simulator can show the iOS Save Password sheet late,
 # including after our first visibility check (#714). Recheck it while
 # waiting for the welcome action. A missing welcome still fails after the
