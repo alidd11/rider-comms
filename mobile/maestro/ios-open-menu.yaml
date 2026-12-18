@@ -12,8 +12,11 @@ appId: com.ridercomms.app
 - tapOn:
     id: ^open-menu$
     retryTapIfNoChange: false
+# On the slow hosted iOS runner Menu appeared in the later hierarchy
+# without another tap. Give that single tap time to land, but still fail
+# if the real Menu never opens. This does not delay a fast transition.
 - extendedWaitUntil:
     visible:
       id: ^close-menu$
-    timeout: 30000
+    timeout: 240000
 - waitForAnimationToEnd
