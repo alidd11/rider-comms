@@ -5,12 +5,12 @@ import { createNavigatorFactory, StackRouter, useNavigationBuilder } from '@reac
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppNavigationContainer, OnboardingGate } from '../../src/navigation/AppNavigationEntry';
-import { ANDROID_LAUNCH_URL_DEADLINE_MS, STARTUP_STORAGE_DEADLINE_MS } from '../../src/navigation/startupDeadline';
+import { ANDROID_LAUNCH_URL_DEADLINE_MS, IOS_LAUNCH_URL_DEADLINE_MS, STARTUP_STORAGE_DEADLINE_MS } from '../../src/navigation/startupDeadline';
 import { ONBOARDING_COMPLETED_KEY } from '../../src/screens/OnboardingScreen';
 
 jest.mock('../../src/auth/AuthContext', () => {
   const { Text: SplashText } = jest.requireActual<typeof import('react-native')>('react-native');
-  return { AuthSplash: () => <SplashText>Loading Rider Comms</SplashText> };
+  return { AuthSplash: ({ testID }: { testID?: string }) => <SplashText testID={testID}>Loading Rider Comms</SplashText> };
 });
 
 function FixtureNavigator({ children }: { children: React.ReactNode }) {
@@ -63,10 +63,18 @@ test('iPhone Continue displays the first Map route when the native launch URL ne
     await fireEvent.press(screen.getByTestId(id));
   }
   expect(screen.queryByTestId('onboarding-location-title')).toBeNull();
-  expect(screen.getByText('Loading Rider Comms')).toBeTruthy();
-  await act(async () => { await jest.advanceTimersByTimeAsync(150); });
+  expect(screen.getByTestId('startup-navigation-splash')).toBeTruthy();
+  await act(async () => { await jest.advanceTimersByTimeAsync(IOS_LAUNCH_URL_DEADLINE_MS); });
   expect(screen.getByTestId('drawer-home')).toHaveTextContent('Home');
   expect(screen.queryByText('Loading Rider Comms')).toBeNull();
+});
+
+test('iPhone shows Map when the native launch URL lookup rejects', async () => {
+  await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true');
+  jest.spyOn(Linking, 'getInitialURL').mockRejectedValue(new Error('Native linking unavailable'));
+  await render(<Fixture />);
+  expect(await screen.findByTestId('drawer-home')).toHaveTextContent('Home');
+  expect(screen.queryByTestId('startup-navigation-splash')).toBeNull();
 });
 
 test.each([

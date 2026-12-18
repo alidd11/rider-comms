@@ -678,10 +678,10 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
 }
 
 /** The branded start-up screen, also laid over the map until it is ready (LaunchCover). */
-export function AuthSplash(): React.JSX.Element {
+export function AuthSplash({ testID }: { testID?: string }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   return (
-    <ImageBackground source={AUTH_HERO_IMAGE} style={styles.splash} imageStyle={styles.backgroundImage}>
+    <ImageBackground source={AUTH_HERO_IMAGE} style={styles.splash} imageStyle={styles.backgroundImage} testID={testID}>
       <StatusBar barStyle="light-content" />
       <View style={styles.splashShade} />
       <View style={[styles.splashCenter, { paddingTop: insets.top + 70 }]}>
@@ -955,7 +955,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     return () => { stopped = true; if (timer) clearTimeout(timer); };
   }, [value, session, unverified, clearLocalSession]);
 
-  if (loading) return <AuthSplash />;
+  if (loading) return <AuthSplash testID="startup-auth-splash" />;
   if (value && session?.termsAccepted === false) {
     return (
       <TermsAgreementScreen

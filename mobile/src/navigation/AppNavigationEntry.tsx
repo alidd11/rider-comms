@@ -7,7 +7,7 @@ import { AuthSplash } from '../auth/AuthContext';
 import { parseNavigationLink } from '../navigationLinks';
 import { OnboardingScreen, ONBOARDING_COMPLETED_KEY } from '../screens/OnboardingScreen';
 import { colors, spacing, type as typography } from '../theme';
-import { ANDROID_LAUNCH_URL_DEADLINE_MS, STARTUP_STORAGE_DEADLINE_MS, withNativeDeadline } from './startupDeadline';
+import { ANDROID_LAUNCH_URL_DEADLINE_MS, IOS_LAUNCH_URL_DEADLINE_MS, STARTUP_STORAGE_DEADLINE_MS, withNativeDeadline } from './startupDeadline';
 import type { RootStackParamList } from './index';
 
 const linking: LinkingOptions<RootStackParamList> = {
@@ -27,6 +27,18 @@ const linking: LinkingOptions<RootStackParamList> = {
   },
 };
 
+const iosLinking: LinkingOptions<RootStackParamList> = {
+  ...linking,
+  getInitialURL: async () => {
+    try {
+      return await withNativeDeadline(Linking.getInitialURL(), IOS_LAUNCH_URL_DEADLINE_MS);
+    } catch {
+      // A failed native launch-link lookup must not prevent normal Map entry.
+      return null;
+    }
+  },
+};
+
 const androidLinking: LinkingOptions<RootStackParamList> = {
   ...linking,
   getInitialURL: () => withNativeDeadline(Linking.getInitialURL(), ANDROID_LAUNCH_URL_DEADLINE_MS).catch(() => null),
@@ -37,15 +49,14 @@ export function AppNavigationContainer({ navigationRef, theme, children }: {
   theme?: Theme;
   children: React.ReactNode;
 }): React.JSX.Element {
-  // The native default bounds the initial URL lookup. An unresolved bridge
-  // call after onboarding must not hide the entire first Map screen.
+  // Keep launch-link lookup bounded without losing live link handling.
   const ios = Platform.OS === 'ios';
   return (
     <NavigationContainer
       ref={navigationRef}
       theme={theme}
-      linking={ios ? linking : androidLinking}
-      fallback={<AuthSplash />}
+      linking={ios ? iosLinking : androidLinking}
+      fallback={<AuthSplash testID="startup-navigation-splash" />}
     >
       {children}
     </NavigationContainer>
@@ -64,7 +75,7 @@ export function OnboardingGate({ children }: { children: React.ReactNode }): Rea
     return () => { active = false; };
   }, [attempt]);
 
-  if (completed === null) return <AuthSplash />;
+  if (completed === null) return <AuthSplash testID="startup-setup-splash" />;
   if (completed === 'retry') {
     return <View style={{ flex: 1, justifyContent: 'center', padding: spacing.lg, gap: spacing.md, backgroundColor: colors.background }}>
       <Text accessibilityRole="alert" style={typography.body}>Couldn’t load setup. Try again.</Text>

@@ -73,7 +73,7 @@ export function LaunchCover({ mapReady, hasFix }: { mapReady: boolean; hasFix: b
       importantForAccessibility="no-hide-descendants"
       testID="launch-cover"
     >
-      <AuthSplash />
+      <AuthSplash testID="startup-map-splash" />
     </Animated.View>
   );
 }
