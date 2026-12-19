@@ -69,6 +69,7 @@ jobs:
         # during the cold-relaunch test. No distribution credentials are used.
         env:
           EXPO_PUBLIC_API_URL: https://backend-production-7fa0.up.railway.app
+          EXPO_PUBLIC_TRACE_IOS_STARTUP: "${{ github.event_name == 'pull_request' && github.event.pull_request.number == 721 && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}"
         run: |
           if ! xcodebuild \
             -workspace RiderComms.xcworkspace \
@@ -149,6 +150,7 @@ jobs:
         id: ios-maestro
         env:
           # Hosted simulators can take minutes to start Maestro's driver.
+          TRACE_IOS_STARTUP: "${{ github.event_name == 'pull_request' && github.event.pull_request.number == 721 && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}"
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
           TEST_USERNAME: ${{ steps.test-account.outputs.username }}
           TEST_PASSWORD: ${{ steps.test-account.outputs.password }}
@@ -175,6 +177,25 @@ jobs:
           PY
           }
           mkdir -p maestro-ios-artifacts
+          if [ "$TRACE_IOS_STARTUP" = 1 ]; then
+            # Info logs may not be persisted by iOS. Stream only the startup
+            # marker while Maestro is running, and print allow-listed fields.
+            trace_raw="$(mktemp)"
+            xcrun simctl spawn booted log stream --level info --style compact \
+              --predicate 'process == "RiderComms" AND eventMessage CONTAINS "[RiderComms startup]"' > "$trace_raw" 2>/dev/null &
+            trace_pid=$!
+            finish_startup_trace() {
+              kill "$trace_pid" 2>/dev/null || true
+              wait "$trace_pid" 2>/dev/null || true
+              echo "::group::iOS startup phases"
+              grep -Eo '\[RiderComms startup\][[:space:]]+(onboarding-done|link-started|link-resolved|link-timeout|link-failed|navigation-ready)[[:space:]]+[0-9]{13}([^0-9]|$)' "$trace_raw" \
+                | grep -Eo '\[RiderComms startup\][[:space:]]+(onboarding-done|link-started|link-resolved|link-timeout|link-failed|navigation-ready)[[:space:]]+[0-9]{13}' \
+                || echo "No startup phase markers captured"
+              echo "::endgroup::"
+              rm -f "$trace_raw"
+            }
+            trap finish_startup_trace EXIT
+          fi
           set +e
           # Only Maestro's XCTest transport failure may get a second attempt.
           # Never retry a normal UI assertion or product regression: they
@@ -196,7 +217,6 @@ jobs:
             # A driver crash can also surface only as JUnit "Unknown error"; then
             # this run's own Maestro log shows the XCTest driver refusing
             # connections (PR #572). A real assertion never matches either test.
-            flow_log="$attempt_artifacts/maestro.log"
             transport=false
             if grep -Eq 'DeviceUnreachableException|Transport unreachable|Unreachable while processing deviceInfo' "$report" "$output" 2>/dev/null; then
               transport=true
@@ -204,9 +224,14 @@ jobs:
             # Recover the simulator once, but never match a recorded assertion.
             elif [ ! -s "$report" ] && grep -Eq 'IOSDriverTimeoutException: iOS driver not ready in time|^iOS driver not ready in time' "$output"; then
               transport=true
-            elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null && [ -f "$flow_log" ] \
-              && grep -Eq 'xcTestDriverStatusCheck: \[Failed\]|Failed to connect to /127\.0\.0\.1' "$flow_log"; then
-              transport=true
+            elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null; then
+              # Maestro can put this attempt's log under the timestamp and flow name.
+              for flow_log in "$attempt_artifacts/maestro.log" "$attempt_artifacts"/*/authenticated-smoke/logs/maestro.log; do
+                if [ -f "$flow_log" ] && grep -Eq 'xcTestDriverStatusCheck: \[Failed\]|Failed to connect to /127\.0\.0\.1' "$flow_log"; then
+                  transport=true
+                  break
+                fi
+              done
             fi
             if [ "$attempt" -eq 2 ] || [ "$transport" != true ]; then
               break
@@ -228,7 +253,7 @@ jobs:
             # Emit only numeric codes from the app process, not raw CFNetwork logs.
             python3 scripts/ios-smoke-network-codes.py || true
             # What was on screen when the flow failed, readable in the job log.
-            echo "::group::Screen at failure"
+            echo "::group::Post-failure hierarchy (later than exact step trace)"
             maestro hierarchy 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const texts=new Set();const walk=(n)=>{if(!n||typeof n!=="object")return;const a=n.attributes||{};for(const k of ["text","accessibilityText","hintText","resource-id"])if(a[k])texts.add(k+": "+a[k]);(n.children||[]).forEach(walk);};try{walk(JSON.parse(s));}catch{console.log(s.slice(0,4000));}console.log([...texts].join("\n"));})' || true
             echo "::endgroup::"
           fi
@@ -247,8 +272,24 @@ jobs:
           API_URL: https://backend-production-7fa0.up.railway.app
           TEST_TOKEN: ${{ steps.test-account.outputs.token }}
         run: |
-          curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
-            -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w 'Account deletion: HTTP %{http_code}\n' || true
+          # Report cleanup separately so a failure cannot be mistaken for confirmed deletion.
+          delete_test_account() {
+            curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
+              -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w '%{http_code}'
+          }
+          curl_status=0
+          http_status="$(delete_test_account)" || curl_status=$?
+          # Curl exits 5/6 before making the request. Retry those DNS failures once.
+          if [ "$curl_status" -eq 5 ] || [ "$curl_status" -eq 6 ]; then
+            printf 'Cleanup DNS resolution failed; retrying once.\n'
+            curl_status=0
+            http_status="$(delete_test_account)" || curl_status=$?
+          fi
+          if [ "$curl_status" -eq 0 ] && [[ "$http_status" == 2[0-9][0-9] ]]; then
+            printf 'Test account deletion confirmed: HTTP %s\n' "$http_status"
+          else
+            printf '::warning title=Smoke fixture cleanup unconfirmed::Test account deletion returned HTTP %s (curl exit %s). This is separate from the smoke test result.\n' "${http_status:-000}" "$curl_status"
+          fi
       - name: Upload iOS smoke evidence
         # Cancellations can interrupt log redaction. Never archive partial logs.
         if: always() && steps.ios-maestro.outputs.artifacts_sanitized == 'true'
@@ -484,8 +525,24 @@ jobs:
           API_URL: https://backend-production-7fa0.up.railway.app
           TEST_TOKEN: ${{ steps.test-account.outputs.token }}
         run: |
-          curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
-            -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w 'Account deletion: HTTP %{http_code}\n' || true
+          # Report cleanup separately so a failure cannot be mistaken for confirmed deletion.
+          delete_test_account() {
+            curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
+              -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w '%{http_code}'
+          }
+          curl_status=0
+          http_status="$(delete_test_account)" || curl_status=$?
+          # Curl exits 5/6 before making the request. Retry those DNS failures once.
+          if [ "$curl_status" -eq 5 ] || [ "$curl_status" -eq 6 ]; then
+            printf 'Cleanup DNS resolution failed; retrying once.\n'
+            curl_status=0
+            http_status="$(delete_test_account)" || curl_status=$?
+          fi
+          if [ "$curl_status" -eq 0 ] && [[ "$http_status" == 2[0-9][0-9] ]]; then
+            printf 'Test account deletion confirmed: HTTP %s\n' "$http_status"
+          else
+            printf '::warning title=Smoke fixture cleanup unconfirmed::Test account deletion returned HTTP %s (curl exit %s). This is separate from the smoke test result.\n' "${http_status:-000}" "$curl_status"
+          fi
       - name: Upload authenticated Android screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

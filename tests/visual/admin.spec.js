@@ -3114,16 +3114,18 @@ test('Insights retains the activation funnel with step conversion and a tracking
   expect(widths).toEqual(['100%', '80%', '45%', '23%']);
 });
 
-test('staff dashboard views have no automatically detectable accessibility violations', async ({ page }, testInfo) => {
-  test.skip(!AXE_PROJECTS.has(testInfo.project.name), 'Audited once per colour scheme');
-  await signIn(page);
-  await mockModerationApi(page);
-  for (const view of ['overview', 'insights', 'company', 'moderation', 'riders', 'audit', 'staff', 'system', 'rider/rider_maya']) {
+// Give each view its own test so an expensive axe scan cannot exhaust the
+// budget for the remaining views. Keep the same projects and rule set.
+for (const view of ['overview', 'insights', 'company', 'moderation', 'riders', 'audit', 'staff', 'system', 'rider/rider_maya']) {
+  test(`staff dashboard accessibility: ${view}`, async ({ page }, testInfo) => {
+    test.skip(!AXE_PROJECTS.has(testInfo.project.name), 'Audited once per colour scheme');
+    await signIn(page);
+    await mockModerationApi(page);
     await page.goto(`/admin.html#${view}`);
     await expect(page.locator('main')).toBeVisible();
     await expectNoAxeViolations(page, view);
-  }
-});
+  });
+}
 
 
 
@@ -3191,22 +3193,22 @@ for (const [deviceProject, label] of [
   ['iphone-17-pro-max-webkit', 'ios-dark'],
   ['viewport-desktop-chromium', 'desktop'],
 ]) {
-  test(`staff Operations Hub screenshot evidence on ${label}${deviceProject.includes('viewport') ? ' @viewport' : ''}`,
-    async ({ page }, testInfo) => {
-      test.skip(testInfo.project.name !== deviceProject, 'Capture once for each target');
-      await page.addInitScript((riderId) => {
-        localStorage.setItem('rider-comms-staff-session-v1', JSON.stringify({ riderId, token: 'admin-token' }));
-      }, ADMIN_ID);
-      await mockModerationApi(page);
-      const sections = [
-        ['overview', 'overview'], ['insights', 'insights'], ['company', 'company-areas'],
-        ['inbox', 'action-inbox'], ['riders', 'riders'],
-        ['moderation', 'moderation'], ['cases', 'case-desk'],
-        ['audit', 'audit-log'], ['staff', 'staff'], ['system', 'system'],
-        ['rider/rider_maya', 'rider-detail'],
-        ['case/11111111-1111-4111-8111-111111111111', 'case-detail'],
-      ];
-      for (const [route, name] of sections) {
+  const sections = [
+    ['overview', 'overview'], ['insights', 'insights'], ['company', 'company-areas'],
+    ['inbox', 'action-inbox'], ['riders', 'riders'],
+    ['moderation', 'moderation'], ['cases', 'case-desk'],
+    ['audit', 'audit-log'], ['staff', 'staff'], ['system', 'system'],
+    ['rider/rider_maya', 'rider-detail'],
+    ['case/11111111-1111-4111-8111-111111111111', 'case-detail'],
+  ];
+  for (const [route, name] of sections) {
+    test(`staff Operations Hub screenshot evidence on ${label}: ${name}${deviceProject.includes('viewport') ? ' @viewport' : ''}`,
+      async ({ page }, testInfo) => {
+        test.skip(testInfo.project.name !== deviceProject, 'Capture once for each target');
+        await page.addInitScript((riderId) => {
+          localStorage.setItem('rider-comms-staff-session-v1', JSON.stringify({ riderId, token: 'admin-token' }));
+        }, ADMIN_ID);
+        await mockModerationApi(page);
         await page.goto(`/staff/#${route}`);
         await expect(page.locator('main .page-title')).toBeVisible();
         await expect(page.locator('#page')).toHaveAttribute('aria-busy', 'false');
@@ -3218,8 +3220,8 @@ for (const [deviceProject, label] of [
         const filePath = testInfo.outputPath(filename);
         await page.screenshot({ path: filePath, fullPage: true, animations: 'disabled' });
         await testInfo.attach(filename, { path: filePath, contentType: 'image/png' });
-      }
-    });
+      });
+  }
 }
 
 // Capture a real overdue state, not only the default empty-target screenshots.
@@ -4082,13 +4084,13 @@ test.describe('staff workspace tools', () => {
     await page.goto('/admin.html#staff');
     const lastActive = page.locator('[data-rider-id="rider_maya"]:visible time').last();
     await expect(lastActive).toHaveText('1h ago');
-    await page.clock.runFor(2 * 3_600_000);
+    await page.clock.fastForward(2 * 3_600_000);
     await expect(lastActive).toHaveText('3h ago');
     // Response-target badges count down too.
     await page.goto('/admin.html#inbox');
     const due = page.locator('.inbox-item').filter({ hasText: 'Photo post' }).locator('.due-badge');
     const before = await due.textContent();
-    await page.clock.runFor(30 * 3_600_000);
+    await page.clock.fastForward(30 * 3_600_000);
     await expect(due).not.toHaveText(before);
   });
 

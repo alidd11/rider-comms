@@ -20,7 +20,7 @@ interface Props {
   activeRide: ActiveRide | null;
   shareLocation: boolean;
   setShareLocation: jest.Mock;
-  lockedForSafety: boolean;
+  canJoinFromMap: boolean;
   riderId: string;
   requestCurrentLocation: jest.Mock;
   setError: jest.Mock;
@@ -33,7 +33,7 @@ async function renderPresence(overrides: Partial<Props> = {}) {
     activeRide: null,
     shareLocation: true,
     setShareLocation: jest.fn(),
-    lockedForSafety: false,
+    canJoinFromMap: true,
     riderId: 'me',
     requestCurrentLocation: jest.fn(async () => FIX),
     setError: jest.fn(),
@@ -53,7 +53,7 @@ async function renderPresence(overrides: Partial<Props> = {}) {
       p.activeRide,
       p.shareLocation,
       p.setShareLocation,
-      p.lockedForSafety,
+      p.canJoinFromMap,
       p.riderId,
       p.requestCurrentLocation,
       p.setError,
@@ -299,18 +299,7 @@ test('explains a presence rate limit and stays live', async () => {
   expect(result.current.publicLive).toBe(true);
 });
 
-test('go-live blocks with an alert while locked for safety, without calling the client', async () => {
-  const client = { getMe: jest.fn() };
-  const { result } = await renderPresence({ client, lockedForSafety: true });
 
-  await act(async () => {
-    await result.current.handleNearbyToggle();
-  });
-
-  expect(Alert.alert).toHaveBeenCalledWith('Nearby Voice unavailable while moving', expect.any(String));
-  expect(client.getMe).not.toHaveBeenCalled();
-  expect(result.current.publicLive).toBe(false);
-});
 
 test('go-live blocks with an alert when the email isn’t verified', async () => {
   const client = { getMe: jest.fn(async () => ({ riderId: 'me', username: 'me', emailVerified: false })) };
@@ -410,14 +399,14 @@ test('slow GPS polling does not overlap subsequent refresh ticks', async () => {
 });
 
 
-test('if the rider starts moving during the account check, no microphone or location prompt can follow', async () => {
+test('if the map loses focus during the account check, no microphone or location prompt can follow', async () => {
   let finish!: (value: { riderId: string; username: string; emailVerified: boolean }) => void;
   const getMe = jest.fn(() => new Promise<{ riderId: string; username: string; emailVerified: boolean }>((resolve) => { finish = resolve; }));
   const { result, props, rerender } = await renderPresence({ client: { getMe } });
   (preflightVoiceMicrophone as jest.Mock).mockClear();
   let joining!: Promise<void>;
   await act(async () => { joining = result.current.handleNearbyToggle(); });
-  await rerender({ ...props, lockedForSafety: true });
+  await rerender({ ...props, canJoinFromMap: false });
   await act(async () => { finish({ riderId: 'me', username: 'me', emailVerified: true }); await joining; });
   expect(preflightVoiceMicrophone).not.toHaveBeenCalled();
   expect(props.requestCurrentLocation).not.toHaveBeenCalled();
@@ -468,7 +457,6 @@ test('ending a route cancels a pending join even if another route starts before 
 });
 
 test.each([
-  ['while moving', { lockedForSafety: true }, 'warning', 'Stop safely'],
   ['unverified email', { client: { getMe: jest.fn(async () => ({ emailVerified: false })) } }, 'warning', 'Verify your Rider Comms email'],
   ['account lookup failure', { client: { getMe: jest.fn(async () => { throw new Error('offline'); }) } }, 'error', 'Couldn’t check your account'],
   ['microphone failure', {}, 'error', 'Microphone unavailable message'],
@@ -494,8 +482,8 @@ test.each([
 test('Android still uses the native Nearby alert even if a banner callback is passed', async () => {
   jest.replaceProperty(Platform, 'OS', 'android');
   const beginActionIssue = jest.fn();
-  const { result } = await renderPresence({ lockedForSafety: true, beginActionIssue });
+  const { result } = await renderPresence({ client: { getMe: jest.fn(async () => ({ riderId: "me", username: "me", emailVerified: false })) }, beginActionIssue });
   await act(async () => { await result.current.handleNearbyToggle(); });
   expect(beginActionIssue).not.toHaveBeenCalled();
-  expect(Alert.alert).toHaveBeenCalledWith('Nearby Voice unavailable while moving', expect.any(String));
+  expect(Alert.alert).toHaveBeenCalledWith('Verify your email', expect.any(String));
 });

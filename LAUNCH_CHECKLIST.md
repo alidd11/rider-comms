@@ -204,8 +204,7 @@ On a real iPhone, with location and microphone allowed:
   check the next turn is spoken, with and without voice chat and music
   playing. iPhone shows the blue location pill; Android shows a "Rider Comms
   navigation" notification. Both disappear when navigation ends.
-- Ride Safe: controls lock above 8 mph and unlock after stopping. Check for
-  false locks as a passenger.
+- On both platforms, verify the retired automatic screen lock is absent and location permissions and navigation still work.
 - VoiceOver on sign-in, map, ride and chat, and the largest Dynamic Type
   size (`ACCESSIBILITY.md`).
 - Account deletion from Settings.

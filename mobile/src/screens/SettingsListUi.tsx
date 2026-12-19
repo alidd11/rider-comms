@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Text, Pressable, Switch, StyleSheet, Platform, useColorScheme } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { colors, spacing, type } from '../theme';
+import { colors, MIN_TOUCH_TARGET, spacing, type } from '../theme';
 import { HeaderGlyphButton } from '../components/ScreenHeader';
 import { menuChrome } from '../components/menuChrome';
 import { haptics } from '../haptics';
@@ -39,7 +39,7 @@ export function SettingsHeader({ title, titleTestID, topInset, onBack, onClose }
         style={[ui.headerButton, usesInsetSettings && menuChrome.headerControl]} />
       <Text numberOfLines={2} style={[ui.headerTitle, usesInsetSettings && ui.insetHeaderTitle]} accessibilityRole="header" testID={titleTestID}>{title}</Text>
       {onClose ? (
-        <HeaderGlyphButton action="close" label="Close settings" onPress={onClose} hitSlop={8}
+        <HeaderGlyphButton action="close" label="Close settings" testID="settings-close" onPress={onClose} hitSlop={8}
           size={usesInsetSettings ? 24 : 26} style={[ui.headerButton, usesInsetSettings && menuChrome.headerControl]} />
       ) : <View style={ui.headerButton} />}
     </View>
@@ -71,7 +71,7 @@ function Separator({ inset }: { inset: number }): React.JSX.Element {
 
 /** A Settings-root row: coloured round icon, title, the current choice in
  * grey when there is one, chevron. */
-export function CategoryRow({ icon, customIcon, tint, title, value, spokenValue, first = false, onPress }: {
+export function CategoryRow({ icon, customIcon, tint, title, value, spokenValue, first = false, testID, onPress }: {
   icon?: IconName;
   /** For glyphs Ionicons lacks (the motorbike), drawn white at 22pt. */
   customIcon?: React.ReactNode;
@@ -80,10 +80,11 @@ export function CategoryRow({ icon, customIcon, tint, title, value, spokenValue,
   value?: string;
   spokenValue?: string;
   first?: boolean;
+  testID?: string;
   onPress: () => void;
 }): React.JSX.Element {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, spokenValue ?? value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, ui.categoryRow, pressed && ui.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, spokenValue ?? value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, ui.categoryRow, pressed && ui.pressed]}>
       {first ? null : <Separator inset={60} />}
       <View style={[ui.categoryIcon, { backgroundColor: tint }, usesInsetSettings && menuChrome.iconTile]}>
         {customIcon ?? (icon ? <Ionicons name={icon} size={usesInsetSettings ? 19 : 17} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} /> : null)}
@@ -96,16 +97,18 @@ export function CategoryRow({ icon, customIcon, tint, title, value, spokenValue,
 }
 
 /** A plain row: title, optional grey value, chevron when it opens a page. */
-export function PlainRow({ title, value, danger = false, chevron = true, first = false, onPress }: {
+export function PlainRow({ title, value, danger = false, chevron = true, first = false, busy = false, testID, onPress }: {
   title: string;
   value?: string;
   danger?: boolean;
   chevron?: boolean;
   first?: boolean;
+  busy?: boolean;
+  testID?: string;
   onPress: () => void;
 }): React.JSX.Element {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, pressed && ui.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} disabled={busy} accessibilityState={{ disabled: busy, busy }} onPress={onPress} style={({ pressed }) => [ui.row, pressed && ui.pressed]}>
       {first ? null : <Separator inset={16} />}
       <Text style={[ui.rowTitle, danger && ui.danger]}>{title}</Text>
       {value ? <Text numberOfLines={1} style={ui.rowValue}>{value}</Text> : null}
@@ -235,7 +238,7 @@ const ui = StyleSheet.create({
   danger: { color: usesInsetSettings ? colors.danger : '#F07474' },
   stackRow: { flexDirection: 'column', alignItems: 'stretch', gap: 10, paddingVertical: 14 },
   segmented: { flexDirection: 'row', padding: 3, borderRadius: 999 },
-  segment: { flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  segment: { flex: 1, minHeight: usesInsetSettings ? MIN_TOUCH_TARGET : 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   segmentText: { fontSize: 15, fontWeight: '600', color: colors.textSecondary },
   segmentTextOn: { color: colors.textPrimary },
 });

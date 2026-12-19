@@ -1,3 +1,4 @@
+/* global BRANDED_STAFF_ONLY:readonly */
 // Rider Comms Operations Hub: separate staff PWA login and web dashboard.
 // Staff authenticate using their Rider Comms account through /auth/staff-login.
 // The installed /staff/ app has its own session key, manifest and worker.
@@ -7,7 +8,6 @@
 // with textContent, never parsed as HTML.
 (() => {
   const API_BASE_URL = 'https://backend-production-7fa0.up.railway.app';
-  const SESSION_KEY = 'rider-comms-session-v1';
   const STAFF_SESSION_KEY = 'rider-comms-staff-session-v1';
   const STAFF_SIGNED_OUT_KEY = 'rider-comms-staff-signed-out-v1';
   const IS_STAFF_PWA = /\/staff\/(?:index\.html)?$/.test(location.pathname);
@@ -181,11 +181,12 @@
     } catch { /* Storage is optional; staff may sign in again. */ }
     // Keep legacy /admin.html access for signed-in Rider Comms users, but
     // installed /staff/ must NEVER depend on another app's isolated storage.
+    if (typeof BRANDED_STAFF_ONLY !== 'undefined' && BRANDED_STAFF_ONLY) return null;
     if (IS_STAFF_PWA) return null;
     try { if (sessionStorage.getItem(STAFF_SIGNED_OUT_KEY) === '1') return null; } catch { /* no-op */ }
     for (const storage of [localStorage, sessionStorage]) {
       try {
-        const stored = JSON.parse(storage.getItem(SESSION_KEY) || 'null');
+        const stored = JSON.parse(storage.getItem('rider-comms-session-v1') || 'null');
         if (stored?.token && stored?.riderId) return { ...stored, source: 'legacy' };
       } catch { /* Ignore unreadable storage. */ }
     }
@@ -4718,7 +4719,9 @@
       api('GET', '/admin/partners/summary'),
     ]);
     if (!isCurrentRender(generation)) return;
-    const formLink = el('a', { class: 'button', href: '../partners/', target: '_blank', rel: 'noopener', text: 'Open application form' });
+    const partnerFormUrl = typeof BRANDED_STAFF_ONLY !== 'undefined' && BRANDED_STAFF_ONLY
+      ? 'https://btslabs.co.uk/partners/' : '../partners/';
+    const formLink = el('a', { class: 'button', href: partnerFormUrl, target: '_blank', rel: 'noopener', text: 'Open application form' });
     const filter = (label, options, selected, onChange) => filterSelect(label, options, selected, (next) => { onChange(next); void render(); });
     const tile = (label, value, description) => el('div', { class: 'case-workload-metric' }, [
       el('div', { class: 'case-workload-label', text: label }),
@@ -5961,15 +5964,14 @@
       '.sidebar-panel button:not([disabled]), .sidebar-panel a[href], .sidebar-panel input:not([disabled])',
     )].filter((element) => !element.closest('[hidden]') && element.getClientRects().length > 0);
     if (!focusables.length) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (event.shiftKey && (document.activeElement === first || !focusables.includes(document.activeElement))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || !focusables.includes(document.activeElement))) {
-      event.preventDefault();
-      first.focus();
-    }
+    // WebKit can skip links during native Tab navigation, depending on
+    // keyboard settings. Inside the modal, use the same order for every item.
+    const current = focusables.indexOf(document.activeElement);
+    const next = event.shiftKey
+      ? (current <= 0 ? focusables.length - 1 : current - 1)
+      : (current + 1) % focusables.length;
+    event.preventDefault();
+    focusables[next].focus();
   });
   for (const tab of navEl.querySelectorAll('[data-group-tab]')) tab.addEventListener('click', () => {
     const first = sectionPages(tab.dataset.groupTab)[0];

@@ -38,6 +38,7 @@ import { PlaceSearchBar } from './PlaceSearchBar';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
 import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
+import { withNativeDeadline } from '../navigation/startupDeadline';
 import { disablePush } from '../notifications/pushNotifications';
 import { NotificationsPage } from './NotificationsPage';
 import { MemberInboxOffersSettings } from './MemberInboxOffersSettings';
@@ -225,7 +226,7 @@ function AvatarPickerModal({
 /** The pages a settings row opens (the Settings list itself holds the
  * switches). Keys match the PWA's page tokens, see
  * the native Settings layout tests. */
-export type SettingsPageKey = 'myProfile' | 'editProfile' | 'general' | 'mapNavigation' | 'voiceSound' | 'rideSafe' | 'vehicle' | 'notifications' | 'account' | 'privacy' | 'navigationApp' | 'tollsExemptions' | 'distanceUnits' | 'blockedRiders' | 'email' | 'devices' | 'help';
+export type SettingsPageKey = 'myProfile' | 'editProfile' | 'general' | 'mapNavigation' | 'voiceSound' | 'vehicle' | 'notifications' | 'account' | 'privacy' | 'navigationApp' | 'tollsExemptions' | 'distanceUnits' | 'blockedRiders' | 'email' | 'devices' | 'help';
 
 export const SETTINGS_PAGE_TITLES: Record<SettingsPageKey, string> = {
   myProfile: 'Profile',
@@ -233,7 +234,6 @@ export const SETTINGS_PAGE_TITLES: Record<SettingsPageKey, string> = {
   general: 'General',
   mapNavigation: 'Map & navigation',
   voiceSound: 'Voice and sound',
-  rideSafe: 'Ride Safe',
   vehicle: 'Vehicle details',
   notifications: 'Notifications',
   account: 'Account and login',
@@ -299,12 +299,12 @@ function PageSection({ title, children, note }: { title?: string; children: Reac
 }
 
 // Settings uses the same title hierarchy and side inset as Menu on iOS.
-const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']);
+const SETTINGS_CATEGORY_PAGES = new Set<SettingsPageKey>(['general', 'mapNavigation', 'tollsExemptions', 'voiceSound', 'vehicle', 'notifications', 'account', 'privacy']);
 const MENU_PAGES = new Set<SettingsPageKey>(['myProfile', 'help']);
 // Forms that own a keyboard, expandable help, and unbounded lists keep
 // native scrolling. Compact settings only take gestures when they overflow.
 const MEASURED_SETTINGS_PAGES = new Set<SettingsPageKey>([
-  'general', 'mapNavigation', 'voiceSound', 'rideSafe', 'vehicle', 'notifications',
+  'general', 'mapNavigation', 'voiceSound', 'vehicle', 'notifications',
   'account', 'privacy', 'navigationApp', 'distanceUnits', 'email',
 ]);
 
@@ -354,7 +354,7 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
   }
   return (
     <View style={[styles.container, { backgroundColor: usesInsetSettings ? colors.background : palette.page }]}>
-      <SettingsHeader title={title} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
+      <SettingsHeader title={title} titleTestID={`settings-title-${page}`} topInset={insets.top} onBack={() => navigation.goBack()} onClose={close} />
       <SettingsScroll
         key={page}
         testID="settings-page-scroll"
@@ -378,7 +378,7 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
 /** The Settings root: categories only, each opening its own
  * page (the PWA's SETTINGS_CATEGORIES has the same rows and tints). */
 export function SettingsScreen(): React.JSX.Element {
-  const { profileError, clearProfileError, unitSystem, navigationProvider, rideSafeEnabled, riderVehicle, zoneTier, spokenDirections } = useSettings();
+  const { profileError, clearProfileError, unitSystem, navigationProvider, riderVehicle, zoneTier, spokenDirections } = useSettings();
   const insets = useSafeAreaInsets();
   const palette = useSettingsPalette();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -405,7 +405,7 @@ export function SettingsScreen(): React.JSX.Element {
           <View style={styles.profileSaveStatus} accessibilityLiveRegion="polite">
             <Ionicons name="alert-circle" size={17} color={colors.danger} />
             <Text style={styles.profileSaveError}>{profileError}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss settings error" onPress={clearProfileError} hitSlop={8}><Ionicons name="close" size={18} color={colors.textMuted} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss settings error" onPress={clearProfileError} hitSlop={8} style={usesInsetSettings ? menuChrome.headerControl : undefined}><Ionicons name="close" size={18} color={colors.textMuted} /></Pressable>
           </View>
         ) : null}
 
@@ -417,12 +417,11 @@ export function SettingsScreen(): React.JSX.Element {
         </SettingsGroup>
 
         <SettingsGroup compact title="Riding">
-          <CategoryRow first icon="shield-checkmark" tint="#F2802A" title="Ride Safe" value={rideSafeEnabled ? 'On' : 'Off'} onPress={() => openPage('rideSafe')} />
-          <CategoryRow customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleSummary(riderVehicle, Platform.OS)} spokenValue={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
+          <CategoryRow first customIcon={<MotorbikeIcon size={18} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} />} tint="#8E5CF6" title="Vehicle details" value={riderVehicleSummary(riderVehicle, Platform.OS)} spokenValue={riderVehicleLabel(riderVehicle, Platform.OS)} onPress={() => openPage('vehicle')} />
         </SettingsGroup>
 
         <SettingsGroup compact title="Account">
-          <CategoryRow first icon="person" tint="#2A8196" title="Account and login" onPress={() => openPage('account')} />
+          <CategoryRow first icon="person" tint="#2A8196" title="Account and login" testID="settings-open-account" onPress={() => openPage('account')} />
           <CategoryRow icon="lock-closed" tint="#1E95E8" title="Privacy" onPress={() => openPage('privacy')} />
           <CategoryRow icon="card" tint="#E0A100" title="Store" value={PLAN_INFO[zoneTier].name} onPress={() => navigation.push('Billing')} />
         </SettingsGroup>
@@ -454,29 +453,6 @@ function MapNavigationPage(): React.JSX.Element {
   const { navigationProvider, routeAvoidance, setRouteAvoidance } = useSettings();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const navigationAppLabel = NAVIGATION_PROVIDER_OPTIONS.find((option) => option.id === navigationProvider)?.label ?? '';
-  const { riderId, client } = useAuth();
-  const [adminBetaAllowed, setAdminBetaAllowed] = React.useState(false);
-  React.useEffect(() => {
-    let current = true;
-    setAdminBetaAllowed(false);
-    void client.getStaffAccess().then((access) => {
-      if (current) setAdminBetaAllowed(access.role === 'admin');
-    }).catch(() => { if (current) setAdminBetaAllowed(false); });
-    return () => { current = false; };
-  }, [client, riderId]);
-  const openMapBeta = async () => {
-    try {
-      const access = await client.getStaffAccess();
-      if (access.role !== 'admin') {
-        setAdminBetaAllowed(false);
-        Alert.alert('Admin access required', 'Rider Comms Maps beta is only available to admin accounts.');
-        return;
-      }
-      await Linking.openURL('https://alidd11.github.io/rider-comms/map-beta/');
-    } catch {
-      Alert.alert('Beta map unavailable', 'Couldn’t verify admin access or open the beta map. Check your connection and try again.');
-    }
-  };
   return (
     <>
       <SettingsGroup note={TOLLS_EXEMPTIONS_RELEASED ? 'Choose your navigation provider and configure road charges.' : 'Choose where to open directions.'}>
@@ -497,11 +473,6 @@ function MapNavigationPage(): React.JSX.Element {
           }} />
         ) : null}
       </SettingsGroup>
-      {adminBetaAllowed ? (
-        <SettingsGroup title="Admin beta" note="Opens an experimental map-only preview in your browser. Classic Rider Comms remains responsible for navigation and live ride features.">
-          <PlainRow first title="Rider Comms Maps (beta)" onPress={() => void openMapBeta()} />
-        </SettingsGroup>
-      ) : null}
       <SavedPlacesGroup />
     </>
   );
@@ -637,43 +608,6 @@ function VehiclePage(): React.JSX.Element {
   );
 }
 
-/** What Ride Safe does while moving (PWA: RIDE_SAFE_SUMMARY). */
-const RIDE_SAFE_SUMMARY: ReadonlyArray<readonly [string, readonly string[]]> = [
-  ['Locked while you’re moving', ['Messages and friends', 'Map search and Where to', 'Routes, Settings and the menu', 'Starting a new ride']],
-  ['Still works', ['Group ride voice and Nearby Voice', 'Turn-by-turn directions and the map']],
-];
-
-/** Ride Safe: the automatic lock while moving. */
-function RideSafePage(): React.JSX.Element {
-  const { rideSafeEnabled, setRideSafeEnabled } = useSettings();
-  function changeRideSafe(enabled: boolean) {
-    if (enabled) {
-      setRideSafeEnabled(true);
-      return;
-    }
-    Alert.alert(
-      'Turn off Automatic Ride Safe?',
-      'Distracting controls will no longer lock automatically while this device is moving. Only change this while safely stopped.',
-      [
-        { text: 'Keep on', style: 'cancel' },
-        { text: 'Turn off', style: 'destructive', onPress: () => setRideSafeEnabled(false) },
-      ]
-    );
-  }
-  return (
-    <>
-      <SettingsGroup note="Ride Safe locks distracting controls at 8 mph and above. Only change it while safely stopped.">
-        <SwitchRow first title="Ride Safe auto-lock" value={rideSafeEnabled} onValueChange={changeRideSafe} />
-      </SettingsGroup>
-      {RIDE_SAFE_SUMMARY.map(([heading, items]) => (
-        <SettingsGroup key={heading} title={heading}>
-          {items.map((item, index) => <InfoRow key={item} first={index === 0} title={item} />)}
-        </SettingsGroup>
-      ))}
-    </>
-  );
-}
-
 /** Privacy: Nearby visibility and blocked riders. */
 function PrivacyPage(): React.JSX.Element {
   const { shareLocation, setShareLocation } = useSettings();
@@ -695,17 +629,31 @@ function PrivacyPage(): React.JSX.Element {
   );
 }
 
+// The same rider can leave Account and reopen it while cleanup is pending.
+const SIGN_OUT_PUSH_GRACE_MS = 2_000;
+const pendingSignOuts = new Map<string, Promise<void>>();
+
 /** Account and login: email, devices, then sign out, reset and delete. */
 function AccountPage(): React.JSX.Element {
   const { resetAll } = useSettings();
   const { logOut, emailVerified, deleteAccount, client, riderId } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [subscriptionLinkFailed, setSubscriptionLinkFailed] = React.useState(false);
+  const [signingOut, setSigningOut] = React.useState(() => pendingSignOuts.has(riderId));
+  const signOutConfirmation = React.useRef(false);
+  React.useEffect(() => {
+    const pending = pendingSignOuts.get(riderId);
+    setSigningOut(Boolean(pending));
+    if (!pending) return;
+    let current = true;
+    void pending.then(() => { if (current) setSigningOut(false); });
+    return () => { current = false; };
+  }, [riderId]);
 
   function confirmReset() {
     Alert.alert(
       'Reset Rider Comms settings?',
-      'This resets your Rider Comms profile and synced preferences to their defaults, and clears this device’s saved navigation and Ride Safe preferences.',
+      'This resets your Rider Comms profile and synced preferences to their defaults, and clears this device’s saved navigation preferences.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Reset settings', style: 'destructive', onPress: () => resetAll() },
@@ -753,15 +701,29 @@ function AccountPage(): React.JSX.Element {
   }
 
   function confirmLogOut() {
+    if (signOutConfirmation.current || pendingSignOuts.has(riderId)) return;
+    signOutConfirmation.current = true;
     Alert.alert(
       'Sign out?',
       'You’ll need to sign in again to use your account on this device.',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel', onPress: () => { signOutConfirmation.current = false; } },
         { text: 'Sign out', style: 'destructive', onPress: () => {
-          // This phone stops getting the account's notifications first, while
-          // the session can still authorise removing it (PWA: signOut).
-          void disablePush(client, riderId).catch(() => undefined).then(() => logOut()).catch(() => Alert.alert('Signed out on this device', 'You’re signed out here. If this phone still shows in Signed-in devices on another phone, sign it out there.'));
+          if (!signOutConfirmation.current || pendingSignOuts.has(riderId)) return;
+          signOutConfirmation.current = false;
+          setSigningOut(true);
+          // Remove this device's push registration while the session can
+          // still authorise it. Auth handles local sign-out even offline.
+          const pending = Promise.resolve()
+            .then(() => withNativeDeadline(disablePush(client, riderId), SIGN_OUT_PUSH_GRACE_MS))
+            .catch(() => undefined)
+            .then(() => logOut())
+            .catch(() => Alert.alert('Signed out on this device', 'You’re signed out here. If this phone still shows in Signed-in devices on another phone, sign it out there.'))
+            .finally(() => {
+              pendingSignOuts.delete(riderId);
+              setSigningOut(false);
+            });
+          pendingSignOuts.set(riderId, pending);
         } },
       ]
     );
@@ -774,7 +736,7 @@ function AccountPage(): React.JSX.Element {
       </SettingsGroup>
       <SettingsGroup title="Login info">
         <PlainRow first title="Email" value={emailVerified ? 'Verified' : 'Not verified'} onPress={() => navigation.push('SettingsPage', { page: 'email' })} />
-        <PlainRow title="Signed-in devices" onPress={() => navigation.push('SettingsPage', { page: 'devices' })} />
+        <PlainRow title="Signed-in devices" testID="settings-open-devices" onPress={() => navigation.push('SettingsPage', { page: 'devices' })} />
         {Platform.OS === 'ios' && <>
           <ConnectAppleSettings client={client} />
           <RiderPasskeySettings client={client} />
@@ -786,7 +748,7 @@ function AccountPage(): React.JSX.Element {
           action={{ text: 'Dismiss', label: 'Dismiss App Store message', onPress: () => setSubscriptionLinkFailed(false) }} />
       )}
       <SettingsGroup title="Advanced" note="Account deletion is permanent. See the Privacy Policy for details on what may be retained.">
-        <PlainRow first title="Sign out" chevron={false} onPress={confirmLogOut} />
+        <PlainRow first title={signingOut ? 'Signing out…' : 'Sign out'} busy={signingOut} chevron={false} onPress={confirmLogOut} />
         <PlainRow title="Reset settings" chevron={false} onPress={confirmReset} />
         <PlainRow title="Download my data" chevron={false} onPress={confirmExportAccount} />
         <PlainRow title="Delete account" danger chevron={false} onPress={confirmDeleteAccount} />
@@ -1172,8 +1134,8 @@ export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['I didn’t get the verification email', 'Check your spam folder, then open Settings → Account and login → Email and send a new one.'],
   ['I’m not getting notifications', 'Open Settings → Notifications and turn on Notifications on this device, then check Rider Comms is allowed to send notifications in your phone’s settings.'],
   ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
-  ['I can’t see my location on the map', 'Check that location access is allowed for Rider Comms in your device settings. Then tap Re-centre on the map. If the position is still missing or inaccurate, try again somewhere with a clearer view of the sky.'],
-  ['Other riders can’t see my location', 'Location sharing is off until you turn it on. Tap Go live for Nearby, or use the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
+  ['I can’t see my location on the map', usesInsetSettings ? 'Allow location access in iPhone Settings, then tap Centre on my location on the map. If the position is still inaccurate, try somewhere with a clearer view of the sky.' : 'Check that location access is allowed for Rider Comms in your device settings. Then tap Re-centre on the map. If the position is still missing or inaccurate, try again somewhere with a clearer view of the sky.'],
+  ['Other riders can’t see my location', usesInsetSettings ? 'Location sharing is off until you turn it on. Start navigation before joining Nearby Voice, or use Share my location in a group ride. Allow location access in iPhone Settings.' : 'Location sharing is off until you turn it on. Tap Go live for Nearby, or use the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
   ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports are kept until closed, then for two years. Moderation decisions are kept for two years. Encrypted backups expire within 30 days.'],
 ];
 
@@ -1258,7 +1220,6 @@ export function SettingsPageScreen({ route }: SettingsPageProps): React.JSX.Elem
       {page === 'mapNavigation' ? <MapNavigationPage /> : null}
       {page === 'tollsExemptions' ? <TollsExemptionsPage /> : null}
       {page === 'voiceSound' ? <VoiceSoundPage /> : null}
-      {page === 'rideSafe' ? <RideSafePage /> : null}
       {page === 'vehicle' ? <VehiclePage /> : null}
       {page === 'notifications' ? <><NotificationsPage /><MemberInboxOffersSettings /></> : null}
       {page === 'account' ? <AccountPage /> : null}

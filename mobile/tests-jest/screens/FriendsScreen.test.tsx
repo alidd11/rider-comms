@@ -106,7 +106,7 @@ test('finds a rider by exact visible identity, keeps presence current, and opens
   await openProfile();
   expect(await screen.findByText('Weekend rider')).toBeTruthy();
   expect(mockGetProfile).toHaveBeenCalledWith(friend.riderId);
-  expect(button('Share location unavailable outside a shared group ride')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Share location unavailable outside a shared group ride' })).toBeNull();
   expect(button('Rider location not shared')).toBeDisabled();
   await fireEvent.press(button('Message rider'));
   expect(mockNavigate).toHaveBeenCalledWith('FriendChat', {
@@ -180,26 +180,31 @@ test('handles profile refresh failure without retaining links that were previous
   expect(screen.queryByLabelText('Close profile')).toBeNull();
 });
 
-test('uses recent ride-only location, respects expiry, and toggles the consent of the current group ride', async () => {
-  mockRide.roster = ['rider_fixture', friend.riderId];
-  mockRide.rideLocations = [{ riderId: friend.riderId, lat: 51.5, lon: -0.1, updatedAt: Date.now() - 25_000 }];
-  const view = await render(<FriendsScreen />);
-  expect(screen.getByText('In your group ride')).toBeTruthy();
-  await openProfile();
-  expect(screen.getByText('2 riders · riding together')).toBeTruthy();
-  expect(button('Rider location not shared')).toBeDisabled();
-  await fireEvent.press(button('Share your location with the group ride'));
-  expect(mockSharing).toHaveBeenCalledWith(true);
-  mockRide.shareRideLocation = true;
-  mockRide.rideLocations[0]!.updatedAt = Date.now();
-  await view.rerender(<FriendsScreen />);
-  expect(screen.getByText('Shared in your current ride · updated recently')).toBeTruthy();
-  await fireEvent.press(button('Stop sharing your location with the group ride'));
-  expect(mockSharing).toHaveBeenLastCalledWith(false);
-  await fireEvent.press(screen.getAllByRole('button', { name: 'View rider on map' })[0]!);
-  expect(mockNavigate).toHaveBeenLastCalledWith('Tabs', { screen: 'Map', params: {
-    segment: 'public', at: expect.any(Number), lat: 51.5, lon: -0.1, label: 'Ivy Lane · live ride location',
-  }});
+test('Android uses recent ride-only location, respects expiry, and toggles the consent of the current group ride', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    mockRide.roster = ['rider_fixture', friend.riderId];
+    mockRide.rideLocations = [{ riderId: friend.riderId, lat: 51.5, lon: -0.1, updatedAt: Date.now() - 25_000 }];
+    const view = await render(<FriendsScreen />);
+    expect(screen.getByText('In your group ride')).toBeTruthy();
+    await openProfile();
+    expect(screen.getByText('2 riders · riding together')).toBeTruthy();
+    expect(button('Rider location not shared')).toBeDisabled();
+    await fireEvent.press(button('Share your location with the group ride'));
+    expect(mockSharing).toHaveBeenCalledWith(true);
+    mockRide.shareRideLocation = true;
+    mockRide.rideLocations[0]!.updatedAt = Date.now();
+    await view.rerender(<FriendsScreen />);
+    expect(screen.getByText('Shared in your current ride · updated recently')).toBeTruthy();
+    await fireEvent.press(button('Stop sharing your location with the group ride'));
+    expect(mockSharing).toHaveBeenLastCalledWith(false);
+    await fireEvent.press(screen.getAllByRole('button', { name: 'View rider on map' })[0]!);
+    expect(mockNavigate).toHaveBeenLastCalledWith('Tabs', { screen: 'Map', params: {
+      segment: 'public', at: expect.any(Number), lat: 51.5, lon: -0.1, label: 'Ivy Lane · live ride location',
+    }});
+  } finally {
+    platform.restore();
+  }
 });
 
 test('uses the safety menu and confirmation for rider-data actions; failures never imply a successful report or block', async () => {
@@ -248,7 +253,7 @@ test('uses the safety menu and confirmation for rider-data actions; failures nev
 
 test('lets a rider recover after clipboard and request errors without retyping the target', async () => {
   await render(<FriendsScreen />);
-  await fireEvent.press(button('Add friend'));
+  await fireEvent.press(button('Add Rider'));
   mockCopy.mockRejectedValueOnce(new Error('clipboard denied'));
   await fireEvent.press(button('Copy handle'));
   expect(await screen.findByText('Couldn’t copy your handle. The text can still be selected.')).toBeTruthy();
@@ -271,7 +276,7 @@ test('lets a rider recover after clipboard and request errors without retyping t
   await fireEvent.press(button('Send friend request'));
   expect(await screen.findByText('Request sent')).toBeTruthy();
   expect(mockSend).toHaveBeenLastCalledWith('@retry');
-  await fireEvent.press(button('Close add friend'));
+  await fireEvent.press(button('Close Add Rider'));
   expect(screen.queryByLabelText('Friend handle or Rider ID')).toBeNull();
 });
 
@@ -304,6 +309,32 @@ test('iPhone profile link and report feedback stays on the owning control withou
     expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn’t send your report/);
     expect(screen.queryByText(/Our team reviews reports/)).toBeNull();
     expect(alert).toHaveBeenLastCalledWith('Report rider', expect.any(String), expect.any(Array));
+  } finally {
+    platform.restore();
+  }
+});
+
+test('iPhone keeps requests visible and puts copy and share in the single Add Rider surface', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    mockModel.incomingRequests = [{ id: 'pending', fromRiderId: other.riderId }];
+    mockModel.requestProfiles = { [other.riderId]: other };
+    mockRide.roster = ['rider_fixture', friend.riderId];
+    mockRide.rideLocations = [{ riderId: friend.riderId, lat: 51.5, lon: -0.1, updatedAt: Date.now() }];
+    await render(<FriendsScreen />);
+    await fireEvent.changeText(screen.getByLabelText('Search friends'), 'Ivy');
+    expect(screen.getByText('Requests (1)')).toBeTruthy();
+    expect(screen.queryByLabelText('Friend handle or Rider ID')).toBeNull();
+    await fireEvent.press(button('Add Rider'));
+    expect(screen.getByLabelText('Friend handle or Rider ID')).toBeTruthy();
+    await fireEvent.press(button('Copy rider ID'));
+    await fireEvent.press(button('Share my Rider ID'));
+    expect(mockCopy).toHaveBeenCalledWith('rider_fixture');
+    expect(mockShareId).toHaveBeenCalledWith('Rider', 'rider_fixture');
+    await fireEvent.press(button('Close Add Rider'));
+    await openProfile();
+    expect(screen.queryByRole('button', { name: 'Share your location with the group ride' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'View rider on map' })[0]).toBeEnabled();
   } finally {
     platform.restore();
   }

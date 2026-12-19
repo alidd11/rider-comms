@@ -20,7 +20,7 @@ import { colors, darkColors, lightColors, MIN_TOUCH_TARGET, pressedFeedback, spa
 import { GLANCE_TEXT_MAX_SCALE, navigationGuidancePanelColors, useNavigationPalette } from '../navigationTone';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { NavigationManeuverGlyph } from '../components/NavigationManeuverGlyph';
-import { hasStructuredNavigationManeuver } from '../navigationLiveActivity';
+import { iphoneBannerManeuver } from '../navigationManeuver';
 import { NavigationRoadAhead } from '../components/NavigationRoadAhead';
 import { MAP_ACTION_SIZE, NAVIGATION_ACTION_SIZE, NAVIGATION_SPEED_SIZE, styles } from './MapScreen.styles';
 import { mapSheetSurface } from './mapSheetSurface';
@@ -128,12 +128,11 @@ export function NavigationBanner({
   const { night: isNight, palette } = useNavigationPalette();
   const fullWidth = topSafeInset !== undefined;
   const noticeInfo = notice === ROUTE_UPDATED_NOTICE;
-  // Apple route steps may contain only the provider's instruction. A road
-  // name paired with a guessed arrow can tell a rider to turn the wrong way.
-  const upcomingTextOnly = Platform.OS === 'ios' && upcomingStep !== null
-    && !hasStructuredNavigationManeuver(upcomingStep.maneuver);
-  const followingTextOnly = Platform.OS === 'ios' && followingStep !== null
-    && !hasStructuredNavigationManeuver(followingStep.maneuver);
+  const ios = Platform.OS === 'ios';
+  const upcomingManeuver = upcomingStep && (ios ? iphoneBannerManeuver(upcomingStep) : upcomingStep.maneuver);
+  const followingManeuver = followingStep && (ios ? iphoneBannerManeuver(followingStep) : followingStep.maneuver);
+  const upcomingTextOnly = ios && upcomingStep !== null && !upcomingManeuver;
+  const followingTextOnly = ios && followingStep !== null && !followingManeuver;
   // The next hint helps when the two manoeuvres are close together. On a
   // longer road, keep the rider's focus on the immediate instruction.
   const showFollowing = followingStep && (Platform.OS !== 'ios' || (upcomingStep &&
@@ -145,7 +144,7 @@ export function NavigationBanner({
         {upcomingTextOnly ? null : (
           <View style={[styles.navigationManeuver, fullWidth && styles.navigationManeuverCompact]} testID="navigation-current-maneuver">
             <NavigationManeuverGlyph
-              maneuver={upcomingStep?.maneuver ?? 'arrive'}
+              maneuver={upcomingManeuver ?? 'arrive'}
               size={fullWidth ? 52 : 66}
               color="#FFFFFF"
               secondaryColor="rgba(255,255,255,0.55)"
@@ -178,7 +177,7 @@ export function NavigationBanner({
           {followingTextOnly ? null : (
             <View style={styles.navigationNextGlyph} testID="navigation-following-maneuver">
               <NavigationManeuverGlyph
-                maneuver={followingStep.maneuver}
+                maneuver={followingManeuver ?? undefined}
                 size={fullWidth ? 20 : 30}
                 color="#FFFFFF"
                 secondaryColor="rgba(255,255,255,0.55)"
@@ -305,8 +304,7 @@ export function NavigationTripSummary({
   onEnd: () => void;
   /**
    * The card's expanded half (PWA: #navTripDetails): the turns left, Add
-   * stop and Share ETA. Pass it only while parked; Ride Safe leaves it out,
-   * which also folds the card away.
+   * stop and Share ETA.
    */
   tripDetails?: {
     upcomingSteps: readonly Step[];
@@ -315,6 +313,8 @@ export function NavigationTripSummary({
     destinationLabel: string;
     onAddStop: () => void;
     onShareEta: () => void;
+    onShareRideRoute?: () => void;
+    hostRouteLabel?: string;
     /** The stop on the way, if any: Add stop becomes Skip it. */
     stopLabel?: string | null;
     stopEditor?: {
@@ -351,7 +351,7 @@ export function NavigationTripSummary({
     setExpanded(next);
   }, [open]);
   // The header owns panel swipes; the turns list and trip actions keep their
-  // normal scroll and touch responders. On iOS, Ride Safe leaves only End Trip available.
+  // normal scroll and touch responders.
   const tripSwipe = React.useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, { dx, dy }) =>
       canOpenRef.current && Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
@@ -447,6 +447,17 @@ export function NavigationTripSummary({
               <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, { color: palette.danger }]}>{compactIos ? 'End trip' : 'End'}</Text>
             </Pressable>
           </View>
+          {tripDetails?.hostRouteLabel ? (
+            <Text style={[styles.navigationTripActionText, { color: palette.textPrimary }]}>
+              {`Host’s route · ${tripDetails.hostRouteLabel}`}
+            </Text>
+          ) : null}
+          {tripDetails?.onShareRideRoute ? (
+            <Pressable accessibilityRole="button" onPress={tripDetails.onShareRideRoute}
+              style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+              <Text style={[styles.navigationTripActionText, { color: palette.textPrimary }]}>Share route with ride</Text>
+            </Pressable>
+          ) : null}
           {compactIos && iosPanel ? (
             <View style={[styles.navigationTripActions, { marginTop: spacing.sm }]}>
               <Pressable accessibilityRole="button" accessibilityLabel="Show route overview"
@@ -536,11 +547,11 @@ export function NavigationNearbySwitch({ bottom, live, canJoin, pending, onToggl
   const blocked = !live && !canJoin;
   const disabled = Boolean(pending) || (blocked && !onBlocked);
   const foreground = live ? colors.accentText : colors.textPrimary;
-  const status = pending ?? (live ? 'On' : canJoin ? 'Off' : 'Park to join');
+  const status = pending ?? (live ? 'On' : canJoin ? 'Off' : 'Unavailable');
   if (iosMapTile) return (
     <IOSMapControlTile testID="navigation-nearby-switch" accessibilityRole="switch" accessibilityLabel="Nearby Voice"
       accessibilityState={{ checked: live, disabled, busy: Boolean(pending) }} accessibilityValue={{ text: status }}
-      accessibilityHint={live ? 'Tap to leave Nearby Voice. Hold for voice options.' : blocked ? 'Explains why joining is unavailable' : 'Shares your nearby presence and joins when parked'}
+      accessibilityHint={live ? 'Tap to leave Nearby Voice. Hold for voice options.' : blocked ? 'Nearby Voice needs active directions and the map in view' : 'Shares your nearby presence and joins Nearby Voice'}
       disabled={disabled} active={live} onPress={blocked && onBlocked ? onBlocked : onToggle}
       onLongPress={live ? onVoiceOptions : undefined}
       accessibilityActions={live && onVoiceOptions ? [{ name: 'longpress', label: 'More Nearby Voice options' }] : undefined}
@@ -557,7 +568,7 @@ export function NavigationNearbySwitch({ bottom, live, canJoin, pending, onToggl
       accessibilityRole="switch"
       accessibilityLabel="Nearby Voice"
       accessibilityState={{ checked: live, disabled, busy: Boolean(pending) }}
-      accessibilityHint={live ? 'Leaves Nearby Voice and stops sharing your nearby presence without ending directions' : blocked && onBlocked ? 'Explains why joining is unavailable' : 'Shares your nearby presence and joins when parked'}
+      accessibilityHint={live ? 'Leaves Nearby Voice and stops sharing your nearby presence without ending directions' : blocked && onBlocked ? 'Explains why joining is unavailable' : 'Shares your nearby presence and joins Nearby Voice'}
       accessibilityValue={{ text: status }}
       disabled={disabled}
       onPress={blocked && onBlocked ? onBlocked : onToggle}

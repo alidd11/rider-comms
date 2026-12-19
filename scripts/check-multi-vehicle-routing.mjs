@@ -72,10 +72,10 @@ const invalidSnapshots = [
   {...snapshot,region:{...snapshot.region,bounds:[-181,1,0,2]}},
 ];
 for(const bad of invalidSnapshots) assert.throws(()=>validateResearchGraphSnapshot(bad));
-// Research boundary must never be wired into a released surface or static beta.
+// Research boundary must never be wired into a released surface or map lab.
 const read=(name)=>readFileSync(new URL(name,import.meta.url),'utf8');
-for (const path of ['../docs/map-beta/index.html',
-  '../docs/map-beta/preview.mjs','../mobile/src/screens/SettingsScreen.tsx']) {
+for (const path of ['../map-lab/index.html',
+  '../map-lab/preview.mjs','../mobile/src/screens/SettingsScreen.tsx']) {
   assert.doesNotMatch(read(path), /draftMultiVehicleRoute|validateResearchGraphSnapshot/);
 }
 console.log('Maps: offline car/motorcycle/moped/scooter research contracts and graph identity validated.');

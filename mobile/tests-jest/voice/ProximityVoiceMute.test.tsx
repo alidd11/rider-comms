@@ -9,7 +9,7 @@ let mockActiveRide: { rideId: string } | null = null;
 
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient, riderId: 'me' }) }));
 jest.mock('../../src/ride/RideContext', () => ({ useRide: () => ({ activeRide: mockActiveRide }) }));
-jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ lockedForSafety: false }) }));
+jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ movementState: 'stationary', canReportWhileStopped: () => true, setNearbyMotionTracking: jest.fn() }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 jest.mock('../../src/audio/audioSession', () => ({
   acquireVoiceAudioSession: jest.fn(async () => {}),

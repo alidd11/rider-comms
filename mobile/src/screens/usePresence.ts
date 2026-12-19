@@ -34,7 +34,7 @@ export function usePresence(
   activeRide: ActiveRide | null,
   shareLocation: boolean,
   setShareLocation: (value: boolean) => void,
-  lockedForSafety: boolean,
+  canJoinFromMap: boolean,
   riderId: string,
   requestCurrentLocation: (
     showSettingsPrompt: boolean,
@@ -64,10 +64,10 @@ export function usePresence(
   }, []);
   const toggleInFlight = React.useRef(false);
   const lastStartupCleanup = React.useRef<RiderCommsClient | null>(null);
-  const eligibility = React.useRef({ activeRide, lockedForSafety, routeEligible, routeVersion: 0 });
+  const eligibility = React.useRef({ activeRide, canJoinFromMap, routeEligible, routeVersion: 0 });
   const previous = eligibility.current;
   eligibility.current = {
-    activeRide, lockedForSafety, routeEligible,
+    activeRide, canJoinFromMap, routeEligible,
     routeVersion: previous.routeVersion + Number(previous.routeEligible !== routeEligible),
   };
   const mounted = React.useRef(true);
@@ -188,7 +188,7 @@ export function usePresence(
     }
     if (!eligibility.current.routeEligible) return;
     const routeVersion = eligibility.current.routeVersion;
-    const canJoin = () => mounted.current && !eligibility.current.activeRide && !eligibility.current.lockedForSafety
+    const canJoin = () => mounted.current && !eligibility.current.activeRide && eligibility.current.canJoinFromMap
       && eligibility.current.routeEligible && eligibility.current.routeVersion === routeVersion;
     toggleInFlight.current = true;
     setNearbyJoinStatus('Checking your account…');
@@ -198,10 +198,6 @@ export function usePresence(
       else Alert.alert(title, message);
     };
     try {
-      if (eligibility.current.lockedForSafety) {
-        explain('Nearby Voice unavailable while moving', 'Stop safely before joining Nearby Voice. You can always leave or mute an active voice session while riding.', 'warning');
-        return;
-      }
       if (!canJoin()) return;
       try {
         const identity = await client.getMe();

@@ -31,9 +31,9 @@ import { SHEET_GRAB_ZONE, useDragToDismiss } from '../components/useDragToDismis
 
 const FRIEND_RIDE_LOCATION_STALE_MS = 20_000;
 
-function FriendIdentityCard(): React.JSX.Element {
+function FriendIdentityCard({ allowShare = false }: { allowShare?: boolean }): React.JSX.Element {
   const { riderId } = useAuth();
-  const { handle } = useSettings();
+  const { handle, displayName } = useSettings();
   const [feedback, setFeedback] = React.useState<{ label: string; copied: boolean } | null>(null);
   const copying = React.useRef(false);
   const copy = async (label: string, value: string) => {
@@ -71,6 +71,13 @@ function FriendIdentityCard(): React.JSX.Element {
             ) : null}
             <Ionicons name={feedback?.label === label && feedback.copied ? 'checkmark' : 'copy-outline'} size={18} color={colors.accent} />
           </Pressable>
+          {allowShare && label === 'rider ID' ? (
+            <Pressable style={({ pressed }) => [styles.yourIdCopyButton, pressed && pressedFeedback]}
+              onPress={() => void shareRiderId(displayName ?? 'Rider', value)}
+              accessibilityRole="button" accessibilityLabel="Share my Rider ID">
+              <Ionicons name="share-outline" size={18} color={colors.accent} />
+            </Pressable>
+          ) : null}
         </View>
       ) : null)}
       {feedback ? (
@@ -81,7 +88,7 @@ function FriendIdentityCard(): React.JSX.Element {
   );
 }
 
-function AddFriendCard(): React.JSX.Element {
+function AddFriendCard({ children }: React.PropsWithChildren): React.JSX.Element {
   const { sendRequest } = useFriends();
   const [riderId, setRiderId] = React.useState('');
   const sendingRef = React.useRef(false);
@@ -131,6 +138,7 @@ function AddFriendCard(): React.JSX.Element {
 
   return (
     <View style={styles.addCard}>
+      {children ? <Text accessibilityRole="header" style={styles.networkSectionLabel}>Add Rider</Text> : null}
       <View style={styles.addRow}>
         <View style={styles.addInputShell}>
           <TextInput
@@ -176,6 +184,7 @@ function AddFriendCard(): React.JSX.Element {
           Use their exact handle or Rider ID.
         </Text>
       )}
+      {children}
     </View>
   );
 }
@@ -472,34 +481,36 @@ function FriendProfileModal({
               <RiderActionGlyph action="message" androidSize={21} color={colors.accent} />
               {Platform.OS !== 'ios' && <Text style={styles.profileActionText}>Message</Text>}
             </Pressable>
-            <Pressable
-              style={({ pressed }) => [
-                styles.profileAction,
-                shareRideLocation && inActiveRide && styles.profileActionActive,
-                (!inActiveRide || locationShareBusy) && styles.profileActionDisabled,
-                pressed && inActiveRide && !locationShareBusy && styles.profileActionPressed,
-              ]}
-              onPress={() => {
-                if (!inActiveRide || locationShareBusy) return;
-                setLocationShareBusy(true);
-                void toggleRideLocationSharing(shareRideLocation, setRideLocationSharing)
-                  .finally(() => setLocationShareBusy(false));
-              }}
-              disabled={!inActiveRide || locationShareBusy}
-              accessibilityRole="button"
-              accessibilityLabel={
-                !inActiveRide
-                  ? 'Share location unavailable outside a shared group ride'
-                  : shareRideLocation
-                    ? 'Stop sharing your location with the group ride'
-                    : 'Share your location with the group ride'
-              }
-              accessibilityState={{ disabled: !inActiveRide || locationShareBusy, selected: shareRideLocation && inActiveRide }}
-              accessibilityHint={inActiveRide ? 'Shares your location with everyone in your current group ride, not just this rider.' : 'Available when you are in the same group ride.'}
-            >
-              {Platform.OS !== 'ios' && <Ionicons name="navigate-outline" size={21} color={inActiveRide ? colors.accent : colors.textMuted} />}
-              <Text style={styles.profileActionText}>{inActiveRide && shareRideLocation ? 'Sharing location' : 'Share location'}</Text>
-            </Pressable>
+            {Platform.OS !== 'ios' ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.profileAction,
+                  shareRideLocation && inActiveRide && styles.profileActionActive,
+                  (!inActiveRide || locationShareBusy) && styles.profileActionDisabled,
+                  pressed && inActiveRide && !locationShareBusy && styles.profileActionPressed,
+                ]}
+                onPress={() => {
+                  if (!inActiveRide || locationShareBusy) return;
+                  setLocationShareBusy(true);
+                  void toggleRideLocationSharing(shareRideLocation, setRideLocationSharing)
+                    .finally(() => setLocationShareBusy(false));
+                }}
+                disabled={!inActiveRide || locationShareBusy}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  !inActiveRide
+                    ? 'Share location unavailable outside a shared group ride'
+                    : shareRideLocation
+                      ? 'Stop sharing your location with the group ride'
+                      : 'Share your location with the group ride'
+                }
+                accessibilityState={{ disabled: !inActiveRide || locationShareBusy, selected: shareRideLocation && inActiveRide }}
+                accessibilityHint={inActiveRide ? 'Shares your location with everyone in your current group ride, not just this rider.' : 'Available when you are in the same group ride.'}
+              >
+                <Ionicons name="navigate-outline" size={21} color={inActiveRide ? colors.accent : colors.textMuted} />
+                <Text style={styles.profileActionText}>{inActiveRide && shareRideLocation ? 'Sharing location' : 'Share location'}</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               style={({ pressed }) => [styles.profileAction, !rideLocation && styles.profileActionDisabled, pressed && rideLocation && styles.profileActionPressed]}
               onPress={viewOnMap}
@@ -665,8 +676,9 @@ export function FriendsScreen(): React.JSX.Element {
       <FriendsListScroll scrollRef={list} loading={loading} onRefresh={() => void refresh()}>
         {addOpen ? (
           <View style={[styles.section, styles.addPanel]}>
-            <AddFriendCard />
-            <FriendIdentityCard />
+            {Platform.OS === 'ios'
+              ? <AddFriendCard><FriendIdentityCard allowShare /></AddFriendCard>
+              : <><AddFriendCard /><FriendIdentityCard /></>}
           </View>
         ) : null}
 
@@ -732,7 +744,7 @@ export function FriendsScreen(): React.JSX.Element {
           </View>
         )}
         {/* A short list leaves the screen bare: offer a way to grow it (PWA: #friendInvite). */}
-        {friends.length > 0 && friends.length < 4 && !query.trim() ? (
+        {Platform.OS !== 'ios' && friends.length > 0 && friends.length < 4 && !query.trim() ? (
           <FriendInviteCard handle={myHandle} onAdd={openAdd} />
         ) : null}
       </FriendsListScroll>

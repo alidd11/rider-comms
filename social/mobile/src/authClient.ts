@@ -3,8 +3,10 @@
  * No local user table, password cache, guest identity, token in URL, or token logging.
  */
 export const RIDER_API_ORIGIN = 'https://backend-production-7fa0.up.railway.app';
-export const SOCIAL_TERMS_URL = 'https://alidd11.github.io/rider-comms/terms.html';
-export const SOCIAL_GUIDELINES_URL = 'https://alidd11.github.io/rider-comms/guidelines.html';
+export const SOCIAL_TERMS_URL = 'https://btslabs.co.uk/terms/';
+export const SOCIAL_GUIDELINES_URL = 'https://btslabs.co.uk/guidelines/';
+export const SOCIAL_PRIVACY_URL = 'https://btslabs.co.uk/privacy/';
+export const SOCIAL_SUPPORT_URL = 'https://btslabs.co.uk/support/';
 export const RESET_SENT_TEXT = "If that email has an account, we've sent a reset link.";
 
 export interface AccountIdentity {

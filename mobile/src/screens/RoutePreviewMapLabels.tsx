@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { Marker } from 'react-native-maps';
 import { formatNavigationDuration } from '../navigationGuidance';
 import { GLANCE_TEXT_MAX_SCALE } from '../navigationTone';
@@ -29,7 +29,9 @@ export function RoutePreviewMapLabels({ preview, locked, onChoose }: {
     <>
       {preview.routes.map((route, index) => {
         const { coordinates, durationSeconds } = route;
-        if (coordinates.length < 2) return null;
+        // Native marker z-order cannot keep two overlapping bubbles readable.
+        // The expanded comparison list still exposes every alternative.
+        if (coordinates.length < 2 || (Platform.OS === 'ios' && index !== preview.index)) return null;
         const point = coordinates[Math.floor(coordinates.length * ([0.5, 0.35, 0.65][index] ?? 0.5))]!;
         const chosen = index === preview.index;
         const canChoose = !locked && !chosen;

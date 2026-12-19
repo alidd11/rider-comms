@@ -494,7 +494,7 @@ type SheetSize = 'min' | 'peek' | 'list';
  * in it and Share route. Three sizes, swiped between or stepped with the
  * handle: small (time and Start), the chosen way, and every way (a tap
  * chooses one, as on the map). Parked only: MapScreen starts the shown route
- * itself if Ride Safe locks.
+ * when its selection is dismissed.
  */
 export function RoutePreviewSheet({ bottom, fused = false, preview, unitSystem, replanning = false, ride, hazards = [], onChoose, onStart, onShare, onRemoveStop, stopEditor }: {
   bottom: number;

@@ -70,6 +70,14 @@ export function isRideCodeExpired(
 }
 
 /** Where the host has asked the group to meet up, e.g. a petrol station. */
+export const MAX_SHARED_RIDE_ROUTE_POINTS = 600;
+
+export interface SharedRideRoute {
+  points: { lat: number; lon: number }[];
+  destination: { lat: number; lon: number; label: string };
+  setAt: number;
+}
+
 export interface RegroupPoint {
   lat: number;
   lon: number;

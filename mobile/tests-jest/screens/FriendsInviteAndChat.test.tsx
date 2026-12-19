@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Share } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
-import { FriendInviteCard } from '../../src/components/FriendInviteCard';
+import { FriendInviteCard } from '../../src/components/FriendInviteCard.tsx';
 import { messageFollows } from '../../src/chat/messageGrouping';
 
 test('the invite card shares the rider handle and opens Add a rider', async () => {

@@ -3,7 +3,6 @@ import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { effectiveNearbyRange, nearbyRangeOptions, TIER_RADIUS_MILES, type RiderProfile } from '@rider-comms/shared';
 import { useAuth } from '../auth/AuthContext';
-import { useMovementSafety, useMovementSpeed } from '../safety/MovementSafetyContext';
 import { SettingsGroup } from './SettingsListUi';
 import { styles } from './SettingsScreen.styles';
 
@@ -19,18 +18,14 @@ export function NearbyRangeSettings(): React.JSX.Element | null {
 
 function RangePicker() {
   const { client, riderId } = useAuth();
-  const { lockedForSafety, movementState } = useMovementSafety();
-  const speedMps = useMovementSpeed();
   const focused = useIsFocused();
-  const canEdit = focused && !lockedForSafety && movementState === 'stationary'
-    && speedMps !== null && Number.isFinite(speedMps) && speedMps >= 0 && speedMps <= 0.5;
   const [profile, setProfile] = React.useState<RiderProfile | null>(null);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState(false);
   const generation = React.useRef(0);
   const inFlight = React.useRef(false);
-  const safe = React.useRef(canEdit);
-  safe.current = canEdit;
+  const stillFocused = React.useRef(focused);
+  stillFocused.current = focused;
   const load = React.useCallback(async () => {
     if (inFlight.current) return;
     const run = generation.current;
@@ -57,7 +52,7 @@ function RangePicker() {
   }, [focused, load]);
 
   async function save(miles: number) {
-    if (!safe.current || AppState.currentState === 'background' || inFlight.current) return;
+    if (!stillFocused.current || AppState.currentState === 'background' || inFlight.current) return;
     const run = generation.current;
     inFlight.current = true;
     setPending(true);
@@ -91,13 +86,12 @@ function RangePicker() {
   const limit = TIER_RADIUS_MILES[profile.zoneTier];
   return (
     <SettingsGroup title="Nearby Voice range" note="Both riders must be within each other’s range. Private Group Rides are unchanged.">
-      {!canEdit ? <Text style={styles.pageSectionNote}>Park to change your range.</Text> : null}
       {pending ? <Text accessibilityLiveRegion="polite" style={styles.pageSectionNote}>Saving range…</Text> : null}
       {error ? <Text accessibilityRole="alert" style={styles.pageSectionNote}>Couldn’t save your range. Reopen this page if your plan changed.</Text> : null}
       {nearbyRangeOptions(profile.zoneTier).map(miles => {
         const chosen = miles === selected;
         const fixed = chosen && profile.nearbyRangeMiles !== null;
-        const disabled = !canEdit || pending || fixed;
+        const disabled = !focused || pending || fixed;
         const name = labelFor(miles, profile.unitSystem);
         return (
           <Pressable key={miles} accessibilityRole="radio" accessibilityLabel={miles === limit ? `${name}, plan maximum` : name}

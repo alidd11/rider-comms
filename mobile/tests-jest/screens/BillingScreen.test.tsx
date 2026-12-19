@@ -12,15 +12,6 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: mockBottomInset, left: 0, right: 0 }),
 }));
 
-let mockLocked = false;
-jest.mock('../../src/safety/MovementSafetyContext', () => ({
-  useMovementSafety: () => ({ lockedForSafety: mockLocked }),
-}));
-jest.mock('../../src/safety/RideSafeSurface', () => {
-  const { Text } = jest.requireActual('react-native');
-  return { RideSafeSurface: () => <Text>Ride Safe is on</Text> };
-});
-
 const mockRefreshProfile = jest.fn(async () => undefined);
 jest.mock('../../src/settings/SettingsContext', () => ({
   useSettings: () => ({ zoneTier: 'free', refreshProfile: mockRefreshProfile }),
@@ -75,7 +66,6 @@ async function renderScreen(store: StoreAdapter, goBack: () => void = jest.fn())
 }
 
 beforeEach(() => {
-  mockLocked = false;
   mockBottomInset = 0;
   mockRefreshProfile.mockClear();
   mockClient = { getBilling: jest.fn(async () => FREE), verifyPurchase: jest.fn(async () => PREMIUM) };
@@ -593,12 +583,7 @@ describe('BillingScreen', () => {
     expect(await screen.findByText(/couldn’t open App Store checkout/)).toBeTruthy();
   });
 
-  it('is locked while Ride Safe is on', async () => {
-    mockLocked = true;
-    const { store } = fakeStore();
-    await renderScreen(store);
-    expect(screen.getByText('Ride Safe is on')).toBeTruthy();
-  });
+
 });
 
 describe('BillingScreen edge cases', () => {

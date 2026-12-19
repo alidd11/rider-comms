@@ -48,17 +48,25 @@ appId: com.ridercomms.app
 # A missed focus change must be caught before submitting, not reported
 # later as a missing onboarding screen. Do not capture credential entry.
 - assertVisible: "^${TEST_USERNAME}$"
-- hideKeyboard:
-    optional: true
-# Hiding the keyboard on iOS can send the password field's Go key, which
-# signs in on its own; tap Sign in only if the form is still showing.
+# Submit using the iOS keyboard when it is present, or the form button
+# when iOS has already dismissed it. Both use the same sign-in handler.
 - runFlow:
     when:
-      visible:
-        id: auth-submit
+      platform: iOS
+    file: submit-ios-sign-in.yaml
+- runFlow:
+    when:
+      platform: Android
     commands:
-      - tapOn:
-          id: auth-submit
+      - hideKeyboard:
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: auth-submit
+          commands:
+            - tapOn:
+                id: auth-submit
 # The iOS simulator has dropped keystrokes from the masked password, and
 # then sign-in is refused. Retype it and sign in again; a real refusal fails
 # the next step all the same.
@@ -81,14 +89,32 @@ appId: com.ridercomms.app
             - eraseText: 40
             - inputText: ${TEST_PASSWORD}
             - waitForAnimationToEnd
-            - hideKeyboard:
-                optional: true
-            - tapOn:
-                id: auth-submit
-                optional: true
+            - runFlow:
+                when:
+                  platform: iOS
+                file: submit-ios-sign-in.yaml
+            - runFlow:
+                when:
+                  platform: Android
+                commands:
+                  - hideKeyboard:
+                      optional: true
+                  - tapOn:
+                      id: auth-submit
+                      optional: true
             - extendedWaitUntil:
                 notVisible: "The username or password is incorrect.*"
                 timeout: 15000
+# The hosted simulator completed login only after the short checks ended.
+# Wait for the real welcome control or the Apple sheet before recovery.
+# A stalled or rejected login still fails; the wait never resubmits.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: '^(Save Password[?](,.*)?|[Gg]et [Ss]tarted)$'
+          timeout: 120000
 # A locally signed simulator can show the iOS Save Password sheet late,
 # including after our first visibility check (#714). Recheck it while
 # waiting for the welcome action. A missing welcome still fails after the
@@ -168,23 +194,15 @@ appId: com.ridercomms.app
       - assertVisible:
           id: ^onboarding-map-title$
       - waitForAnimationToEnd
-      # A dropped tap may leave us on this page. Never tap the later page
-      # during a retry, even though it has the same visible button label.
-      - retry:
-          maxRetries: 2
-          commands:
-            - runFlow:
-                when:
-                  visible:
-                    id: ^onboarding-map-next$
-                commands:
-                  - tapOn:
-                      id: ^onboarding-map-next$
-                      retryTapIfNoChange: false
-            - extendedWaitUntil:
-                visible:
-                  id: ^onboarding-ride-next$
-                timeout: 15000
+      # The next page puts Continue at the same coordinates. Send only
+      # one tap and wait for Ride; a late transition must not get a second tap.
+      - tapOn:
+          id: ^onboarding-map-next$
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible:
+            id: ^onboarding-ride-next$
+          timeout: 45000
       - assertVisible:
           id: ^onboarding-ride-title$
       - assertVisible: '^Nearby Voice(,.*)?$'
@@ -192,21 +210,13 @@ appId: com.ridercomms.app
           id: ^onboarding-tour-back$
       - takeScreenshot: authenticated-onboarding-ride
       - waitForAnimationToEnd
-      - retry:
-          maxRetries: 2
-          commands:
-            - runFlow:
-                when:
-                  visible:
-                    id: ^onboarding-ride-next$
-                commands:
-                  - tapOn:
-                      id: ^onboarding-ride-next$
-                      retryTapIfNoChange: false
-            - extendedWaitUntil:
-                visible:
-                  id: ^onboarding-continue$
-                timeout: 25000
+      - tapOn:
+          id: ^onboarding-ride-next$
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible:
+            id: ^onboarding-continue$
+          timeout: 45000
       - assertVisible:
           id: ^onboarding-location-title$
       - takeScreenshot: authenticated-onboarding-location
@@ -303,177 +313,203 @@ appId: com.ridercomms.app
             id: drawer-home
           timeout: 8000
 - waitForAnimationToEnd
-# On the iOS simulator a first tap has left the screen unchanged, so open
-# the menu and tap Ride again until the Ride page shows.
-- retry:
-    maxRetries: 3
+# Verify each iOS destination before taking the next action.
+- runFlow:
+    when:
+      platform: iOS
+    file: ios-authenticated-navigation.yaml
+- runFlow:
+    when:
+      platform: Android
     commands:
-      - tapOn:
-          id: open-menu
-          optional: true
-      - tapOn: "Ride(,.*)?"
-      - extendedWaitUntil:
-          visible:
-            id: ride-back
-          timeout: 8000
-- takeScreenshot: authenticated-ride
-- retry:
-    maxRetries: 3
-    commands:
-      - tapOn:
-          id: ride-back
-          optional: true
-      - extendedWaitUntil:
-          visible:
-            id: close-menu
-          timeout: 8000
-- waitForAnimationToEnd
-# The menu is open again: Friends is one tap away.
-- retry:
-    maxRetries: 3
-    commands:
-      - runFlow:
-          when:
-            visible:
-              id: open-menu
+      # On the iOS simulator a first tap has left the screen unchanged, so open
+      # the menu and tap Ride again until the Ride page shows.
+      - retry:
+          maxRetries: 3
           commands:
             - tapOn:
                 id: open-menu
-      - runFlow:
-          when:
-            visible:
-              id: close-menu
-          commands:
-            - tapOn: "Friends(,.*)?"
-      # A slow transition may already be underway on retry. Wait for Friends’
-      # menu-specific back control without relying on the exposed label text.
-      - extendedWaitUntil:
-          visible:
-            id: friends-back-to-menu
-          timeout: 20000
-- takeScreenshot: authenticated-friends
-# Apple's first-launch Intelligence notification sometimes appears directly
-# above the app's top-left back control in iOS 26 simulators. Wait for that
-# transient system banner to disappear before touching the underlying button.
-# Keep the following menu assertion and all authenticated checks unchanged.
-- extendedWaitUntil:
-    notVisible: "Ready for Apple Intelligence.*"
-    timeout: 20000
-- retry:
-    maxRetries: 3
-    commands:
-      - tapOn:
-          id: friends-back-to-menu
-          optional: true
-      - extendedWaitUntil:
-          visible:
-            id: close-menu
-          timeout: 8000
-# The premium menu scrolls on small phones. "Settings" can be below the
-# fold even while the Menu is fully open. Check the stable close control as
-# proof of arrival, then scroll to Settings before interacting with it.
-# A retry must not tap open-menu again if the Menu is already open.
-- retry:
-    maxRetries: 3
-    commands:
-      - runFlow:
-          when:
-            visible:
-              id: open-menu
-          commands:
-            - tapOn:
-                id: open-menu
-      - extendedWaitUntil:
-          visible:
-            id: close-menu
-          timeout: 8000
-- takeScreenshot: authenticated-menu
-- scrollUntilVisible:
-    element: "Settings(,.*)?"
-    direction: DOWN
-- retry:
-    maxRetries: 3
-    commands:
-      - tapOn:
-          text: "Settings(,.*)?"
-          optional: true
-      # The Settings root's first row; its back control is "Go back".
-      - extendedWaitUntil:
-          visible: "General(,.*)?"
-          timeout: 8000
-- takeScreenshot: authenticated-settings
-# Settings lists categories: open one, then one of its pages.
-- scrollUntilVisible:
-    element: "Account and login"
-    direction: DOWN
-- retry:
-    maxRetries: 3
-    commands:
-      - tapOn:
-          text: "Account and login"
-          optional: true
-      - extendedWaitUntil:
-          visible: "Signed-in devices(,.*)?"
-          timeout: 8000
-- takeScreenshot: authenticated-account
-- tapOn: "Signed-in devices(,.*)?"
-- waitForAnimationToEnd
-- takeScreenshot: authenticated-devices
-# The X closes every Settings level at once; back again returns to the menu
-# Settings was opened from, and closing that shows the map. A tap that lands
-# mid-transition can leave one level open (an iOS run stopped on Account and
-# login), so go back, or close the menu, until the map's menu button shows.
-- tapOn: "Close settings"
-- waitForAnimationToEnd
-- repeat:
-    while:
-      notVisible:
-        id: open-menu
-    times: 5
-    commands:
-      - tapOn:
-          text: "Go back"
-          optional: true
-      - waitForAnimationToEnd
-      - tapOn:
-          id: close-menu
-          optional: true
-      - waitForAnimationToEnd
-# iPhone opens the combined Profile and Recent rides page. Android opens
-# the separate read-only Profile; editing remains under Account and login there.
-- retry:
-    maxRetries: 3
-    commands:
-      - runFlow:
-          when:
-            visible:
-              id: open-menu
-          commands:
-            - tapOn:
-                id: open-menu
-      - waitForAnimationToEnd
-      - runFlow:
-          when:
-            visible:
-              id: close-menu
-          commands:
-            - tapOn:
-                id: menu-profile-card
-      - runFlow:
-          when:
-            platform: iOS
-          commands:
+                optional: true
+            - tapOn: "Ride(,.*)?"
             - extendedWaitUntil:
                 visible:
-                  id: profile-ride-history-screen
-                timeout: 10000
-      - runFlow:
-          when:
-            platform: Android
+                  id: ride-back
+                timeout: 8000
+      - takeScreenshot: authenticated-ride
+      - retry:
+          maxRetries: 3
           commands:
+            - tapOn:
+                id: ride-back
+                optional: true
             - extendedWaitUntil:
-                visible: "^Profile(,.*)?$"
-                timeout: 10000
+                visible:
+                  id: close-menu
+                timeout: 8000
+      - waitForAnimationToEnd
+      # The menu is open again: Friends is one tap away.
+      - retry:
+          maxRetries: 3
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: open-menu
+                commands:
+                  - tapOn:
+                      id: open-menu
+            - runFlow:
+                when:
+                  visible:
+                    id: close-menu
+                commands:
+                  - tapOn: "Friends(,.*)?"
+            # A slow transition may already be underway on retry. Wait for Friends’
+            # menu-specific back control without relying on the exposed label text.
+            - extendedWaitUntil:
+                visible:
+                  id: friends-back-to-menu
+                timeout: 20000
+      - takeScreenshot: authenticated-friends
+      # Apple's first-launch Intelligence notification sometimes appears directly
+      # above the app's top-left back control in iOS 26 simulators. Wait for that
+      # transient system banner to disappear before touching the underlying button.
+      # Keep the following menu assertion and all authenticated checks unchanged.
+      - extendedWaitUntil:
+          notVisible: "Ready for Apple Intelligence.*"
+          timeout: 20000
+      - retry:
+          maxRetries: 3
+          commands:
+            - tapOn:
+                id: friends-back-to-menu
+                optional: true
+            - extendedWaitUntil:
+                visible:
+                  id: close-menu
+                timeout: 8000
+      # The premium menu scrolls on small phones. "Settings" can be below the
+      # fold even while the Menu is fully open. Check the stable close control as
+      # proof of arrival, then scroll to Settings before interacting with it.
+      # A retry must not tap open-menu again if the Menu is already open.
+      - retry:
+          maxRetries: 3
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: open-menu
+                commands:
+                  - tapOn:
+                      id: open-menu
+            - extendedWaitUntil:
+                visible:
+                  id: close-menu
+                timeout: 8000
+      - takeScreenshot: authenticated-menu
+      - scrollUntilVisible:
+          element: "Settings(,.*)?"
+          direction: DOWN
+      - retry:
+          maxRetries: 3
+          commands:
+            - tapOn:
+                text: "Settings(,.*)?"
+                optional: true
+            # The Settings root's first row; its back control is "Go back".
+            - extendedWaitUntil:
+                visible: "General(,.*)?"
+                timeout: 8000
+      - takeScreenshot: authenticated-settings
+      # Settings lists categories: open one, then one of its pages.
+      - scrollUntilVisible:
+          element: "Account and login"
+          direction: DOWN
+      - retry:
+          maxRetries: 3
+          commands:
+            - tapOn:
+                text: "Account and login"
+                optional: true
+            - extendedWaitUntil:
+                visible: "Signed-in devices(,.*)?"
+                timeout: 8000
+      - takeScreenshot: authenticated-account
+      - tapOn: "Signed-in devices(,.*)?"
+      - waitForAnimationToEnd
+      - takeScreenshot: authenticated-devices
+      # The X closes every Settings level at once; back again returns to the menu
+      # Settings was opened from, and closing that shows the map. A tap that lands
+      # mid-transition can leave one level open (an iOS run stopped on Account and
+      # login), so go back, or close the menu, until the map's menu button shows.
+      - tapOn: "Close settings"
+      - waitForAnimationToEnd
+      - repeat:
+          while:
+            notVisible:
+              id: open-menu
+          times: 5
+          commands:
+            - tapOn:
+                text: "Go back"
+                optional: true
+            - waitForAnimationToEnd
+            - tapOn:
+                id: close-menu
+                optional: true
+            - waitForAnimationToEnd
+# The profile starts from verified Menu, not just a successful tap command.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow: ios-open-menu.yaml
+      - tapOn:
+          id: ^menu-profile-card$
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible:
+            id: ^profile-ride-history-screen$
+          timeout: 30000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      # iPhone opens the combined Profile and Recent rides page. Android opens
+      # the separate read-only Profile; editing remains under Account and login there.
+      - retry:
+          maxRetries: 3
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: open-menu
+                commands:
+                  - tapOn:
+                      id: open-menu
+            - waitForAnimationToEnd
+            - runFlow:
+                when:
+                  visible:
+                    id: close-menu
+                commands:
+                  - tapOn:
+                      id: menu-profile-card
+            - runFlow:
+                when:
+                  platform: iOS
+                commands:
+                  - extendedWaitUntil:
+                      visible:
+                        id: profile-ride-history-screen
+                      timeout: 10000
+            - runFlow:
+                when:
+                  platform: Android
+                commands:
+                  - extendedWaitUntil:
+                      visible: "^Profile(,.*)?$"
+                      timeout: 10000
 - runFlow:
     when:
       platform: iOS
@@ -539,9 +575,28 @@ appId: com.ridercomms.app
 - stopApp
 - launchApp:
     clearState: false
-- extendedWaitUntil:
-    visible:
-      id: drawer-home
-    timeout: 15000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: ^drawer-home$
+          timeout: 45000
+      - assertNotVisible:
+          id: ^onboarding-get-started$
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: drawer-home
+          timeout: 15000
 - assertNotVisible:
     id: "^auth-username(-editing)?$"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - takeScreenshot: authenticated-cold-relaunch

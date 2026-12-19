@@ -17,7 +17,7 @@ The step-by-step App Store submission guide, with App Store Connect answers and 
 - In-app privacy, safety and community-rule summaries linking to the published pages.
 - iOS privacy manifest declaring collected data types and required-reason APIs, a full-bleed app icon and splash screen, explicit application identifiers, Android versioning, and an EAS internal APK profile.
 - No advertising SDK, tracking permission, background-location permission, billing unlock, or unimplemented video feed is exposed in the native build. Microphone permission is declared only for the explicit rider voice features.
-- Movement-aware Ride Safe surfaces in both clients use the same 8 mph threshold. Confirmed sustained movement locks distracting controls; unknown/stale GPS remains a visible warning state without hiding product areas, and below-threshold evidence must be sustained before an existing movement lock clears.
+- Location permissions, consent and active navigation GPS checks are kept separate.
 
 ## Required before public App Store or Play Store submission
 

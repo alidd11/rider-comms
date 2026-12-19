@@ -1,15 +1,18 @@
 import * as React from 'react';
 import * as Battery from 'expo-battery';
 import * as Location from 'expo-location';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import { useAuth } from '../auth/AuthContext';
-import { isRideBatteryLow, recordNavigationTripFix, rideSummary, startNavigationTrip } from '@rider-comms/shared';
-import type { NavigationTrip, RegroupPoint } from '@rider-comms/shared';
+import { RIDE_DROPPED_ALERT_MS, isRideBatteryLow, recordNavigationTripFix, rideSummary, startNavigationTrip } from '@rider-comms/shared';
+import type { NavigationTrip, RegroupPoint, SharedRideRoute } from '@rider-comms/shared';
 import { useSettings } from '../settings/SettingsContext';
 import { recordRideHistory } from './rideHistory';
 import { ApiError, type RideMemberLocation } from '../api/client';
 
 export const RIDE_LOCATION_REFRESH_MS = 10_000;
+const IOS_FIX_WAIT_MS = RIDE_LOCATION_REFRESH_MS / 2;
+// Keep cached markers within the server's last-seen window during an outage.
+const RIDE_LOCATION_LAST_SEEN_MS = 10 * 60_000;
 // Membership changes are handled immediately by explicit actions. The
 // background reconciliation only needs to catch host removals/ends, so keep
 // it aligned with the location cadence instead of polling twice as often.
@@ -38,13 +41,14 @@ export interface ActiveRide {
   guestVoiceEnabled?: boolean;
   /** Where the host has asked the group to meet up. */
   regroup?: RegroupPoint | null;
+  sharedRoute?: SharedRideRoute | null;
   /** When the ride started, from the server. */
   createdAt?: number;
 }
 
 interface Value {
   activeRide: ActiveRide | null;
-  startRide: (ride: ActiveRide, shareRideLocation?: boolean) => Promise<void>;
+  startRide: (ride: ActiveRide, shareRideLocation?: boolean) => Promise<boolean>;
   leaveRide: () => Promise<boolean>;
   enableGuestRideVoice: (rideId: string) => void;
   roster: string[];
@@ -56,6 +60,7 @@ interface Value {
   shareRideLocation: boolean;
   setRideLocationSharing: (enabled: boolean) => Promise<boolean>;
   /** Host only: sets (or with null clears) the group's regroup point. */
+  setSharedRideRoute: (route: Omit<SharedRideRoute, 'setAt'> | null) => Promise<boolean>;
   setRegroupPoint: (point: { lat: number; lon: number; label: string } | null) => Promise<boolean>;
 }
 
@@ -85,7 +90,19 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
   const localRideChange = React.useRef(0);
   const pendingLeave = React.useRef<{ rideId: string; result: Promise<boolean> } | null>(null);
   const activeRideId = React.useRef<string | null>(null);
-  activeRideId.current = activeRide?.rideId ?? null;
+  const account = React.useMemo(() => ({ client, riderId }), [client, riderId]);
+  const currentAccount = React.useRef<typeof account | null>(account);
+  React.useLayoutEffect(() => {
+    currentAccount.current = account;
+    return () => { currentAccount.current = null; };
+  }, [account]);
+  const suspendedLocation = React.useRef<{ account: typeof account; rideId: string } | null>(null);
+  const locationGeneration = React.useRef(0);
+  const locationSnapshotRevision = React.useRef(0);
+  const shareLocation = activeRide?.shareRideLocation === true;
+  const shareLocationRef = React.useRef(shareLocation);
+  React.useLayoutEffect(() => { shareLocationRef.current = shareLocation; }, [shareLocation]);
+  const pendingSharing = React.useRef<{ account: typeof account; rideId: string } | null>(null);
   // What the end-of-ride summary needs: when it started, the most riders
   // at once, and how far this rider went while sharing their position.
   const rideStats = React.useRef<{ rideId: string | null; startedAt: number; riders: number; trip: NavigationTrip | null }>({ rideId: null, startedAt: 0, riders: 1, trip: null });
@@ -113,6 +130,7 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     // opens or the app returns to the foreground. A successful "no ride"
     // response is authoritative and does not need a 10-second idle poll;
     // only a transient failure schedules a retry.
+    activeRideId.current = null;
     setActiveRide(null);
     setRoster([]);
     setRideLocations([]);
@@ -132,12 +150,14 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
       try {
         const { ride } = await client.getCurrentRide();
         if (cancelled || change !== localRideChange.current) return;
+        activeRideId.current = ride?.rideId ?? null;
         setActiveRide(ride ? {
           rideId: ride.rideId,
           code: ride.code || undefined,
           isHost: ride.createdBy === riderId,
           shareRideLocation: ride.shareRideLocation === true,
           regroup: ride.regroup ?? null,
+          sharedRoute: ride.sharedRoute ?? null,
           ...(ride.createdAt ? { createdAt: ride.createdAt } : {}),
         } : null);
         setRoster(ride?.memberIds ?? []);
@@ -168,30 +188,50 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
   }, [client, riderId]);
 
   const setSharingForRide = React.useCallback(async (rideId: string, enabled: boolean): Promise<boolean> => {
-    if (enabled) {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (!permission.granted) return false;
+    const onRide = () => currentAccount.current === account && activeRideId.current === rideId
+      && pendingLeave.current?.rideId !== rideId;
+    if (!onRide() || (pendingSharing.current?.account === account && pendingSharing.current.rideId === rideId)) return false;
+    const intent = { account, rideId };
+    pendingSharing.current = intent;
+    if (!enabled && Platform.OS === 'ios') {
+      suspendedLocation.current = intent;
+      locationGeneration.current += 1;
+      setRideLocations([]);
     }
+    const generation = locationGeneration.current;
+    const current = () => onRide() && generation === locationGeneration.current;
     try {
+      if (enabled && !(await Location.requestForegroundPermissionsAsync()).granted) return false;
+      if (!current()) return false;
       await client.setRideLocationSharing(rideId, enabled);
+      if (!current()) return false;
+      if (enabled && suspendedLocation.current?.account === account && suspendedLocation.current.rideId === rideId) {
+        suspendedLocation.current = null;
+      }
       localRideChange.current += 1;
-      setActiveRide((current) => current?.rideId === rideId ? { ...current, shareRideLocation: enabled } : current);
+      setActiveRide((ride) => ride?.rideId === rideId ? { ...ride, shareRideLocation: enabled } : ride);
       if (!enabled) setRideLocations([]);
       return true;
     } catch {
       return false;
+    } finally {
+      if (pendingSharing.current === intent) pendingSharing.current = null;
     }
-  }, [client]);
+  }, [account, client]);
 
   const startRide = React.useCallback(async (ride: ActiveRide, shareRideLocation = false) => {
+    if (currentAccount.current !== account) return false;
     localRideChange.current += 1;
+    locationGeneration.current += 1;
+    suspendedLocation.current = null;
+    activeRideId.current = ride.rideId;
     const initial: ActiveRide = { ...ride, shareRideLocation: false };
     delete initial.guestVoiceEnabled;
     setActiveRide(initial);
     setRoster([riderId]);
     setRideLocations([]);
-    if (shareRideLocation) await setSharingForRide(ride.rideId, true);
-  }, [riderId, setSharingForRide]);
+    return !shareRideLocation || setSharingForRide(ride.rideId, true);
+  }, [account, riderId, setSharingForRide]);
 
   const enableGuestRideVoice = React.useCallback((rideId: string) => {
     setActiveRide((current) => current?.rideId === rideId && !current.guestVoiceEnabled
@@ -218,16 +258,40 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     }
   }, [activeRide, client]);
 
+  const routeWrite = React.useRef<object | null>(null);
+  const setSharedRideRoute = React.useCallback(async (route: Omit<SharedRideRoute, 'setAt'> | null) => {
+    const rideId = activeRide?.rideId;
+    const current = () => currentAccount.current === account && activeRideId.current === rideId
+      && pendingLeave.current?.rideId !== rideId;
+    if (!rideId || !activeRide.isHost || !current() || routeWrite.current) return false;
+    const operation = {};
+    routeWrite.current = operation;
+    try {
+      const { sharedRoute } = await client.setSharedRideRoute(rideId, route);
+      if (!current()) return false;
+      localRideChange.current += 1;
+      setActiveRide((ride) => ride?.rideId === rideId ? { ...ride, sharedRoute } : ride);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (routeWrite.current === operation) routeWrite.current = null;
+    }
+  }, [account, activeRide, client]);
+
   const leaveRide = React.useCallback(async () => {
     const ride = activeRide;
     if (!ride) return false;
     if (pendingLeave.current?.rideId === ride.rideId) return pendingLeave.current.result;
 
+    locationGeneration.current += 1;
+    if (Platform.OS === 'ios') setRideLocations([]);
     const result = (async () => {
       try {
         if (ride.isHost) await client.endRide(ride.rideId);
         else await client.leaveRide(ride.rideId);
-        if (activeRideId.current === ride.rideId) {
+        if (currentAccount.current === account && activeRideId.current === ride.rideId) {
+          activeRideId.current = null;
           showRideSummary('Ride over');
           localRideChange.current += 1;
           setActiveRide(null);
@@ -246,20 +310,21 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     } finally {
       if (pendingLeave.current?.result === result) pendingLeave.current = null;
     }
-  }, [activeRide, client, showRideSummary]);
+  }, [account, activeRide, client, showRideSummary]);
 
   const removeRider = React.useCallback(async (id: string) => {
     if (!activeRide?.isHost || id === riderId) return;
     const { rideId } = activeRide;
     try {
       const updated = await client.removeRideMember(rideId, id);
-      if (activeRideId.current !== rideId) return;
+      if (activeRideId.current !== rideId || (Platform.OS === 'ios' && currentAccount.current !== account)) return;
+      if (Platform.OS === 'ios') locationSnapshotRevision.current += 1;
       setRoster(updated.memberIds);
       setRideLocations((current) => current.filter((location) => location.riderId !== id));
     } catch {
       // Preserve the server-authoritative roster on failure.
     }
-  }, [activeRide, client, riderId]);
+  }, [account, activeRide, client, riderId]);
 
   React.useEffect(() => {
     if (!activeRide) return;
@@ -284,11 +349,12 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
               shareRideLocation: ride.shareRideLocation === true,
               code: ride.code || undefined,
               regroup: ride.regroup ?? null,
+              sharedRoute: ride.sharedRoute ?? null,
               ...(ride.createdAt ? { createdAt: ride.createdAt } : {}),
             };
             if (current.isHost === next.isHost && current.shareRideLocation === next.shareRideLocation
               && current.code === next.code && sameRegroup(current.regroup, next.regroup)
-              && current.createdAt === next.createdAt) return current;
+              && current.sharedRoute?.setAt === next.sharedRoute?.setAt && current.createdAt === next.createdAt) return current;
             return next;
           });
         }
@@ -298,6 +364,8 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
           // A foreground refresh and the periodic roster check can overlap.
           // A confirmed end invalidates older replies for this membership.
           localRideChange.current += 1;
+          activeRideId.current = null;
+          locationGeneration.current += 1;
           showRideSummary('Your ride has ended');
           setActiveRide(null);
           setRoster([]);
@@ -322,61 +390,128 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRide?.rideId, client, riderId]);
 
+  const rideLocationId = activeRide?.rideId;
+  const viewOnlySupported = Platform.OS === 'ios';
+  const syncRideLocation = viewOnlySupported || shareLocation;
   React.useEffect(() => {
     setRideLocationsUnreachable(false);
-    if (!activeRide?.shareRideLocation) {
+    if (!rideLocationId || !syncRideLocation) {
       setRideLocations([]);
       return;
     }
     let cancelled = false;
+    let foregroundRevision = 0;
     let unreachableTicks = 0;
-    // On a weak signal one update can take longer than the interval. Skip a
-    // tick while the last one is still out, so updates don't pile up on a
-    // slow link and an older reply can't overwrite a newer one.
     let tickInFlight = false;
+    let lastSnapshot: { at: number; generation: number; foreground: number } | undefined;
+    let pendingFix: {
+      generation: number;
+      foreground: number;
+      result: Promise<Location.LocationObject | null>;
+    } | undefined;
+
+    function freshLocations(rows: RideMemberLocation[]): RideMemberLocation[] {
+      const cutoff = Date.now() - RIDE_LOCATION_LAST_SEEN_MS;
+      return rows.filter((row) => row.updatedAt >= cutoff);
+    }
 
     const tick = async () => {
-      if (cancelled || tickInFlight || AppState.currentState !== 'active') return;
+      const generation = locationGeneration.current;
+      const snapshotRevision = locationSnapshotRevision.current;
+      const foreground = foregroundRevision;
+      const current = () => !cancelled && currentAccount.current === account
+        && activeRideId.current === rideLocationId && pendingLeave.current?.rideId !== rideLocationId
+        && generation === locationGeneration.current && foreground === foregroundRevision
+        && AppState.currentState === 'active';
+      const canPublish = () => current() && shareLocationRef.current
+        && !(suspendedLocation.current?.account === account && suspendedLocation.current.rideId === rideLocationId);
+      if (tickInFlight || !current()) return;
       tickInFlight = true;
-      try {
+      if (viewOnlySupported) {
+        setRideLocations((rows) => {
+          const fresh = freshLocations(rows);
+          return fresh.length === rows.length ? rows : fresh;
+        });
+      }
+
+      const readFix = async () => {
         const permission = await Location.getForegroundPermissionsAsync();
-        if (!permission.granted || cancelled) return;
-        const fix = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        if (cancelled) return;
-        const batteryLow = await rideBatteryLow();
-        // A foreground reading can finish after sharing stops, the ride
-        // changes, or the app backgrounds. Recheck before sending the update.
-        if (cancelled || activeRideId.current !== activeRide.rideId || AppState.currentState !== 'active') return;
-        if (rideStats.current.rideId === activeRide.rideId) {
-          const fixPoint = { lat: fix.coords.latitude, lon: fix.coords.longitude, accuracyMeters: fix.coords.accuracy };
-          rideStats.current.trip = recordNavigationTripFix(rideStats.current.trip ?? startNavigationTrip(Date.now()), fixPoint);
-        }
-        let locations: RideMemberLocation[];
-        try {
-          ({ locations } = await client.updateRideLocation(
-            activeRide.rideId,
-            fix.coords.latitude,
-            fix.coords.longitude,
-            batteryLow,
-          ));
-        } catch (error) {
-          // A network failure, timeout or 5xx means the backend is
-          // unreachable; a 4xx is a real answer and doesn't count.
-          if (!(error instanceof ApiError) || error.status >= 500) {
-            unreachableTicks += 1;
-            if (!cancelled && unreachableTicks >= RIDE_UNREACHABLE_TICKS) setRideLocationsUnreachable(true);
+        if (!permission.granted || !canPublish()) return null;
+        return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      };
+      const chooseFix = async () => {
+        if (!canPublish()) return null;
+        if (!viewOnlySupported) return readFix();
+        pendingFix ??= { generation, foreground, result: readFix().catch(() => null) };
+        const request = pendingFix;
+        let timer: ReturnType<typeof setTimeout> | number | undefined;
+        // A slow native fix must not withhold peer markers or start a new
+        // GPS request every tick. A fresh authorized result can publish later.
+        const fix = await Promise.race([
+          request.result,
+          new Promise<undefined>((resolve) => { timer = setTimeout(resolve, IOS_FIX_WAIT_MS); }),
+        ]).finally(() => clearTimeout(timer));
+        if (fix !== undefined && pendingFix === request) pendingFix = undefined;
+        return request.generation === generation && request.foreground === foreground ? fix : null;
+      };
+
+      let requestedSnapshot = false;
+      try {
+        const fix = await chooseFix();
+        if (!current()) return;
+        let snapshot: { locations: RideMemberLocation[] } | undefined;
+        let published = false;
+        if (fix && canPublish()) {
+          const batteryLow = await rideBatteryLow();
+          if (!current()) return;
+          if (canPublish()) {
+            if (rideStats.current.rideId === rideLocationId) {
+              const fixPoint = { lat: fix.coords.latitude, lon: fix.coords.longitude, accuracyMeters: fix.coords.accuracy };
+              rideStats.current.trip = recordNavigationTripFix(rideStats.current.trip ?? startNavigationTrip(Date.now()), fixPoint);
+            }
+            try {
+              requestedSnapshot = true;
+              snapshot = await client.updateRideLocation(rideLocationId, fix.coords.latitude, fix.coords.longitude, batteryLow);
+              published = true;
+            } catch (error) {
+              if (!viewOnlySupported || !(error instanceof ApiError) || error.status !== 403
+                  || (error.body as { error?: unknown } | null)?.error !== 'location_sharing_disabled') throw error;
+              // The server may have revoked publication before our roster refresh.
+            }
           }
-          throw error;
         }
+        if (!snapshot && viewOnlySupported && current()) {
+          requestedSnapshot = true;
+          snapshot = await client.getRideLocations(rideLocationId);
+        }
+        if (!snapshot || !current() || snapshotRevision !== locationSnapshotRevision.current) return;
         unreachableTicks = 0;
-        if (!cancelled) {
-          setRideLocations((current) => sameOrderedRows(current, locations, sameLocation) ? current : locations);
+        const visible = viewOnlySupported && (!published || !canPublish())
+          ? snapshot.locations.filter((row) => row.riderId !== riderId)
+          : snapshot.locations;
+        const locations = viewOnlySupported ? freshLocations(visible) : visible;
+        const now = Date.now();
+        const previousAt = lastSnapshot?.generation === generation && lastSnapshot.foreground === foreground
+          ? lastSnapshot.at : undefined;
+        lastSnapshot = { at: now, generation, foreground };
+        // Recheck the existing announcement on a successful authorized poll
+        // when a peer crosses its age threshold, even if their row is equal.
+        const peerAgedOut = viewOnlySupported && previousAt !== undefined && locations.some(({ riderId: peer, updatedAt }) => (
+          peer !== riderId && previousAt - updatedAt < RIDE_DROPPED_ALERT_MS && now - updatedAt >= RIDE_DROPPED_ALERT_MS
+        ));
+        setRideLocations((rows) => !peerAgedOut && sameOrderedRows(rows, locations, sameLocation) ? rows : locations);
+        setRideLocationsUnreachable(false);
+      } catch (error) {
+        if (!current() || snapshotRevision !== locationSnapshotRevision.current) return;
+        if (viewOnlySupported && error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+          setRideLocations([]);
           setRideLocationsUnreachable(false);
         }
-      } catch {
-        // A missed foreground tick is retried. The backend keeps a member's
-        // last position for 10 minutes (shown as "last seen"), and only while
-        // they are still sharing.
+        // Only network errors and 5xx count. Android still uses the upload.
+        if (requestedSnapshot && (!(error instanceof ApiError) || error.status >= 500)) {
+          unreachableTicks += 1;
+          if (unreachableTicks >= RIDE_UNREACHABLE_TICKS) setRideLocationsUnreachable(true);
+        }
       } finally {
         tickInFlight = false;
       }
@@ -386,13 +521,17 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     const timer = setInterval(tick, RIDE_LOCATION_REFRESH_MS);
     const appStateSubscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') void tick();
+      else if (viewOnlySupported) {
+        foregroundRevision += 1;
+        setRideLocations([]);
+      }
     });
     return () => {
       cancelled = true;
       clearInterval(timer);
       appStateSubscription.remove();
     };
-  }, [activeRide?.rideId, activeRide?.shareRideLocation, client]);
+  }, [account, client, rideLocationId, riderId, syncRideLocation, viewOnlySupported]);
 
   const value = React.useMemo(() => ({
     activeRide,
@@ -406,7 +545,8 @@ export function RideProvider({ children }: { children: React.ReactNode }): React
     shareRideLocation: activeRide?.shareRideLocation === true,
     setRideLocationSharing,
     setRegroupPoint,
-  }), [activeRide, startRide, leaveRide, enableGuestRideVoice, roster, removeRider, rideLocations, rideLocationsUnreachable, setRideLocationSharing, setRegroupPoint]);
+    setSharedRideRoute,
+  }), [activeRide, startRide, leaveRide, enableGuestRideVoice, roster, removeRider, rideLocations, rideLocationsUnreachable, setRideLocationSharing, setRegroupPoint, setSharedRideRoute]);
 
   return <RideContext.Provider value={value}>{children}</RideContext.Provider>;
 }

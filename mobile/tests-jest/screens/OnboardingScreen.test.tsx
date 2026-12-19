@@ -115,7 +115,7 @@ it('walks iPhone riders through map, group ride and sharing without asking for l
   expect(screen.getByText('Group Ride')).toBeTruthy();
   expect(screen.getByText(/host a private ride or join with a code/i)).toBeTruthy();
   expect(screen.getByText('Nearby Voice')).toBeTruthy();
-  expect(screen.getByText(/start directions, then tap nearby while parked to join/i)).toBeTruthy();
+  expect(screen.getByText(/start directions, then tap nearby to join/i)).toBeTruthy();
   expect(screen.getByText(/stays off until you join and ends when your route ends/i)).toBeTruthy();
   expect(screen.getByText('Step 3 of 4')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('onboarding-ride-next'));

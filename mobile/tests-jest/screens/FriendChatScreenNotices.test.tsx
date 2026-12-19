@@ -29,13 +29,11 @@ const mockFriends = {
   socialRevision: 0, typingAtByRider: {},
 };
 const mockNavigation = { navigate: jest.fn(), goBack: jest.fn() };
-let mockLocked = false;
 let mockProvider: NavigationProvider = 'apple_maps';
 
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: 'self', client: mockClient }) }));
 jest.mock('../../src/friends/FriendsContext', () => ({ useFriends: () => mockFriends }));
 jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ navigationProvider: mockProvider }) }));
-jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ lockedForSafety: mockLocked }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (effect: React.EffectCallback) => jest.requireActual<typeof React>('react').useEffect(effect, [effect]),
@@ -56,7 +54,6 @@ const props = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockLocked = false;
   mockProvider = 'apple_maps';
   mockFriends.socialRevision = 0;
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
@@ -165,7 +162,7 @@ test('optimistic message retries reuse the same client ID until acknowledged', a
   expect(mockClient.sendMessage).toHaveBeenLastCalledWith('friend', 'Another message', expect.any(String));
 });
 
-test('retries initial refresh, paginates without dropping messages, and explains a lost conversation', async () => {
+test('retries initial refresh and reports a meeting-point refresh failure', async () => {
   mockClient.getMessages.mockRejectedValueOnce(new Error('offline'));
   await render(<FriendChatScreen {...props} />);
   expect(await screen.findByText(/Couldn’t refresh messages/)).toBeTruthy();
@@ -173,7 +170,12 @@ test('retries initial refresh, paginates without dropping messages, and explains
   mockClient.getHideouts.mockRejectedValueOnce(new Error('offline'));
   await fireEvent.press(screen.getByRole('button', { name: 'Retry loading conversation' }));
   expect(await screen.findByText(/Couldn’t refresh meeting points/)).toBeTruthy();
+  expect(screen.getByText('See you there')).toBeTruthy();
+});
 
+test('retries older messages and merges them without dropping the newest message', async () => {
+  mockClient.getMessages.mockResolvedValueOnce({ messages: [peerMessage], nextCursor: 'older', peerReadThroughMessageId: null });
+  await render(<FriendChatScreen {...props} />);
   const older = () => screen.getByRole('button', { name: 'Load older messages' });
   mockClient.getMessages.mockRejectedValueOnce(new Error('offline'));
   await fireEvent.press(older());
@@ -185,6 +187,15 @@ test('retries initial refresh, paginates without dropping messages, and explains
   const messages = screen.getByTestId('friend-chat-thread');
   await fireEvent(messages, 'contentSizeChange', 10, 100);
   await fireEvent(messages, 'contentSizeChange', 10, 110);
+});
+
+test('a lost conversation disables sending, can refresh, and stays clear on another access loss', async () => {
+  mockClient.getMessages.mockResolvedValueOnce({ messages: [peerMessage], nextCursor: 'older', peerReadThroughMessageId: null });
+  await render(<FriendChatScreen {...props} />);
+  const older = () => screen.getByRole('button', { name: 'Load older messages' });
+  mockClient.getMessages.mockResolvedValueOnce({ messages: [messageFromMe], nextCursor: 'last', peerReadThroughMessageId: 'mine' });
+  await fireEvent.press(older());
+  const messages = screen.getByTestId('friend-chat-thread');
   mockClient.getMessages.mockRejectedValueOnce(new ApiError(403, {}));
   await fireEvent.press(older());
   expect(await screen.findByText('This conversation is no longer available.')).toBeTruthy();
@@ -251,4 +262,62 @@ test('a new social revision refreshes the visible conversation', async () => {
   mockFriends.socialRevision = 1;
   await view.rerender(<FriendChatScreen {...props} />);
   expect(mockClient.getMessages).toHaveBeenCalledTimes(2);
+});
+
+function deferThreadPage() {
+  type Page = Awaited<ReturnType<typeof mockClient.getMessages>>;
+  let finish!: (page: Page) => void;
+  mockClient.getMessages.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  return (messages: Page['messages'], nextCursor: string | null = null) => {
+    finish({ messages, nextCursor, peerReadThroughMessageId: null });
+  };
+}
+
+test('a thread refresh started before acknowledgement cannot erase a sent bubble', async () => {
+  const view = await openThread();
+  const finishOld = deferThreadPage();
+  mockFriends.socialRevision = 1;
+  await view.rerender(<FriendChatScreen {...props} />);
+  await fireEvent.changeText(screen.getByLabelText('Message Jamie'), 'Still here');
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  expect(mockClient.sendMessage).toHaveBeenCalledTimes(1);
+  await act(async () => { finishOld([peerMessage]); });
+  expect(screen.getAllByText('Still here')).toHaveLength(1);
+});
+
+test('thread refresh and pagination from before delete cannot restore the deleted bubble', async () => {
+  mockClient.getMessages.mockResolvedValueOnce({ messages: [peerMessage, messageFromMe], nextCursor: 'older', peerReadThroughMessageId: null });
+  const view = await openThread();
+  const finishHead = deferThreadPage();
+  mockFriends.socialRevision = 1;
+  await view.rerender(<FriendChatScreen {...props} />);
+  const finishOlder = deferThreadPage();
+  await fireEvent.press(screen.getByRole('button', { name: 'Load older messages' }));
+  await fireEvent(screen.getByText('Meet at six'), 'longPress');
+  await choose('Message', 'Delete');
+  expect(screen.queryByText('Meet at six')).toBeNull();
+  await act(async () => { finishOlder([messageFromMe]); finishHead([peerMessage, messageFromMe]); });
+  expect(screen.queryByText('Meet at six')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Load older messages' })).toBeEnabled();
+});
+
+test('switching chats drops deferred results from the previous thread', async () => {
+  const view = await openThread();
+  const finishOld = deferThreadPage();
+  mockFriends.socialRevision = 1;
+  await view.rerender(<FriendChatScreen {...props} />);
+  mockClient.getMessages.mockResolvedValue({
+    messages: [{ ...peerMessage, id: 'other-message', fromRiderId: 'other', text: 'New thread' }],
+    nextCursor: null, peerReadThroughMessageId: null,
+  });
+  try {
+    await view.rerender(<FriendChatScreen {...props} route={{ ...props.route,
+      params: { ...props.route.params, riderId: 'other', displayName: 'Alex' } }} />);
+    expect(await screen.findByText('New thread')).toBeTruthy();
+    await act(async () => { finishOld([peerMessage]); });
+    expect(screen.queryByText('See you there')).toBeNull();
+    expect(mockClient.markMessagesRead).toHaveBeenLastCalledWith('other');
+  } finally {
+    mockClient.getMessages.mockResolvedValue({ messages: [peerMessage], nextCursor: null, peerReadThroughMessageId: null });
+  }
 });

@@ -35,6 +35,7 @@ function loadAudioSession(): AudioSessionModule {
 
 beforeEach(() => {
   mockCalls.length = 0;
+  mockStartAudioSession.mockClear();
   mockStartForegroundService.mockImplementation(async () => { mockCalls.push('fgs:start'); });
   mockStopForegroundService.mockImplementation(async () => { mockCalls.push('fgs:stop'); });
   mockStartAudioSession.mockImplementation(async () => { mockCalls.push('start'); });
@@ -137,3 +138,33 @@ test('a failure to stop the notification is reported when audio stopped cleanly'
   await expect(session.releaseVoiceAudioSession('private-ride')).rejects.toThrow('service gone');
 });
 
+
+test('two callers for the same owner both see an audio setup failure', async () => {
+  const session = loadAudioSession();
+  const first = session.acquireVoiceAudioSession('proximity');
+  const second = session.acquireVoiceAudioSession('proximity');
+  mockStartAudioSession.mockRejectedValueOnce(new Error('interrupted'));
+  await expect(Promise.allSettled([first, second])).resolves.toEqual([
+    { status: 'rejected', reason: new Error('interrupted') },
+    { status: 'rejected', reason: new Error('interrupted') },
+  ]);
+});
+
+test('a failing audio start from an unmounted owner cannot erase its replacement lease', async () => {
+  const session = loadAudioSession();
+  let fail!: (error: Error) => void;
+  let notify!: () => void;
+  const starting = new Promise<void>((resolve) => { notify = resolve; });
+  mockStartAudioSession.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; notify(); }));
+  const old = session.acquireVoiceAudioSession('private-ride');
+  const oldResult = expect(old).rejects.toThrow('interrupted');
+  await starting;
+  const releasing = session.releaseVoiceAudioSession('private-ride');
+  const replacement = session.acquireVoiceAudioSession('private-ride');
+  fail(new Error('interrupted'));
+  await oldResult;
+  await Promise.all([releasing, replacement]);
+  expect(mockStartAudioSession).toHaveBeenCalledTimes(2);
+  await session.releaseVoiceAudioSession('private-ride');
+  expect(mockCalls.slice(-2)).toEqual(['stop', 'fgs:stop']);
+});

@@ -78,7 +78,7 @@ test('a late search cannot replace the active suggestion set', async () => {
   bridge.search = (query) => query === 'old' ? new Promise((resolve) => { late = resolve; }) : Promise.resolve([sample]);
   const api = createMapKitPlaces(bridge);
   const stale = api.suggestPlaces('old', a, 'old');
-  const fresh = await api.suggestPlaces('fresh', a, 'new');
+  const fresh = await api.suggestPlaces('London', a, 'new');
   late([{ ...sample, name: 'Not current' }]);
   assert.deepEqual(await stale, { suggestions: [] });
   const result = await api.placeDetails(fresh.suggestions[0]!.id, 'new');
@@ -285,4 +285,26 @@ test('native iOS repair discovery uses its local text fallback, not the Google p
     async () => { throw new Error('Unexpected server request'); }, undefined, undefined, createMapKitPlaces(bridge));
   assert.equal((await client.searchNearbyPlaces(['car_repair'], a)).places[0]?.name, 'Fixture vehicle repair');
   assert.deepEqual(calls, [['vehicle repair', [], a.lat, a.lon, 5_000]]);
+});
+
+test('typed Apple results retain partials, typos and named remote addresses but drop unrelated returns', async () => {
+  const bridge = fakeNative();
+  bridge.search = async () => [
+    { name: 'Flugplatz Worms', address: 'Worms, Germany', lat: 49.61, lon: 8.37 },
+    { name: 'British Museum', address: 'Great Russell Street, London WC1B 3DG', lat: 51.519, lon: -0.127 },
+    { name: 'Café de Paris', address: '5 Rue de Paris, France', lat: 48.85, lon: 2.35 },
+  ];
+  const api = createMapKitPlaces(bridge);
+  for (const query of ['Zqvzq', 'Zqvzq xqx']) {
+    assert.deepEqual((await api.suggestPlaces(query, a, 'typed')).suggestions, []);
+  }
+  for (const query of ['British Muse', 'Britsh Museum', 'WC1B3DG', 'Great Russell Street']) {
+    assert.deepEqual((await api.suggestPlaces(query, a, 'typed')).suggestions.map(({ name }) => name), ['British Museum']);
+  }
+  const fallback = await api.suggestPlaces('alternate place name', a, 'alias');
+  assert.deepEqual(fallback.suggestions, []);
+  assert.equal((await api.placeDetails(fallback.unconfirmed![0]!.id, 'alias')).place.name, 'Flugplatz Worms');
+  for (const query of ['Flugplatz Worms', 'Cafe de Paris', '5 Rue de Paris']) {
+    assert.equal((await api.suggestPlaces(query, a, 'typed')).suggestions.length, 1);
+  }
 });

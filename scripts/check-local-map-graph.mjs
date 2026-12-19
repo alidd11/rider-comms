@@ -84,7 +84,7 @@ writeFileSync(cliConfig,JSON.stringify({...base, outputDir:join(root,'output-new
   tools:{...base.tools,config:{...base.tools.config,sha256:'0'.repeat(64)}}}));
 assert.throws(()=>execFileSync(process.execPath,[cli,'--plan',cliConfig],{stdio:'pipe'}));
 // Guard against any production import and hidden network/paid-service wiring.
-for (const src of ['../docs/map-beta/preview.mjs','../mobile/src/screens/SettingsScreen.tsx']) {
+for (const src of ['../map-lab/preview.mjs','../mobile/src/screens/SettingsScreen.tsx']) {
   const content=readFileSync(new URL(src,import.meta.url),'utf8');
   assert.doesNotMatch(content,/buildLocalMapGraph|verifyLocalGraphInput/);
 }

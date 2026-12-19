@@ -9,7 +9,7 @@ enforces the mechanical rules on every UI string in `docs/app`,
 - **Contractions, with a curly apostrophe:** Couldn’t, can’t, don’t, isn’t, you’re. Not "Could not", not "don't".
 - **Full stops, not dashes:** "Muted. Tap to unmute.", not "Muted — tap to unmute".
 - **No "please".** Say what to do: "Check your connection and try again."
-- **Name features the same everywhere:** Nearby Voice, Ride Safe, Where to, Your plan.
+- **Name features the same everywhere:** Nearby Voice, Where to, Your plan.
 - **The app doesn't talk about itself:** "Couldn’t send that report", not "Rider Comms couldn’t send that report".
 
 ## Rules for people

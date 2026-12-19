@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Platform, type AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { parseRideHistory, rideHistoryStorageKey } from '@rider-comms/shared';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
@@ -224,7 +224,8 @@ test('a late successful end does not clear or summarise a replacement ride', asy
   };
   const { result } = await renderRide(client);
   await waitFor(() => expect(result.current.activeRide?.rideId).toBe('ride-1'));
-  const ending = result.current.leaveRide();
+  let ending!: Promise<boolean>;
+  await act(async () => { ending = result.current.leaveRide(); });
   await act(async () => { await result.current.startRide({ rideId: 'ride-2', isHost: false }); });
   await act(async () => {
     resolveEnd({});
@@ -290,7 +291,7 @@ test('ticks a location update to the server while ride location sharing is on', 
   const client = {
     getCurrentRide: jest.fn(async () => ({ ride: fakeRide({ shareRideLocation: true }) })),
     updateRideLocation: jest.fn(async () => ({
-      locations: [{ riderId: RIDER_ID, lat: 51.5, lon: -0.1, updatedAt: 0 }],
+      locations: [{ riderId: RIDER_ID, lat: 51.5, lon: -0.1, updatedAt: Date.now() }],
     })),
   };
   const { result } = await renderRide(client);
@@ -322,7 +323,7 @@ test('flags group positions as unreachable after repeated network failures, and 
     getRide: jest.fn(async () => fakeRide({ shareRideLocation: true })),
     updateRideLocation: jest.fn(async () => {
       if (failing) throw new TypeError('Network request failed');
-      return { locations: [{ riderId: RIDER_ID, lat: 51.5, lon: -0.1, updatedAt: 0 }] };
+      return { locations: [{ riderId: RIDER_ID, lat: 51.5, lon: -0.1, updatedAt: Date.now() }] };
     }),
   };
   const { result } = await renderRide(client);
@@ -363,6 +364,7 @@ test('doesn’t treat a 4xx answer as the backend being unreachable', async () =
     getCurrentRide: jest.fn(async () => ({ ride: fakeRide({ shareRideLocation: true }) })),
     getRide: jest.fn(async () => fakeRide({ shareRideLocation: true })),
     updateRideLocation: jest.fn(async () => { throw new ApiError(403, { error: 'location_sharing_disabled' }); }),
+    getRideLocations: jest.fn(async () => ({ locations: [] })),
   };
   const { result } = await renderRide(client);
   for (let tick = 1; tick <= 4; tick += 1) {
@@ -373,12 +375,15 @@ test('doesn’t treat a 4xx answer as the backend being unreachable', async () =
 });
 
 function captureAppState() {
-  const listeners: Array<(state: string) => void> = [];
+  const listeners: Array<(state: AppStateStatus) => void> = [];
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
-    listeners.push(listener as (state: string) => void);
+    listeners.push(listener);
     return { remove: jest.fn() } as never;
   });
-  return (state: string) => listeners.forEach((listener) => listener(state));
+  return (state: AppStateStatus) => {
+    AppState.currentState = state;
+    listeners.forEach((listener) => listener(state));
+  };
 }
 
 test('returning to the app retries a failed restore straight away', async () => {
@@ -652,7 +657,7 @@ test('identical foreground poll responses preserve ride, roster and location ref
   const emit = captureAppState();
   let ride = fakeRide({ shareRideLocation: true, memberIds: [RIDER_ID, 'friend'],
     regroup: { lat: 51.5, lon: -0.1, label: 'Meet', setAt: 1 } });
-  let location = { riderId: 'friend', lat: 51.6, lon: -0.1, updatedAt: 1, batteryLow: false };
+  let location = { riderId: 'friend', lat: 51.6, lon: -0.1, updatedAt: Date.now(), batteryLow: false };
   const getRide = jest.fn(async () => ({ ...ride, memberIds: [...ride.memberIds], regroup: ride.regroup && { ...ride.regroup } }));
   const updateRideLocation = jest.fn(async () => ({ locations: [{ ...location }] }));
   const { result } = await renderRide({ getCurrentRide: async () => ({ ride }), getRide, updateRideLocation });
@@ -668,9 +673,349 @@ test('identical foreground poll responses preserve ride, roster and location ref
   expect(result.current.rideLocations).toBe(before.rideLocations);
 
   ride = { ...ride, memberIds: ['friend', RIDER_ID], regroup: { lat: 51.5, lon: -0.1, label: 'Meet again', setAt: 2 } };
-  location = { ...location, updatedAt: 2, batteryLow: true };
+  location = { ...location, updatedAt: location.updatedAt + 1, batteryLow: true };
   await act(async () => { emit('active'); });
   expect(result.current.roster).toEqual(['friend', RIDER_ID]);
   expect(result.current.activeRide?.regroup?.label).toBe('Meet again');
   expect(result.current.rideLocations).toEqual([location]);
+});
+
+test('a denied optional join choice keeps membership without sending location', async () => {
+  mockRequestForegroundPermissionsAsync.mockResolvedValue({ granted: false });
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride: null })),
+    setRideLocationSharing: jest.fn(),
+    updateRideLocation: jest.fn(),
+  };
+  const { result } = await renderRide(client);
+  await act(async () => {
+    expect(await result.current.startRide({ rideId: 'guest', isHost: false }, true)).toBe(false);
+  });
+  expect(result.current.activeRide).toMatchObject({ rideId: 'guest', shareRideLocation: false });
+  expect(client.setRideLocationSharing).not.toHaveBeenCalled();
+  expect(client.updateRideLocation).not.toHaveBeenCalled();
+});
+
+test('iPhone stops the prepared location while the server is still handling opt-out', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    let finishBattery!: (value: { batteryLevel: number; batteryState: number }) => void;
+    let finishOptOut!: (value: { enabled: boolean }) => void;
+    mockPowerState.mockImplementationOnce(() => new Promise(resolve => { finishBattery = resolve; }));
+    const client = {
+      getCurrentRide: jest.fn(async () => ({ ride: fakeRide({ shareRideLocation: true }) })),
+      updateRideLocation: jest.fn(async () => ({ locations: [] })),
+      setRideLocationSharing: jest.fn(() => new Promise<{ enabled: boolean }>(resolve => { finishOptOut = resolve; })),
+    };
+    const { result } = await renderRide(client);
+    await waitFor(() => expect(finishBattery).toBeDefined());
+    let stopping!: Promise<boolean>;
+    await act(async () => { stopping = result.current.setRideLocationSharing(false); });
+    await act(async () => { finishBattery({ batteryLevel: 0.8, batteryState: 1 }); });
+    expect(client.updateRideLocation).not.toHaveBeenCalled();
+    await act(async () => { finishOptOut({ enabled: false }); expect(await stopping).toBe(true); });
+    expect(result.current.shareRideLocation).toBe(false);
+  } finally {
+    platform.restore();
+  }
+});
+
+test('a permission grant from the previous account cannot enable ride sharing', async () => {
+  let grant!: (value: { granted: boolean }) => void;
+  mockRequestForegroundPermissionsAsync.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+  const oldClient = {
+    getCurrentRide: jest.fn(async () => ({ ride: fakeRide() })),
+    setRideLocationSharing: jest.fn(async () => ({ enabled: true })),
+  };
+  const { result, rerender } = await renderRide(oldClient);
+  await waitFor(() => expect(result.current.activeRide?.rideId).toBe('ride-1'));
+  let enabling!: Promise<boolean>;
+  await act(async () => { enabling = result.current.setRideLocationSharing(true); });
+  mockAuthValue = { riderId: 'other', client: { getCurrentRide: jest.fn(async () => ({ ride: null })) } };
+  await rerender(undefined);
+  await act(async () => { grant({ granted: true }); expect(await enabling).toBe(false); });
+  expect(oldClient.setRideLocationSharing).not.toHaveBeenCalled();
+  expect(result.current.activeRide).toBeNull();
+});
+
+test.each(['sharing off', 'permission denied', 'no fix'] as const)(
+  'iPhone shows authorized peer markers with %s', async (state) => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    if (state === 'permission denied') mockGetForegroundPermissionsAsync.mockResolvedValue({ granted: false });
+    if (state === 'no fix') mockGetCurrentPositionAsync.mockRejectedValueOnce(new Error('fix unavailable'));
+    const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+    const ride = fakeRide({ shareRideLocation: state !== 'sharing off', memberIds: [RIDER_ID, peer.riderId] });
+    const client = {
+      getCurrentRide: jest.fn(async () => ({ ride })),
+      getRide: jest.fn(async () => ride),
+      getRideLocations: jest.fn(async () => ({ locations: [peer] })),
+      updateRideLocation: jest.fn(async () => ({ locations: [] })),
+    };
+    const { result } = await renderRide(client);
+    await waitFor(() => expect(result.current.rideLocations).toEqual([peer]));
+    expect(client.getRideLocations).toHaveBeenCalledTimes(1);
+    expect(client.getRideLocations).toHaveBeenCalledWith('ride-1');
+    expect(mockRequestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    if (state !== 'no fix') expect(mockGetCurrentPositionAsync).not.toHaveBeenCalled();
+    expect(client.updateRideLocation).not.toHaveBeenCalled();
+  },
+);
+
+test('iPhone publishes an available opted-in fix with no duplicate peer request', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+  const ride = fakeRide({ shareRideLocation: true, memberIds: [RIDER_ID, peer.riderId] });
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride })),
+    getRide: jest.fn(async () => ride),
+    getRideLocations: jest.fn(async () => ({ locations: [] })),
+    updateRideLocation: jest.fn(async () => ({ locations: [peer] })),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(result.current.rideLocations).toEqual([peer]));
+  expect(client.updateRideLocation).toHaveBeenCalledTimes(1);
+  expect(client.getRideLocations).not.toHaveBeenCalled();
+});
+
+test('iPhone reads peers while opted-in GPS is still pending without starting another GPS read', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  let gpsStarted!: () => void;
+  let finishFix!: (value: { coords: { latitude: number; longitude: number } }) => void;
+  const readingGps = new Promise<void>((resolve) => { gpsStarted = resolve; });
+  mockGetCurrentPositionAsync.mockImplementationOnce(() => {
+    gpsStarted();
+    return new Promise(resolve => { finishFix = resolve; });
+  });
+  const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+  const ride = fakeRide({ shareRideLocation: true, memberIds: [RIDER_ID, peer.riderId] });
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride })),
+    getRide: jest.fn(async () => ride),
+    getRideLocations: jest.fn(async () => ({ locations: [peer] })),
+    updateRideLocation: jest.fn(async () => ({ locations: [peer] })),
+  };
+  const { result } = await renderRide(client);
+  await act(async () => { await readingGps; });
+  await act(async () => { jest.advanceTimersByTime(5_000); });
+  expect(result.current.rideLocations).toEqual([peer]);
+  await act(async () => { jest.advanceTimersByTime(5_000); });
+  expect(mockGetCurrentPositionAsync).toHaveBeenCalledTimes(1);
+  expect(client.updateRideLocation).not.toHaveBeenCalled();
+  await act(async () => { finishFix({ coords: { latitude: 51.5, longitude: -0.1 } }); });
+  await waitFor(() => expect(client.updateRideLocation).toHaveBeenCalledTimes(1));
+  expect(client.getRideLocations).toHaveBeenCalledTimes(1);
+});
+
+test('iPhone clears private peer markers on background and ignores the interrupted reply', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const emit = captureAppState();
+  const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+  let finishRead!: (value: { locations: typeof peer[] }) => void;
+  const ride = fakeRide({ memberIds: [RIDER_ID, peer.riderId] });
+  const getRideLocations = jest.fn(async (): Promise<{ locations: typeof peer[] }> => ({ locations: [] }))
+    .mockResolvedValueOnce({ locations: [peer] })
+    .mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride }), getRide: async () => ride, getRideLocations });
+  await waitFor(() => expect(result.current.rideLocations).toEqual([peer]));
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  expect(finishRead).toBeDefined();
+  await act(async () => { emit('active'); });
+  expect(getRideLocations).toHaveBeenCalledTimes(2);
+  await act(async () => { emit('background'); finishRead({ locations: [peer] }); });
+  expect(result.current.rideLocations).toEqual([]);
+  await act(async () => { jest.advanceTimersByTime(20_000); });
+  expect(getRideLocations).toHaveBeenCalledTimes(2);
+  await act(async () => { emit('active'); });
+  expect(getRideLocations).toHaveBeenCalledTimes(3);
+  expect(result.current.rideLocations).toEqual([]);
+});
+
+test('iPhone removes peers absent from the authorized snapshot and clears markers on ride access loss', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const emit = captureAppState();
+  const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+  const ride = fakeRide({ memberIds: [RIDER_ID, peer.riderId] });
+  const getRideLocations = jest.fn(async (): Promise<{ locations: typeof peer[] }> => ({ locations: [peer] }))
+    .mockResolvedValueOnce({ locations: [peer] })
+    .mockResolvedValueOnce({ locations: [] })
+    .mockResolvedValueOnce({ locations: [peer] })
+    .mockRejectedValueOnce(new ApiError(403, { error: 'not_member' }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride }), getRide: async () => ride, getRideLocations });
+  await waitFor(() => expect(result.current.rideLocations).toEqual([peer]));
+  await act(async () => { emit('active'); });
+  expect(result.current.rideLocations).toEqual([]);
+  await act(async () => { emit('active'); });
+  expect(result.current.rideLocations).toEqual([peer]);
+  await act(async () => { emit('active'); });
+  expect(result.current.rideLocations).toEqual([]);
+});
+
+test('iPhone discards a pending snapshot when the viewer leaves and joins another ride', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const peer = { riderId: 'old-peer', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+  const nextPeer = { ...peer, riderId: 'new-peer' };
+  let finishRead!: (value: { locations: typeof peer[] }) => void;
+  const ride = fakeRide({ createdBy: peer.riderId });
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride })),
+    getRide: jest.fn(async (rideId: string) => fakeRide({ rideId, createdBy: nextPeer.riderId })),
+    getRideLocations: jest.fn(async (rideId: string): Promise<{ locations: typeof peer[] }> =>
+      rideId === 'ride-1' ? new Promise(resolve => { finishRead = resolve; }) : { locations: [nextPeer] }),
+    leaveRide: jest.fn(async () => ({})),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(finishRead).toBeDefined());
+  await act(async () => { expect(await result.current.leaveRide()).toBe(true); });
+  await act(async () => { await result.current.startRide({ rideId: 'ride-2', isHost: false }); });
+  await waitFor(() => expect(result.current.rideLocations).toEqual([nextPeer]));
+  await act(async () => { finishRead({ locations: [peer] }); });
+  expect(result.current.rideLocations).toEqual([nextPeer]);
+});
+
+test('Android viewer without sharing keeps its existing no-sync behavior', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const emit = captureAppState();
+  const ride = fakeRide();
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride })),
+    getRide: jest.fn(async () => ride),
+    getRideLocations: jest.fn(async () => ({ locations: [] })),
+    updateRideLocation: jest.fn(async () => ({ locations: [] })),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(result.current.activeRide?.rideId).toBe('ride-1'));
+  await act(async () => { emit('active'); jest.advanceTimersByTime(20_000); });
+  expect(client.getRideLocations).not.toHaveBeenCalled();
+  expect(client.updateRideLocation).not.toHaveBeenCalled();
+});
+
+test('iPhone expires cached peer markers while an authorized read is unavailable', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const emit = captureAppState();
+  const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() - 599_000 };
+  const ride = fakeRide({ memberIds: [RIDER_ID, peer.riderId] });
+  const getRideLocations = jest.fn(async (): Promise<{ locations: typeof peer[] }> => {
+    throw new Error('connection unavailable');
+  }).mockResolvedValueOnce({ locations: [peer] });
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride }), getRide: async () => ride, getRideLocations });
+  await waitFor(() => expect(result.current.rideLocations).toEqual([peer]));
+  jest.setSystemTime(Date.now() + 2_000);
+  await act(async () => { emit('active'); });
+  expect(result.current.rideLocations).toEqual([]);
+});
+
+test('iPhone opt-out clears the last broadcast and resumes peer reads without publishing', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const emit = captureAppState();
+  const own = { riderId: RIDER_ID, lat: 51.51, lon: -0.1, updatedAt: Date.now() };
+  const peer = { ...own, riderId: 'friend' };
+  let sharing = true;
+  const ride = () => fakeRide({ shareRideLocation: sharing, memberIds: [RIDER_ID, peer.riderId] });
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride: ride() })),
+    getRide: jest.fn(async () => ride()),
+    updateRideLocation: jest.fn(async () => ({ locations: [own, peer] })),
+    getRideLocations: jest.fn(async () => ({ locations: [own, peer] })),
+    setRideLocationSharing: jest.fn(async () => { sharing = false; return { enabled: false }; }),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(result.current.rideLocations).toEqual([own, peer]));
+  await act(async () => { expect(await result.current.setRideLocationSharing(false)).toBe(true); });
+  expect(result.current.rideLocations).toEqual([]);
+  await act(async () => { emit('active'); });
+  expect(result.current.rideLocations).toEqual([peer]);
+  expect(client.getRideLocations).toHaveBeenCalledTimes(1);
+  expect(client.updateRideLocation).toHaveBeenCalledTimes(1);
+});
+
+
+test('iPhone rechecks an unchanged peer once they age out on a successful poll', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const emit = captureAppState();
+  const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+  const ride = fakeRide({ memberIds: [RIDER_ID, peer.riderId] });
+  const getRideLocations = jest.fn(async () => ({ locations: [{ ...peer }] }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride }), getRide: async () => ride, getRideLocations });
+  await waitFor(() => expect(result.current.rideLocations).toEqual([peer]));
+  const liveRows = result.current.rideLocations;
+  jest.setSystemTime(peer.updatedAt + 119_000);
+  await act(async () => { emit('active'); });
+  expect(result.current.rideLocations).toBe(liveRows);
+  jest.setSystemTime(peer.updatedAt + 120_000);
+  getRideLocations.mockRejectedValueOnce(new Error('Offline'));
+  await act(async () => { emit('active'); });
+  expect(result.current.rideLocations).toBe(liveRows);
+  await act(async () => { emit('active'); });
+  const agedRows = result.current.rideLocations;
+  expect(agedRows).toEqual(liveRows);
+  expect(agedRows).not.toBe(liveRows);
+  await act(async () => { emit('active'); });
+  expect(result.current.rideLocations).toBe(agedRows);
+});
+
+test('iPhone falls back to authorized peer reads if the server revokes publication before the roster refresh', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const peer = { riderId: 'friend', lat: 51.6, lon: -0.11, updatedAt: Date.now() };
+  const ownLocation = { ...peer, riderId: RIDER_ID };
+  const ride = fakeRide({ shareRideLocation: true, memberIds: [RIDER_ID, peer.riderId] });
+  const client = {
+    getCurrentRide: async () => ({ ride }),
+    updateRideLocation: jest.fn(async () => { throw new ApiError(403, { error: 'location_sharing_disabled' }); }),
+    getRideLocations: jest.fn(async () => ({ locations: [peer, ownLocation] })),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(result.current.rideLocations).toEqual([peer]));
+  expect(client.updateRideLocation).toHaveBeenCalledTimes(1);
+  expect(client.getRideLocations).toHaveBeenCalledTimes(1);
+  expect(client.getRideLocations).toHaveBeenCalledWith(ride.rideId);
+  expect(result.current.rideLocationsUnreachable).toBe(false);
+});
+
+const hostRoute = {
+  points: [{ lat: 51.5, lon: -0.1 }, { lat: 51.6, lon: -0.11 }],
+  destination: { lat: 51.6, lon: -0.11, label: 'Cafe' },
+};
+
+test('only the host can publish a route and clear it after the server acknowledges the write', async () => {
+  const published = { ...hostRoute, setAt: 100 };
+  let finishPublish!: (response: { sharedRoute: typeof published }) => void;
+  const setSharedRideRoute = jest.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { finishPublish = resolve; }))
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValueOnce({ sharedRoute: null });
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride: null }), setSharedRideRoute });
+  await act(async () => { await result.current.startRide({ rideId: 'guest', isHost: false, code: 'ABC123' }); });
+  await act(async () => { expect(await result.current.setSharedRideRoute(hostRoute)).toBe(false); });
+  expect(setSharedRideRoute).not.toHaveBeenCalled();
+
+  await act(async () => { await result.current.startRide({ rideId: 'host', isHost: true, code: 'ABC123' }); });
+  let publishing!: Promise<boolean>;
+  await act(async () => { publishing = result.current.setSharedRideRoute(hostRoute); });
+  await act(async () => { expect(await result.current.setSharedRideRoute(null)).toBe(false); });
+  expect(setSharedRideRoute).toHaveBeenCalledTimes(1);
+  expect(setSharedRideRoute).toHaveBeenCalledWith('host', hostRoute);
+  await act(async () => { finishPublish({ sharedRoute: published }); expect(await publishing).toBe(true); });
+  expect(result.current.activeRide?.sharedRoute).toEqual(published);
+
+  await act(async () => { expect(await result.current.setSharedRideRoute(null)).toBe(false); });
+  expect(result.current.activeRide?.sharedRoute).toEqual(published);
+  await act(async () => { expect(await result.current.setSharedRideRoute(null)).toBe(true); });
+  expect(setSharedRideRoute).toHaveBeenLastCalledWith('host', null);
+  expect(result.current.activeRide?.sharedRoute).toBeNull();
+});
+
+test('a host route acknowledged after switching rides never changes the replacement ride', async () => {
+  const published = { ...hostRoute, setAt: 100 };
+  let finishPublish!: (response: { sharedRoute: typeof published }) => void;
+  const { result } = await renderRide({
+    getCurrentRide: async () => ({ ride: null }),
+    setSharedRideRoute: () => new Promise(resolve => { finishPublish = resolve; }),
+  });
+  await act(async () => { await result.current.startRide({ rideId: 'old', isHost: true, code: 'ABC123' }); });
+  let publishing!: Promise<boolean>;
+  await act(async () => { publishing = result.current.setSharedRideRoute(hostRoute); });
+  await act(async () => { await result.current.startRide({ rideId: 'new', isHost: true, code: 'XYZ789' }); });
+  await act(async () => { finishPublish({ sharedRoute: published }); expect(await publishing).toBe(false); });
+  expect(result.current.activeRide).toMatchObject({ rideId: 'new' });
+  expect(result.current.activeRide?.sharedRoute).toBeUndefined();
 });

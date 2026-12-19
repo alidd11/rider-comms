@@ -70,7 +70,15 @@ Allowed open-basemap layers need provenance and licences:
 - OSRM GeoJSON route response: https://project-osrm.org/docs/v26.6.1/http.html
 
 
-## Admin beta launch — draft only
+## Browser Map beta retirement
+
+The native Settings launcher and public browser preview are removed in the
+retirement candidate. The shipped Apple and Google Maps surfaces are
+independent of that preview. Experimental MapLibre remains a developer-only
+research fixture in `map-lab/`; a native experimental renderer is outside
+this retirement. The sections below record the former launcher and findings.
+
+## Former admin beta launcher — historical
 - Under Map & navigation, admins have a server-verified entry after `GET /admin/me` returns `role: "admin"`; support/moderator/analyst and unreachable sessions fail closed. Re-check at tap to handle role revocation.
 - The PWA navigates to `docs/map-beta/`; the native build launches that same stand-alone beta in the system browser. MapLibre Native is not installed yet. Both provide a return to classic map. This is a **map-only preview, not an in-app routing mode**; Google Directions/Places, rider positions, overlays and active navigation are untouched.
 - The static preview URL is accessible by direct link because it serves public OSM data only; the **button is admin-only**, not the static public geography. Never add confidential rider/admin data there.

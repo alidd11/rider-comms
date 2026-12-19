@@ -1,5 +1,5 @@
 import { ensureMigrated, getPool } from './db.ts';
-import { DEFAULT_PUBLIC_APP_URL, sendOperationalEmail } from './email.ts';
+import { sendOperationalEmail } from './email.ts';
 import { roleCan } from './staffRoles.ts';
 import type { StaffRole } from './staffRoles.ts';
 
@@ -84,7 +84,7 @@ export function digestLines(role: StaffRole, work: WorkSnapshot): string[] {
 }
 
 const dayKey = (now: number) => new Date(now).toISOString().slice(0, 10);
-const hubLink = () => new URL('admin.html', process.env.PUBLIC_APP_URL || DEFAULT_PUBLIC_APP_URL).toString();
+const STAFF_HUB_URL = 'https://staff.btslabs.co.uk/staff/';
 
 type Recipient = {
   rider_id: string; email: string; is_admin: boolean; role: StaffRole | null;
@@ -117,7 +117,7 @@ export async function runStaffAlerts(now = Date.now(), send: Send = sendOperatio
       // Mark the day first so a slow or failed send is never repeated within it.
       await pool.query('UPDATE staff_alert_prefs SET last_digest_day = $2 WHERE rider_id = $1', [row.rider_id, today]);
       if (lines.length && await send(row.email, `Rider Comms Staff Hub: ${lines.length === 1 ? lines[0] : 'work waiting'}`,
-        ['Waiting in the Staff Hub this morning:', '', ...lines.map((line) => '• ' + line), '', hubLink(), '',
+        ['Waiting in the Staff Hub this morning:', '', ...lines.map((line) => '• ' + line), '', STAFF_HUB_URL, '',
           'You can turn this email off from Email alerts in the Staff Hub.'].join('\n'))) sent += 1;
     }
     if (row.urgent_alerts && roleCan(role, 'view_cases')) {
@@ -128,7 +128,7 @@ export async function runStaffAlerts(now = Date.now(), send: Send = sendOperatio
       const count = Number(fresh[0]?.count ?? 0);
       await pool.query('UPDATE staff_alert_prefs SET last_urgent_at = $2 WHERE rider_id = $1', [row.rider_id, now]);
       if (count && await send(row.email, `Rider Comms Staff Hub: ${plural(count, 'new urgent case')}`,
-        [`${plural(count, 'urgent case has', 'urgent cases have')} been opened since your last alert.`, '', hubLink() + '#cases', '',
+        [`${plural(count, 'urgent case has', 'urgent cases have')} been opened since your last alert.`, '', STAFF_HUB_URL + '#cases', '',
           'You can turn these emails off from Email alerts in the Staff Hub.'].join('\n'))) sent += 1;
     }
   }

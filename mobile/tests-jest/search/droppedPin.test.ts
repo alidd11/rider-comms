@@ -8,7 +8,6 @@ test('a dropped pin is a place named for what it is, at its coordinates', () => 
 });
 
 test('a pin is dropped only on a parked map', () => {
-  expect(canDropPin(false, false)).toBe(true);
-  expect(canDropPin(true, false)).toBe(false);
-  expect(canDropPin(false, true)).toBe(false);
+  expect(canDropPin(false)).toBe(true);
+  expect(canDropPin(true)).toBe(false);
 });

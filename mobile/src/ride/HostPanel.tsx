@@ -21,10 +21,10 @@ import { useAuth } from '../auth/AuthContext';
 import { RIDE_HERO_IMAGE } from '../brandAssets';
 import { colors, spacing, radii, type, elevation, MIN_TOUCH_TARGET, pressedFeedback } from '../theme';
 import { useRide } from './RideContext';
+import { RideLocationChoice, showRideLocationUnavailable } from './RideLocationChoice';
 import { RideRoster } from './RideRoster';
 import { RecentRides } from './RecentRides';
 import { buildRideInviteLink, isCompleteRideCode, normalizeRideCodeInput } from './rideInvite';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { haptics } from '../haptics';
 
 
@@ -36,6 +36,7 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
   const heroHeight = viewportHeight <= 760 ? 124 : viewportHeight >= 820 ? 152 : 136;
   const { startRide } = useRide();
   const { client } = useAuth();
+  const [shareOnJoin, setShareOnJoin] = React.useState(false);
   const [code, setCode] = React.useState(inviteCode ?? '');
   const [loading, setLoading] = React.useState(false);
   const joinInFlight = React.useRef(false);
@@ -58,9 +59,8 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
     setError(null);
     try {
       const { rideId } = await client.joinRide(code);
-      // Location sharing is chosen inside the ride, once the rider can see
-      // who is in it; it always starts off.
-      await startRide({ rideId, code, isHost: false }, false);
+      const sharing = await startRide({ rideId, code, isHost: false }, shareOnJoin);
+      if (shareOnJoin && sharing === false) showRideLocationUnavailable();
     } catch (err) {
       // The code stays in the field so the rider can fix one character.
       if (err instanceof ApiError && err.status === 429) setError('Too many attempts. Wait a moment and try again.');
@@ -72,27 +72,28 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
       joinInFlight.current = false;
       setLoading(false);
     }
-  }, [client, code, startRide]);
+  }, [client, code, shareOnJoin, startRide]);
 
+  const ios = Platform.OS === 'ios';
   const complete = isCompleteRideCode(code);
   const canSubmit = !loading && complete;
 
   return (
     <View style={styles.joinScreen}>
-      <StatusBar barStyle="light-content" />
+      {ios ? null : <StatusBar barStyle="light-content" />}
       <RideHeader topInset={insets.top} onBack={onBack} backToMenu={backToMenu} />
       <ScrollView
         testID="ride-content-scroll"
         alwaysBounceVertical={false}
         alwaysBounceHorizontal={false}
         overScrollMode="auto"
-        style={styles.joinScreen}
-        contentContainerStyle={[styles.joinScroll, { paddingBottom: insets.bottom + 20 }]}
+        style={ios ? styles.activeScroll : styles.joinScreen}
+        contentContainerStyle={[ios ? styles.activePanel : styles.joinScroll, { paddingBottom: insets.bottom + (ios ? spacing.lg : 20) }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="never"
       >
-        <ImageBackground
+        {ios ? null : <ImageBackground
           source={RIDE_HERO_IMAGE}
           style={[styles.hero, { height: heroHeight }]}
           imageStyle={styles.heroImage}
@@ -103,11 +104,11 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
             <Text style={styles.heroTitle}>Start or join a ride</Text>
             <Text style={styles.heroDescription}>Share a six-character code to invite riders.</Text>
           </View>
-        </ImageBackground>
+        </ImageBackground>}
 
-        <View style={styles.joinBody}>
+        <View style={ios ? styles.iosRideBody : styles.joinBody}>
           <View style={styles.card}>
-            <Text style={styles.cardKicker}>01 / JOIN</Text>
+            {ios ? null : <Text style={styles.cardKicker}>01 / JOIN</Text>}
             <Text style={styles.cardTitle} accessibilityRole="header">Join a ride</Text>
             <Text style={styles.cardBody}>Enter the six-character code from your host.</Text>
             <Pressable
@@ -155,6 +156,7 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
             {error ? (
               <RiderStatusBanner tone="error" message={error} />
             ) : null}
+            {ios ? <RideLocationChoice value={shareOnJoin} onChange={setShareOnJoin} disabled={loading} /> : null}
             <Pressable accessibilityRole="button"
               accessibilityLabel={loading ? 'Joining ride' : 'Join ride'}
               accessibilityHint={complete ? undefined : 'Enter all six characters of the code first'}
@@ -179,9 +181,9 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.cardKicker}>02 / HOST</Text>
-            <Text style={styles.cardTitle} accessibilityRole="header">Start a ride</Text>
-            <Text style={styles.cardBody}>Create a group and invite your friends with a code.</Text>
+            {ios ? null : <Text style={styles.cardKicker}>02 / HOST</Text>}
+            <Text style={styles.cardTitle} accessibilityRole="header">{ios ? 'Host a ride' : 'Start a ride'}</Text>
+            {ios ? null : <Text style={styles.cardBody}>Create a group and invite your friends with a code.</Text>}
             <Pressable accessibilityRole="button"
               accessibilityLabel="Start a ride"
               accessibilityHint="Create a private ride and invite your friends"
@@ -203,7 +205,7 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
 /** Live-location consent for the ride the rider is in: chosen here, where
  * they can see who is in the ride, rather than before joining. */
 function RideLocationSharing(): React.JSX.Element {
-  const { shareRideLocation, setRideLocationSharing } = useRide();
+  const { shareRideLocation, setRideLocationSharing, rideLocationsUnreachable } = useRide();
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
 
@@ -240,6 +242,9 @@ function RideLocationSharing(): React.JSX.Element {
           accessibilityLabel="Share my location with this ride"
         />
       </View>
+      {rideLocationsUnreachable ? (
+        <RiderStatusBanner tone="warning" message="Can’t reach Rider Comms. Group positions are out of date." />
+      ) : null}
       {failed ? (
         <RiderStatusBanner tone="error" message="Couldn’t change location sharing. Try again." />
       ) : null}
@@ -251,7 +256,6 @@ function RideLocationSharing(): React.JSX.Element {
  * and Copy / Share. Anyone in the ride can invite; locked while moving. */
 function RideTicket(): React.JSX.Element {
   const { activeRide, roster } = useRide();
-  const { lockedForSafety } = useMovementSafety();
   const [copied, setCopied] = React.useState(false);
   const copiedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   React.useEffect(() => () => {
@@ -259,7 +263,7 @@ function RideTicket(): React.JSX.Element {
   }, []);
   const code = activeRide?.code ?? null;
   const riders = `${roster.length} ${roster.length === 1 ? 'rider' : 'riders'}`;
-  const disabled = !code || lockedForSafety;
+  const disabled = !code;
 
   const copy = async () => {
     if (!code) return;
@@ -279,7 +283,7 @@ function RideTicket(): React.JSX.Element {
   };
 
   return (
-    <View style={styles.ticket} testID="ride-ticket">
+    <View style={Platform.OS === 'ios' ? styles.card : styles.ticket} testID="ride-ticket">
       <View style={styles.ticketStatus}>
         <View style={styles.liveChip}>
           <View style={styles.liveDot} />
@@ -323,12 +327,43 @@ function RideTicket(): React.JSX.Element {
 /** The active ride: the ticket, location consent, and everyone in the ride
  * by name, with report/block on each other rider and (for the host) a
  * confirmed remove. */
+function SharedRideRouteCard(): React.JSX.Element | null {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { activeRide, setSharedRideRoute } = useRide();
+  const [clearing, setClearing] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const route = activeRide?.sharedRoute;
+  if (Platform.OS !== 'ios' || !route) return null;
+  const label = route.destination.label || 'Group Ride destination';
+  return (
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.cardTitle}>Shared route</Text>
+      <Text style={styles.cardBody}>{label}</Text>
+      <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={() => navigation.navigate('Tabs', {
+        screen: 'Map', params: { segment: 'public', at: Date.now(), ...route.destination, label },
+      })}>
+        <Text style={styles.primaryButtonText}>View route on map</Text>
+      </Pressable>
+      {activeRide.isHost ? <Pressable accessibilityRole="button" disabled={clearing} accessibilityState={{ busy: clearing, disabled: clearing }}
+        onPress={() => {
+          setClearing(true);
+          setFailed(false);
+          void setSharedRideRoute(null).then((ok) => { setFailed(!ok); }).finally(() => setClearing(false));
+        }} style={[styles.ticketButton, styles.ticketButtonSecondary]}>
+        <Text style={styles.cardBody}>{clearing ? 'Clearing route…' : 'Clear shared route'}</Text>
+      </Pressable> : null}
+      {failed ? <RiderStatusBanner tone="error" message="Couldn’t clear the shared route. Try again." /> : null}
+    </View>
+  );
+}
+
 function ActiveRide({ isHost }: { isHost: boolean }): React.JSX.Element {
   const { roster } = useRide();
   return (
-    <View style={styles.form}>
+    <View style={Platform.OS === 'ios' ? styles.iosRideBody : styles.form}>
       <RideTicket />
       <RideLocationSharing />
+      <SharedRideRouteCard />
       <Text style={styles.sectionLabel}>Riders ({roster.length})</Text>
       {isHost ? null : <Text style={styles.cardBody}>Only the host can add or remove riders.</Text>}
       <RideRoster canRemove={isHost} />
@@ -378,6 +413,7 @@ const styles = StyleSheet.create({
   backToMap: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   joinScroll: { flexGrow: 1, backgroundColor: colors.background },
   joinBody: { gap: spacing.md, paddingHorizontal: 20, paddingTop: spacing.md },
+  iosRideBody: { gap: spacing.md, paddingTop: spacing.md, paddingHorizontal: spacing.lg },
   activeScroll: { flex: 1, backgroundColor: colors.background },
   activePanel: { flexGrow: 1 },
   form: { flexGrow: 1, gap: spacing.md, paddingTop: spacing.sm, paddingHorizontal: spacing.lg },

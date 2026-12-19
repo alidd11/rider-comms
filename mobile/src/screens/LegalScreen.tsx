@@ -5,8 +5,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation';
 import { colors, MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../theme';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
-import { RideSafeSurface } from '../safety/RideSafeSurface';
 import { openPublicLegalLink } from '../openPublicLegalLink';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Legal'>;
@@ -25,12 +23,7 @@ const links: Array<{ label: string; page: Parameters<typeof openPublicLegalLink>
   { label: 'Contact support', page: 'support', icon: 'help-buoy-outline' },
 ];
 
-export function LegalScreen(props: Props): React.JSX.Element {
-  const { lockedForSafety } = useMovementSafety();
-  return lockedForSafety ? <RideSafeSurface /> : <LegalScreenContent {...props} />;
-}
-
-function LegalScreenContent({ navigation }: Props): React.JSX.Element {
+export function LegalScreen({ navigation }: Props): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const ios = Platform.OS === 'ios';
   return <View style={styles.container}>

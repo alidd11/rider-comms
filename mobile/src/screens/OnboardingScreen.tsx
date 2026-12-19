@@ -119,7 +119,7 @@ const IPHONE_TOUR = [
       ['Group Ride', 'Open Group Ride from the map to host a private ride or join with a code.'],
       ['Ride voice', 'Turn on voice in the ride controls. You decide when to mute or unmute.'],
       ['Nearby Voice', Platform.OS === 'ios'
-        ? 'Start directions, then tap Nearby while parked to join. It stays off until you join and ends when your route ends.'
+        ? 'Start directions, then tap Nearby to join. It stays off until you join and ends when your route ends.'
         : 'Go live only when you want to talk with riders near you. It’s separate from your private ride.'],
     ],
   },

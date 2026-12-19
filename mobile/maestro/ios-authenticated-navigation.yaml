@@ -1,0 +1,110 @@
+appId: com.ridercomms.app
+---
+- runFlow: ios-open-menu.yaml
+- takeScreenshot: authenticated-menu-first-open
+- scrollUntilVisible:
+    element:
+      id: ^menu-ride$
+    direction: DOWN
+- tapOn:
+    id: ^menu-ride$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^ride-back$
+    timeout: 30000
+- takeScreenshot: authenticated-ride
+- waitForAnimationToEnd
+- tapOn:
+    id: ^ride-back$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^close-menu$
+    timeout: 30000
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element:
+      id: ^menu-friends$
+    direction: DOWN
+- tapOn:
+    id: ^menu-friends$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^friends-back-to-menu$
+    timeout: 30000
+- takeScreenshot: authenticated-friends
+- extendedWaitUntil:
+    notVisible: "Ready for Apple Intelligence.*"
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn:
+    id: ^friends-back-to-menu$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^close-menu$
+    timeout: 30000
+- takeScreenshot: authenticated-menu
+- scrollUntilVisible:
+    element:
+      id: ^menu-settings$
+    direction: DOWN
+- tapOn:
+    id: ^menu-settings$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^settings-root-scroll$
+    timeout: 30000
+- assertVisible: "General(,.*)?"
+- takeScreenshot: authenticated-settings
+- scrollUntilVisible:
+    element:
+      id: ^settings-open-account$
+    direction: DOWN
+- tapOn:
+    id: ^settings-open-account$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^settings-title-account$
+    timeout: 30000
+- takeScreenshot: authenticated-account
+- scrollUntilVisible:
+    element:
+      id: ^settings-open-devices$
+    direction: DOWN
+- tapOn:
+    id: ^settings-open-devices$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^settings-title-devices$
+    timeout: 30000
+- takeScreenshot: authenticated-devices
+- waitForAnimationToEnd
+- tapOn:
+    id: ^settings-close$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^settings-root-scroll$
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn:
+    text: "^Go back(,.*)?$"
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^close-menu$
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn:
+    id: ^close-menu$
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      id: ^open-menu$
+    timeout: 30000

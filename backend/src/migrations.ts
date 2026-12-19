@@ -1994,4 +1994,8 @@ export const MIGRATIONS: Migration[] = [
         CHECK (sign_in_method IN ('password', 'apple', 'passkey'));
     `,
   },
+  {
+    name: '0117_private_ride_route',
+    sql: 'ALTER TABLE rides ADD COLUMN IF NOT EXISTS shared_route JSONB;',
+  },
 ];

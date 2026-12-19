@@ -112,3 +112,20 @@ test.each([false, true])('Group Ride status exactly matches the iPhone control s
   expect(opacity).toBe(1);
   expect(status).toEqual(control);
 });
+
+test('the iPhone Locate tile keeps the route-options hold and VoiceOver action separate from a tap', async () => {
+  const centre = jest.fn(), options = jest.fn();
+  const view = await render(<IOSMapControlTile accessibilityLabel="Re-centre" accessibilityState={{ busy: true }}
+    onPress={centre} onLongPress={options}
+    accessibilityActions={[{ name: 'longpress', label: 'Open route options' }]}
+    onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'longpress') options(); }}>
+    {() => null}
+  </IOSMapControlTile>);
+  const locate = view.getByRole('button', { name: 'Re-centre' });
+  await fireEvent(locate, 'longPress');
+  await fireEvent(locate, 'accessibilityAction', { nativeEvent: { actionName: 'longpress' } });
+  expect(options).toHaveBeenCalledTimes(2);
+  expect(centre).not.toHaveBeenCalled();
+  await fireEvent.press(locate);
+  expect(centre).toHaveBeenCalledTimes(1);
+});
