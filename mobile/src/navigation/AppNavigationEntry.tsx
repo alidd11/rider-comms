@@ -7,7 +7,7 @@ import { AuthSplash } from '../auth/AuthContext';
 import { parseNavigationLink } from '../navigationLinks';
 import { OnboardingScreen, ONBOARDING_COMPLETED_KEY } from '../screens/OnboardingScreen';
 import { colors, spacing, type as typography } from '../theme';
-import { ANDROID_LAUNCH_URL_DEADLINE_MS, IOS_LAUNCH_URL_DEADLINE_MS, STARTUP_STORAGE_DEADLINE_MS, withNativeDeadline } from './startupDeadline';
+import { ANDROID_LAUNCH_URL_DEADLINE_MS, IOS_LAUNCH_URL_DEADLINE_MS, STARTUP_STORAGE_DEADLINE_MS, StartupDeadlineError, withNativeDeadline } from './startupDeadline';
 import type { RootStackParamList } from './index';
 
 const linking: LinkingOptions<RootStackParamList> = {
@@ -27,12 +27,25 @@ const linking: LinkingOptions<RootStackParamList> = {
   },
 };
 
+type StartupPhase = 'onboarding-done' | 'link-started' | 'link-resolved' | 'link-timeout' | 'link-failed' | 'navigation-ready';
+
+// Diagnostic builds opt in explicitly. Never log URLs or route parameters.
+function traceIOSStartup(phase: StartupPhase): void {
+  if (Platform.OS === 'ios' && process.env.EXPO_PUBLIC_TRACE_IOS_STARTUP === '1') {
+    console.info(`[RiderComms startup] ${phase} ${Date.now()}`);
+  }
+}
+
 const iosLinking: LinkingOptions<RootStackParamList> = {
   ...linking,
   getInitialURL: async () => {
+    traceIOSStartup('link-started');
     try {
-      return await withNativeDeadline(Linking.getInitialURL(), IOS_LAUNCH_URL_DEADLINE_MS);
-    } catch {
+      const url = await withNativeDeadline(Linking.getInitialURL(), IOS_LAUNCH_URL_DEADLINE_MS);
+      traceIOSStartup('link-resolved');
+      return url;
+    } catch (error) {
+      traceIOSStartup(error instanceof StartupDeadlineError ? 'link-timeout' : 'link-failed');
       // A failed native launch-link lookup must not prevent normal Map entry.
       return null;
     }
@@ -43,6 +56,8 @@ const androidLinking: LinkingOptions<RootStackParamList> = {
   ...linking,
   getInitialURL: () => withNativeDeadline(Linking.getInitialURL(), ANDROID_LAUNCH_URL_DEADLINE_MS).catch(() => null),
 };
+
+const traceNavigatorReady = () => traceIOSStartup('navigation-ready');
 
 export function AppNavigationContainer({ navigationRef, theme, children }: {
   navigationRef?: NavigationContainerRefWithCurrent<RootStackParamList>;
@@ -56,6 +71,7 @@ export function AppNavigationContainer({ navigationRef, theme, children }: {
       ref={navigationRef}
       theme={theme}
       linking={ios ? iosLinking : androidLinking}
+      onReady={ios ? traceNavigatorReady : undefined}
       fallback={<AuthSplash testID="startup-navigation-splash" />}
     >
       {children}
@@ -85,6 +101,9 @@ export function OnboardingGate({ children }: { children: React.ReactNode }): Rea
       </Pressable>
     </View>;
   }
-  if (!completed) return <OnboardingScreen onDone={() => setCompleted(true)} />;
+  if (!completed) return <OnboardingScreen onDone={() => {
+    traceIOSStartup('onboarding-done');
+    setCompleted(true);
+  }} />;
   return <>{children}</>;
 }

@@ -69,6 +69,22 @@ test('iPhone Continue displays the first Map route when the native launch URL ne
   expect(screen.queryByText('Loading Rider Comms')).toBeNull();
 });
 
+test('iPhone writes only opt-in startup phases', async () => {
+  const flag = process.env.TEST_IOS_STARTUP_EXPECTED === '1';
+  const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+  jest.useFakeTimers();
+  jest.spyOn(Linking, 'getInitialURL').mockImplementation(() => new Promise(() => {}));
+  await render(<Fixture />);
+  for (const id of ['onboarding-get-started', 'onboarding-map-next', 'onboarding-ride-next', 'onboarding-continue']) {
+    await fireEvent.press(screen.getByTestId(id));
+  }
+  await act(async () => { await jest.advanceTimersByTimeAsync(IOS_LAUNCH_URL_DEADLINE_MS); });
+  expect(screen.getByTestId('drawer-home')).toBeTruthy();
+  const phases = flag ? ['onboarding-done', 'link-started', 'link-timeout', 'navigation-ready'] : [];
+  expect(info.mock.calls.filter(([line]) => typeof line === 'string' && line.startsWith('[RiderComms startup] ')))
+    .toEqual(phases.map((phase) => [expect.stringMatching(new RegExp(`^\\[RiderComms startup\\] ${phase} [0-9]{13}$`))]));
+});
+
 test('iPhone shows Map when the native launch URL lookup rejects', async () => {
   await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true');
   jest.spyOn(Linking, 'getInitialURL').mockRejectedValue(new Error('Native linking unavailable'));

@@ -69,6 +69,7 @@ jobs:
         # during the cold-relaunch test. No distribution credentials are used.
         env:
           EXPO_PUBLIC_API_URL: https://backend-production-7fa0.up.railway.app
+          EXPO_PUBLIC_TRACE_IOS_STARTUP: "${{ github.event_name == 'pull_request' && github.event.pull_request.number == 721 && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}"
         run: |
           if ! xcodebuild \
             -workspace RiderComms.xcworkspace \
@@ -149,6 +150,7 @@ jobs:
         id: ios-maestro
         env:
           # Hosted simulators can take minutes to start Maestro's driver.
+          TRACE_IOS_STARTUP: "${{ github.event_name == 'pull_request' && github.event.pull_request.number == 721 && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}"
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
           TEST_USERNAME: ${{ steps.test-account.outputs.username }}
           TEST_PASSWORD: ${{ steps.test-account.outputs.password }}
@@ -175,6 +177,25 @@ jobs:
           PY
           }
           mkdir -p maestro-ios-artifacts
+          if [ "$TRACE_IOS_STARTUP" = 1 ]; then
+            # Info logs may not be persisted by iOS. Stream only the startup
+            # marker while Maestro is running, and print allow-listed fields.
+            trace_raw="$(mktemp)"
+            xcrun simctl spawn booted log stream --level info --style compact \
+              --predicate 'process == "RiderComms" AND eventMessage CONTAINS "[RiderComms startup]"' > "$trace_raw" 2>/dev/null &
+            trace_pid=$!
+            finish_startup_trace() {
+              kill "$trace_pid" 2>/dev/null || true
+              wait "$trace_pid" 2>/dev/null || true
+              echo "::group::iOS startup phases"
+              grep -Eo '\[RiderComms startup\][[:space:]]+(onboarding-done|link-started|link-resolved|link-timeout|link-failed|navigation-ready)[[:space:]]+[0-9]{13}([^0-9]|$)' "$trace_raw" \
+                | grep -Eo '\[RiderComms startup\][[:space:]]+(onboarding-done|link-started|link-resolved|link-timeout|link-failed|navigation-ready)[[:space:]]+[0-9]{13}' \
+                || echo "No startup phase markers captured"
+              echo "::endgroup::"
+              rm -f "$trace_raw"
+            }
+            trap finish_startup_trace EXIT
+          fi
           set +e
           # Only Maestro's XCTest transport failure may get a second attempt.
           # Never retry a normal UI assertion or product regression: they
