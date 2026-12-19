@@ -94,4 +94,51 @@ describe('private ride HTTP authorization and location privacy', {
     assert.equal((await authenticatedFetch(ctx, host, path, { method: 'DELETE' })).status, 200);
     assert.equal((await locations(host)).status, 404, 'ended ride cannot disclose coordinates');
   });
+
+  it('persists a host route for current members only and supports replacement, rejoin and clear', async () => {
+    const host = 'route-fixture-host';
+    const guest = 'route-fixture-guest';
+    const outside = 'route-fixture-outside';
+    const store = new RideStore();
+    const { ride, codeRecord } = await store.createRide(host);
+    const path = '/rides/' + encodeURIComponent(ride.id);
+    const put = (rider: string, body: object) =>
+      authenticatedFetch(ctx, rider, path + '/route', { method: 'PUT', body: JSON.stringify(body) });
+    const route = {
+      points: [{ lat: 51.48, lon: -0.12 }, { lat: 51.5, lon: -0.1 }],
+      destination: { lat: 51.5, lon: -0.1, label: 'Fixture road' },
+    };
+    assert.equal((await store.joinRide(codeRecord.code, guest)).ok, true);
+    assert.equal((await put(guest, route)).status, 403);
+    assert.equal((await put(outside, route)).status, 404);
+    assert.equal((await put(host, { ...route, points: [{ lat: 91, lon: 1 }, route.points[1]] })).status, 400);
+    assert.equal((await put(host, { ...route, points: Array.from({ length: 601 }, () => route.points[0]) })).status, 400);
+    const saved = await put(host, route);
+    assert.equal(saved.status, 200);
+    const body = await saved.json() as { sharedRoute: typeof route & { setAt: number } };
+    assert.deepEqual(body.sharedRoute, { ...route, setAt: body.sharedRoute.setAt });
+    assert.equal((await authenticatedFetch(ctx, outside, path)).status, 404);
+    const memberSnapshot = async (rider: string) => {
+      const response = await authenticatedFetch(ctx, rider, path);
+      assert.equal(response.status, 200);
+      return response.json() as Promise<{ sharedRoute: typeof body.sharedRoute | null }>;
+    };
+    assert.deepEqual((await memberSnapshot(guest)).sharedRoute, body.sharedRoute);
+    assert.equal((await authenticatedFetch(ctx, guest, path + '/leave', { method: 'POST' })).status, 200);
+    assert.equal((await authenticatedFetch(ctx, guest, path)).status, 404);
+    assert.equal((await store.joinRide(codeRecord.code, guest)).ok, true);
+    const current = await authenticatedFetch(ctx, guest, '/rides/current');
+    assert.deepEqual((await current.json() as { ride: { sharedRoute: object } }).ride.sharedRoute, body.sharedRoute);
+    const replacement = { ...route, destination: { ...route.destination, label: 'New fixture road' } };
+    assert.equal((await put(host, replacement)).status, 200);
+    assert.equal((await memberSnapshot(guest)).sharedRoute?.destination.label, replacement.destination.label);
+    assert.equal((await postJson(ctx, host, '/blocks', { riderId: guest })).status, 200);
+    assert.equal((await memberSnapshot(guest)).sharedRoute, null);
+    assert.equal((await authenticatedFetch(ctx, guest, path + '/route', { method: 'DELETE' })).status, 403);
+    assert.equal((await authenticatedFetch(ctx, host, path + '/route', { method: 'DELETE' })).status, 200);
+    assert.equal((await memberSnapshot(host)).sharedRoute, null);
+    assert.equal((await authenticatedFetch(ctx, host, path, { method: 'DELETE' })).status, 200);
+    assert.equal((await authenticatedFetch(ctx, guest, path)).status, 404);
+  });
+
 });

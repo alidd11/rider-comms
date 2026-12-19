@@ -130,7 +130,6 @@ interface Props {
   setSelectedPlace: jest.Mock;
   setNavigationTarget: jest.Mock;
   setSelectedHazardId: jest.Mock;
-  lockedForStopEditing?: boolean;
   navigationBannerHeight?: number;
   routeAvoidance?: { highways: boolean; tolls: boolean; ferries: boolean };
 }
@@ -179,7 +178,6 @@ async function renderNavigation(overrides: Partial<Props> = {}) {
         p.setSelectedHazardId,
         p.routeAvoidance,
         true,
-        p.lockedForStopEditing,
         p.mode,
       );
       const { navigationRoadAlerts } = useNavigationSummary(navigation.activeRoute, navigation.navigationStepIndex,
@@ -327,6 +325,7 @@ test('a GPS fix updates location, accuracy and speed', async () => {
   expect(props.setCurrentLocation).toHaveBeenLastCalledWith(expect.objectContaining({ accuracyMeters: 5 }));
   expect(result.current.navigationSpeedMps).toBe(7.5);
 
+  await act(async () => { jest.advanceTimersByTime(1); });
   await sendFix(51.5006, -0.1, -1);
   expect(result.current.navigationSpeedMps).toBeNull();
 });
@@ -726,7 +725,7 @@ test('adds a stop before Start: searched along the way shown, kept through style
   expect(result.current.navigationStop).toEqual(shell);
 });
 
-test('a stop still being asked for when the route starts (Ride Safe) fails quietly', async () => {
+test('a stop still being asked for when navigation starts fails quietly', async () => {
   let answer: (route: InAppNavigationRoute) => void = () => undefined;
   const client = {
     getDrivingRoute: jest.fn()
@@ -1350,6 +1349,24 @@ test('curated navigation starts from a fresh GPS fix through every unfinished st
   expect(result.current.navigationLoading).toBe(false);
 });
 
+test('a newer iPhone destination wins over an unfinished scenic route', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await renderNavigation();
+  let finishScenic!: (route: typeof ROUTE) => void;
+  jest.mocked(props.client.getDrivingRoute).mockImplementationOnce(
+    () => new Promise(resolve => { finishScenic = resolve; }),
+  );
+  let scenic!: Promise<void>;
+  await act(async () => { scenic = result.current.startCuratedNavigation(SCENIC_ROUTE); });
+  expect(result.current.navigationLoading).toBe(true);
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION); });
+  expect(result.current.routePreview?.target).toEqual(DESTINATION);
+  await act(async () => { finishScenic(ROUTE); await scenic; });
+  expect(result.current.activeRoute).toBeNull();
+  expect(result.current.routePreview?.target).toEqual(DESTINATION);
+  expect(result.current.navigationLoading).toBe(false);
+});
+
 test('uncertain start GPS keeps the route start in the itinerary', async () => {
   const requestCurrentLocation = jest.fn(async () => ({ lat: 51.5, lon: -0.1, accuracyMeters: 120 }));
   const { result, props } = await renderNavigation({ requestCurrentLocation });
@@ -1616,6 +1633,17 @@ test('iOS keeps the full route curve after the first matched fix when step geome
   expect(traffic?.slice(1)).toEqual(coordinates.slice(1));
   expect(traffic?.[0]?.lat).toBeCloseTo(result.current.navigationRouteLine?.[0]?.lat ?? 0, 8);
   expect(traffic?.[0]?.lon).toBeCloseTo(result.current.navigationRouteLine?.[0]?.lon ?? 0, 8);
+
+  // Match on the curve and again at the exit, not just on the approach.
+  for (const point of roundabout.slice(1)) {
+    await sendFix(point.lat, point.lon);
+    const blue = result.current.navigationRouteLine;
+    const slow = result.current.navigationTrafficLines[0]?.coordinates;
+    expect(blue?.length).toBeGreaterThanOrEqual(2);
+    expect(slow?.slice(1)).toEqual(blue?.slice(1));
+    expect(slow?.[0]?.lat).toBeCloseTo(blue?.[0]?.lat ?? 0, 8);
+    expect(slow?.[0]?.lon).toBeCloseTo(blue?.[0]?.lon ?? 0, 8);
+  }
 });
 
 test('iOS keeps guidance on a wide roundabout curve but still reroutes after a real departure', async () => {
@@ -1752,9 +1780,9 @@ test('iOS keeps two stops in order before and after Start, then reaches only the
   expect(result.current.navigationStops).toEqual([fuel]);
 });
 
-test('iOS keeps the last good route if editing fails or becomes locked while pending', async () => {
+test('iOS keeps the last good route if editing fails', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
-  const { result, props, rerender } = await startNavigation();
+  const { result, props } = await startNavigation();
   const first = { lat: 51.501, lon: -0.1, name: 'Fuel' };
   const second = { lat: 51.502, lon: -0.099, name: 'Coffee' };
   await act(async () => { expect(await result.current.addNavigationStop(first)).toBe(true); });
@@ -1766,17 +1794,6 @@ test('iOS keeps the last good route if editing fails or becomes locked while pen
   expect(result.current.navigationStops).toBe(retained);
   expect(result.current.activeRoute).toBe(route);
 
-  let complete: (route: InAppNavigationRoute) => void = () => {};
-  props.client.getDrivingRoute.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
-  let editing = Promise.resolve(false);
-  await act(async () => { editing = result.current.removeRouteStop(1); });
-  expect(result.current.editingRouteStops).toBe(true);
-  await rerender({ ...props, lockedForStopEditing: true });
-  await act(async () => { complete(ROUTE); expect(await editing).toBe(false); });
-  expect(result.current.navigationStops).toBe(retained);
-  expect(result.current.activeRoute).toBe(route);
-  await act(async () => { expect(await result.current.moveRouteStop(1, -1)).toBe(false); });
-  await rerender({ ...props, lockedForStopEditing: false });
   await act(async () => { expect(await result.current.skipNavigationStop()).toBe(true); });
   expect(result.current.navigationStops).toEqual([retained[1]]);
   expect(props.client.getDrivingRoute).toHaveBeenLastCalledWith(expect.anything(), DESTINATION, expect.anything(), retained[1]);
@@ -1934,4 +1951,80 @@ test('cancelling iPhone route planning discards a fix that resolves after cancel
   expect(props.client.getDrivingRoute).not.toHaveBeenCalled();
   expect(onFailure).not.toHaveBeenCalled();
   expect(result.current.navigationLoading).toBe(false);
+});
+
+test('iPhone speed ignores duplicate and stale samples and clears on an inaccurate newer fix', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const { result } = await startNavigation();
+    const now = Date.now();
+    await sendFix(51.5005, -0.1, 8, 0, 5, now);
+    expect(result.current.navigationSpeedMps).toBe(8);
+    await sendFix(51.5005, -0.1, 0, 0, 5, now);
+    await sendFix(51.5005, -0.1, null, 0, 5, now);
+    await sendFix(51.5005, -0.1, 0, 0, 5, now - 1);
+    await sendFix(51.5005, -0.1, 0, 0, 5, now + 10_000);
+    expect(result.current.navigationSpeedMps).toBe(8);
+    await act(async () => { jest.advanceTimersByTime(1); });
+    await sendFix(51.5005, -0.1, 0, 0, 150, now + 1);
+    expect(result.current.navigationSpeedMps).toBeNull();
+    const oldWatch = lastPositionCallback();
+    await act(async () => {
+      result.current.finishInAppNavigation();
+      oldWatch({ timestamp: Date.now(), coords: { latitude: 51.501, longitude: -0.1, accuracy: 5, speed: 22, heading: 0 } });
+    });
+    expect(result.current.navigationSpeedMps).toBeNull();
+  } finally {
+    platform.restore();
+  }
+});
+
+test('an iPhone planning error from the old destination cannot stop the current request', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  let rejectPrevious!: (error: Error) => void;
+  let completeCurrent!: (route: InAppNavigationRoute) => void;
+  const client = {
+    getDrivingRoute: jest.fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectPrevious = reject; }))
+      .mockImplementationOnce(() => new Promise(resolve => { completeCurrent = resolve; })),
+  };
+  const { result } = await renderNavigation({ client });
+  const oldFailure = jest.fn();
+  const currentTarget = { ...DESTINATION, label: 'New destination', lon: -0.095 };
+  let previous!: Promise<void>;
+  let current!: Promise<void>;
+  await act(async () => { previous = result.current.startInAppNavigation(DESTINATION, { onFailure: oldFailure }); });
+  await act(async () => { current = result.current.startInAppNavigation(currentTarget); });
+  await act(async () => { rejectPrevious(new Error('Old directions failed')); await previous; });
+  expect(oldFailure).not.toHaveBeenCalled();
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(result.current.navigationLoading).toBe(true);
+  await act(async () => { completeCurrent(ROUTE); await current; });
+  expect(result.current.navigationLoading).toBe(false);
+  expect(result.current.routePreview?.target).toEqual(currentTarget);
+});
+
+test('a native location subscription that finishes starting after guidance ends is removed', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  let finishWatch!: (watch: { background: boolean; remove: () => void }) => void;
+  mockWatchNavigationLocation.mockImplementationOnce(() => new Promise(resolve => { finishWatch = resolve; }));
+  const { result } = await startNavigation();
+  expect(mockWatchNavigationLocation).toHaveBeenCalledTimes(1);
+
+  await act(async () => { result.current.finishInAppNavigation(); });
+  await act(async () => { finishWatch({ background: false, remove: mockRemove }); });
+  expect(mockRemove).toHaveBeenCalledTimes(1);
+  expect(result.current.activeRoute).toBeNull();
+  expect(result.current.navigationPuck).toBeNull();
+});
+
+test('iPhone does not request a second route for a duplicate stop', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await renderNavigation();
+  const stop = { lat: 51.501, lon: -0.1, name: 'Coffee' };
+  await act(async () => { await result.current.startInAppNavigation(DESTINATION); });
+  await act(async () => { expect(await result.current.addNavigationStop(stop)).toBe(true); });
+  const requests = props.client.getDrivingRoute.mock.calls.length;
+  await act(async () => { expect(await result.current.addNavigationStop({ ...stop, name: 'Same place' })).toBe(false); });
+  expect(props.client.getDrivingRoute).toHaveBeenCalledTimes(requests);
 });

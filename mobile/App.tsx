@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { Platform, StatusBar, useColorScheme } from 'react-native';
-import * as NavigationBar from 'expo-navigation-bar';
+import { StatusBar, useColorScheme } from 'react-native';
+import { setAndroidSystemNavigationStyle } from './src/setAndroidSystemNavigationStyle';
 import { registerGlobals } from '@livekit/react-native';
 import { AppNavigator } from './src/navigation';
 import { AppErrorBoundary } from './src/errors/AppErrorBoundary';
+import { launchPrivateDiagnosticProbe } from './src/errors/privateDiagnostics';
 import { installGlobalErrorHandler, installUnhandledRejectionReporter } from './src/errors/errorReporting';
 // Importing it also defines the background navigation location task, which
 // has to happen as the bundle loads.
@@ -21,8 +22,10 @@ void stopStaleNavigationLocationUpdates().catch(() => {});
 export default function App(): React.JSX.Element {
   const scheme = useColorScheme();
 
+  React.useEffect(launchPrivateDiagnosticProbe, []);
+
   React.useEffect(() => {
-    if (Platform.OS === 'android') void NavigationBar.setStyle(scheme === 'light' ? 'dark' : 'light');
+    setAndroidSystemNavigationStyle(scheme === 'light');
   }, [scheme]);
 
 

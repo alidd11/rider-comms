@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Pressable, View, type PressableProps, type ViewStyle } from 'react-native';
+import { RoadHazardIcon } from '../components/RoadHazardIcon';
 import { useNavigationPalette } from '../navigationTone';
 import { pressedFeedback, spacing, type ThemeColors } from '../theme';
 import { MapControlGlow, type MapNoticeTone } from './MapHeaderWarning';
@@ -36,6 +37,11 @@ export function IOSMapControlTile({ accessibilityLabel, children, active, tone, 
       {tone && glowTestID ? <MapControlGlow tone={tone} night={night} testID={glowTestID} /> : null}
     </Pressable>
   );
+}
+
+/** The rail uses the same foreground as its other glyphs, including at night. */
+export function IOSMapHazardTile(props: Omit<Props, 'children'>): React.JSX.Element {
+  return <IOSMapControlTile {...props}>{(color) => <RoadHazardIcon size={24} color={color} />}</IOSMapControlTile>;
 }
 
 /** Noninteractive private-group status, not a second microphone control. */

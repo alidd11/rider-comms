@@ -1,10 +1,11 @@
 // Sends uncaught errors to the backend's POST /client-errors, which writes
-// them to the structured server log (see backend/src/clientErrors.ts). No
-// crash-reporting vendor is involved. Reporting is best-effort: it never
+// them to the structured server log (see backend/src/clientErrors.ts).
+// Reporting is best-effort: it never
 // throws, never blocks the UI, and is rate-limited on both ends.
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { API_BASE_URL } from '../config';
+import { reportPrivateDiagnostic } from './privateDiagnostics';
 
 const MAX_REPORTS_PER_SESSION = 20;
 const DUPLICATE_WINDOW_MS = 60_000;
@@ -72,6 +73,7 @@ export function reportClientError(
   state.sent += 1;
   state.lastSentAt.set(key, now);
 
+  if (platform === 'ios') reportPrivateDiagnostic('app-error', 'app');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REPORT_TIMEOUT_MS);
   void fetchImpl(`${API_BASE_URL.replace(/\/$/, '')}/client-errors`, {

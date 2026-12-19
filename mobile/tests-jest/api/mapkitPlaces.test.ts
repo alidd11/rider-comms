@@ -106,3 +106,59 @@ test('reports unavailable routes without trying a different provider', async () 
   bridge.drivingLeg.mockResolvedValue([]);
   await expect(api.getDrivingRoute(a, b)).rejects.toThrow('apple_route_unavailable');
 });
+
+test('puts unrelated Apple suggestions behind explicit confirmation and keeps remote address matches', async () => {
+  const bridge = fixture();
+  const api = createMapKitPlaces(bridge);
+  bridge.search.mockResolvedValueOnce([{ ...place, name: 'Flugplatz Worms', address: 'Worms, Germany' }]);
+  const unrelated = await api.suggestPlaces('Zqvzq', a, 'unrelated');
+  expect(unrelated.suggestions).toEqual([]);
+  expect(unrelated.unconfirmed).toEqual([expect.objectContaining({ name: 'Flugplatz Worms' })]);
+
+  bridge.search.mockResolvedValue([{ ...place, name: 'British Museum', address: 'Great Russell Street, London WC1B 3DG' }]);
+  for (const query of ['Brit', 'Musum', 'Museumm', 'Great Russell St', 'WC1B3DG']) {
+    const matches = await api.suggestPlaces(query, { lat: 55.95, lon: -3.19 }, query);
+    expect(matches.suggestions).toEqual([expect.objectContaining({ name: 'British Museum' })]);
+    expect(matches.unconfirmed).toBeUndefined();
+  }
+  const wrongPostcode = await api.suggestPlaces('WC1B 9ZZ', a, 'wrong-postcode');
+  expect(wrongPostcode.suggestions).toEqual([]);
+  expect(wrongPostcode.unconfirmed).toHaveLength(1);
+});
+
+test('retries one native petrol probe and excludes charging-only stops', async () => {
+  const bridge = fixture();
+  const searchRouteProbe = jest.fn<ReturnType<NonNullable<MapKitPlaceBridge['searchRouteProbe']>>, Parameters<NonNullable<MapKitPlaceBridge['searchRouteProbe']>>>()
+    .mockResolvedValueOnce({ status: 'retryable' })
+    .mockResolvedValueOnce({ status: 'ok', places: [{ ...place, name: 'EV rapid charging' }, place] });
+  const api = createMapKitPlaces({ ...bridge, searchRouteProbe });
+  jest.useFakeTimers();
+  try {
+    const search = api.searchAlongRoute('petrol station', [a, b]);
+    await jest.advanceTimersByTimeAsync(350);
+    await expect(search).resolves.toEqual({ places: [expect.objectContaining({ name: 'Fuel' })] });
+    expect(searchRouteProbe.mock.calls).toEqual(Array.from({ length: 2 }, () => ['petrol station', a.lat, a.lon, 4_000]));
+    expect(bridge.search).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('distinguishes an unavailable native stop search from a successful empty result', async () => {
+  const bridge = fixture();
+  const api = createMapKitPlaces(bridge);
+  bridge.search.mockRejectedValueOnce(new Error('Native search unavailable')).mockResolvedValueOnce([]);
+  await expect(api.searchAlongRoute('fuel', [a, b])).rejects.toThrow('apple_route_stop_search_unavailable');
+  await expect(api.searchAlongRoute('fuel', [a, b])).resolves.toEqual({ places: [] });
+});
+
+test('requires native motorway verification even when a leg is returned, and requests cycling explicitly', async () => {
+  const bridge = fixture();
+  const routeLeg = jest.fn<ReturnType<NonNullable<MapKitPlaceBridge['routeLeg']>>, Parameters<NonNullable<MapKitPlaceBridge['routeLeg']>>>()
+    .mockResolvedValue({ status: 'ok', legs: [leg] });
+  const api = createMapKitPlaces({ ...bridge, routeLeg });
+  await expect(api.getDrivingRoute(a, b, { highways: true, tolls: false })).rejects.toThrow('apple_motorway_verification_unavailable');
+  await expect(api.getCyclingRoute(a, b)).resolves.toMatchObject({ distanceMeters: 1_000 });
+  expect(routeLeg).toHaveBeenLastCalledWith([a.lat, a.lon], [b.lat, b.lon], false, false, true, 'cycle');
+  expect(bridge.drivingLeg).not.toHaveBeenCalled();
+});

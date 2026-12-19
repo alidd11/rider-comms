@@ -277,11 +277,8 @@ export function useInAppNavigation(
   setSelectedHazardId: (id: null) => void,
   routeAvoidance: RouteAvoidance = DEFAULT_ROUTE_AVOIDANCE,
   spokenDirections = true,
-  lockedForStopEditing = false,
   mode: NavigationMode = 'drive',
 ): InAppNavigation {
-  const stopEditingLocked = React.useRef(lockedForStopEditing);
-  stopEditingLocked.current = lockedForStopEditing;
   const stopEditPending = React.useRef(false);
   const [editingRouteStops, setEditingRouteStops] = React.useState(false);
   // Settings → Voice and sound: each new route starts muted or not.
@@ -410,6 +407,8 @@ export function useInAppNavigation(
   const cameraFitGeneration = React.useRef(0);
   const [navGpsTracker] = React.useState(() => new NavigationGpsTracker());
   const latestIosNavigationFixAt = React.useRef(0);
+  const latestIosSpeedFixAt = React.useRef(0);
+  const committedIosRoute = React.useRef<InAppNavigationRoute | null>(null);
   const announcedNavigationStep = React.useRef<{ route: InAppNavigationRoute; index: number } | null>(null);
   const navigationPromptProgress = React.useRef<{ route: InAppNavigationRoute; targetIndex: number; stage: number } | null>(null);
   const finalNavigationPrompt = React.useRef<{ route: InAppNavigationRoute; index: number } | null>(null);
@@ -636,6 +635,12 @@ export function useInAppNavigation(
     activeTripRouting.current = null;
     const latestIosFixIsFresh = Date.now() - latestIosNavigationFixAt.current <= 15_000;
     const browseCentre = latestIosFixIsFresh && lastProgress ? lastProgress.here : browseLocation.current;
+    committedIosRoute.current = null;
+    if (Platform.OS === 'ios') {
+      routePlanRequest.current += 1;
+      previewReplanning.current = false;
+      setNavigationLoading(false);
+    }
     setActiveRoute(null);
     setForegroundOnlyRoute(null);
     setNavigationPuck(null);
@@ -652,6 +657,7 @@ export function useInAppNavigation(
     navRerouting.current = false;
     navGpsTracker.reset();
     latestIosNavigationFixAt.current = 0;
+    latestIosSpeedFixAt.current = 0;
     navigationCameraHeading.current = null;
     iosRecentreUntil.current = 0;
     cameraFitGeneration.current += 1;
@@ -693,6 +699,7 @@ export function useInAppNavigation(
   const applyInAppRoute = React.useCallback((nextRoute: InAppNavigationRoute, origin: { lat: number; lon: number }, target: NavigationTarget, rerouting: boolean, notice: string = ROUTE_UPDATED_NOTICE) => {
     // The ways there were offered in the route preview; guidance follows one.
     const chosen = withoutAlternatives(nextRoute);
+    committedIosRoute.current = chosen;
     setActiveRoute(chosen);
     setNavigationDestination(target);
     setNavigationStepIndex(0);
@@ -706,6 +713,8 @@ export function useInAppNavigation(
       navRerouting.current = false;
       navigationCameraHeading.current = null;
       latestIosNavigationFixAt.current = 0;
+      latestIosSpeedFixAt.current = 0;
+      if (Platform.OS === 'ios') setNavigationSpeedMps(null);
       setNavigationMuted(!spokenDirectionsRef.current);
       tripRef.current = { trip: startNavigationTrip(Date.now()), label: target.label ?? null };
       setNavigationArrival(null);
@@ -801,8 +810,7 @@ export function useInAppNavigation(
     const progress = latestRouteProgress.current;
     const here = progress?.route === activeRoute ? progress.here : currentLocation;
     const target = navigationDestination;
-    if (!activeRoute || !here || !target || stopEditPending.current
-      || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+    if (!activeRoute || !here || !target || stopEditPending.current) return false;
     stopEditPending.current = true;
     setEditingRouteStops(true);
     const previous = navigationStopsRef.current;
@@ -812,13 +820,13 @@ export function useInAppNavigation(
       const [via, ...ordered] = next;
       const route = await getRouteThroughStops(here, target, via ?? null, [...ordered, ...checkpoints]);
       if (update !== navRouteUpdate.current || navigationStopsRef.current !== previous
-        || checkpoints !== curatedStopsRef.current || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+        || checkpoints !== curatedStopsRef.current) return false;
       setNavigationStops(next);
       applyInAppRoute(route, here, target, true, message);
       if (!navigationMutedRef.current) speakNavigationPrompt(message);
       return true;
     } catch {
-      if (update === navRouteUpdate.current && !(Platform.OS === 'ios' && stopEditingLocked.current)) setNavigationNotice(failure);
+      if (update === navRouteUpdate.current) setNavigationNotice(failure);
       return false;
     } finally {
       stopEditPending.current = false;
@@ -834,14 +842,14 @@ export function useInAppNavigation(
     owner?: RoutePreviewStopAction,
   ): Promise<boolean> => {
     const planning = routePreviewRef.current;
-    if (!planning || stopEditPending.current || (Platform.OS === 'ios' && stopEditingLocked.current)) return false;
+    if (!planning || stopEditPending.current) return false;
     stopEditPending.current = true;
     setEditingRouteStops(true);
     dismissRoutePreviewStopIssue();
     const issueVersion = previewStopIssueVersion.current;
     try {
       const applied = await planRoutePreviewRef.current(routeAvoidanceRef.current, planning.style, next);
-      if (!applied && !inlineFailure && routePreviewRef.current === planning && !stopEditingLocked.current
+      if (!applied && !inlineFailure && routePreviewRef.current === planning
         && issueVersion === previewStopIssueVersion.current) {
         const detail = 'The route shown is unchanged. Try again.';
         if (Platform.OS === 'ios' && owner) setRoutePreviewStopIssue({ ...owner, message: `${failure}. ${detail}` });
@@ -1020,8 +1028,7 @@ export function useInAppNavigation(
       const routing = { mode: planning.routing.mode, avoidance: asked };
       const [via, ...ordered] = stops;
       const planned = await getRouteThroughStops(planning.origin, planning.target, via ?? null, ordered, routing);
-      if (request !== routePlanRequest.current || routePreviewRef.current !== planning
-        || (Platform.OS === 'ios' && stopEditPending.current && stopEditingLocked.current)) return false;
+      if (request !== routePlanRequest.current || routePreviewRef.current !== planning) return false;
       const routes = [planned, ...(planned.alternatives ?? [])].map(withoutAlternatives);
       const preview = { ...planning, routing, style, stop: via ?? null, stops, routes, choices: routeChoices(routes), index: routeIndexForStyle(routes, style) };
       routePreviewRef.current = preview;
@@ -1067,10 +1074,18 @@ export function useInAppNavigation(
   /** Start the *complete* curated itinerary, including the start checkpoint,
    * not a route to its first coordinate. No external navigation handoff. */
   const startCuratedNavigation = React.useCallback(async (route: CuratedRoute, onFailure?: (message: string) => void): Promise<void> => {
+    const request = Platform.OS === 'ios' ? ++routePlanRequest.current : null;
     // A fresh location fix is required before deciding whether the first
     // checkpoint has already been reached.
     const fix = await requestCurrentLocation(true, Location.Accuracy.High);
-    if (!fix) return;
+    if (request !== null && request !== routePlanRequest.current) return;
+    if (!fix) {
+      if (request !== null) {
+        previewReplanning.current = false;
+        setNavigationLoading(false);
+      }
+      return;
+    }
     // Accuracy is metadata for checkpoint decisions, not a route coordinate.
     const origin = { lat: fix.lat, lon: fix.lon };
     const pending = initialCuratedStops(route, origin, fix.accuracyMeters);
@@ -1082,6 +1097,7 @@ export function useInAppNavigation(
       const calculated = routing.mode === 'cycle'
         ? await client.getCyclingRoute(origin, destination, undefined, pending)
         : await client.getDrivingRoute(origin, destination, routing.avoidance, undefined, pending);
+      if (request !== null && request !== routePlanRequest.current) return;
       if (routing.mode !== modeRef.current || (routing.mode === 'drive' && routeAvoidanceRef.current.highways && !routing.avoidance.highways)) return;
       activeTripRouting.current = routing;
       setNavigationStop(null);
@@ -1093,11 +1109,15 @@ export function useInAppNavigation(
       setNavigationTarget(null);
       setSelectedHazardId(null);
     } catch (error) {
+      if (request !== null && request !== routePlanRequest.current) return;
       const detail = routeErrorMessage(error) ?? 'Couldn’t calculate the full route through every planned stop. Check road conditions and try again.';
       if (Platform.OS === 'ios' && onFailure) onFailure(detail);
       else Alert.alert('Couldn’t plan the scenic route', detail);
     } finally {
-      setNavigationLoading(false);
+      if (request === null || request === routePlanRequest.current) {
+        if (request !== null) previewReplanning.current = false;
+        setNavigationLoading(false);
+      }
     }
   }, [applyInAppRoute, client, nextTripRouting, requestCurrentLocation, setNavigationStop, setNavigationTarget, setSelectedHazardId, setSelectedPlace, updateCuratedStops]);
 
@@ -1130,6 +1150,7 @@ export function useInAppNavigation(
 
     navGpsTracker.begin();
     const timer = setInterval(() => {
+      if (Platform.OS === 'ios' && committedIosRoute.current !== activeRoute) return;
       const notice = navigationGpsNotice(navGpsTracker.stateAt());
       if (!notice) return;
       navOffRouteSince.current = null;
@@ -1167,6 +1188,7 @@ export function useInAppNavigation(
     // callback below) keep it from restarting the subscription on every
     // step advance or mute toggle.
     let cancelled = false;
+    const isCurrent = () => !cancelled && (Platform.OS !== 'ios' || committedIosRoute.current === activeRoute);
     let subscription: NavigationLocationWatch | null = null;
     // Map matching (shared/src/navigationPuck.ts): the whole route as one
     // measured path, and how far along it the last fix matched.
@@ -1186,22 +1208,27 @@ export function useInAppNavigation(
     // Keeps delivering fixes with the phone locked (see navigationLocationStream).
     void watchNavigationLocation(
       (position) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const nowMs = Date.now();
         let fixAt = nowMs;
+        let canUpdateSpeed = true;
         if (Platform.OS === 'ios') {
           // A batch received after unlock may contain fixes from before GPS was lost.
           fixAt = Math.min(position.timestamp, nowMs);
           if (!Number.isFinite(fixAt) || nowMs - fixAt > NAV_GPS_STALE_AFTER_MS || fixAt < latestIosNavigationFixAt.current) return;
           latestIosNavigationFixAt.current = fixAt;
+          canUpdateSpeed = position.timestamp <= nowMs && fixAt > latestIosSpeedFixAt.current;
+          if (canUpdateSpeed) latestIosSpeedFixAt.current = fixAt;
           const accuracy = position.coords.accuracy;
-          if (accuracy == null || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > NAV_OFF_ROUTE_MAX_ACCURACY_M) {
+          const { latitude, longitude } = position.coords;
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180
+            || accuracy == null || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > NAV_OFF_ROUTE_MAX_ACCURACY_M) {
             // A fresh but approximate fix cannot move the puck, trigger a
             // turn/arrival, or claim the rider is stationary.
             navOffRouteSince.current = null;
             arrivalStoppedSince.current = null;
             if (Platform.OS !== 'ios') currentLocationAccuracyRef.current = null;
-            setNavigationSpeedMps(null);
+            if (canUpdateSpeed) setNavigationSpeedMps(null);
             setNavigationNotice(navigationGpsNotice(navGpsTracker.markWeakSignal(fixAt)));
             return;
           }
@@ -1221,7 +1248,7 @@ export function useInAppNavigation(
         const speed = Number.isFinite(position.coords.speed) && Number(position.coords.speed) >= 0
           ? Number(position.coords.speed)
           : null;
-        setNavigationSpeedMps(speed);
+        if (canUpdateSpeed) setNavigationSpeedMps(speed);
 
         // Snap the fix onto the route and carry it forward by the rider's
         // speed. Off-route checks below keep using the raw fix.
@@ -1475,16 +1502,16 @@ export function useInAppNavigation(
         });
       }
     ).then((value) => {
-      if (cancelled) {
+      if (!isCurrent()) {
         value.remove();
         return;
       }
       subscription = value;
       if (Platform.OS === 'ios') setForegroundOnlyRoute(value.background ? null : activeRoute);
     }).catch(async () => {
-      if (cancelled) return;
+      if (!isCurrent()) return;
       const permission = await Location.getForegroundPermissionsAsync().catch(() => null);
-      if (cancelled) return;
+      if (!isCurrent()) return;
       const health = navGpsTracker.markUnavailable(permission?.granted === false);
       navOffRouteSince.current = null;
       if (Platform.OS !== 'ios') currentLocationAccuracyRef.current = null;

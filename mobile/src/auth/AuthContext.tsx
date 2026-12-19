@@ -23,6 +23,7 @@ import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCO
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
+import { STARTUP_STORAGE_DEADLINE_MS, StartupDeadlineError, withNativeDeadline } from '../navigation/startupDeadline';
 import { LEGAL_LINKS } from '../legalLinks';
 import { AUTH_ACCENT, AUTH_BUTTON_INK, AUTH_MUTED, styles } from './AuthContext.styles';
 import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
@@ -677,10 +678,10 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
 }
 
 /** The branded start-up screen, also laid over the map until it is ready (LaunchCover). */
-export function AuthSplash(): React.JSX.Element {
+export function AuthSplash({ testID }: { testID?: string }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   return (
-    <ImageBackground source={AUTH_HERO_IMAGE} style={styles.splash} imageStyle={styles.backgroundImage}>
+    <ImageBackground source={AUTH_HERO_IMAGE} style={styles.splash} imageStyle={styles.backgroundImage} testID={testID}>
       <StatusBar barStyle="light-content" />
       <View style={styles.splashShade} />
       <View style={[styles.splashCenter, { paddingTop: insets.top + 70 }]}>
@@ -795,8 +796,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       try {
         let stored: string | null;
         try {
-          stored = await SecureStore.getItemAsync(KEY);
-        } catch {
+          stored = await withNativeDeadline(SecureStore.getItemAsync(KEY), STARTUP_STORAGE_DEADLINE_MS);
+        } catch (error) {
+          if (error instanceof StartupDeadlineError) {
+            // A slow bridge is not an unreadable or expired credential.
+            if (!cancelled) setRestoreError('We couldn’t load your saved session. Retry or sign in again.');
+            return;
+          }
           // Unreadable, not unreachable: on Android, clearing app data can
           // leave a value the keystore can no longer decrypt. There is no
           // session to restore, so start signed out without an error.
@@ -820,9 +826,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
           throw new Error('Stored account identity didn’t match the server.');
         }
         const refreshed = { ...cached, emailVerified: me.emailVerified, termsAccepted: me.termsAccepted ?? true };
+        if (cancelled) return;
         if (me.termsVersion) setTermsVersion(me.termsVersion);
-        await savedSession(() => SecureStore.setItemAsync(KEY, JSON.stringify(refreshed)));
-        if (!cancelled) setSession(refreshed);
+        if (refreshed.emailVerified !== cached.emailVerified || refreshed.termsAccepted !== cached.termsAccepted) {
+          // Only refresh changed flags. The server already validated this
+          // session; native storage should not delay the map again.
+          void savedSession(() => SecureStore.setItemAsync(KEY, JSON.stringify(refreshed)));
+        }
+        setSession(refreshed);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           // A definite server-side revocation expires this device's account,
@@ -944,7 +955,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     return () => { stopped = true; if (timer) clearTimeout(timer); };
   }, [value, session, unverified, clearLocalSession]);
 
-  if (loading) return <AuthSplash />;
+  if (loading) return <AuthSplash testID="startup-auth-splash" />;
   if (value && session?.termsAccepted === false) {
     return (
       <TermsAgreementScreen

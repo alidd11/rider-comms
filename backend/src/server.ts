@@ -392,7 +392,14 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
         enabled: process.env.ACCOUNT_WEB_ACTIONS_ENABLED === 'true',
         origin: req.headers.origin, method: req.method, pathname: url.pathname, existing: allowedOrigins,
       });
-      if (!applyCors(req, res, requestOrigins)) return sendJson(res, 403, { error: 'origin_not_allowed' });
+      // The branded marketing site may submit the existing public partner form.
+      // Do not grant that origin access to any staff or rider API route.
+      const isBrandedPartnerForm = req.headers.origin === 'https://btslabs.co.uk'
+        && url.pathname === '/partners/apply' && (req.method === 'POST'
+          || (req.method === 'OPTIONS' && req.headers['access-control-request-method'] === 'POST'));
+      if (!applyCors(req, res, isBrandedPartnerForm ? new Set(['https://btslabs.co.uk']) : requestOrigins)) {
+        return sendJson(res, 403, { error: 'origin_not_allowed' });
+      }
       if (req.method === 'OPTIONS') return sendEmpty(res, 204);
       if (req.method === 'GET' && url.pathname === '/openapi.json') return sendJson(res, 200, openApiDocument(options.publicApiUrl ?? process.env.PUBLIC_API_URL));
       if (req.method === 'POST' && url.pathname === '/auth/apple/notifications') {
@@ -587,11 +594,11 @@ async function startProductionServer(): Promise<void> {
   app.headersTimeout = 10_000;
   app.keepAliveTimeout = 5_000;
   app.maxRequestsPerSocket = 1_000;
-  // The web app and the privacy page the stores link to. The first check
+  // The branded product and privacy pages the stores link to. The first check
   // waits one interval, so a deploy restart never alerts.
-  const publicAppUrl = new URL(process.env.PUBLIC_APP_URL ?? DEFAULT_PUBLIC_APP_URL);
+  const productUrl = process.env.PUBLIC_APP_URL || DEFAULT_PUBLIC_APP_URL;
   const siteMonitor = new SiteMonitor({
-    urls: [publicAppUrl.href, new URL('privacy.html', publicAppUrl).href],
+    urls: [productUrl, 'https://btslabs.co.uk/privacy/'],
     report: (summary) => reportOperationalError('web_app_down', summary),
     log: ({ level, event, ...fields }) => log(level === 'warn' ? 'warn' : 'info', String(event), fields),
   });

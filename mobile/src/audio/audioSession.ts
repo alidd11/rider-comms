@@ -76,7 +76,7 @@ const NAVIGATION_APPLE_AUDIO_CONFIG = {
 type SessionMode = 'off' | 'voice' | 'navigation';
 
 let sessionMode: SessionMode = 'off';
-const sessionOwners = new Set<string>();
+const sessionOwners = new Map<string, { ready?: Promise<void> }>();
 let navigationActive = false;
 let sessionOperation: Promise<void> = Promise.resolve();
 
@@ -183,20 +183,27 @@ async function reconcileSession(): Promise<void> {
 export function acquireVoiceAudioSession(ownerId: string): Promise<void> {
   const owner = ownerId.trim();
   if (!owner) return Promise.reject(new Error('Voice audio session owner is required.'));
-  if (sessionOwners.has(owner)) return sessionOperation;
-  sessionOwners.add(owner);
+  const previous = sessionOwners.get(owner);
+  if (previous?.ready) return previous.ready;
+  const lease: { ready?: Promise<void> } = {};
+  sessionOwners.set(owner, lease);
 
-  return serializeSessionOperation(async () => {
-    if (!sessionOwners.has(owner)) return;
+  const ready = serializeSessionOperation(async () => {
+    if (sessionOwners.get(owner) !== lease) return;
     try {
       await reconcileSession();
     } catch (error) {
-      sessionOwners.delete(owner);
-      // Put navigation's prompt session back if voice could not start.
-      await reconcileSession().catch(() => {});
+      // A remount may already have requested a replacement under this same
+      // owner name. Its own queued operation owns the next start attempt.
+      if (sessionOwners.get(owner) === lease) {
+        sessionOwners.delete(owner);
+        await reconcileSession().catch(() => {});
+      }
       throw error;
     }
   });
+  lease.ready = ready;
+  return ready;
 }
 
 export function releaseVoiceAudioSession(ownerId: string): Promise<void> {

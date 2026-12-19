@@ -462,7 +462,7 @@ it('keeps typed and category results inside the iPhone drawer rather than a moda
   } finally { ios.restore(); }
 });
 
-it.each(['ios', 'android'] as const)('%s drops a typed place lookup when Ride Safe removes the drawer', async (platform) => {
+it.each(['ios', 'android'] as const)('%s drops a typed place lookup when the drawer unmounts', async (platform) => {
   const currentPlatform = jest.replaceProperty(Platform, 'OS', platform);
   try {
     const place = { ...ACE, id: 'late-place', name: 'Late cafe fixture' };
@@ -475,7 +475,7 @@ it.each(['ios', 'android'] as const)('%s drops a typed place lookup when Ride Sa
     await fireEvent.changeText(screen.getByPlaceholderText('Search for a place'), 'Late cafe');
     await fireEvent.press(await screen.findByRole('button', { name: 'Late cafe fixture, North Circular Rd' }));
     expect(mockAuth.client.placeDetails).toHaveBeenCalledTimes(1);
-    await view.unmount(); // MapScreen removes the entire drawer on lock.
+    await view.unmount();
     await act(async () => { complete({ place }); });
     expect(onSelectPlace).not.toHaveBeenCalled();
     expect(await AsyncStorage.getItem(recentPlacesStorageKey('rider-1'))).toBeNull();

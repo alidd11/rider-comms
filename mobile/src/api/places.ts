@@ -146,7 +146,7 @@ export interface PlaceSuggestion {
 }
 
 export type PlaceSuggestResult =
-  | { status: 'ok'; suggestions: PlaceSuggestion[] }
+  | { status: 'ok'; suggestions: PlaceSuggestion[]; unconfirmed?: PlaceSuggestion[] }
   | { status: PlaceSearchFailure; suggestions: [] };
 
 export type PlaceDetailsResult =
@@ -185,7 +185,7 @@ export async function suggestPlaces(
   client: PlacesClient,
 ): Promise<PlaceSuggestResult> {
   if (!isSearchQueryValid(query)) return { status: 'ok', suggestions: [] };
-  let response: { suggestions?: unknown };
+  let response: { suggestions?: unknown; unconfirmed?: unknown };
   try {
     response = await client.suggestPlaces(query.trim(), near, sessionToken);
   } catch (error) {
@@ -194,15 +194,17 @@ export async function suggestPlaces(
   if (!response || typeof response !== 'object' || !Array.isArray(response.suggestions)) {
     return { status: 'provider-error', suggestions: [] };
   }
+  const validate = (items: unknown[]) => items.filter(isPlaceSuggestion).map((suggestion) => ({
+    id: suggestion.id,
+    name: suggestion.name,
+    address: suggestion.address,
+    ...(suggestion.mapCoordinate ? { mapCoordinate: suggestion.mapCoordinate } : {}),
+    ...(suggestion.distanceMeters === undefined ? {} : { distanceMeters: suggestion.distanceMeters }),
+  }));
   return {
     status: 'ok',
-    suggestions: response.suggestions.filter(isPlaceSuggestion).map((suggestion) => ({
-      id: suggestion.id,
-      name: suggestion.name,
-      address: suggestion.address,
-      ...(suggestion.mapCoordinate ? { mapCoordinate: suggestion.mapCoordinate } : {}),
-      ...(suggestion.distanceMeters === undefined ? {} : { distanceMeters: suggestion.distanceMeters }),
-    })),
+    suggestions: validate(response.suggestions),
+    ...(Array.isArray(response.unconfirmed) ? { unconfirmed: validate(response.unconfirmed) } : {}),
   };
 }
 

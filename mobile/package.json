@@ -24,6 +24,7 @@
     "@react-navigation/native": "^7.5.0",
     "@react-navigation/native-stack": "^7.20.0",
     "@rider-comms/shared": "*",
+    "@sentry/react-native": "8.28.0",
     "@supersami/rn-foreground-service": "2.2.5",
     "expo": "~58.0.25",
     "expo-apple-authentication": "~58.0.3",
@@ -67,6 +68,11 @@
   },
   "_NOTE": "Expo Go is suitable for UI/map testing only. LiveKit voice requires a native development/preview build because its WebRTC modules are not available in Expo Go. Standalone Android map tiles still require a restricted Maps SDK key and a rebuilt binary.",
   "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": ["@sentry/react-native"]
+      }
+    },
     "doctor": {
       "reactNativeDirectoryCheck": {
         "exclude": [

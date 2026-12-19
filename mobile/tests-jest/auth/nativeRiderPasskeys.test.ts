@@ -1,12 +1,20 @@
-const mockAuthorize = jest.fn();
-jest.mock('expo-modules-core', () => ({
-  requireOptionalNativeModule: () => ({ authorize: (...args: unknown[]) => mockAuthorize(...args) }),
-}));
 jest.mock('expo-constants', () => ({ expoConfig: { extra: { riderPasskeyRP: 'riders.example.test' } } }));
-import { nativeRiderPasskeys } from '../../src/auth/nativeRiderPasskeys.ios';
 
 const challenge = 'a'.repeat(43);
+
+afterEach(() => jest.restoreAllMocks());
+
 test('native passkeys bind the server RP to the signed-config hostname and pass only original proof to the caller', async () => {
+  const mockAuthorize = jest.fn();
+  // Keep Jest Expo's loader for ExpoFetch and other unrelated modules.
+  const expo = jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core');
+  const optionalModule = expo.requireOptionalNativeModule;
+  jest.spyOn(expo, 'requireOptionalNativeModule').mockImplementation((name) => name === 'RiderPasskeys'
+    ? { authorize: mockAuthorize }
+    : optionalModule(name));
+  const { nativeRiderPasskeys } = jest.requireActual<typeof import('../../src/auth/nativeRiderPasskeys.ios')>(
+    '../../src/auth/nativeRiderPasskeys.ios',
+  );
   const proof = { id: 'fixture', rawId: 'fixture', response: {} };
   mockAuthorize.mockResolvedValueOnce(proof).mockResolvedValueOnce({ cancelled: true });
   expect(nativeRiderPasskeys.available()).toBe(true);

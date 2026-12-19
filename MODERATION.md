@@ -119,7 +119,7 @@ anyone's with `GET /admin/security-events?riderId=…` (`staff=1` for staff only
 
 ## The staff dashboard
 
-Open **https://alidd11.github.io/rider-comms/admin.html**, or install the Staff app from `/staff/`, and sign in with a staff account.
+Open **https://staff.btslabs.co.uk/staff/** and sign in with a staff account.
 
 On a computer the top bar holds the sections: Overview, Action inbox, Riders, Moderation, Cases, Insights and Settings. Sections with several pages list them in a row of tabs underneath:
 

@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 
 const PAGES = [
   { source: 'PRIVACY_POLICY_DRAFT.md', output: 'privacy.html', title: 'Privacy Policy', nav: 'Privacy', summary: 'What we collect, why, who we share it with, how long we keep it, and your choices.' },
-  { source: 'TERMS_DRAFT.md', output: 'terms.html', title: 'Terms of Service', nav: 'Terms', summary: 'The agreement between you and Rider Comms when you use the app and web app.' },
+  { source: 'TERMS_DRAFT.md', output: 'terms.html', title: 'Terms of Service', nav: 'Terms', summary: 'The agreement between you and Rider Comms when you use the iOS or Android app.' },
   { source: 'COMMUNITY_GUIDELINES.md', output: 'guidelines.html', title: 'Community Guidelines', nav: 'Guidelines', summary: 'How we expect riders to treat each other, and what happens when someone doesn’t.' },
   { source: 'SUPPORT.md', output: 'support.html', title: 'Support', nav: 'Support', summary: 'Help with your account, voice, location and your data.' },
 ];

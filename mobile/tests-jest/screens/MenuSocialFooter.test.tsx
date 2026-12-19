@@ -3,7 +3,6 @@ import { Alert, Linking, Platform } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { MenuSocialFooter } from '../../src/components/MenuSocialFooter';
 import { ScreenHeaderAction } from '../../src/components/ScreenHeader';
-import { RidingHud } from '../../src/screens/RidingHud';
 
 afterEach(() => jest.restoreAllMocks());
 
@@ -36,21 +35,13 @@ test('reports an unavailable Social. link without hiding Discord', async () => {
   expect(screen.getByRole('link', { name: 'BTS Labs on Discord' })).toBeTruthy();
 });
 
-test('iPhone filters and riding controls are icon-only with named actions and visible safety status', async () => {
+test('iPhone filters are icon-only with an accessible name', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
-  const onReport = jest.fn();
-  const onMute = jest.fn();
   const onFilters = jest.fn();
   await render(<>
     <ScreenHeaderAction open={false} onPress={onFilters} label="Filters" closeLabel="Close filters" icon="options-outline" showLabel />
-    <RidingHud top={10} bottom={20} inRide rosterCount={2} unitSystem="mi" voiceConnected voiceMuted={false} onToggleMute={onMute} onReport={onReport} />
   </>);
-  for (const copy of ['Filters', 'Hazard', 'Mute']) expect(screen.queryByText(copy)).toBeNull();
-  expect(screen.getByText('Ride Safe')).toBeTruthy();
+  expect(screen.queryByText('Filters')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Filters' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Report on the road' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Mute your microphone' }));
   expect(onFilters).toHaveBeenCalledTimes(1);
-  expect(onReport).toHaveBeenCalledTimes(1);
-  expect(onMute).toHaveBeenCalledTimes(1);
 });

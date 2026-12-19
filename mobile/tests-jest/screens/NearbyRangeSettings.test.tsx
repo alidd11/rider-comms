@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { RiderProfile } from '@rider-comms/shared';
 import { NearbyRangeSettings } from '../../src/screens/NearbyRangeSettings';
 
 const mockGetProfile = jest.fn();
 const mockUpdateProfile = jest.fn();
 const mockClient = { getProfile: mockGetProfile, updateProfile: mockUpdateProfile };
-const mockSafety = { lockedForSafety: false, movementState: 'stationary', speedMps: 0 };
+const mockSafety = { movementState: 'stationary', speedMps: 0 };
 let mockRiderId = 'rider';
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient, riderId: mockRiderId }) }));
 jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => mockSafety, useMovementSpeed: () => mockSafety.speedMps }));
@@ -16,7 +16,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.replaceProperty(Platform, 'OS', 'ios');
   mockRiderId = 'rider';
-  Object.assign(mockSafety, { lockedForSafety: false, movementState: 'stationary', speedMps: 0 });
+  Object.assign(mockSafety, { movementState: 'stationary', speedMps: 0 });
   mockGetProfile.mockResolvedValue({ zoneTier: 'free', unitSystem: 'mi', nearbyRangeMiles: null });
 });
 afterEach(() => jest.restoreAllMocks());
@@ -47,14 +47,19 @@ test('does not show the narrower choice until the server confirms the save', asy
   expect(screen.getByRole('radio', { name: '½ mile', selected: true })).toBeTruthy();
 });
 
-test('does not save while moving or without a usable parked reading', async () => {
-  Object.assign(mockSafety, { lockedForSafety: true, movementState: 'moving', speedMps: 7 });
-  const app = await render(<NearbyRangeSettings />);
-  await fireEvent.press(await screen.findByRole('radio', { name: '½ mile', disabled: true }));
-  expect(mockUpdateProfile).not.toHaveBeenCalled();
-  Object.assign(mockSafety, { lockedForSafety: false, movementState: 'unknown', speedMps: null });
-  await app.rerender(<NearbyRangeSettings />);
-  expect(screen.getByRole('radio', { name: '½ mile', disabled: true })).toBeTruthy();
+test('iPhone can save from a focused page without GPS proof, but cannot save in the background', async () => {
+  mockUpdateProfile.mockResolvedValue({ zoneTier: 'free', unitSystem: 'mi', nearbyRangeMiles: 0.5 });
+  Object.assign(mockSafety, { movementState: 'unknown', speedMps: null });
+  await render(<NearbyRangeSettings />);
+  const choose = async () => fireEvent.press(await screen.findByRole('radio', { name: '½ mile' }));
+  AppState.currentState = 'background';
+  try {
+    await choose();
+    expect(mockUpdateProfile).not.toHaveBeenCalled();
+    AppState.currentState = 'active';
+    await choose();
+    expect(mockUpdateProfile).toHaveBeenCalledWith('rider', { nearbyRangeMiles: 0.5 });
+  } finally { AppState.currentState = 'active'; }
 });
 
 test('reopens and retries a failed read; a failed save keeps the prior range', async () => {

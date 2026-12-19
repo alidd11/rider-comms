@@ -45,6 +45,13 @@ const petrolReturn = maestroSmoke.match(/takeScreenshot: authenticated-petrol([\
 assert.match(petrolReturn, /tapOn:\n +id: \^place-search-back-to-map\$[\s\S]*?notVisible:\n +id: \^place-search-back-to-map\$[\s\S]*?visible:\n +id: drawer-home/,
   'Petrol smoke must close the sheet before accepting the underlying map');
 assert.ok(placeSearch.includes('testID="place-search-back-to-map"'), 'Keep the icon-only search back selector stable');
+// A slow iOS host is not a reason to double-tap or skip the actual Menu.
+const iosMenu = await readFile(new URL('../mobile/maestro/ios-open-menu.yaml', import.meta.url), 'utf8');
+assert.equal((iosMenu.match(/^\s*- tapOn:/gm) ?? []).length, 1, 'iOS Menu gets exactly one tap');
+assert.doesNotMatch(iosMenu, /\b(?:optional|retry):/, 'iOS Menu remains required, without tap retries');
+assert.match(iosMenu, /- tapOn:\n +id: \^open-menu\$\n +retryTapIfNoChange: false\n(?:#[^\n]*\n)*- extendedWaitUntil:\n +visible:\n +id: \^close-menu\$\n +timeout: 240000\b/,
+  'Allow the observed hosted delay, but fail if Menu never opens');
+
 for (const id of ['ride-history-edit-profile', 'ride-history-back-to-menu']) {
   assert.ok(rideHistory.includes(`"${id}"`) && maestroSmoke.includes(`id: ^${id}$`),
     `Keep the unified iOS profile smoke aligned with the native ${id} control`);
@@ -57,6 +64,9 @@ assert.match(welcomeGate, /maxRetries: 2\n {10}commands:/, 'Bound late credentia
 assert.match(welcomeGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n {16}commands:\n {18}- tapOn: '\^Not Now\(,\.\*\)\?\$'\n {12}- extendedWaitUntil:\n {16}visible:\n {18}id: \^onboarding-get-started\$/,
   'Recheck and dismiss the system prompt before every required welcome assertion');
 const pages = workflows.find(({ path }) => path.endsWith('pages.yml'))?.source ?? '';
+assert.match(pages, /^on:\n {2}workflow_dispatch:\n/m, 'Pages must be manually dispatched after cutover prerequisites are verified');
+assert.doesNotMatch(pages, /^ {2}push:/m, 'A native merge must not automatically publish Pages');
+
 assert.match(pages, /- run: npm ci(?:\n|$)/, 'Pages deployment must install the exact lockfile with npm ci');
 assert.doesNotMatch(pages, /- run: npm install(?:\n|$)/, 'Pages deployment must not mutate dependency resolution');
 

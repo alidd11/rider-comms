@@ -8,7 +8,7 @@ const worker = new URL('../docs/rider-web-retirement-sw.js', import.meta.url);
 const workerSource = await readFile(path ? resolve(path, 'sw.js') : worker, 'utf8');
 
 const retiredSourcePaths = [
-  'app', 'app.css', 'app.js', 'index.html', 'manifest.json', 'sw.js',
+  'app', 'app.css', 'app.js', 'index.html', 'manifest.json', 'sw.js', 'map-beta',
   'config.js', 'routes.css', 'routes.js', 'avatar-system.js', 'navigation-road-events.js',
   'navigation-guidance.js', 'navigation-camera.js', 'navigation-puck.js',
   'voice-activity.js', 'position-interpolation.js', 'movement-safety.js', 'message-state.js',
@@ -59,10 +59,10 @@ await verifyWorker({ storageError: true });
 
 if (path) {
   const allowed = ['admin.css', 'admin.html', 'admin.js', 'fonts', 'guidelines.html', 'icons',
-    'legal.css', 'map-beta', 'moderation.html', 'partners', 'privacy.html', 'staff', 'support.html', 'sw.js', 'terms.html'];
+    'legal.css', 'moderation.html', 'partners', 'privacy.html', 'staff', 'support.html', 'sw.js', 'terms.html'];
   assert.deepEqual((await readdir(path)).sort(), allowed, 'Only explicitly allowed Staff/public files may deploy');
   const required = [
-    'staff/index.html', 'staff/manifest.json', 'staff/sw.js', 'partners/index.html', 'map-beta/index.html',
+    'staff/index.html', 'staff/manifest.json', 'staff/sw.js', 'partners/index.html',
     'fonts/InterVariable.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   ];
   for (const file of required) assert.ok((await readFile(resolve(path, file))).length > 0, `Missing or empty public asset: ${file}`);
@@ -77,8 +77,7 @@ if (path) {
   assert.equal(staff.scope, './', 'Staff retains a dedicated install scope');
   const staffWorker = await readFile(resolve(path, 'staff', 'sw.js'), 'utf8');
   assert.match(staffWorker, /rider-comms-staff-v[a-f0-9]{10}/, 'Staff keeps versioned cache isolation');
-  const beta = await readFile(resolve(path, 'map-beta', 'index.html'), 'utf8');
-  assert.deepEqual(await readdir(resolve(path, 'map-beta')), ['index.html'], 'Map beta must publish only the trusted document');
-  assert.ok(beta.includes('sandbox="allow-scripts"') && !beta.includes('__RIDER_MAPS_'), 'Retain native map-beta launcher sandbox');
+  await assert.rejects(readFile(resolve(path, 'map-beta', 'index.html')), { code: 'ENOENT' },
+    'The retired browser Map launcher must not be published');
 }
 console.log('Rider web retirement, cache isolation and Staff/public Pages checks passed');

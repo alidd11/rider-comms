@@ -45,7 +45,10 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
   const [openId, setOpenId] = React.useState<string | null>(null);
   const [supportError, setSupportError] = React.useState<string | null>(null);
   const [supportCases, setSupportCases] = React.useState<PrivateSupportCaseSummary[]>([]);
-  const [readErrorId, setReadErrorId] = React.useState<string | null>(null);
+  // Receipts stay separate from the refreshed snapshot: a GET started
+  // before a read acknowledgement can still return that item as unread.
+  const [readStatus, setReadStatus] = React.useState<Record<string, number | 'pending' | 'failed'>>({});
+  const pendingReads = React.useRef(new Set<string>());
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(Date.now);
@@ -77,7 +80,7 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
     await Promise.all([
       (async () => {
         try {
-          const loaded = await client.getMemberInbox();
+          const loaded = await client.getMemberInbox(signal);
           if (isCurrent()) setSnapshot(loaded);
         } catch (cause) {
           if (!isCurrent()) return;
@@ -117,26 +120,31 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
   useFocusEffect(React.useCallback(() => {
     const visit = new AbortController();
     focus.current = visit;
+    pendingReads.current.clear();
+    setReadStatus((current) => Object.fromEntries(Object.entries(current).filter(([, status]) => status !== 'pending')));
     setBusy(null);
     setNow(Date.now());
     void reload();
     return () => { focus.current = null; visit.abort(); };
   }, [reload]));
 
-  const markRead = (item: InboxEntry) => run(entryKey(item), async (isCurrent, signal) => {
-    setReadErrorId(null);
-    if (item.kind === 'decision') {
-      await client.markDecisionRead(item.id, signal);
-      if (isCurrent()) setDecisions((current) => current?.map((entry) => entry.id === item.id ? { ...entry, readAt: Date.now() } : entry) ?? null);
-      return;
+  const markRead = async (item: InboxEntry) => {
+    const visit = focus.current;
+    const key = entryKey(item);
+    if (!riderId || !visit || item.kind === 'support' || item.readAt !== null || pendingReads.current.has(key)) return;
+    pendingReads.current.add(key);
+    setReadStatus((current) => ({ ...current, [key]: 'pending' }));
+    try {
+      const readAt = item.kind === 'decision'
+        ? await client.markDecisionRead(item.id, visit.signal).then(() => Date.now())
+        : (await client.markMemberInboxRead(item.id, visit.signal)).readAt;
+      if (focus.current === visit) setReadStatus((current) => ({ ...current, [key]: readAt }));
+    } catch {
+      if (focus.current === visit) setReadStatus((current) => ({ ...current, [key]: 'failed' }));
+    } finally {
+      if (focus.current === visit) pendingReads.current.delete(key);
     }
-    if (item.kind === 'support') return;
-    const receipt = await client.markMemberInboxRead(item.id);
-    if (isCurrent()) setSnapshot((current) => current && {
-      ...current,
-      items: current.items.map((entry) => entry.id === item.id ? { ...entry, readAt: receipt.readAt } : entry),
-    });
-  }, () => setReadErrorId(entryKey(item)));
+  };
 
   // Keep cached messages useful offline without showing expired content.
   // A single local timer is enough; no additional requests or polling.
@@ -162,7 +170,10 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
     ...(snapshot?.items.filter((item) => item.endsAt > now && (item.kind === 'update' || snapshot.offersEnabled)) ?? []),
     ...supportCases.map(({ reference, updatedAt }) => ({ id: reference, title: 'Support update', kind: 'support' as const, startsAt: updatedAt, readAt: null })),
     ...(decisions?.map((notice) => ({ id: notice.id, title: notice.title, kind: 'decision' as const, startsAt: notice.createdAt, readAt: notice.readAt, notice })) ?? []),
-  ].sort((left, right) => right.startsAt - left.startsAt || entryKey(left).localeCompare(entryKey(right)));
+  ].map((item) => {
+    const receipt = readStatus[entryKey(item)];
+    return item.kind !== 'support' && item.readAt === null && typeof receipt === 'number' ? { ...item, readAt: receipt } : item;
+  }).sort((left, right) => right.startsAt - left.startsAt || entryKey(left).localeCompare(entryKey(right)));
   const detail = openId === null ? undefined : items.find((item) => entryKey(item) === openId);
   const closeMessage = React.useCallback(() => {
     setOpenId(null);
@@ -227,10 +238,10 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
                     notice.id === detail.id ? { ...notice, appealed: true } : notice) ?? null)} />
               ) : detail.kind === 'support' ? <PrivateSupportInboxDetail key={detail.id} client={client} reference={detail.id} />
                 : <Text style={styles.body}>{detail.body}</Text>}
-              {readErrorId === entryKey(detail) && detail.readAt === null ? (
+              {readStatus[entryKey(detail)] === 'failed' && detail.readAt === null ? (
                 <RiderStatusBanner tone="error" message="Couldn’t mark the message as read."
                   action={{ label: 'Retry marking as read', text: 'Retry marking as read',
-                    disabled: busy !== null, onPress: () => void markRead(detail) }} />
+                    onPress: () => void markRead(detail) }} />
               ) : null}
             </View>
           </>
@@ -253,15 +264,13 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
               <View style={menuChrome.card}>
                 {items.map((item, index) => {
                   const unread = item.kind !== 'support' && item.readAt === null;
-                  const disabled = unread && busy !== null;
                   const context = messageContext(item);
                   return (
                     <Pressable
                       key={entryKey(item)}
                       accessibilityRole="button"
                       accessibilityLabel={`${item.title}, ${context}${item.kind === 'support' ? '' : unread ? ', Unread' : ', Read'}`}
-                      accessibilityState={{ disabled, busy: busy === entryKey(item) }}
-                      disabled={disabled}
+                      accessibilityState={{ busy: readStatus[entryKey(item)] === 'pending' }}
                       onPress={() => openMessage(item)}
                       style={({ pressed }) => [styles.messageRow, index > 0 && styles.rowSeparator, pressed && pressedFeedback]}
                     >

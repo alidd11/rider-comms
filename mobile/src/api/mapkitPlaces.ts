@@ -50,6 +50,38 @@ async function appleSearch(
   return withMapKitPlaceIds(places);
 }
 
+// MapKit's region biases typed search but can return unrelated places.
+// Use the name and address together so partials and remote addresses work.
+function relevantTypedPlace(query: string, place: MapKitResult): boolean {
+  const words = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '')
+    .toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const queryWords = words(query);
+  const terms = queryWords.filter((word) => word.length >= 4 && /\p{L}/u.test(word));
+  if (!terms.length) return true;
+  const resultWords = words(`${place.name} ${place.address}`);
+  const compactQuery = queryWords.join('');
+  // UK postcodes can be typed with or without the space.
+  if (/^[a-z]{1,2}\d[a-z\d]?\d[a-z]{2}$/.test(compactQuery)) {
+    return resultWords.join('').includes(compactQuery);
+  }
+  // Allow a single character difference on longer words to retain common
+  // misspellings. A generous pass for partials keeps typing responsive.
+  return terms.some((term) => resultWords.some((word) => {
+    if (word.startsWith(term) || (word.length >= 4 && term.startsWith(word))) return true;
+    if (term.length < 5 || Math.abs(term.length - word.length) > 1) return false;
+    let i = 0;
+    let j = 0;
+    let differences = 0;
+    while (i < term.length && j < word.length) {
+      if (term[i] === word[j]) { i++; j++; continue; }
+      if (++differences > 1) return false;
+      if (term.length >= word.length) i++;
+      if (word.length >= term.length) j++;
+    }
+    return differences + term.length - i + word.length - j <= 1;
+  }));
+}
+
 function withMapKitPlaceIds(places: MapKitResult[]): PlaceSummary[] {
   const unique = new Map<string, PlaceSummary>();
   for (const place of places) {
@@ -165,10 +197,13 @@ export function createMapKitPlaces(bridge: MapKitPlaceBridge | null): NativeMaps
     async suggestPlaces(query, near, token) {
       const request = ++latestRequest;
       selection = undefined;
-      const places = await appleSearch(bridge, query, [], near, 15_000);
+      const matches = await appleSearch(bridge, query, [], near, 15_000);
       if (request !== latestRequest) return { suggestions: [] };
-      selection = { token, expiresAt: Date.now() + 120_000, results: new Map(places.map((place) => [place.id, place])) };
-      return { suggestions: places.map(({ id, name, address, lat, lon }) => ({ id, name, address, mapCoordinate: { lat, lon } })) };
+      const places = matches.filter((place) => relevantTypedPlace(query, place));
+      const available = places.length ? places : matches;
+      selection = { token, expiresAt: Date.now() + 120_000, results: new Map(available.map((place) => [place.id, place])) };
+      const suggestions = available.map(({ id, name, address, lat, lon }) => ({ id, name, address, mapCoordinate: { lat, lon } }));
+      return places.length || !suggestions.length ? { suggestions } : { suggestions: [], unconfirmed: suggestions };
     },
     async placeDetails(id, token) {
       if (selection && selection.expiresAt <= Date.now()) selection = undefined;

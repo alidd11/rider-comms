@@ -8,7 +8,8 @@ The backend therefore also checks the web app and privacy page itself every 5 mi
 | --- | --- | --- |
 | API | `https://backend-production-7fa0.up.railway.app/health` | The backend process isn't serving requests. |
 | Database | `https://backend-production-7fa0.up.railway.app/ready` | Postgres is unreachable or migrations haven't applied. |
-| Web app | `https://alidd11.github.io/rider-comms/` | GitHub Pages isn't serving the PWA. |
+| Rider Comms product | `https://btslabs.co.uk/apps/rider-comms/` | The public product page is unavailable. |
+| Privacy policy | `https://btslabs.co.uk/privacy/` | The published privacy page is unavailable. |
 
 A check counts as down only after three failed attempts 20 seconds apart, so a deploy restart or one dropped request doesn't raise an alarm.
 

@@ -20,7 +20,7 @@ Working and verified in this repository:
 - Opt-in foreground GPS presence with server-controlled mutual radius, fresh/accurate fix validation, indexed geographic candidate queries and durable cross-replica transition state.
 - In-app plan preview, privacy/safety information, and direct-message block/report controls.
 - Shared geo, ride-code, rate-limit, zone-transition, and audio-priority algorithms.
-- Shared 8 mph Ride Safe behavior in the native app: sustained movement at/above the threshold locks distracting controls; unknown/stale GPS shows a warning without making product areas disappear, and confirmed below-threshold movement unlocks after the shared hysteresis delay.
+- Foreground GPS and navigation health remain independent of app settings.
 - Active-ride voice surfaces report token, LiveKit and native audio-routing failures explicitly. While movement-locked, voice remains hands-free and the ride bar exposes only the essential leave action. The ride sheet shows whether music is playing; on Android it also has previous, play/pause and next buttons for the rider's music app (iOS doesn't allow controlling other apps, so it points to helmet buttons).
 - Android and iOS Metro exports plus an EAS internal Android APK profile.
 
@@ -68,7 +68,7 @@ EXPO_PUBLIC_API_URL=https://api.example.com npm run start --workspace=mobile
 For a deployed API, configure the exact browser origins that may call it:
 
 ```bash
-CORS_ALLOWED_ORIGINS=https://alidd11.github.io
+CORS_ALLOWED_ORIGINS=https://staff.btslabs.co.uk
 TRUST_PROXY=true
 HOST=0.0.0.0
 PORT=4000
@@ -120,10 +120,9 @@ optionally, a separate `GOOGLE_PLACES_API_KEY` on the backend only (see
 
 ### Native app links and maps handoff
 
-The native client accepts validated navigation links in these forms:
+The native client accepts validated navigation links using the app scheme:
 
 ```text
-https://alidd11.github.io/rider-comms/navigate?lat=51.5074&lon=-0.1278&label=Tower%20Bridge
 ridercomms://navigate?lat=51.5074&lon=-0.1278&label=Tower%20Bridge
 ```
 
@@ -135,15 +134,7 @@ hideout destinations use the same preference. External navigation is OS/web
 linking only; it does not provide or imply an Uber Eats, Deliveroo, or other
 partner integration.
 
-Production App Link and Universal Link verification is still required. The
-corresponding `assetlinks.json` and `apple-app-site-association` files must be
-served from `https://alidd11.github.io/.well-known/` (or, preferably, a
-controlled production domain) with the final Android signing certificate and
-Apple Team ID. A project-level GitHub Pages path cannot by itself publish those
-domain-root association files. The iOS associated domain is therefore left
-out of `mobile/app.json` until the association file and Team ID exist (add
-`"associatedDomains": ["applinks:<domain>"]` under `ios` then); Android's
-`autoVerify` filter stays a declaration until `assetlinks.json` is hosted.
+These links require Rider Comms to be installed on iOS or Android.
 
 With an authenticated Expo account, build an installable Android preview:
 
@@ -172,6 +163,17 @@ staff account, including existing MFA/recovery, role access and sign-out;
 an allowed preflight is not a successful sign-in. If the branded host fails,
 leave the legacy link working and remove only the branded entry. This
 cutover does not enable or migrate passkeys.
+
+Build the branded-only dashboard with `node scripts/build-pwa.mjs --branded-staff`.
+The bundle in `dist/branded-staff` contains only the standalone Staff shell and
+its same-origin assets. It does not inherit a Rider web session or ship any
+legacy routes or redirects. Verify sign-in, passkeys, role access and sign-out
+on the branded host before retiring the old GitHub Pages deployment.
+Build the existing public partner form with `node scripts/build-pwa.mjs --branded-partners`
+and stage `dist/branded-partners/partners/` for `https://btslabs.co.uk/partners/`.
+Verify the public form against disposable data before enabling its branded Staff Hub link.
+Do not allow the general marketing origin on authenticated staff endpoints. Once
+all replacements are verified, retire the old Pages deployment without redirects.
 
 Serve the standalone shell at `https://staff.btslabs.co.uk/staff/`, with its
 manifest, worker and shared assets on the same host. If the host root is

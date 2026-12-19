@@ -68,7 +68,7 @@ buying is switched off ("Subscriptions can't be bought right now").
    Purchases and Subscriptions** on the version page.
 7. **App Information:**
    - Set the License Agreement to the custom EULA
-     `https://alidd11.github.io/rider-comms/terms.html`, or keep Apple's
+     `https://btslabs.co.uk/terms/`, or keep Apple's
      standard EULA.
    - Either way, the app description must link to the Terms of Use and the
      Privacy Policy (guideline 3.1.2).

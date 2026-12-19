@@ -38,7 +38,7 @@
 - Private group rides: create, join, leave, end, host removal and explicit per-ride location-sharing consent.
 - Public proximity presence with server-controlled radius and fresh/accurate location validation. A fix implying more than 250 mph since the rider's last one (kept 30 minutes) is rejected, and updates are limited to 20 per rider per minute, so fabricated positions can't be used to locate other riders.
 - Crowdsourced hazards with matching PWA/native behavior. Nearby hazards no longer reveal who reported them, and voting is POST-only behind email verification.
-- Shared Ride Safe behavior at approximately 8 mph sustained movement; stale/unknown GPS warns rather than falsely locking the UI.
+- This native candidate retires the configurable automatic screen lock on both platforms.
 
 ### Maps, routes and navigation
 

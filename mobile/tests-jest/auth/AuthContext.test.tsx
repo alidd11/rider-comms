@@ -4,6 +4,7 @@ import { Linking, Text } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, forgetRiderOnDevice, SESSION_ENDED_NOTICE, useAuth } from '../../src/auth/AuthContext';
+import { STARTUP_STORAGE_DEADLINE_MS } from '../../src/navigation/startupDeadline';
 import { RiderCommsClient } from '../../src/api/client';
 
 const SAFE_AREA_METRICS = {
@@ -63,6 +64,7 @@ async function renderAuth() {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  jest.spyOn(Linking, 'addEventListener').mockReturnValue({ remove: jest.fn() } as ReturnType<typeof Linking.addEventListener>);
   mockGetItemAsync.mockReset().mockResolvedValue(null);
   mockSetItemAsync.mockReset().mockResolvedValue(undefined);
   mockDeleteItemAsync.mockReset().mockResolvedValue(undefined);
@@ -77,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
+  jest.restoreAllMocks();
 });
 
 async function flushSplashDelay(): Promise<void> {
@@ -167,6 +170,15 @@ test('restores a cached session and re-persists it with a fresh emailVerified fl
   expect(result.current.emailVerified).toBe(true);
   expect(mockSetItemAsync).toHaveBeenCalledWith(KEY, expect.stringContaining('"emailVerified":true'));
   expect(mockClearTemporaryExports).not.toHaveBeenCalled();
+});
+
+test('opens a validated remembered session without rewriting unchanged credentials', async () => {
+  const saved = { ...JSON.parse(cachedSession({ emailVerified: true })), termsAccepted: true };
+  mockGetItemAsync.mockResolvedValue(JSON.stringify(saved));
+  const { result } = await renderAuth();
+  await flushSplashDelay();
+  expect(result.current.riderId).toBe('me');
+  expect(mockSetItemAsync).not.toHaveBeenCalled();
 });
 
 test('skips restoring when there is no cached session', async () => {
@@ -504,4 +516,23 @@ test('opening the reset return link checks a running session and shows sign-in o
   } finally {
     listener.mockRestore();
   }
+});
+
+test('a stalled keychain read offers retry without deleting the remembered session', async () => {
+  let late: (value: string | null) => void = () => {};
+  mockGetItemAsync.mockImplementationOnce(() => new Promise(resolve => { late = resolve; }))
+    .mockResolvedValueOnce(cachedSession());
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <AuthProvider><Text>Restored map</Text></AuthProvider>
+    </SafeAreaProvider>,
+  );
+  await act(async () => { await jest.advanceTimersByTimeAsync(STARTUP_STORAGE_DEADLINE_MS); });
+  expect(mockDeleteItemAsync).not.toHaveBeenCalled();
+  expect(mockClientImpl.getMe).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: /^Retry$/ }));
+  await flushSplashDelay();
+  await act(async () => { late(null); });
+  expect(screen.getByText('Restored map')).toBeTruthy();
+  expect(mockDeleteItemAsync).not.toHaveBeenCalled();
 });

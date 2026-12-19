@@ -23,6 +23,8 @@ import { colors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
 import { ROUTE_CARD_GAP, styles } from './CuratedRouteBrowser.styles';
 import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from '../screens/mapSheetSurface';
 import { useSettings } from '../settings/SettingsContext';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { riderVehicleLabel } from '../riderPreferences';
 import { RouteStopPins } from '../screens/RouteStopPins';
 import {
   CURATED_ROUTES,
@@ -489,6 +491,51 @@ function CuratedRouteCard({
 }
 
 
+type VehicleGuide = (typeof VEHICLE_ROUTE_GUIDES)[number];
+
+function GuideContents({ guide, ios }: { guide: VehicleGuide; ios: boolean }) {
+  const copyStyle = ios ? styles.guideDetailCopy : styles.noticeText;
+  return (
+    <>
+      <Text style={ios ? styles.guideBadge : styles.cardRegion}>{ios ? 'Guide only' : 'Route guide only'}</Text>
+      <Text accessibilityRole="header" style={styles.cardTitle}>{guide.name}</Text>
+      <Text style={styles.cardRegion}>{guide.region} · {guide.road}</Text>
+      <Text style={styles.cardRegion}>{guide.distanceMiles} mi · About {guide.estimatedDurationMinutes} min</Text>
+      <Text style={copyStyle}>{guide.description}</Text>
+      <Text style={copyStyle}>{guide.accessNote}</Text>
+      <Text style={copyStyle}>Turn-by-turn directions aren’t available for this guide.</Text>
+      <Pressable accessibilityRole="link" style={styles.vehicleGuideLink}
+        onPress={() => void openExternalUrl(guide.routeSourceUrl, 'Try opening the guide again when you have a connection.')}>
+        <Text style={styles.sourceLink}>Read official route guide</Text>
+      </Pressable>
+      <Pressable accessibilityRole="link" style={styles.vehicleGuideLink}
+        onPress={() => void openExternalUrl(guide.conditionsUrl, 'Try checking conditions again when you have a connection.')}>
+        <Text style={styles.sourceLink}>Check route conditions</Text>
+      </Pressable>
+    </>
+  );
+}
+
+function GuideDetails({ guide, onClose }: { guide: VehicleGuide; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <View accessibilityViewIsModal style={[styles.overviewRoot, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
+        <ScreenHeader title="Route guide" onBack={onClose} backLabel="Close route guide" style={styles.guideHeader} />
+        <ScrollView
+          alwaysBounceHorizontal={false}
+          alwaysBounceVertical={false}
+          overScrollMode="never"
+          contentInsetAdjustmentBehavior="never"
+          contentContainerStyle={[styles.overviewBody, { paddingBottom: insets.bottom + spacing.lg }]}
+        >
+          <GuideContents guide={guide} ios />
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
 function routeDiscoveryText(route: Pick<CuratedRoute, 'name' | 'region' | 'road' | 'description'>
   & Partial<Pick<CuratedRoute, 'riderNote' | 'highlights'>>): string {
   return [route.name, route.region, route.road, route.description, route.riderNote, ...(route.highlights ?? [])].join(' ').toLocaleLowerCase();
@@ -511,9 +558,12 @@ export function CuratedRouteBrowser({
 }) {
   const { width: viewportWidth } = useWindowDimensions();
   const [gridWidth, setGridWidth] = React.useState(0);
+  const ios = Platform.OS === 'ios';
+  const [selectedGuide, setSelectedGuide] = React.useState<VehicleGuide | null>(null);
   const [selectedRoute, setSelectedRoute] = React.useState<CuratedRoute | null>(null);
   // Settings → Vehicle details: only routes that suit what the rider rides.
   const { riderVehicleEligibility, riderVehicle } = useSettings();
+  const vehicleLabel = ios ? riderVehicleLabel(riderVehicle, 'ios') : '';
   const vehicleGuide = VEHICLE_ROUTE_GUIDES.find((guide) => guide.vehicle === riderVehicle);
   const matchingGuide = vehicleGuide && routeMatchesRideWindow(vehicleGuide, rideWindow)
     && routeMatchesCategory(vehicleGuide, category) && routeDiscoveryText(vehicleGuide).includes(query.trim().toLocaleLowerCase())
@@ -533,29 +583,45 @@ export function CuratedRouteBrowser({
 
   return (
     <>
+      {ios && (vehicleLabel || category === 'near') ? (
+        <View style={styles.discoveryContext}>
+          {vehicleLabel ? <Text style={styles.cardTitle}>Vehicle · {vehicleLabel}</Text> : null}
+          {vehicleGuide && riderVehicleEligibility === null ? (
+            <Text style={styles.guideDetailCopy}>This vehicle has a guide. Turn-by-turn directions require a reviewed itinerary.</Text>
+          ) : null}
+          {category === 'near' ? (
+            <Text style={styles.guideDetailCopy}>
+              Near me sorts eligible routes by straight-line distance to the start, with no distance limit.{vehicleGuide ? ' Guides stay listed.' : ''}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       <View testID="scenic-route-card-grid" style={styles.cardGrid} onLayout={event => setGridWidth(event.nativeEvent.layout.width)}>
         {routes.map((route, index) => (
           <CuratedRouteCard key={route.id} route={route} width={cardWidth} fullWidth={!twoColumns} index={index} onPress={() => setSelectedRoute(route)} />
         ))}
+        {ios && matchingGuide ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`View ${matchingGuide.name} guide`}
+            onPress={() => setSelectedGuide(matchingGuide)}
+            style={({ pressed }) => [styles.curatedCard, { width: twoColumns ? cardWidth : '100%' }, pressed && styles.cardPressed]}>
+            <View style={[styles.cardMedia, styles.imageFallback]}>
+              <MaterialCommunityIcons name="map-outline" size={38} color={colors.accentInk} />
+            </View>
+            <View style={styles.cardBody}>
+              <Text style={styles.guideBadge}>Guide only</Text>
+              <Text style={styles.cardTitle}>{matchingGuide.name}</Text>
+              <Text style={styles.cardRegion}>{matchingGuide.region}</Text>
+              <View style={styles.cardStats}>
+                <Text style={styles.cardStat}>{matchingGuide.distanceMiles} mi</Text>
+                <Text style={styles.cardStat}>About {matchingGuide.estimatedDurationMinutes} min</Text>
+              </View>
+            </View>
+          </Pressable>
+        ) : null}
       </View>
-      {matchingGuide ? (
-        <View style={styles.vehicleGuide}>
-          <Text style={styles.cardRegion}>Route guide only</Text>
-          <Text accessibilityRole="header" style={styles.cardTitle}>{matchingGuide.name}</Text>
-          <Text style={styles.cardRegion}>{matchingGuide.region} · {matchingGuide.road}</Text>
-          <Text style={styles.cardRegion}>{matchingGuide.distanceMiles} mi · About {matchingGuide.estimatedDurationMinutes} min</Text>
-          <Text style={styles.noticeText}>{matchingGuide.description}</Text>
-          <Text style={styles.noticeText}>{matchingGuide.accessNote}</Text>
-          <Text style={styles.noticeText}>Turn-by-turn directions aren’t available for this guide.</Text>
-          <Pressable accessibilityRole="link" style={styles.vehicleGuideLink}
-            onPress={() => void openExternalUrl(matchingGuide.routeSourceUrl, 'Try opening the guide again when you have a connection.')}>
-            <Text style={styles.sourceLink}>Read official route guide</Text>
-          </Pressable>
-          <Pressable accessibilityRole="link" style={styles.vehicleGuideLink}
-            onPress={() => void openExternalUrl(matchingGuide.conditionsUrl, 'Try checking conditions again when you have a connection.')}>
-            <Text style={styles.sourceLink}>Check route conditions</Text>
-          </Pressable>
-        </View>
+      {!ios && matchingGuide ? <View style={styles.vehicleGuide}><GuideContents guide={matchingGuide} ios={false} /></View> : null}
+      {ios && selectedGuide && selectedGuide === matchingGuide ? (
+        <GuideDetails guide={selectedGuide} onClose={() => setSelectedGuide(null)} />
       ) : null}
       {routes.length === 0 && !matchingGuide ? (
         <View style={styles.emptyState}>
@@ -565,7 +631,9 @@ export function CuratedRouteBrowser({
           {vehicleGuide || CURATED_ROUTES.some((route) => riderVehicleEligibility !== null && routeMatchesVehicle(route, riderVehicleEligibility)) ? (
             <>
               <Text style={styles.emptyTitle}>No curated rides match</Text>
-              <Text style={styles.emptyCopy}>Try another category, duration or search. Rider Comms only shows routes we have actually reviewed.</Text>
+              <Text style={styles.emptyCopy}>{ios && vehicleGuide && riderVehicleEligibility === null
+                ? 'Try All or clear your filters to find the guide for this vehicle.'
+                : 'Try another category, duration or search. Rider Comms only shows routes we have actually reviewed.'}</Text>
             </>
           ) : (
             <>

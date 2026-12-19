@@ -1,38 +1,20 @@
-/**
- * Real hands-free voice activation (VOX) for the proximity-chat mic.
- *
- * This was a TODO(native) stub for most of this project's life — the
- * assumption being that hands-free VOX needs a native VAD model (Silero
- * VAD, WebRTC VAD, etc.) that can't be wired up without a real device and
- * native build tooling. That assumption was wrong: `@livekit/react-native`
- * already ships a real native volume analyzer (`useTrackVolume`, backed by
- * `LiveKitModule.createVolumeProcessor` — see node_modules/@livekit/react-native/src/hooks/useTrackVolume.ts)
- * that measures the actual local microphone's `MediaStreamTrack` on-device,
- * in real time, independent of whether the track is currently muted for
- * transmission.
- *
- * The other piece that makes this work: livekit-client's publish default
- * `stopMicTrackOnMute` is `false` (see node_modules/livekit-client, the
- * `publishDefaults` object) — meaning `localParticipant.setMicrophoneEnabled(false)`
- * only mutes the already-published track (stops sending) without stopping
- * the underlying hardware capture. So the volume processor keeps measuring
- * real audio level even while the mic is muted for transmission, which is
- * exactly the loop hands-free VOX needs: stay muted by default, keep
- * listening locally, unmute the instant real speech is detected, re-mute
- * after a short hangtime once it stops.
- *
- * WHAT'S REAL: the volume signal (native, on-device, from the actual mic
- * input), the mute/unmute calls (real LiveKit API, real track object), and
- * end-to-end voice operation confirmed on physical devices. When to open
- * and close the mic is decided by the shared VoiceActivityGate, which adapts
- * to wind, engine and road noise.
- */
+/** Shares the same VOX capture and fail-closed transmitter across both voice modes.
+ * The installed iOS adapter taps local WebRTC capture processing for the meter.
+ * Whether the device keeps providing usable speech samples is a hardware check. */
 import { useEffect, useRef, useState } from 'react';
-import { useConnectionState, useLocalParticipant, useTrackVolume } from '@livekit/react-native';
+import { useConnectionState, useLocalParticipant, useRemoteParticipants, useTrackVolume } from '@livekit/react-native';
 import { ConnectionState, createLocalAudioTrack, Track } from 'livekit-client';
 import type { LocalAudioTrack } from 'livekit-client';
 import { VoiceActivityGate } from '@rider-comms/shared';
 import { microphoneErrorMessage } from './microphone';
+import { Platform } from 'react-native';
+import { audioEngine } from './audioEngine';
+import { reportPrivateDiagnostic } from '../errors/privateDiagnostics';
+
+type VoiceMode = 'group' | 'nearby';
+const diagnosticSamples: Record<VoiceMode, number> = { group: 0, nearby: 0 };
+const lastDiagnosticAt: Record<VoiceMode, number> = { group: 0, nearby: 0 };
+
 
 /** How often the gate reads the latest mic level. */
 const SAMPLE_INTERVAL_MS = 40;
@@ -49,6 +31,7 @@ const LEVEL_STALE_MS = 1500;
 export function createVoiceTransmitController(
   track: Pick<LocalAudioTrack, 'mute' | 'unmute' | 'stop'>,
   onError: (error: unknown) => void,
+  onApplied?: (open: boolean) => void,
 ) {
   let desiredOpen = false;
   let appliedOpen: boolean | undefined;
@@ -65,6 +48,7 @@ export function createVoiceTransmitController(
         if (next) await track.unmute();
         else await track.mute();
         appliedOpen = next;
+        onApplied?.(next);
       }
     } catch (error) {
       failed = true;
@@ -99,8 +83,9 @@ export function createVoiceTransmitController(
  * the real published microphone track to match, so other participants
  * only actually hear audio while this is true.
  */
-export function useVoiceActivity(enabled: boolean, onError?: (message: string) => void): boolean {
+export function useVoiceActivity(enabled: boolean, onError?: (message: string) => void, mode?: VoiceMode): boolean {
   const connectionState = useConnectionState();
+  const remoteParticipants = useRemoteParticipants();
   const { localParticipant, microphoneTrack } = useLocalParticipant();
   const microphoneWork = useRef<Promise<void> | undefined>(undefined);
   const onErrorRef = useRef(onError);
@@ -109,10 +94,14 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
   // the actual LocalAudioTrack the publication wraps.
   const track = microphoneTrack?.track as LocalAudioTrack | undefined;
   const volume = useTrackVolume(track);
+  const [transmittingTrack, setTransmittingTrack] = useState<LocalAudioTrack | null>(null);
+  const observedAudio = useRef({ input: false, transmit: false });
+  const peers = useRef(remoteParticipants);
+  peers.current = remoteParticipants;
   const [speakingTrack, setSpeakingTrack] = useState<LocalAudioTrack | null>(null);
   const transmitController = useRef<ReturnType<typeof createVoiceTransmitController> | null>(null);
-  const isSpeaking = enabled && connectionState === ConnectionState.Connected
-    && Boolean(track && speakingTrack === track);
+  const wantsTransmit = enabled && connectionState === ConnectionState.Connected && Boolean(track && speakingTrack === track);
+  const transmitting = wantsTransmit && transmittingTrack === track;
   const latestVolume = useRef(0);
   const lastVolumeChangeAt = useRef(Date.now());
   const gate = useRef<VoiceActivityGate | null>(null);
@@ -167,6 +156,10 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
       gate.current?.reset();
       setSpeakingTrack(null);
       onErrorRef.current?.(microphoneErrorMessage(error));
+    }, (open) => {
+      if (disposed) return;
+      if (open) observedAudio.current.transmit = true;
+      setTransmittingTrack(open ? track : null);
     });
     transmitController.current = controller;
     return () => {
@@ -195,6 +188,7 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
         || (latestVolume.current > 0 && now - lastVolumeChangeAt.current > LEVEL_STALE_MS)
         || transmitController.current?.failed === true;
       if (stale) gate.current?.reset();
+      if (!stale && latestVolume.current > 0) observedAudio.current.input = true;
       const speaking = stale ? false : gate.current?.update(latestVolume.current, now) ?? false;
       setSpeakingTrack(speaking ? track : null);
     }, SAMPLE_INTERVAL_MS);
@@ -202,8 +196,35 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
   }, [enabled, connectionState, track]);
 
   useEffect(() => {
-    transmitController.current?.setOpen(isSpeaking);
-  }, [isSpeaking, track]);
+    transmitController.current?.setOpen(wantsTransmit);
+  }, [wantsTransmit, track]);
 
-  return isSpeaking;
+  // Record only predefined failure categories in an authorized diagnostics build.
+  // The Console sample still includes only local booleans.
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !mode || connectionState !== ConnectionState.Connected) return;
+    observedAudio.current = { input: false, transmit: false };
+    const sample = () => {
+      const now = Date.now();
+      if (diagnosticSamples[mode] >= 4 || (lastDiagnosticAt[mode] && now - lastDiagnosticAt[mode] < 25_000)) return;
+      diagnosticSamples[mode] += 1;
+      lastDiagnosticAt[mode] = now;
+      const subscribed = peers.current.some((peer) =>
+        [...(peer.audioTrackPublications?.values() ?? [])].some((publication) => publication.isSubscribed));
+      const playbackGainEnabled = audioEngine.getIncomingChatPlaybackGain() > 0;
+      if (enabled && !track) reportPrivateDiagnostic('voice-microphone-unpublished', mode);
+      else if (enabled && !observedAudio.current.input) reportPrivateDiagnostic('voice-input-unavailable', mode);
+      if (subscribed && !playbackGainEnabled) reportPrivateDiagnostic('voice-playback-disabled', mode);
+      console.info('Rider Comms voice check', {
+        mode, manualMute: !enabled, microphonePublished: Boolean(track),
+        captureSignal: observedAudio.current.input, transmitOpened: observedAudio.current.transmit,
+        remoteAudioSubscribed: subscribed, playbackGainEnabled,
+      });
+    };
+    const first = setTimeout(sample, 8_000);
+    const followUp = setInterval(sample, 35_000);
+    return () => { clearTimeout(first); clearInterval(followUp); };
+  }, [connectionState, enabled, mode, track]);
+
+  return transmitting;
 }

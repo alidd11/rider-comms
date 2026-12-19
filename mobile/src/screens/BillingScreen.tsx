@@ -14,8 +14,6 @@ import type { SubscriptionPeriod } from '@rider-comms/shared';
 import { useBilling } from '../billing/BillingContext';
 import { confirmedAnnualProduct } from '../billing/subscriptionFlow';
 import { LEGAL_LINKS } from '../legalLinks';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
-import { RideSafeSurface } from '../safety/RideSafeSurface';
 
 const ACTION_LABEL: Record<PlanOption['action'], string> = {
   current: 'Current plan',
@@ -109,12 +107,7 @@ function PlanCard({
 
 type BillingProps = { navigation: { goBack: () => void } };
 
-export function BillingScreen(props: BillingProps): React.JSX.Element {
-  const { lockedForSafety } = useMovementSafety();
-  return lockedForSafety ? <RideSafeSurface /> : <BillingScreenContent {...props} />;
-}
-
-function BillingScreenContent({ navigation }: BillingProps): React.JSX.Element {
+export function BillingScreen({ navigation }: BillingProps): React.JSX.Element {
   const { zoneTier } = useSettings();
   const billing = useBilling();
   const insets = useSafeAreaInsets();

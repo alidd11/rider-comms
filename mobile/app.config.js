@@ -11,8 +11,22 @@
 // notifications need it to get this phone's Expo push token. On the iOS
 // production builder, verify it against the project Expo is actually building.
 module.exports = ({ config }) => {
-  const isIosProductionBuild =
-    process.env.EAS_BUILD_PLATFORM === 'ios' && process.env.EAS_BUILD_PROFILE === 'production';
+  const isDiagnosticsProfile = process.env.EAS_BUILD_PROFILE === 'testflight-diagnostics';
+  const isIosProductionBuild = process.env.EAS_BUILD_PLATFORM === 'ios'
+    && (process.env.EAS_BUILD_PROFILE === 'production' || isDiagnosticsProfile);
+  let riderPrivateDiagnostics;
+  if (process.env.EAS_BUILD === 'true' && isIosProductionBuild && isDiagnosticsProfile
+      && process.env.RIDER_IOS_PRIVATE_DIAGNOSTICS === '1') {
+    const dsn = process.env.RIDER_IOS_DIAGNOSTICS_DSN;
+    const commit = process.env.EAS_BUILD_GIT_COMMIT_HASH;
+    const probe = process.env.RIDER_IOS_DIAGNOSTICS_PROBE;
+    if (!dsn || !/^https:\/\/[a-f0-9]{32}@o\d+\.ingest(?:\.[a-z0-9-]+)?\.sentry\.io\/4512588589826128$/.test(dsn)
+        || !commit || !/^[a-f0-9]{40}$/.test(commit)
+        || (probe && !/^[a-f0-9]{8,16}$/.test(probe))) {
+      throw new Error('Private TestFlight diagnostics need the Rider Comms project DSN, exact commit and a valid optional probe.');
+    }
+    riderPrivateDiagnostics = { profile: 'testflight-diagnostics', dsn, commit, ...(probe ? { probe } : {}) };
+  }
   const builderProjectId = process.env.EAS_BUILD_PROJECT_ID?.trim();
   const configuredProjectId = process.env.EAS_PROJECT_ID?.trim() || config.extra?.eas?.projectId;
   const easProjectId = configuredProjectId || (isIosProductionBuild ? builderProjectId : undefined);
@@ -40,7 +54,7 @@ module.exports = ({ config }) => {
   return {
     ...config,
     ...(passkeyRP ? { ios: { ...config.ios, associatedDomains: [...new Set([...(config.ios?.associatedDomains ?? []), `webcredentials:${passkeyRP}`])] } } : {}),
-    extra: { ...config.extra, ...(passkeyRP ? { riderPasskeyRP: passkeyRP } : {}), ...(easProjectId ? { eas: { ...config.extra?.eas, projectId: easProjectId } } : {}) },
+    extra: { ...config.extra, riderPrivateDiagnostics, ...(passkeyRP ? { riderPasskeyRP: passkeyRP } : {}), ...(easProjectId ? { eas: { ...config.extra?.eas, projectId: easProjectId } } : {}) },
     plugins: [
       ...config.plugins.map((plugin) => {
         if (plugin === 'react-native-maps') return ['react-native-maps', { androidGoogleMapsApiKey }];

@@ -1,6 +1,6 @@
 import { typographyForPalette } from '../navigationTone';
 import type { ThemeColors } from '../theme';
-import { ROAD_REPORT_BG, ROAD_REPORT_FG } from '../components/RoadHazardIcon';
+import { ROAD_REPORT_BG } from '../components/RoadHazardIcon';
 import { StyleSheet } from 'react-native';
 import { colors, darkColors, lightColors, spacing, elevation, MIN_TOUCH_TARGET, radii } from '../theme';
 
@@ -9,7 +9,6 @@ export const NAVIGATION_SUMMARY_BASE_HEIGHT = 104;
 // The map's controls share one compact size (above the 48pt touch minimum)
 // so they don't take over the map.
 export const BOTTOM_BAR_HEIGHT = 52;
-export const HUD_ACTION_HEIGHT = 76;
 export const MAP_ACTION_SIZE = 52;
 export const NAVIGATION_ACTION_SIZE = 54;
 export const NAVIGATION_SPEED_SIZE = 64;
@@ -115,55 +114,6 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
     elevation: 8,
   },
   mapLiveButtonActive: { backgroundColor: '#35E68A' },
-  // Riding HUD: shown while Ride Safe has locked the map (moving, not navigating).
-  hudChips: { position: 'absolute', left: spacing.md, right: spacing.md, zIndex: 10, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  hudChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    elevation: 4,
-  },
-  hudChipText: { fontSize: 14, fontWeight: '800', color: colors.textPrimary },
-  hudSpeed: {
-    position: 'absolute',
-    left: spacing.md,
-    zIndex: 10,
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    elevation: 6,
-  },
-  hudSpeedValue: { fontSize: 28, fontWeight: '900', color: colors.textPrimary, lineHeight: 30 },
-  hudSpeedUnit: { fontSize: 12, fontWeight: '700', color: colors.textSecondary },
-  hudActions: { position: 'absolute', left: spacing.md, right: spacing.md, zIndex: 10, flexDirection: 'row', gap: 10 },
-  hudButton: {
-    flex: 1,
-    minHeight: HUD_ACTION_HEIGHT,
-    borderRadius: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    elevation: 8,
-  },
-  hudButtonActive: { borderColor: colors.danger, borderWidth: 2 },
-  hudButtonText: { fontSize: 20, fontWeight: '800', color: colors.textPrimary },
-  hudHazardButton: { backgroundColor: ROAD_REPORT_BG, borderColor: ROAD_REPORT_BG },
-  hudHazardText: { color: ROAD_REPORT_FG },
   // Under the Nearby Voice controls (rendered inside ProximityVoice's stack).
   nearbyCount: {
     alignSelf: 'center',

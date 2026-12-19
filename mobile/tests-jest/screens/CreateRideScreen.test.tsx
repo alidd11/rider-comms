@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AppState, StyleSheet } from 'react-native';
+import { Alert, AppState, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ApiError } from '../../src/api/client';
 import { CreateRideScreen } from '../../src/screens/CreateRideScreen';
@@ -9,12 +9,9 @@ const mockGetRideHostAllowance = jest.fn();
 const mockRideClient = { createRide: mockCreateRide, getRideHostAllowance: mockGetRideHostAllowance };
 const mockStartRide = jest.fn();
 const mockPreflight = jest.fn();
-let mockLockedForSafety = false;
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 59, left: 12, right: 14, bottom: 34 }) }));
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockRideClient }) }));
 jest.mock('../../src/ride/RideContext', () => ({ useRide: () => ({ startRide: mockStartRide }) }));
-jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ lockedForSafety: mockLockedForSafety }) }));
-jest.mock('../../src/safety/RideSafeSurface', () => ({ RideSafeSurface: () => null }));
 jest.mock('../../src/audio/microphone', () => ({
   preflightVoiceMicrophone: () => mockPreflight(),
   microphoneErrorMessage: () => 'Microphone unavailable',
@@ -28,7 +25,6 @@ async function renderCreate() {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockLockedForSafety = false;
   mockPreflight.mockResolvedValue(undefined);
   mockGetRideHostAllowance.mockResolvedValue({ mode: 'limited', remaining: 2, limit: 2, resetsOn: '2026-06-01' });
   mockCreateRide.mockResolvedValue({ rideId: 'hosted', code: 'ABC234' });
@@ -68,15 +64,7 @@ test('a failed microphone check keeps the host form available without creating a
   expect(screen.getByRole('button', { name: 'Create ride', disabled: false })).toBeTruthy();
 });
 
-test('moving riders cannot open the host form', async () => {
-  mockLockedForSafety = true;
-  const goBack = await renderCreate();
-  expect(screen.queryByRole('button', { name: 'Create ride' })).toBeNull();
-  expect(screen.queryByTestId('host-ride-action')).toBeNull();
-  expect(mockCreateRide).not.toHaveBeenCalled();
-  await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
-  expect(goBack).toHaveBeenCalledTimes(1);
-});
+
 
 test('shows a retryable host message after an unexpected failure', async () => {
   mockCreateRide.mockRejectedValueOnce(new Error('Network not responding'));
@@ -175,4 +163,23 @@ test('foreground refresh discards an old allowance response instead of showing a
   await act(() => settle({ mode: 'limited', remaining: 0, limit: 2, resetsOn: '2026-06-01' }));
   expect(screen.queryByText(/0 of 2 Free rides left/)).toBeNull();
   expect(screen.getByRole('button', { name: 'Create ride' })).toBeEnabled();
+});
+
+test('iPhone hosting preserves the optional choice and reports a ride that started without sharing', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    mockStartRide.mockResolvedValueOnce(false);
+    const back = await renderCreate();
+    const share = screen.getByLabelText('Share my live location with this ride');
+    expect(share).toHaveProp('value', false);
+    await fireEvent(share, 'valueChange', true);
+    await fireEvent.press(screen.getByRole('button', { name: 'Create ride' }));
+    expect(mockStartRide).toHaveBeenCalledWith({ rideId: 'hosted', code: 'ABC234', isHost: true }, true);
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith('Location not shared', expect.any(String));
+  } finally {
+    platform.restore();
+    alert.mockRestore();
+  }
 });

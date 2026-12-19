@@ -21,8 +21,8 @@ const RESEND_API_URL = 'https://api.resend.com/emails';
 // must give up well inside the apps' own 10 s request timeout, or signup
 // would succeed on the server while the app reports a failure (OUTAGES.md).
 export const RESEND_TIMEOUT_MS = 5_000;
+export const DEFAULT_PUBLIC_APP_URL = 'https://btslabs.co.uk/apps/rider-comms/';
 
-export const DEFAULT_PUBLIC_APP_URL = 'https://alidd11.github.io/rider-comms/';
 
 export interface SendVerificationEmailOptions {
   fetchImpl?: typeof fetch;

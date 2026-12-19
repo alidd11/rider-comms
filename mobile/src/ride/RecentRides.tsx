@@ -37,7 +37,7 @@ export function RecentRides(): React.JSX.Element | null {
 
 
 /** Profile and on-device history share a destination from the iPhone menu. */
-export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootStackParamList, 'RideHistory'>): React.JSX.Element {
+export function RideHistoryScreen({ navigation, route }: NativeStackScreenProps<RootStackParamList, 'RideHistory'>): React.JSX.Element {
   const { riderId } = useAuth();
   const { unitSystem, avatarId, displayName, handle, bio, instagramUsername, tiktokUsername } = useSettings();
   const insets = useSafeAreaInsets();
@@ -58,7 +58,7 @@ export function RideHistoryScreen({ navigation }: NativeStackScreenProps<RootSta
   );
   return (
     <View testID="profile-ride-history-screen" style={[styles.page, { paddingTop: insets.top + spacing.sm }]}>
-      <ScreenHeader title="Profile" backLabel="Back to menu" backTestID="ride-history-back-to-menu" onBack={() => navigation.goBack()} style={styles.pageHeader} />
+      <ScreenHeader title="Profile" backLabel={route.params?.fromMap ? 'Back to map' : 'Back to menu'} backTestID="ride-history-back-to-menu" onBack={() => navigation.goBack()} style={styles.pageHeader} />
       <ScrollView testID="profile-ride-history-scroll" alwaysBounceVertical={false} alwaysBounceHorizontal={false} overScrollMode="auto"
         scrollEnabled={scrolls} bounces={scrolls} showsVerticalScrollIndicator={scrolls}
         onLayout={event => setViewportHeight(event.nativeEvent.layout.height)}

@@ -120,25 +120,64 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
 
   const [presenceScreenVisible, setPresenceScreenVisible] = React.useState(false);
 
+  const scope = React.useMemo(() => ({
+    riderId: ME, client, network: 0, messages: 0, refresh: 0, resolvingRequests: new Set<string>(),
+  }), [ME, client]);
+  const currentScope = React.useRef<typeof scope | null>(scope);
+  const dataOwner = React.useRef(ME);
+  React.useLayoutEffect(() => {
+    if (dataOwner.current !== scope.riderId) {
+      dataOwner.current = scope.riderId;
+      setFriends([]);
+      setIncomingRequests([]);
+      setOutgoingRequests([]);
+      setRequestProfiles({});
+      setActivityByRider({});
+      setConversations([]);
+      setUnreadMessageCount(0);
+      setTypingAtByRider({});
+      setLoading(true);
+      setError(null);
+    }
+    currentScope.current = scope;
+    return () => { currentScope.current = null; };
+  }, [scope]);
+
   const refreshNetwork = React.useCallback(async () => {
-    const [friendsRes, requestsRes] = await Promise.all([
-      loadAllFriends(client, ME),
-      loadAllRequests(client, ME),
-    ]);
-    setFriends(friendsRes);
-    setIncomingRequests(requestsRes.incoming);
-    setOutgoingRequests(requestsRes.outgoing);
-    setRequestProfiles(requestsRes.profiles);
-  }, [ME, client]);
+    if (currentScope.current !== scope) return;
+    const request = ++scope.network;
+    const current = () => currentScope.current === scope && scope.network === request;
+    try {
+      const [friendsRes, requestsRes] = await Promise.all([
+        loadAllFriends(scope.client, scope.riderId),
+        loadAllRequests(scope.client, scope.riderId),
+      ]);
+      if (!current()) return;
+      setFriends(friendsRes);
+      setIncomingRequests(requestsRes.incoming);
+      setOutgoingRequests(requestsRes.outgoing);
+      setRequestProfiles(requestsRes.profiles);
+    } catch (error) {
+      if (current()) throw error;
+    }
+  }, [scope]);
 
   const refreshMessages = React.useCallback(async () => {
-    const [conversationRes, unreadRes] = await Promise.all([
-      loadAllConversations(client),
-      client.getUnreadMessageCount(),
-    ]);
-    setConversations(conversationRes);
-    setUnreadMessageCount(unreadRes.unreadCount);
-  }, [client]);
+    if (currentScope.current !== scope) return;
+    const request = ++scope.messages;
+    const current = () => currentScope.current === scope && scope.messages === request;
+    try {
+      const [conversationRes, unreadRes] = await Promise.all([
+        loadAllConversations(client),
+        client.getUnreadMessageCount(),
+      ]);
+      if (!current()) return;
+      setConversations(conversationRes);
+      setUnreadMessageCount(unreadRes.unreadCount);
+    } catch (error) {
+      if (current()) throw error;
+    }
+  }, [client, scope]);
 
   const refreshAuthoritative = React.useCallback(
     () => refreshAuthoritativeSocialSnapshot(refreshNetwork, refreshMessages),
@@ -146,15 +185,17 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
   );
 
   const refresh = React.useCallback(async () => {
+    const request = ++scope.refresh;
+    const current = () => currentScope.current === scope && scope.refresh === request;
     try {
       await refreshAuthoritative();
-      setError(null);
+      if (current()) setError(null);
     } catch (err) {
-      setError(socialRefreshErrorMessage(err));
+      if (current()) setError(socialRefreshErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [refreshAuthoritative]);
+  }, [refreshAuthoritative, scope]);
 
   const foreground = useAppInForeground();
 
@@ -169,7 +210,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
       pending = true;
       try {
         const response = await client.getFriendActivity();
-        if (active) setActivityByRider(Object.fromEntries(response.activity.map((item) => [item.riderId, item])));
+        if (active && currentScope.current === scope) setActivityByRider(Object.fromEntries(response.activity.map((item) => [item.riderId, item])));
       } catch {
         // Keep the last known activity rather than showing everyone offline.
       } finally {
@@ -182,7 +223,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
       active = false;
       clearInterval(interval);
     };
-  }, [client, foreground, presenceScreenVisible]);
+  }, [client, foreground, presenceScreenVisible, scope]);
 
   // The social event feed powers chat, unread counts and invites even when
   // Friends is not focused. Only backgrounding pauses it.
@@ -208,6 +249,7 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
             // An event committed after this cursor is guaranteed to replay on
             // the next long poll; one committed before it is included here.
             await Promise.all([refreshAuthoritative(), refreshProfile()]);
+            if (stopped || currentScope.current !== scope) return;
             // A baseline follows initial connect and every recovery. Bump the
             // social revision after the authoritative snapshot succeeds so an
             // already-open chat re-reads its thread even when the event that
@@ -248,10 +290,12 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
             page = await client.getSocialEvents({ after: cursor, waitMs: 0, limit: 100 });
           }
 
+          if (stopped || currentScope.current !== scope) return;
           if (Object.keys(typingAt).length > 0) setTypingAtByRider((current) => ({ ...current, ...typingAt }));
           if (networkDirty) await refreshNetwork();
           if (messagesDirty) await refreshMessages();
           if (selfProfileDirty) await refreshProfile();
+          if (stopped || currentScope.current !== scope) return;
           if (friendProfileDirty) setFriendProfileRevision((value) => value + 1);
           if (messagesDirty) setSocialRevision((value) => value + 1);
           // A completed long-poll proves the realtime transport recovered,
@@ -273,48 +317,55 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
 
     void run();
     return () => { stopped = true; };
-  }, [ME, client, foreground, refresh, refreshAuthoritative, refreshMessages, refreshNetwork, refreshProfile]);
+  }, [ME, client, foreground, refresh, refreshAuthoritative, refreshMessages, refreshNetwork, refreshProfile, scope]);
 
   const sendRequest = React.useCallback(
     async (toRiderId: string) => {
       try {
         const request = await client.sendFriendRequest(toRiderId);
+        if (currentScope.current !== scope) return;
+        scope.network += 1;
         setOutgoingRequests((current) => appendUniqueFriendRequest(current, request));
       } catch (err) {
         throw new Error(messageFor(err, 'Couldn’t send that friend request.'));
       } finally {
         // A follow-up sync must not replace the submitted request outcome.
-        void refreshNetwork().catch(() => undefined);
+        if (currentScope.current === scope) void refreshNetwork().catch(() => undefined);
       }
     },
-    [client, refreshNetwork],
+    [client, refreshNetwork, scope],
   );
 
   // Keep the row in view while its action is pending. Do not refresh over
   // a failure: the rider should still see the request and be able to retry.
-  const resolvingRequests = React.useRef(new Set<string>());
   const resolveRequest = React.useCallback(async (requestId: string, action: 'accept' | 'decline' | 'cancel') => {
-    if (resolvingRequests.current.has(requestId)) return;
-    resolvingRequests.current.add(requestId);
+    if (scope.resolvingRequests.has(requestId)) return;
+    scope.resolvingRequests.add(requestId);
     try {
+      let friend: FriendSummary | undefined;
       if (action === 'accept') {
-        const { friend } = await client.acceptFriendRequest(requestId);
-        setFriends((current) => (current.some((item) => item.riderId === friend.riderId) ? current : [...current, friend]));
+        ({ friend } = await client.acceptFriendRequest(requestId));
       } else if (action === 'decline') {
         await client.declineFriendRequest(requestId);
       } else {
         await client.cancelFriendRequest(requestId);
+      }
+      if (currentScope.current !== scope) return;
+      scope.network += 1;
+      if (friend) {
+        const accepted = friend;
+        setFriends((current) => current.some((item) => item.riderId === accepted.riderId) ? current : [...current, accepted]);
       }
       const setRequests = action === 'cancel' ? setOutgoingRequests : setIncomingRequests;
       setRequests((current) => current.filter((request) => request.id !== requestId));
       setError(null);
       void refreshNetwork().catch(() => undefined);
     } catch (err) {
-      setError(messageFor(err, `Couldn’t ${action} that request.`));
+      if (currentScope.current === scope) setError(messageFor(err, `Couldn’t ${action} that request.`));
     } finally {
-      resolvingRequests.current.delete(requestId);
+      scope.resolvingRequests.delete(requestId);
     }
-  }, [client, refreshNetwork]);
+  }, [client, refreshNetwork, scope]);
 
   const accept = React.useCallback((requestId: string) => resolveRequest(requestId, 'accept'), [resolveRequest]);
   const decline = React.useCallback((requestId: string) => resolveRequest(requestId, 'decline'), [resolveRequest]);
@@ -324,18 +375,21 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
     async (friendId: string) => {
       try {
         await client.removeFriend(ME, friendId);
+        if (currentScope.current !== scope) return;
+        scope.network += 1;
+        scope.messages += 1;
         setFriends((current) => current.filter((friend) => friend.riderId !== friendId));
         setError(null);
       } catch (err) {
         const message = messageFor(err, 'Couldn’t remove that friend.');
-        setError(message);
+        if (currentScope.current === scope) setError(message);
         throw new Error(message);
       } finally {
         // Observe both background rejections and preserve the action result.
-        void Promise.allSettled([refreshNetwork(), refreshMessages()]);
+        if (currentScope.current === scope) void Promise.allSettled([refreshNetwork(), refreshMessages()]);
       }
     },
-    [ME, client, refreshMessages, refreshNetwork],
+    [ME, client, refreshMessages, refreshNetwork, scope],
   );
 
   const value = React.useMemo(

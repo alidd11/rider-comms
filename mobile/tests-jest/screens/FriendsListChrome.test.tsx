@@ -11,12 +11,12 @@ test('the Add Friend button is icon-only and sits in the search row', async () =
   expect(row().getByLabelText('Search friends')).toBeTruthy();
   expect(row().queryByText('Add friend')).toBeNull();
   expect(row().queryByRole('button', { name: 'Clear search' })).toBeNull();
-  const add = row().getByRole('button', { name: 'Add friend' });
+  const add = row().getByRole('button', { name: 'Add Rider' });
   expect(add.props.accessibilityState.expanded).toBe(false);
   await fireEvent.press(add);
   expect(toggle).toHaveBeenCalledTimes(1);
   await view.rerender(<FriendsSearchTools query="Alex" onChangeQuery={change} addOpen onToggleAdd={toggle} />);
-  expect(row().getByRole('button', { name: 'Close add friend' }).props.accessibilityState.expanded).toBe(true);
+  expect(row().getByRole('button', { name: 'Close Add Rider' }).props.accessibilityState.expanded).toBe(true);
   await fireEvent.press(row().getByRole('button', { name: 'Clear search' }));
   expect(change).toHaveBeenCalledWith('');
 });

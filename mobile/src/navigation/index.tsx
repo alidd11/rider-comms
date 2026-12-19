@@ -1,13 +1,12 @@
 import * as React from 'react';
-import { Linking, useColorScheme } from 'react-native';
-import { DarkTheme, DefaultTheme, NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
-import type { LinkingOptions, NavigatorScreenParams } from '@react-navigation/native';
+import { useColorScheme } from 'react-native';
+import { DarkTheme, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
+import type { NavigatorScreenParams } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { withScreenBoundary } from '../errors/ScreenErrorBoundary';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MapScreen } from '../screens/MapScreen';
 import { SettingsPageScreen, SettingsScreen, type SettingsPageKey } from '../screens/SettingsScreen';
 import { MemberInboxScreen } from '../screens/MemberInboxScreen';
@@ -19,20 +18,18 @@ import { FriendChatScreen } from '../screens/FriendChatScreen';
 import { ScenicRoutesScreen } from '../screens/ScenicRoutesScreen';
 import { BillingScreen } from '../screens/BillingScreen';
 import { LegalScreen } from '../screens/LegalScreen';
-import { OnboardingScreen, ONBOARDING_COMPLETED_KEY } from '../screens/OnboardingScreen';
 import { RideProvider } from '../ride/RideContext';
 import { SettingsProvider } from '../settings/SettingsContext';
 import { BillingProvider } from '../billing/BillingContext';
 import { FriendsProvider } from '../friends/FriendsContext';
-import { AuthProvider, AuthSplash } from '../auth/AuthContext';
+import { AuthProvider } from '../auth/AuthContext';
 import { UpdateGate } from '../screens/UpdateGate';
-import { parseNavigationLink } from '../navigationLinks';
 import { colors, useConcreteThemeColors } from '../theme';
-import { MovementSafetyProvider, useMovementSafety } from '../safety/MovementSafetyContext';
+import { MovementSafetyProvider } from '../safety/MovementSafetyContext';
 import { VoiceMuteProvider } from '../voice/VoiceMuteContext';
 import { PushNotificationRouter } from '../notifications/PushNotificationRouter';
-import { RideSafeSurface } from '../safety/RideSafeSurface';
 import { SupportInboxLinkProvider } from './SupportInboxLink';
+import { AppNavigationContainer, OnboardingGate } from './AppNavigationEntry';
 
 export type TabParamList = {
   // `at` is a change nonce, not app state — it exists only so tapping
@@ -63,7 +60,7 @@ export type RootStackParamList = {
   // Opened from the rider's avatar on the map, not tabs.
   Menu: undefined;
   MemberInbox: { fromSupportLink?: true } | undefined;
-  RideHistory: undefined;
+  RideHistory: { fromMap?: boolean } | undefined;
   Routes: undefined;
   Settings: undefined;
   SettingsPage: { page: SettingsPageKey };
@@ -74,49 +71,6 @@ const Tab = createBottomTabNavigator<TabParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-const linking: LinkingOptions<RootStackParamList> = {
-  prefixes: ['ridercomms://', 'https://alidd11.github.io/rider-comms'],
-  config: {
-    screens: {
-      Tabs: {
-        screens: {
-          Map: {
-            path: 'navigate',
-            parse: {
-              lat: Number,
-              lon: Number,
-              label: String,
-            },
-          },
-        },
-      },
-    },
-  },
-  async getInitialURL() {
-    const url = await Linking.getInitialURL();
-    return parseNavigationLink(url) ? url : null;
-  },
-  subscribe(listener) {
-    const subscription = Linking.addEventListener('url', ({ url }) => {
-      if (parseNavigationLink(url)) listener(url);
-    });
-    return () => subscription.remove();
-  },
-};
-
-function LockedTabScreen(): React.JSX.Element {
-  return <RideSafeSurface />;
-}
-
-/** Stack screens with distracting controls show the Ride Safe surface while
- * the rider is moving, as their tabs used to. */
-function rideSafe<P extends object>(Screen: React.ComponentType<P>): React.ComponentType<P> {
-  function RideSafeScreen(props: P): React.JSX.Element {
-    const { lockedForSafety } = useMovementSafety();
-    return lockedForSafety ? <RideSafeSurface /> : <Screen {...props} />;
-  }
-  return RideSafeScreen;
-}
 /** Each menu page measures its own insets. When the menu was a full-screen
  * modal its pages showed as iOS sheets, which start below the status bar,
  * and the app-wide insets added the status bar's height again (an empty
@@ -131,12 +85,12 @@ function ownSafeArea<P extends object>(Screen: React.ComponentType<P>): (props: 
 // Each screen off the map has its own error boundary, so a fault in one
 // shows a "didn't load" page there instead of restarting the whole app
 // (and with it the ride, voice and navigation the map is running).
-const RoutesStackScreen = ownSafeArea(withScreenBoundary('routes', rideSafe(ScenicRoutesScreen)));
-const SettingsStackScreen = ownSafeArea(withScreenBoundary('settings', rideSafe(SettingsScreen)));
-const SettingsPageStackScreen = ownSafeArea(withScreenBoundary('settings-page', rideSafe(SettingsPageScreen)));
-const MemberInboxStackScreen = ownSafeArea(withScreenBoundary('member-inbox', rideSafe(MemberInboxScreen)));
-const MenuStackScreen = ownSafeArea(withScreenBoundary('menu', rideSafe(MenuScreen)));
-const RideHistoryStackScreen = ownSafeArea(withScreenBoundary('ride-history', rideSafe(RideHistoryScreen)));
+const RoutesStackScreen = ownSafeArea(withScreenBoundary('routes', ScenicRoutesScreen));
+const SettingsStackScreen = ownSafeArea(withScreenBoundary('settings', SettingsScreen));
+const SettingsPageStackScreen = ownSafeArea(withScreenBoundary('settings-page', SettingsPageScreen));
+const MemberInboxStackScreen = ownSafeArea(withScreenBoundary('member-inbox', MemberInboxScreen));
+const MenuStackScreen = ownSafeArea(withScreenBoundary('menu', MenuScreen));
+const RideHistoryStackScreen = ownSafeArea(withScreenBoundary('ride-history', RideHistoryScreen));
 const BillingStackScreen = ownSafeArea(withScreenBoundary('billing', BillingScreen));
 const LegalStackScreen = ownSafeArea(withScreenBoundary('legal', LegalScreen));
 const FriendsTabScreen = withScreenBoundary('friends', FriendsScreen);
@@ -149,7 +103,6 @@ const CreateRideStackScreen = withScreenBoundary('create-ride', CreateRideScreen
  * the map's Where to drawer and the menu move between them, as in the PWA.
  */
 function Tabs(): React.JSX.Element {
-  const { lockedForSafety } = useMovementSafety();
   return (
     <Tab.Navigator tabBar={() => null} screenOptions={{ headerShown: false }}>
       <Tab.Screen name="Map" component={MapScreen} options={{ title: 'Map' }} />
@@ -163,35 +116,9 @@ function Tabs(): React.JSX.Element {
           focus: () => navigation.navigate('Map', { segment: 'host', at: Date.now() }),
         })}
       />
-      <Tab.Screen name="Friends" component={lockedForSafety ? LockedTabScreen : FriendsTabScreen} options={{ title: 'Friends' }} />
+      <Tab.Screen name="Friends" component={FriendsTabScreen} options={{ title: 'Friends' }} />
     </Tab.Navigator>
   );
-}
-
-/**
- * Gates the real app behind the first-launch onboarding flow. Checked once
- * on mount with a single AsyncStorage read (kept deliberately simple: no
- * loading spinner, just the start-up splash for the instant that read
- * takes) so a first-time user sees onboarding instead of being dropped
- * straight into MapScreen — whose location polling otherwise surfaces an
- * immediate "no location yet" notice before they've done anything at all.
- */
-function OnboardingGate({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const [completed, setCompleted] = React.useState<boolean | null>(null);
-
-  React.useEffect(() => {
-    AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)
-      .then((value) => setCompleted(value === 'true'))
-      .catch(() => setCompleted(false));
-  }, []);
-
-  if (completed === null) {
-    return <AuthSplash />;
-  }
-  if (!completed) {
-    return <OnboardingScreen onDone={() => setCompleted(true)} />;
-  }
-  return <>{children}</>;
 }
 
 export function AppNavigator(): React.JSX.Element {
@@ -228,7 +155,7 @@ export function AppNavigator(): React.JSX.Element {
             <OnboardingGate>
               <MovementSafetyProvider>
               <VoiceMuteProvider>
-              <NavigationContainer ref={navigationRef} theme={navigationTheme} linking={linking}>
+              <AppNavigationContainer navigationRef={navigationRef} theme={navigationTheme}>
                 <Stack.Navigator
                   screenOptions={{
                     headerStyle: { backgroundColor: colors.surface },
@@ -275,7 +202,7 @@ export function AppNavigator(): React.JSX.Element {
                   <Stack.Screen name="Settings" component={SettingsStackScreen} options={{ headerShown: false }} />
                   <Stack.Screen name="SettingsPage" component={SettingsPageStackScreen} options={{ headerShown: false }} />
                 </Stack.Navigator>
-              </NavigationContainer>
+              </AppNavigationContainer>
               <ConnectionBanner />
               <PushNotificationRouter navigationRef={navigationRef} />
               </VoiceMuteProvider>

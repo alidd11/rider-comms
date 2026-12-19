@@ -238,6 +238,12 @@ test.each([
   mockRiderVehicle = vehicle;
   const props = { rideWindow: 'all', category: 'all', query: '', riderLocation: null, onGuideToStart: jest.fn(), onNavigateFullRoute: jest.fn() } as const;
   const view = await render(<CuratedRouteBrowser {...props} />);
+  const card = () => screen.getByRole('button', { name: `View ${title} guide` });
+  expect(card()).toBeTruthy();
+  expect(screen.getByText('Guide only')).toBeTruthy();
+  expect(screen.getByText(`Vehicle · ${vehicle === 'moped' ? 'Moped' : 'Pedal bike'}`)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Read official route guide' })).toBeNull();
+  await fireEvent.press(card());
   expect(screen.getByRole('header', { name: title })).toBeTruthy();
   expect(screen.getByText('Turn-by-turn directions aren’t available for this guide.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: /navigate|overview/i })).toBeNull();
@@ -248,6 +254,16 @@ test.each([
   expect(mockGetDrivingRoute).not.toHaveBeenCalled();
   expect(props.onNavigateFullRoute).not.toHaveBeenCalled();
   expect(props.onGuideToStart).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Close route guide' }));
+  expect(screen.queryByRole('link', { name: 'Read official route guide' })).toBeNull();
+  await view.rerender(<CuratedRouteBrowser {...props} category="near" riderLocation={{ lat: 51.5, lon: -0.1 }} />);
+  expect(card()).toBeTruthy();
+  expect(screen.getByText(/Near me sorts eligible routes by straight-line distance/)).toBeTruthy();
+  for (const category of ['mountain', 'challenging'] as const) {
+    await view.rerender(<CuratedRouteBrowser {...props} category={category} />);
+    expect(screen.queryByRole('button', { name: `View ${title} guide` })).toBeNull();
+    expect(screen.getByText('Try All or clear your filters to find the guide for this vehicle.')).toBeTruthy();
+  }
   await view.rerender(<CuratedRouteBrowser {...props} query="no such guide" />);
   expect(screen.queryByRole('header', { name: title })).toBeNull();
   expect(screen.getByText('No curated rides match')).toBeTruthy();

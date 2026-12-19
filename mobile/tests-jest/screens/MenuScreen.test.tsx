@@ -352,7 +352,7 @@ test('the iPhone profile card opens one compact recent rides destination', async
     expect(screen.queryByText('0 mi')).toBeNull();
     expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
     await fireEvent.press(card);
-    expect(nav.navigate).toHaveBeenCalledWith('RideHistory');
+    expect(nav.navigate).toHaveBeenCalledWith('RideHistory', { fromMap: false });
   } finally {
     await AsyncStorage.clear();
   }
@@ -364,7 +364,7 @@ test('the iPhone profile card remains an actionable entry before the first ride'
   const nav = await renderMenu();
   expect(screen.getByText('No recent rides yet.')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: /^Recent rides, Ali/ }));
-  expect(nav.navigate).toHaveBeenCalledWith('RideHistory');
+  expect(nav.navigate).toHaveBeenCalledWith('RideHistory', { fromMap: false });
 });
 
 test('profile leads ride history and keeps Edit profile and connected profiles accessible', async () => {
@@ -604,4 +604,15 @@ test('Android footer link failure retains its native alert', async () => {
     expect(alert).toHaveBeenCalledWith('Couldn’t open Discord', 'Try again in a moment.');
     expect(screen.queryByRole('alert')).toBeNull();
   } finally { alert.mockRestore(); open.mockRestore(); }
+});
+
+test('Profile VoiceOver Back names the Map entry when opened from the map', async () => {
+  const nav = navigation();
+  await render(<SafeAreaProvider initialMetrics={METRICS}>
+    <RideHistoryScreen navigation={nav as never}
+      route={{ key: 'RideHistory', name: 'RideHistory', params: { fromMap: true } }} />
+  </SafeAreaProvider>);
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
+  expect(nav.goBack).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Back to menu' })).toBeNull();
 });

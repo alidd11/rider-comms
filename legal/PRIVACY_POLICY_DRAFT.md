@@ -30,7 +30,7 @@ representative, if required]
 | Hazard reports and confirmations | When you submit them | To warn nearby riders; they expire within hours | Legitimate interest (road safety) |
 | Reports and blocks about other riders | When you report or block | To keep riders safe and enforce our rules | Legitimate interest / legal obligation |
 | Subscription details: which plan, the store's transaction or purchase ID, renewal date and status. We never see your card or payment details. | When you subscribe or restore a purchase | To give you the plan you paid for, and to keep it in step with renewals, cancellations and refunds | Contract |
-| Push notification address for each device where you turn notifications on (a push token from Apple or Google via Expo, or your browser's push subscription) and your notification choices | When you turn notifications on in Settings | To tell you about friend requests and messages. Removed when you turn notifications off for that device, sign out on it, or delete your account. | Consent (you turn them on, and can turn them off at any time) |
+| Push notification address for each device where you turn notifications on (a push token from Apple or Google via Expo) and your notification choices | When you turn notifications on in Settings | To tell you about friend requests and messages. Removed when you turn notifications off for that device, sign out on it, or delete your account. | Consent (you turn them on, and can turn them off at any time) |
 | Device name, sign-in times, session tokens (stored only as hashes) | Each sign-in | So you can see and sign out of your devices, and to protect your account | Contract / legitimate interest (security) |
 | IP address, request logs | Every request | Security, abuse prevention and troubleshooting. Rate limiting uses a one-way hash of your IP address. | Legitimate interest (security) |
 | Product usage: when you were last active, and when you first joined a group ride or went live on Nearby | As you use the app | To understand, in aggregate, whether new riders find the app useful. Our staff dashboard shows only totals. | Legitimate interest (improving the service) |
@@ -48,19 +48,14 @@ cookies or trackers. The apps keep a small amount of data on your device
 only so they work:
 
 - **Your sign-in**, if you tick "Remember me": in the device's secure
-  storage in the iOS and Android apps, or in the web app's local storage.
-  Without it, the web app forgets your sign-in when you close the tab and
-  the apps when they're closed.
-- **Preferences**: settings such as distance units, navigation app and
-  Ride Safe, your recent place searches and your saved Home and Work.
+  storage in the iOS and Android apps. Without it, the apps forget your
+  sign-in when they’re closed.
+- **Preferences**: settings such as distance units and navigation app,
+  your recent place searches and your saved Home and Work.
 
 This storage is strictly necessary for features you ask for, so it doesn't
 need a consent banner. You can clear it by signing out, clearing the app's
-data, or clearing your browser's site data.
-
-The web app loads Google Maps directly in your browser to show the map.
-Google may use its own cookies or storage for that, under
-[Google's privacy policy](https://policies.google.com/privacy).
+data.
 
 ## Who we share data with
 
@@ -74,11 +69,10 @@ instructions:
 | --- | --- | --- |
 | [Hosting provider, e.g. Railway] | All account and app data, request logs | Runs our servers and database |
 | LiveKit | Live voice audio, your rider ID, room membership | Real-time voice |
-| Google (Maps Platform) | Map views, search text and nearby coordinates, route start and end points | Maps, place search and navigation. Place searches and routes go through our servers, so Google sees our server, not your device. The web app loads Google Maps directly in your browser. |
+| Google (Maps Platform) | Map views, search text and nearby coordinates, route start and end points | Maps, place search and navigation. Place searches and routes go through our servers, so Google sees our server, not your device. |
 | Apple (Apple Maps, iOS app only) | Map views of the area you're looking at | The iOS app's base map. Android shows Google Maps. |
 | Resend | Your email address and the message | Verification and password-reset emails |
-| Expo, Apple (APNs) and Google (Firebase Cloud Messaging) for the apps; your browser's push service (Apple, Google, Mozilla or Microsoft) for the web app | The device's push address and the notification: who it's from and, for messages, a short preview | Delivering notifications you turned on. Notifications to the web app are encrypted so only your browser can read them. |
-| GitHub Pages | Standard web request data | Hosts the web app |
+| Expo, Apple (APNs) and Google (Firebase Cloud Messaging) for the apps | The device's push address and the notification: who it's from and, for messages, a short preview | Delivering notifications you turned on. |
 | Apple App Store and Google Play | Your purchase, under their own privacy policies. We send them the transaction ID to check a subscription, and a one-way code for your account so a purchase is tied to it. | App distribution, and selling and verifying subscriptions |
 
 We may also disclose data where the law requires it, or to protect someone

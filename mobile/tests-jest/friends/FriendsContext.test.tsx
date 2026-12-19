@@ -569,3 +569,72 @@ test('failed background reconciliation does not turn successful add, cancel or r
   expect(result.current.friends).toEqual([]);
   expect(result.current.error).toBeNull();
 });
+
+test('a pre-accept snapshot resolving last cannot restore a handled request', async () => {
+  const { getSocialEvents } = deferredSocialEvents();
+  const waiting = friendRequest('req', 'accepted', ME);
+  const snapshot = { incoming: [waiting], outgoing: [], profiles: {}, nextCursor: null };
+  const getFriendRequests = jest.fn<ReturnType<RiderCommsClient['getFriendRequests']>, Parameters<RiderCommsClient['getFriendRequests']>>();
+  getFriendRequests.mockResolvedValueOnce(snapshot);
+  let completeOld!: (value: typeof snapshot) => void;
+  getFriendRequests.mockImplementationOnce(() => new Promise(resolve => { completeOld = resolve; }));
+  getFriendRequests.mockResolvedValue({ ...snapshot, incoming: [] });
+  const client = baseClient({
+    getSocialEvents, getFriendRequests,
+    acceptFriendRequest: jest.fn(async () => ({ friend: friend('accepted') })),
+    getFriends: jest.fn().mockResolvedValueOnce({ friends: [], nextCursor: null })
+      .mockResolvedValueOnce({ friends: [], nextCursor: null })
+      .mockResolvedValue({ friends: [friend('accepted')], nextCursor: null }),
+  });
+  const { result } = await renderFriends(client);
+  await waitFor(() => expect(result.current.incomingRequests).toEqual([waiting]));
+  let earlier!: Promise<void>;
+  await act(async () => { earlier = result.current.refresh(); });
+  await act(async () => { await result.current.accept(waiting.id); });
+  await act(async () => { completeOld(snapshot); await earlier; });
+  expect(result.current.incomingRequests).toEqual([]);
+  expect(result.current.friends).toEqual([friend('accepted')]);
+});
+
+test('a superseded message snapshot cannot restore its conversations or unread count', async () => {
+  const { getSocialEvents } = deferredSocialEvents();
+  const prior: Awaited<ReturnType<RiderCommsClient['getConversations']>> = {
+    conversations: [{ friend: friend('old'), lastMessage: {} as never, unreadCount: 3 }], nextCursor: null,
+  };
+  const empty = { conversations: [], nextCursor: null };
+  const getConversations = jest.fn<ReturnType<RiderCommsClient['getConversations']>, Parameters<RiderCommsClient['getConversations']>>().mockResolvedValueOnce(empty);
+  const getUnreadMessageCount = jest.fn<ReturnType<RiderCommsClient['getUnreadMessageCount']>, Parameters<RiderCommsClient['getUnreadMessageCount']>>().mockResolvedValueOnce({ unreadCount: 0 });
+  let completeOld!: (value: typeof prior) => void;
+  getConversations.mockImplementationOnce(() => new Promise(resolve => { completeOld = resolve; })).mockResolvedValue(empty);
+  getUnreadMessageCount.mockResolvedValueOnce({ unreadCount: 3 }).mockResolvedValue({ unreadCount: 0 });
+  const { result } = await renderFriends(baseClient({ getSocialEvents, getConversations, getUnreadMessageCount }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  let earlier!: Promise<void>;
+  await act(async () => { earlier = result.current.refreshMessages(); });
+  await act(async () => { await result.current.refreshMessages(); });
+  await act(async () => { completeOld(prior); await earlier; });
+  expect(result.current.conversations).toEqual([]);
+  expect(result.current.unreadMessageCount).toBe(0);
+});
+
+test('an old account refresh cannot repopulate Friends after the current account changes', async () => {
+  const original = baseClient({ getSocialEvents: deferredSocialEvents().getSocialEvents });
+  const { result, rerender } = await renderFriends(original);
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  const getFriends = jest.mocked(original.getFriends!);
+  let completeOld!: (value: Awaited<ReturnType<RiderCommsClient['getFriends']>>) => void;
+  getFriends.mockImplementationOnce(() => new Promise(resolve => { completeOld = resolve; }));
+  let oldRefresh!: Promise<void>;
+  await act(async () => { oldRefresh = result.current.refresh(); });
+  mockAuthValue = {
+    riderId: 'different-rider',
+    client: baseClient({
+      getSocialEvents: deferredSocialEvents().getSocialEvents,
+      getFriends: jest.fn(async () => ({ friends: [friend('current')], nextCursor: null })),
+    }),
+  };
+  await rerender(undefined);
+  await waitFor(() => expect(result.current.friends).toEqual([friend('current')]));
+  await act(async () => { completeOld({ friends: [friend('previous')], nextCursor: null }); await oldRefresh; });
+  expect(result.current.friends).toEqual([friend('current')]);
+});

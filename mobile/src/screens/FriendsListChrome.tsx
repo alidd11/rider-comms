@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Pressable, RefreshControl, ScrollView, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { Platform, Pressable, RefreshControl, ScrollView, TextInput, View, type ScrollViewInstance } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '../theme';
 import { ScreenHeaderAction } from '../components/ScreenHeader';
@@ -33,7 +33,8 @@ export function FriendsSearchTools({ query, onChangeQuery, addOpen, onToggleAdd 
       </View>
       <View style={styles.friendAddControl}>
         <ScreenHeaderAction open={addOpen} onPress={onToggleAdd}
-          label="Add friend" closeLabel="Close add friend" icon="person-add-outline" />
+          label={Platform.OS === 'ios' ? 'Add Rider' : 'Add friend'}
+          closeLabel={Platform.OS === 'ios' ? 'Close Add Rider' : 'Close add friend'} icon={Platform.OS === 'ios' ? 'add' : 'person-add-outline'} />
       </View>
     </View>
   );

@@ -94,7 +94,7 @@ configuration has been set and no outbound delivery is verified.
   redirect. The public landing needs no cross-origin API allowance. The rider explicitly opens the existing signed-in Inbox. The native
   link carries no case data, remains disabled unless
   `EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED` is baked into the signed app, and
-  waits for the focused map without guidance, arrival, or Ride Safe lock.
+  waits for the focused map without active guidance or an arrival panel.
   Older clients fall back to opening Menu → Inbox manually after updating.
 - Before activation, supply the approved rider-facing origin and signed-in
   client for that case path, verify the provider sender and neutral message
