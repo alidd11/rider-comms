@@ -9,7 +9,7 @@ import { menuChrome } from '../components/menuChrome';
 import { SettingsHeader } from './SettingsListUi';
 import { useSettings } from '../settings/SettingsContext';
 import { isPaidTier, PLAN_INFO, planOptions, renewalLabel, type PlanOption } from '../settings/plans';
-import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES } from '@rider-comms/shared';
+import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES, rideHostingBenefit } from '@rider-comms/shared';
 import type { SubscriptionPeriod } from '@rider-comms/shared';
 import { useBilling } from '../billing/BillingContext';
 import { confirmedAnnualProduct } from '../billing/subscriptionFlow';
@@ -76,7 +76,7 @@ function PlanCard({
       ) : null}
       {renewal ? <Text style={styles.renewal}>{renewal}</Text> : null}
       <Text style={styles.planRange}>Up to {TIER_RADIUS_MILES[option.tier]} mi of Nearby Voice</Text>
-      <Text style={styles.planBenefits}>{isPaidTier(option.tier) ? 'Unlimited group ride hosting' : 'Host 2 group rides per month'}</Text>
+      <Text style={styles.planBenefits}>{rideHostingBenefit(option.tier)}</Text>
       <Text style={styles.planBenefits}>Up to 20 riders per ride, including the host</Text>
       {current ? (
         <View style={[styles.primaryButton, ios && styles.iosPlanButton, styles.currentButton]}>

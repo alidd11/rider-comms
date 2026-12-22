@@ -26,10 +26,10 @@ export async function handleLiveRoutes(ctx: RouteContext): Promise<unknown> {
   if (req.method === 'POST' && url.pathname === '/rides') {
     if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('rider', actorId), 'ride_create'))) return;
     const created = await rideStore.createRide(actorId).catch((error: unknown) => {
-      if (error instanceof RideHostAllowanceError) return null;
+      if (error instanceof RideHostAllowanceError) return error;
       throw error;
     });
-    if (!created) return sendJson(res, 403, { error: 'free_ride_host_limit_reached' });
+    if (created instanceof RideHostAllowanceError) return sendJson(res, 403, { error: created.code });
     const { ride, codeRecord } = created;
     void adminStatsStore.increment('rides_started').catch(() => { /* A missed dashboard count must never fail a ride. */ });
     recordMilestone(adminStatsStore, actorId, 'ride');

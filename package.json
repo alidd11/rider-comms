@@ -23,7 +23,17 @@
     "test:pages:visual": "npm run build:web && playwright test"
   },
   "overrides": {
-    "react": "19.3.0"
+    "react": "19.3.0",
+    "zod": "4.6.6",
+    "@babel/core": {
+      "semver": "6.3.2"
+    },
+    "@babel/helper-compilation-targets": {
+      "semver": "6.3.2"
+    },
+    "istanbul-lib-instrument": {
+      "semver": "6.3.2"
+    }
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

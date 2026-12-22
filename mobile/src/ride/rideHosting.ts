@@ -20,5 +20,5 @@ export function rideHostAllowanceCopy(value: RideHostAllowance | 'checking' | nu
   if (value === null) return 'Couldn’t check hosting allowance. You can still try to start a ride or join with a code.';
   if (value.mode === 'unlimited') return 'Your plan has no monthly hosting cap.';
   const reset = hostResetDate.format(new Date(value.resetsOn));
-  return `${value.remaining} of ${value.limit} Free rides left to host. Resets ${reset} (UK time). You can still join with a code.`;
+  return `${value.remaining} of ${value.limit} rides left to host. Resets ${reset} (UK time). You can still join with a code.`;
 }

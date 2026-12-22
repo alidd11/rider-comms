@@ -83,6 +83,20 @@ describe('ErrorAlerter', () => {
     return capturing.flush().then(() => assert.match(captured[0], /line one line two/));
   });
 
+  it('distinguishes unverified client diagnostics from confirmed backend failures', () => {
+    const { subject, text } = formatAlert(
+      [{ kind: 'client_error', summary: 'ios v1.0.0 [unverified client report]: TypeError', at: 0 }],
+      new Map([['client_error', 1], ['web_app_down', 1]]),
+      'production',
+    );
+    assert.equal(subject, '[Rider Comms production] 2 errors reported');
+    assert.match(text, /App diagnostic report \(not proof of an app crash\): 1/);
+    assert.match(text, /Public website health check failed: 1/);
+    assert.match(text, /unverified client report/);
+    assert.match(text, /Stack traces may be absent or intentionally omitted/);
+    assert.doesNotMatch(text, /Backend crashed|App crash\/error report|Web app or public page unreachable/);
+  });
+
   it('labels a backend crash in the subject', () => {
     const { subject } = formatAlert(
       [{ kind: 'uncaught_exception', summary: 'boom', at: 0 }],

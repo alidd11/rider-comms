@@ -4,8 +4,8 @@ Expo/React Native for proximity-based rider communication and private group ride
 
 ## Project snapshot
 
-- **Lifecycle:** release candidate. The code is ready for store submission; what remains needs the owner (accounts, legal details, device checks) and is listed in order in [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
-- **Main checks:** every change lands through a pull request whose CI `verify` job is green; Railway deploys the backend from `main` behind a database-aware health check (`/ready`), and GitHub Pages deploys Staff and public pages.
+- **Lifecycle:** release candidate. Store submission requires the release-specific acceptance evidence and outstanding checks in [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
+- **Main checks:** every change lands through a pull request whose CI `verify` job is green; Railway deploys the backend from `main` behind a database-aware health check (`/ready`), and the branded public site and Staff Hub have their own release paths.
 
 See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the detailed current handover, active PR ownership/overlap, release blockers and source-of-truth rules.
 
@@ -21,16 +21,16 @@ Working and verified in this repository:
 - In-app plan preview, privacy/safety information, and direct-message block/report controls.
 - Shared geo, ride-code, rate-limit, zone-transition, and audio-priority algorithms.
 - Foreground GPS and navigation health remain independent of app settings.
-- Active-ride voice surfaces report token, LiveKit and native audio-routing failures explicitly. While movement-locked, voice remains hands-free and the ride bar exposes only the essential leave action. The ride sheet shows whether music is playing; on Android it also has previous, play/pause and next buttons for the rider's music app (iOS doesn't allow controlling other apps, so it points to helmet buttons).
+- Active-ride voice surfaces report token, LiveKit and native audio-routing failures explicitly. The ride sheet shows whether music is playing; on Android it also has previous, play/pause and next buttons for the rider's music app (iOS doesn't allow controlling other apps, so it points to helmet buttons).
 - Android and iOS Metro exports plus an EAS internal Android APK profile.
 
 Known limitations:
 
 - Account credentials, expiring sessions, profiles, rides, friendships, messages, hideouts, presence, hazards, moderation records and scenic-route submissions are durable in Postgres. Anonymous guest sessions are process-local and disappear on restart by design; they are not recoverable accounts.
 - The native client uses a real Apple Maps/Google Maps surface for the rider's own location, selected places, shared destinations and hazard coordinates. Nearby riders are deliberately shown as a privacy-preserving count because the public presence API does not expose their exact coordinates. Riders can choose Rider Comms in-app guidance or explicit Google Maps, Waze, or Apple Maps handoff in Settings; the native in-app route client remains a pre-release development path until physical riding/background/voice validation is complete. A production Android build still needs a restricted Maps SDK key.
-- LiveKit ride/public proximity voice and VOX gating have been confirmed working on physical devices. Native audio-session/Bluetooth coexistence is implemented, and Android voice now starts a microphone-typed foreground service before LiveKit audio so an active call remains eligible for background execution. A two-rider ride over helmet intercoms has been confirmed on real devices. Wind/engine-noise, Android locked-screen continuity, navigation-prompt and external-music coexistence still need physical-device validation.
+- Earlier physical-device tests confirmed LiveKit ride/public proximity voice and VOX gating; they do not establish acceptance of the current signed build. Native audio-session/Bluetooth coexistence is implemented, and Android voice now starts a microphone-typed foreground service before LiveKit audio so an active call remains eligible for background execution. Repeat two-rider voice, headset and reconnect acceptance on the current signed candidate. Wind/engine-noise, Android locked-screen continuity, navigation-prompt and external-music coexistence still need physical-device validation.
 - Store billing is implemented with server-side Apple App Store and Google Play verification, renewal refreshes, and account-bound subscriptions. Purchases remain disabled until the production store credentials and store-side products/notifications are configured; see [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md).
-- The proposed stationary-only video feed remains a documented follow-up. Scenic-route discovery is available, but still needs broader route coverage and live road-condition data.
+- Scenic-route discovery is available, but still needs broader route coverage and live road-condition data.
 
 Account recovery, the retention schedule, moderation tooling, monitoring and provider backups are in place. Before real riders' data goes in, the owner still needs to complete the off-site backup configuration, legal details, support/moderation operations, store setup, and physical-device checks; see [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) and [COMPLIANCE.md](COMPLIANCE.md).
 
@@ -103,9 +103,9 @@ PostgreSQL connection and migration state. Production startup applies all
 pending migrations before opening the HTTP listening socket, and graceful
 shutdown drains both HTTP traffic and the PostgreSQL pool.
 
-### Staff and public Pages deployment
+### Branded Staff Hub and public website
 
-The Pages workflow builds Staff Hub, public support and legal pages, and the isolated native map preview. Rider Comms is distributed through the native apps.
+Use the branded [Staff sign-in](https://btslabs.co.uk/staff/), [Staff Hub](https://staff.btslabs.co.uk/staff/) and [Support](https://btslabs.co.uk/support/). Rider Comms is distributed through the native apps only; the manual legacy Pages workflow is not the release path for these branded sites. Do not dispatch it as part of a native release.
 
 The native Expo client uses `react-native-maps`, which can be tested in Expo Go
 without additional native setup. iOS uses Apple Maps by default. A standalone
@@ -145,56 +145,48 @@ npx eas-cli build --profile preview --platform android
 
 See [docs/spec.md](docs/spec.md) for the product specification and [AUDIT.md](AUDIT.md) for the engineering assessment.
 
-## Branded Staff Hub cutover
+## Branded Staff Hub operations
 
-Keep the current Staff Hub link and API origins until the branded host serves
-the approved Staff Hub bundle over HTTPS. At cutover, **append**
-`https://staff.btslabs.co.uk` to the backend's existing
-`CORS_ALLOWED_ORIGINS` list; do not replace the list or add the public
-`https://btslabs.co.uk` origin for staff access. The list takes origins only
-(no path, trailing slash, or wildcard). The public support and account
-origin rules are separate and remain unchanged.
+The public [Staff sign-in](https://btslabs.co.uk/staff/) links to the
+[Staff Hub](https://staff.btslabs.co.uk/staff/). Public help belongs at
+[Support](https://btslabs.co.uk/support/). Keep these entry points on their
+branded hosts; do not revive the retired Rider browser app or publish a legacy
+redirect.
 
-Before changing the public Staff sign-in link, verify from both staff origins
-that staff login, `GET /admin/me` and logout preflights return 204 with the
-request origin echoed exactly. The public homepage origin must still be
-denied on these staff paths. Test the actual browser flow with a designated
-staff account, including existing MFA/recovery, role access and sign-out;
-an allowed preflight is not a successful sign-in. If the branded host fails,
-leave the legacy link working and remove only the branded entry. This
-cutover does not enable or migrate passkeys.
+Keep the backend's existing authorised staff origins, including
+`https://staff.btslabs.co.uk`, in `CORS_ALLOWED_ORIGINS`. Do not add the public
+marketing origin to authenticated staff endpoints. The list takes origins
+only (no path, trailing slash or wildcard). Public support and recovery
+origin rules are separate. Do not edit production configuration solely to
+perform a rehearsal.
 
-Build the branded-only dashboard with `node scripts/build-pwa.mjs --branded-staff`.
-The bundle in `dist/branded-staff` contains only the standalone Staff shell and
-its same-origin assets. It does not inherit a Rider web session or ship any
-legacy routes or redirects. Verify sign-in, passkeys, role access and sign-out
-on the branded host before retiring the old GitHub Pages deployment.
-Build the existing public partner form with `node scripts/build-pwa.mjs --branded-partners`
-and stage `dist/branded-partners/partners/` for `https://btslabs.co.uk/partners/`.
-Verify the public form against disposable data before enabling its branded Staff Hub link.
-Do not allow the general marketing origin on authenticated staff endpoints. Once
-all replacements are verified, retire the old Pages deployment without redirects.
+Before a Staff Hub release, verify the deployed bundle and service worker,
+and the staff login, `GET /admin/me` and logout preflights from the branded
+staff origin; the marketing origin must still be denied on staff paths.
+Use a designated staff account in a fresh browser profile to verify login,
+existing MFA/recovery, role access and sign-out. An allowed preflight
+is not successful authentication. Passkey activation is a separate change.
 
-Serve the standalone shell at `https://staff.btslabs.co.uk/staff/`, with its
-manifest, worker and shared assets on the same host. If the host root is
-linked, redirect it to `/staff/`; do not serve a second installable shell.
-Preserve its restrictive CSP and no-index directive. Treat the web bundle as
-public unless access is enforced by the host: hiding the link or blocking
-indexing does not make it private. For a private preview, put the whole
-branded host behind an identity gate for named staff, and verify that an
-unauthorised visitor cannot reach the shell or its assets. This supplements
-rather than replaces Staff Hub role checks and MFA.
+The repository can build an isolated Staff shell with
+`node scripts/build-pwa.mjs --branded-staff` for local rehearsal. The independent
+branded site's authoritative source and version must be checked before
+publishing; a repository build alone is not evidence of the deployed version.
+Serve a single installable shell at `https://staff.btslabs.co.uk/staff/`
+with its manifest, worker and assets on the same host. Preserve restrictive
+CSP, no-index and server-side role checks. No-index is not access control.
+Use a host identity gate for a private preview, in addition to backend checks.
 
-Browser sessions, Home Screen installs and service worker caches are
-origin-specific. Staff should sign in afresh at the branded address, and
-reinstall there if they use a Home Screen shortcut. Do not copy tokens or
-redirect authenticated requests between the two origins. Confirm clean
-sign-in, normal access, role denial, and sign-out in a fresh browser profile
-before relinking; retain the legacy install/entry during rollout.
+Browser sessions, Home Screen installs and caches are origin-specific.
+Sign in afresh at the branded address and reinstall there if needed. Never
+copy tokens between origins. Verify refresh, role denial, sign-out and
+worker rollover. For rollback, restore the last verified branded site
+version with its matching worker/cache revision; do not restore old public
+URLs or change staff access rules. Verify public support using disposable
+data before a public website release.
 
 Local rehearsal: run `node --experimental-strip-types --test tests/brandedStaffCors.test.ts`
 from `backend/` against an empty disposable PostgreSQL test database.
-The rehearsal sends the exact Staff Hub origins to a loopback API, exercises
-real role checks, authenticator enrollment, recovery, and sign-out on separate
-sessions, and checks that rollback can retain legacy access. It does not verify
-the live host, its identity gate, browser installation, or production secrets.
+The rehearsal exercises allowed/denied origins, role checks, authenticator
+enrollment, recovery and sign-out on separate sessions. Legacy-origin cases
+in this fixture test compatibility only and do not authorise redeployment.
+It does not verify the live host, browser installation or production secrets.
