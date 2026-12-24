@@ -20,12 +20,11 @@ Draft App Store Connect answers for Rider Comms. Verify them against the signed 
 
 ## Account-link cutover check
 
-Before retiring the Pages root, verify that new verification and reset emails
-use the BTS Labs fragment links and that both actions work against the intended
-backend. Codes in already-issued links to the removed Pages root require
-reissue through the installed app. Keep the
-separate Staff Hub fallback, its permissions and the trusted Maps beta
-launcher intact. In-app deletion and the public deletion request page must both
+Verify that new verification and reset emails use the current BTS Labs
+links and that both actions work against the intended backend. Reissue any
+expired or obsolete account links through the supported account flow; do not
+restore a retired rider web app or redirect. Preserve the branded Staff Hub,
+its permissions and the trusted Maps beta launcher. In-app deletion and the public deletion request page must both
 be verified; one isn't a replacement for the other.
 
 ## App Store Connect answers
@@ -38,7 +37,7 @@ be verified; one isn't a replacement for the other.
 | Category | Navigation (primary), Social Networking (secondary) |
 | Price | Proposed free download. Premium and Premium+ are auto-renewing subscriptions with monthly and annual iOS products. Verify the UK catalogue and localized StoreKit prices before submitting; do not advertise a product the store does not return. See `SUBSCRIPTIONS.md`. |
 | Sign-in required | Yes. Give the demo account in Review Notes. |
-| Encryption export | **Decide before the first upload** (see "Known judgement calls"). The build currently declares `ITSAppUsesNonExemptEncryption: false`. |
+| Encryption export | **Confirm classification before public submission or a new signed upload** (see "Known judgement calls"). The build currently declares `ITSAppUsesNonExemptEncryption: false`. |
 | Content rights | The app shows riders' own content, plus Google and Apple maps under their terms. Route photos are licensed (`ROUTE_IMAGE_LICENSES.md`). |
 
 ### Age rating questionnaire
@@ -183,7 +182,7 @@ from an earlier build, a website mockup, or the retired rider web app.
 > account. Follow the confirmation prompts. If you can’t sign in, request
 > deletion help through https://btslabs.co.uk/account-deletion/.
 >
-> **Subscriptions:** tap your avatar on the map → Your plan. Premium and Premium+
+> **Subscriptions:** open Menu → Store. Premium and Premium+
 > have monthly and annual auto-renewing products in one subscription group.
 > The plan sets the maximum Nearby range (1 mi Free, 6 mi Premium,
 > 20 mi Premium+). Riders can choose a shorter range in Voice & Sound;
@@ -202,11 +201,11 @@ from an earlier build, a website mockup, or the retired rider web app.
 ## Private TestFlight release sequence
 
 Keep the approval to push and run PR checks separate from merging and
-uploading. The Pages workflow builds and publishes on a push to main:
-merging this candidate also changes what legacy Rider web links serve. Do
-not use merge as a way to start a private-only test without accounting for
-that publish. Preserve existing Staff, partner and account entry points;
-verify their branded replacements before retiring old links.
+uploading. The Pages workflow is manual-only; a PR merge does not dispatch it.
+Backend and Social deployments may follow a merge and need separate
+release-scope review. The live branded BTS Labs public site and Staff Hub
+are separately maintained; verify their deployed versions without restoring
+obsolete rider web links.
 
 1. Freeze the exact source SHA and check the required PR jobs on that
    candidate. Native PR builds are simulator or emulator checks, not
@@ -325,8 +324,8 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
   - Hideouts use a map picker instead of typed coordinates.
   - All "test build" and "coming soon" wording is gone.
 - **3.1.1 / 3.1.2 payments:**
-  - Paid plans are sold only through StoreKit and Google Play Billing. The
-    web app lists the plans but has no buy button or link to buy elsewhere.
+  - Paid plans are sold only through the native stores: StoreKit and Google
+    Play Billing. Do not introduce an external checkout or a rider web app.
   - The plan screen shows the title, billing period, and price of each available
     subscription, how auto-renewal works and how to cancel, Restore
     purchases, Manage subscription, and Terms of Use (EULA) and Privacy

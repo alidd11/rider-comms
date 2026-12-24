@@ -35,13 +35,15 @@ recover production from one.
   cluster and unique staging directory per run and cleans up on every exit.
   Verify two consecutive successful scheduled invocations and both upload
   events; a green single run does not close this incident.
-  This copy is independent of the Postgres volume and its snapshots, but it
-  sits with the same provider. The GitHub workflow below is the off-provider
-  copy.
+  This primary copy is independent of the Postgres volume and any snapshots,
+  but sits with the same provider. The cron also supports an authorised
+  offsite encrypted upload and byte-for-byte readback, reported as
+  `backup_offsite_verified`. This does not prove independent decryption.
+  The GitHub workflow below remains a separate configured backup path.
 - `.github/workflows/backup.yml` runs the backup nightly at 03:17 UTC, and on
   demand from the Actions tab. It verifies each dump against a throwaway
   Postgres container, then keeps the encrypted file as a workflow artifact for
-  30 days.
+  30 days when it is configured and succeeds.
 - `scripts/backup-drill.sh` runs on every CI build. It backs up the CI test
   database with a throwaway key, restores the encrypted file into a scratch
   database, and fails if any core table's row count differs. That proves the
@@ -73,20 +75,21 @@ recover production from one.
    Until both secrets exist, the nightly **Database backup** workflow **fails
    visibly** rather than reporting success without an off-provider encrypted
    copy. This is intentional: a green backup status must mean an encrypted
-   backup was actually created and uploaded. The Railway same-provider backup
-   remains separate. Do not disable the check to hide an unconfigured backup.
+   backup was actually created and uploaded. The Railway primary and configured encrypted offsite transfers
+   remain separate. Do not disable the check to hide an unconfigured backup.
    If external PostgreSQL TLS is unavailable, do not add an unencrypted
    publicly exposed database proxy to make this workflow pass.
 3. **Match the Postgres version.** If production runs a Postgres major version
    newer than 16, add a repository variable `POSTGRES_MAJOR` set to that
    version. `pg_dump` cannot dump a newer server.
-4. **Provider snapshots.** Railway volume backups are enabled on the
-   `postgres-data` volume (since 2026-10-03), on a daily schedule kept for 7
-   days and a weekly one kept for 4 weeks. They restore faster, but they sit
-   with the same provider as the database, so they don't replace this
-   off-provider encrypted copy.
-5. **Run the workflow once by hand** (Actions → Database backup → Run
-   workflow) and check that it uploads an artifact.
+4. **Provider snapshots.** Historical records described daily (7-day) and
+   weekly (4-week) schedules. Verify the current volume, actual snapshot
+   listing and recovery settings before relying on them. They sit with the
+   same provider and do not replace independently recoverable encrypted
+   copies.
+5. Only after the backup path, credentials and access scope are authorised,
+   validate one run and verify its encrypted artifact. Do not expose the
+   database or dispatch a production backup solely to turn CI green.
 
 ## Targets
 
@@ -102,7 +105,9 @@ policy must state the backup retention period (see `RETENTION.md`).
 
 ## Monthly restore drill
 
-1. Download the latest backup and its `.sha256`: from the `db-backups` bucket
+1. With owner authorisation and key custody confirmed, obtain the latest
+   encrypted backup and its `.sha256` from the intended independent
+   destination. For a separate primary-copy drill, use the `db-backups` bucket
    (Railway dashboard, or any S3 client with the bucket's credentials), or the
    latest `rider-comms-db-backup-*` artifact from the Database backup workflow.
 2. Create an empty scratch database. A local Postgres of the same major
@@ -155,13 +160,25 @@ RESTORE_DATABASE_URL=postgres://.../scratch BACKUP_AGE_IDENTITY=/tmp/test.agekey
   scripts/db-restore-verify.sh /tmp/backups/rider-comms-*.dump.age
 ```
 
-## Security Phase 3B — independent backup recovery (draft)
+## Current operational evidence (24 December 2026)
+
+The Railway cron reported a scratch restore, primary upload, offsite byte
+readback and success at 02:44 UTC. The separate GitHub Database backup run
+[51565269262](https://github.com/alidd11/rider-comms/actions/runs/51565269262)
+failed its configuration check; its independent monitor was skipped.
+These are different checks. Do not infer that the independent read-only
+monitor or an owner-key decrypt/restore succeeded. Close this gap only after
+verifying destination independence, monitoring and an authorised isolated
+restore. Do not transfer key material or perform a production restore as
+part of routine monitoring.
+
+## Security Phase 3B — independent backup recovery (historical draft)
 
 Audit baseline: ff724cbfd2c6a6dbb804424304840f765632c556. GitHub off-provider backup failed on five consecutive observed dates (25–29 November 2026); run 46259850984 failed at configuration validation, before dump creation or artifact upload. Railway cron logs showed scratch restore success on 27, 28 and 29 November; this does not independently prove that the encrypted object exists or that the owner can decrypt it. Railway snapshot listing was unavailable in the connected integration. No live data or credentials were retrieved.
 
 The restore guard now requires a fresh dedicated empty database and a matching single-file checksum, removes destructive clean mode, fully authenticates encrypted content before starting the restore, and runs the restore in a single transaction. The CI drill adds refusal checks for a nonempty target, absent or wrong checksum and wrong age key. Never run the drill on production. Temporary decrypted content is permission-restricted and removed on normal exit; a process kill or host failure can still leave temporary data, so use an isolated trusted ephemeral environment with encrypted storage and explicit cleanup.
 
-### Independent backup architecture — decision pending
+### Independent backup architecture — historical design proposal
 
 Prefer transfer of already encrypted, scratch-restore-verified dump and checksum objects from the private Railway backup path to an independent provider, without opening PostgreSQL to the internet or sharing the age private key. Verify integrity, expected filename, freshness, actual destination object existence, retention and independent recovery. A checksum detects corruption, not a malicious replacement of both object and checksum; authenticated encrypted restore with the owner's private key remains required.
 
@@ -170,12 +187,12 @@ Do not export a read/write Railway bucket credential into another provider merel
 ### Release gates
 
 - Full exact-head CI including the disposable backup drill; inspect refusal-path evidence.
-- Coordinate any CI workflow changes with the Maps PR #572, which modifies CI/check-workflows files. This increment does not touch those files.
+- Coordinate any future workflow changes with the current release owner and active overlapping PRs. Historical PR #572 is not a current coordination instruction.
 - Confirm independent encrypted object transfer and freshness without exposing the database or copying a broadly privileged source credential.
 - Perform an owner-authorised independent decrypt/restore drill on isolated infrastructure; record measured RPO/RTO and privacy-safe counts only.
 - Confirm recovery key custody, retention/deletion obligations and incident response. No production restoration, changes, charges or key generation in this increment.
 
-## Phase 3B — second increment: verified object transfer
+## Phase 3B — second increment: verified object transfer (historical implementation record)
 
 Exact head 6dc7555 passed full Main CI, including the disposable backup-and-restore drill, native bundles, all visual shards, isolated passive staging and overlap checks. The cron now uses `scripts/backup-transfer.sh` for its normal Railway upload. It validates the expected timestamped age filename, native age header, exact SHA-256 sidecar and freshness (at most 26 hours old, up to five minutes future clock skew), requires an HTTPS endpoint, uploads the pair and downloads both objects for byte-for-byte verification before reporting success. The existing same-provider retention remains separate. Readback checks are not a decrypt/restore drill or cryptographic proof of the source identity.
 
@@ -191,7 +208,7 @@ Use independently controlled storage with private access, lifecycle expiry consi
 
 Keep the GitHub off-provider backup workflow failure visible until a replacement independent destination and independent freshness monitor are actually proven. A separate read-only monitoring identity or independently controlled provider audit mechanism must verify age of completed objects; a cron log alone cannot detect missed runs or provider-wide loss. Independently decrypt and restore an approved actual backup with the owner's offline key before closing the P1 finding. No live transfer or provider selection approved yet.
 
-## Phase 3B — third increment: independent freshness monitoring
+## Phase 3B — third increment: independent freshness monitoring (historical implementation record)
 
 Exact head 15f69bf passed CI and isolated security staging; the repository-wide overlap job was cancelled by concurrent PR activity and its single-job retry passed. The new Python monitor uses a separate read-only S3 identity, no database URL or age private key, and only ListBucket/GetObject. It requires a complete listing, selects the newest timestamped pair (never silently falls back to an older complete pair), rejects missing, stale, future-dated or incomplete pairs, checks object modification times and sizes, downloads both encrypted objects to temporary storage, and verifies the age header and exact SHA-256 sidecar. It emits only aggregate age, bytes and UTC timestamp. It fails closed above the current 1 GiB ciphertext limit or 512-byte sidecar limit; reassess those bounds before launch against actual backup sizes and runner resources. Network calls time out, and raw provider errors are not printed. It does not prove the private key can decrypt the object, source identity, or provider independence.
 

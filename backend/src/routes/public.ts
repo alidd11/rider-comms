@@ -173,14 +173,8 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
     if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('ip', address), 'client_error'))) return;
     const report = parseClientErrorReport(await readJsonBody(req));
     if (!report) return sendJson(res, 400, { error: 'platform and message are required' });
-    // A bare "Script error." is a cross-origin script (Google Maps, a browser
-    // extension) whose details the browser hides. Logged as a warning, but
-    // nothing in it can be acted on, so it doesn't email staff. Checked here
-    // too, because cached copies of the old PWA still send it as fatal.
-    // Google Maps loads parts of itself ("webgl", "marker"…) on demand; on a
-    // network blip or when iOS suspends the page one of those fetches fails
-    // with this message. The map keeps working and there's nothing to fix,
-    // so it's logged without emailing staff too.
+    // The parser emits only fixed legacy browser warning categories. Keep
+    // old client reports compatible without retaining arbitrary details.
     if ((report.message === 'Script error.' && !report.stack) || isGoogleMapsModuleLoadFailure(report.message)) {
       log('warn', 'client_error', { ...report, fatal: false });
       return sendJson(res, 202, { received: true });

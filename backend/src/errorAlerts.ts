@@ -75,10 +75,13 @@ export class ErrorAlerter {
     this.counts = new Map();
     this.lastSentAt = this.now();
     const previous = this.flushing ?? Promise.resolve();
-    this.flushing = previous.then(() => this.send(samples, counts)).finally(() => {
-      this.flushing = undefined;
+    const pending = previous.then(() => this.send(samples, counts)).finally(() => {
+      // An older send must not clear a newer queued flush. Crash shutdown
+      // relies on flush() continuing to await the full pending chain.
+      if (this.flushing === pending) this.flushing = undefined;
     });
-    return this.flushing;
+    this.flushing = pending;
+    return pending;
   }
 
   private async send(samples: AlertEntry[], counts: Map<AlertKind, number>): Promise<void> {

@@ -124,8 +124,8 @@ describe('crash reports over HTTP', { skip: !hasDatabase && 'DATABASE_URL not se
     console.error = () => undefined;
     console.warn = () => undefined;
     try {
-      assert.equal((await post({ platform: 'android', message: 'Error: render failed', fatal: true, appVersion: '1.2.0', context: 'render:settings' })).status, 202);
-      assert.equal((await post({ platform: 'android', message: 'Error: render failed', fatal: false, appVersion: '1.2.0', context: 'render:settings' })).status, 202);
+      assert.equal((await post({ platform: 'android', message: 'Error: synthetic-private-database-fixture', stack: 'synthetic-private-database-fixture', fatal: true, appVersion: '1.2.0', context: 'render:settings' })).status, 202);
+      assert.equal((await post({ platform: 'android', message: 'Error: synthetic-private-database-fixture', stack: 'synthetic-private-database-fixture', fatal: false, appVersion: '1.2.0', context: 'render:settings' })).status, 202);
       // Opaque cross-origin errors and Google Maps loader blips aren't stored.
       assert.equal((await post({ platform: 'web', message: 'Script error.' })).status, 202);
       assert.equal((await post({ platform: 'web', message: 'Could not load "webgl".' })).status, 202);
@@ -140,7 +140,11 @@ describe('crash reports over HTTP', { skip: !hasDatabase && 'DATABASE_URL not se
     assert.equal(body.days, 1);
     assert.equal(body.totals.reports, 2);
     assert.equal(body.totals.fatal, 1);
-    assert.deepEqual(body.groups.map((g) => [g.message, g.context, g.reports]), [['Error: render failed', 'render:settings', 2]]);
+    assert.deepEqual(body.groups.map((g) => [g.message, g.context, g.reports]), [['Error', 'render:settings', 2]]);
+    assert.doesNotMatch(JSON.stringify(body), /synthetic-private-database-fixture/);
+    const stored = await getPool().query<{ message: string; sample_stack: string }>(
+      'SELECT message, sample_stack FROM client_error_groups');
+    assert.deepEqual(stored.rows, [{ message: 'Error', sample_stack: '' }]);
 
     assert.equal((await authenticatedFetch(ctx, ADMIN, '/admin/client-errors?days=14')).status, 400);
     assert.equal((await authenticatedFetch(ctx, 'rider_not_staff', '/admin/client-errors')).status, 403);

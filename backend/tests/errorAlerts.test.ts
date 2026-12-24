@@ -71,6 +71,49 @@ describe('ErrorAlerter', () => {
     }
   });
 
+  it('keeps a queued alert flush visible until every queued send finishes', async () => {
+    const gate = () => {
+      let release!: () => void;
+      const promise = new Promise<void>((resolve) => { release = resolve; });
+      return { promise, release };
+    };
+    const first = gate();
+    const second = gate();
+    const secondStarted = gate();
+    const sent: string[] = [];
+    const alerter = new ErrorAlerter({
+      recipients: async () => ['ops@example.com'],
+      send: async (_to, _subject, text) => {
+        sent.push(text);
+        if (sent.length === 1) await first.promise;
+        else if (sent.length === 2) { secondStarted.release(); await second.promise; }
+        return true;
+      },
+    });
+    alerter.record('request_failed', 'first');
+    const a = alerter.flush();
+    alerter.record('request_failed', 'second');
+    const b = alerter.flush();
+    first.release();
+    await a;
+    await secondStarted.promise;
+    try {
+      // A crash flush with no new samples must still await the queued send.
+      assert.equal(alerter.flush(), b);
+      alerter.record('uncaught_exception', 'third');
+      const c = alerter.flush();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(sent.length, 2, 'third send must wait for the second');
+      second.release();
+      await c;
+      assert.equal(sent.length, 3);
+      assert.match(sent[2], /third/);
+    } finally {
+      second.release();
+      await b;
+    }
+  });
+
   it('caps samples, counts the rest and collapses whitespace', () => {
     const counts = new Map<AlertKind, number>([['client_error', MAX_ALERT_SAMPLES + 5]]);
     const samples = Array.from({ length: MAX_ALERT_SAMPLES }, (_, i) => ({ kind: 'client_error' as const, summary: `e${i}`, at: 0 }));
