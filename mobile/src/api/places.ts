@@ -9,6 +9,7 @@
 // - Category chips: `/places/nearby`, which returns full places.
 import { haversineMeters } from '@rider-comms/shared';
 import { ApiError } from './client.ts';
+import { placeContact } from '../search/placeContact.ts';
 import type { PlaceSuggestionSummary, PlaceSummary, RiderCommsClient } from './client.ts';
 
 const MAX_QUERY_LENGTH = 200;
@@ -18,6 +19,7 @@ export const PLACE_SEARCH_DEBOUNCE_MS = 500;
  * (the web app waits 220ms). */
 export const PLACE_SUGGEST_DEBOUNCE_MS = 250;
 const NEARBY_RADIUS_METERS = 5_000;
+export const IOS_PETROL_SEARCH_RADIUS_METERS = 10_000;
 /** Searches by name reach further: motorcycle parking is sparse. */
 const QUERY_RADIUS_METERS = 15_000;
 
@@ -28,6 +30,9 @@ export interface PlaceResult {
   lat: number;
   lon: number;
   distanceMeters: number;
+  appleIdentifier?: string;
+  phone?: string;
+  website?: string;
 }
 
 export type PlaceSearchFailure = 'unavailable' | 'rate-limited' | 'network-error' | 'provider-error';
@@ -45,6 +50,7 @@ export function isSearchQueryValid(query: string): boolean {
 
 export interface PlaceCategory {
   includedTypes: readonly string[];
+  radiusMeters?: number;
   /** For kinds Google has no type for (motorcycle parking): search by name. */
   query?: string;
 }
@@ -54,18 +60,6 @@ export function distanceBetweenMeters(
   to: { lat: number; lon: number }
 ): number {
   return haversineMeters(from, to);
-}
-
-export function formatPlaceDistance(meters: number, unit: 'mi' | 'km' = 'km'): string {
-  if (!Number.isFinite(meters) || meters < 0) return '';
-  if (unit === 'mi') {
-    const feet = meters * 3.28084;
-    if (feet < 1_000) return `${Math.max(50, Math.round(feet / 50) * 50)} ft`;
-    const miles = meters / 1_609.344;
-    return `${miles.toFixed(miles < 10 ? 1 : 0)} mi`;
-  }
-  if (meters < 1_000) return `${Math.max(50, Math.round(meters / 50) * 50)} m`;
-  return `${(meters / 1_000).toFixed(meters < 10_000 ? 1 : 0)} km`;
 }
 
 export type PlacesClient = Pick<RiderCommsClient, 'searchPlaces' | 'searchNearbyPlaces' | 'suggestPlaces' | 'placeDetails'>;
@@ -85,7 +79,7 @@ export async function searchNearbyPlaces(
     near,
   );
   if (result.status !== 'ok') return result;
-  const radius = query ? QUERY_RADIUS_METERS : NEARBY_RADIUS_METERS;
+  const radius = query ? QUERY_RADIUS_METERS : category.radiusMeters ?? NEARBY_RADIUS_METERS;
   return {
     status: 'ok',
     places: result.places
@@ -131,6 +125,8 @@ function mapPlaces(places: unknown[], near: { lat: number; lon: number }): Place
   return places
     .filter(isPlaceSummary)
     .map((place) => ({
+      ...placeContact(place),
+      ...(typeof place.appleIdentifier === 'string' ? { appleIdentifier: place.appleIdentifier } : {}),
       id: place.id,
       name: place.name,
       address: place.address,
@@ -146,10 +142,11 @@ export interface PlaceSuggestion {
   address: string;
   /** From Google, measured from the rider, when it has one. */
   distanceMeters?: number;
+  mapCoordinate?: { lat: number; lon: number };
 }
 
 export type PlaceSuggestResult =
-  | { status: 'ok'; suggestions: PlaceSuggestion[] }
+  | { status: 'ok'; suggestions: PlaceSuggestion[]; unconfirmed?: PlaceSuggestion[] }
   | { status: PlaceSearchFailure; suggestions: [] };
 
 export type PlaceDetailsResult =
@@ -166,21 +163,29 @@ export function newPlaceSearchSession(random: () => number = Math.random): strin
 function isPlaceSuggestion(value: unknown): value is PlaceSuggestionSummary {
   if (!value || typeof value !== 'object') return false;
   const suggestion = value as Record<string, unknown>;
+  const pin = suggestion.mapCoordinate;
   return typeof suggestion.id === 'string' && suggestion.id.length > 0
     && typeof suggestion.name === 'string'
     && typeof suggestion.address === 'string'
+    && (pin === undefined || (pin !== null && typeof pin === 'object' && validMapCoordinate(pin)))
     && (suggestion.distanceMeters === undefined
       || (typeof suggestion.distanceMeters === 'number' && Number.isFinite(suggestion.distanceMeters) && suggestion.distanceMeters >= 0));
 }
 
+function validMapCoordinate(value: object): boolean {
+  const { lat, lon } = value as Record<string, unknown>;
+  return typeof lat === 'number' && Number.isFinite(lat) && Math.abs(lat) <= 90
+    && typeof lon === 'number' && Number.isFinite(lon) && Math.abs(lon) <= 180;
+}
+
 export async function suggestPlaces(
   query: string,
-  near: { lat: number; lon: number },
+  near: { lat: number; lon: number } | null,
   sessionToken: string,
   client: PlacesClient,
 ): Promise<PlaceSuggestResult> {
   if (!isSearchQueryValid(query)) return { status: 'ok', suggestions: [] };
-  let response: { suggestions?: unknown };
+  let response: { suggestions?: unknown; unconfirmed?: unknown };
   try {
     response = await client.suggestPlaces(query.trim(), near, sessionToken);
   } catch (error) {
@@ -189,14 +194,17 @@ export async function suggestPlaces(
   if (!response || typeof response !== 'object' || !Array.isArray(response.suggestions)) {
     return { status: 'provider-error', suggestions: [] };
   }
+  const validate = (items: unknown[]) => items.filter(isPlaceSuggestion).map((suggestion) => ({
+    id: suggestion.id,
+    name: suggestion.name,
+    address: suggestion.address,
+    ...(suggestion.mapCoordinate ? { mapCoordinate: suggestion.mapCoordinate } : {}),
+    ...(suggestion.distanceMeters === undefined ? {} : { distanceMeters: suggestion.distanceMeters }),
+  }));
   return {
     status: 'ok',
-    suggestions: response.suggestions.filter(isPlaceSuggestion).map((suggestion) => ({
-      id: suggestion.id,
-      name: suggestion.name,
-      address: suggestion.address,
-      ...(suggestion.distanceMeters === undefined ? {} : { distanceMeters: suggestion.distanceMeters }),
-    })),
+    suggestions: validate(response.suggestions),
+    ...(Array.isArray(response.unconfirmed) ? { unconfirmed: validate(response.unconfirmed) } : {}),
   };
 }
 
@@ -217,6 +225,8 @@ export async function placeDetails(
   return {
     status: 'ok',
     place: {
+      ...placeContact(place),
+      ...(typeof place.appleIdentifier === 'string' ? { appleIdentifier: place.appleIdentifier } : {}),
       id: place.id,
       name: place.name,
       address: place.address,

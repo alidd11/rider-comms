@@ -1,5 +1,6 @@
 import { userFacingError } from '../errors/userFacingError';
 import * as React from 'react';
+import { RiderActionGlow, RiderStatusBanner, type RiderStatusTone } from '../components/RiderStatusBanner';
 import {
   View,
   Text,
@@ -7,12 +8,14 @@ import {
   Pressable,
   FlatList,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Linking,
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -22,12 +25,13 @@ import { ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { colors, spacing, pressedFeedback } from '../theme';
 import { styles } from './FriendChatScreen.styles';
+import { menuChrome } from '../components/menuChrome';
+import { MessageBubble } from './FriendChatMessageBubble';
+import { isFriendChatMeetingPoint } from './FriendChatMeetingPoints';
 import { PlanHideoutModal } from './PlanHideoutModal';
 import { buildNavigationProviderUrl, openNavigationUrl } from '../navigationLinks';
 import { formatMessageDay, startsNewDay } from '../friends/messageDay';
 import { acknowledgeOptimisticMessage, mergeOlderMessagePage, reconcileMessageThread, type LocalDirectMessage } from '../friends/messageState';
-import { useMovementSafety } from '../safety/MovementSafetyContext';
-import { RideSafeSurface } from '../safety/RideSafeSurface';
 import { useFriends } from '../friends/FriendsContext';
 import { useSettings } from '../settings/SettingsContext';
 import { navigationProviderLabel } from '../navigationPreference';
@@ -48,67 +52,18 @@ type Props = NativeStackScreenProps<RootStackParamList, 'FriendChat'>;
  */
 type LocalMessage = LocalDirectMessage;
 
-function formatTime(ms: number): string {
-  const d = new Date(ms);
-  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-function MessageBubble({
-  message,
-  currentRiderId,
-  onRetry,
-  readByPeer,
-  follows = false,
-  onLongPress,
-}: {
-  message: LocalMessage;
-  currentRiderId: string;
-  onRetry: (id: string) => void;
-  readByPeer: boolean;
-  follows?: boolean;
-  onLongPress?: (message: LocalMessage) => void;
-}): React.JSX.Element {
-  const mine = message.fromRiderId === currentRiderId;
-  const failed = mine && message.status === 'failed';
-
-  const bubble = (
-    <View style={styles.bubbleColumn}>
-      <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs, follows && (mine ? styles.bubbleFollowsMine : styles.bubbleFollowsTheirs), failed && styles.bubbleFailed]}>
-        <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>{message.text}</Text>
-        <Text style={[styles.bubbleTime, mine && styles.bubbleTimeMine]}>{formatTime(message.createdAt)}</Text>
-      </View>
-      {mine && message.status === 'pending' && <Text style={styles.bubbleStatusCaption}>Sending…</Text>}
-      {mine && !message.status && readByPeer && <Text style={styles.bubbleStatusCaption}>Read</Text>}
-      {failed && <Text style={styles.bubbleStatusCaptionFailed}>Not sent. Tap to retry.</Text>}
-    </View>
-  );
-
-  return (
-    <View style={[styles.bubbleRow, mine ? styles.bubbleRowMine : styles.bubbleRowTheirs, follows && styles.bubbleRowFollows]}>
-      {failed ? <Pressable accessibilityRole="button" accessibilityHint="Not sent. Double-tap to retry." onPress={() => onRetry(message.id)}>{bubble}</Pressable> : (
-        <Pressable
-          accessibilityRole="text"
-          accessibilityHint="Long-press for Copy and Delete."
-          accessibilityActions={[{ name: 'longpress', label: 'Message options' }]}
-          onAccessibilityAction={() => onLongPress?.(message)}
-          onLongPress={() => onLongPress?.(message)}
-          delayLongPress={350}
-        >{bubble}</Pressable>
-      )}
-    </View>
-  );
-}
-
 function HideoutRow({
   hideout,
   onDelete,
   onOpen,
   currentRiderId,
+  directionsFailed,
 }: {
   hideout: Hideout;
   onDelete: (id: string) => void;
   onOpen: (hideout: Hideout) => void;
   currentRiderId: string;
+  directionsFailed: boolean;
 }): React.JSX.Element {
   const canDelete = hideout.createdBy === currentRiderId;
   return (
@@ -119,16 +74,17 @@ function HideoutRow({
         <Pressable
           accessibilityRole="link"
           accessibilityLabel={`Open directions to ${hideout.name}`}
-          onPress={() => onOpen(hideout)}
+          onPress={() => { onOpen(hideout); }}
           hitSlop={4}
         >
+          {directionsFailed && <RiderActionGlow tone="error" testID="chat-directions-glow" />}
           <Text style={[styles.hideoutCoords, styles.hideoutCoordsLink]}>
             {hideout.lat.toFixed(4)}, {hideout.lon.toFixed(4)}
           </Text>
         </Pressable>
       </View>
       {canDelete && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Delete hideout" onPress={() => onDelete(hideout.id)} hitSlop={8} style={({ pressed }) => [styles.hideoutDelete, pressed && pressedFeedback]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Delete meeting point ${hideout.name}`} onPress={() => onDelete(hideout.id)} hitSlop={8} style={({ pressed }) => [styles.hideoutDelete, pressed && pressedFeedback]}>
           <Ionicons name="trash-outline" size={18} color={colors.danger} />
         </Pressable>
       )}
@@ -137,20 +93,29 @@ function HideoutRow({
 }
 
 export function FriendChatScreen(props: Props): React.JSX.Element {
-  const { lockedForSafety } = useMovementSafety();
-  return lockedForSafety ? <RideSafeSurface /> : <FriendChatScreenContent {...props} />;
+  const { riderId: ownerId } = useAuth();
+  return <FriendChatScreenContent key={JSON.stringify([ownerId, props.route.params.riderId])} {...props} />;
 }
 
 function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Element {
   const { riderId, displayName, avatarId } = route.params;
   const { riderId: currentRiderId, client } = useAuth();
   const { refresh: refreshFriends, refreshMessages, socialRevision, typingAtByRider } = useFriends();
-  const { navigationProvider } = useSettings();
+  const { navigationProvider, displayName: ownDisplayName, avatarId: ownAvatarId } = useSettings();
   const insets = useSafeAreaInsets();
 
   const [messages, setMessages] = React.useState<LocalMessage[]>([]);
   const [draft, setDraft] = React.useState('');
   const [sending, setSending] = React.useState(false);
+  const sendingRef = React.useRef(false);
+  const retryingMessages = React.useRef(new Set<string>());
+  const [keyboardVisible, setKeyboardVisible] = React.useState(false);
+  React.useEffect(() => {
+    if (Platform.OS !== 'ios') return undefined;
+    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const [loading, setLoading] = React.useState(true);
   const [loadingOlder, setLoadingOlder] = React.useState(false);
   const [nextCursor, setNextCursor] = React.useState<string | null>(null);
@@ -159,6 +124,37 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
   const [conversationUnavailable, setConversationUnavailable] = React.useState(false);
   const listRef = React.useRef<FlatList<LocalMessage>>(null);
   const focusedRef = React.useRef(false);
+  const mounted = React.useRef(true);
+  const readSequence = React.useRef(0);
+  const headRequest = React.useRef(0);
+  const olderRequest = React.useRef<number | null>(null);
+  const appliedReceipt = React.useRef(0);
+  const mutationVersion = React.useRef(0);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const applyReceipt = React.useCallback((request: number, receipt: string | null) => {
+    if (request < appliedReceipt.current) return;
+    appliedReceipt.current = request;
+    setPeerReadThroughMessageId(receipt);
+  }, []);
+  const actionNoticeVersion = React.useRef(0);
+  const [actionNotice, setActionNotice] = React.useState<{ tone: RiderStatusTone; message: string; hideoutId?: string } | null>(null);
+  const dismissActionNotice = React.useCallback(() => {
+    actionNoticeVersion.current += 1;
+    setActionNotice(null);
+  }, []);
+  const beginActionNotice = React.useCallback((hideoutId?: string) => {
+    dismissActionNotice();
+    const version = actionNoticeVersion.current;
+    return (title: string, detail: string, tone: RiderStatusTone = 'error') => {
+      if (Platform.OS !== 'ios') Alert.alert(title, detail);
+      else if (focusedRef.current && version === actionNoticeVersion.current) {
+        setActionNotice({ tone, message: `${title}. ${detail}`, hideoutId });
+      }
+    };
+  }, [dismissActionNotice]);
   const hasLoadedOlderRef = React.useRef(false);
   const preserveViewportOnNextContentChange = React.useRef(false);
   const lastTypingSentAt = React.useRef(0);
@@ -186,43 +182,61 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
   const handleMessageOptions = React.useCallback((message: LocalMessage) => {
     haptics.select();
     const mine = message.fromRiderId === currentRiderId && !message.status;
-    const copy = { text: 'Copy', onPress: () => { void Clipboard.setStringAsync(message.text).then(() => haptics.success()); } };
+    const copy = { text: 'Copy', onPress: () => {
+      const showResult = beginActionNotice();
+      const copyFailed = () => showResult('Couldn’t copy the message', 'Try again.');
+      void Clipboard.setStringAsync(message.text).then((copied) => {
+        if (copied) haptics.success();
+        else copyFailed();
+      }, copyFailed);
+    } };
     const remove = {
       text: 'Delete',
       style: 'destructive' as const,
       onPress: () => {
+        if (!mounted.current) return;
         void client.deleteMessage(message.id).then(() => {
+          if (!mounted.current) return;
+          mutationVersion.current += 1;
           setMessages((current) => current.filter((entry) => entry.id !== message.id));
           void refreshMessages();
-        }).catch(() => setError('Couldn’t delete the message. Try again.'));
+        }).catch(() => { if (mounted.current) setError('Couldn’t delete the message. Try again.'); });
       },
     };
     Alert.alert('Message', undefined, mine ? [copy, remove, { text: 'Cancel', style: 'cancel' }] : [copy, { text: 'Cancel', style: 'cancel' }]);
-  }, [client, currentRiderId, refreshMessages]);
+  }, [beginActionNotice, client, currentRiderId, refreshMessages]);
 
   const [hideouts, setHideouts] = React.useState<Hideout[]>([]);
+  const [refreshing, setRefreshing] = React.useState(false);
+  const refreshingRef = React.useRef(false);
+  const hideoutRequestVersion = React.useRef(0);
   const [planOpen, setPlanOpen] = React.useState(false);
 
   const loadMessages = React.useCallback(async (showLoading = false) => {
+    const request = ++readSequence.current;
+    headRequest.current = request;
+    const version = mutationVersion.current;
+    const ownsRequest = () => focusedRef.current && headRequest.current === request;
+    const isCurrent = () => ownsRequest() && mutationVersion.current === version;
     if (showLoading) setLoading(true);
     try {
       const page = await client.getMessages(riderId, { limit: 100 });
+      if (!isCurrent()) return;
       setMessages((current) => hasLoadedOlderRef.current
         ? mergeOlderMessagePage(current, page.messages)
         : reconcileMessageThread(current, page.messages));
       if (!hasLoadedOlderRef.current) setNextCursor(page.nextCursor);
-      setPeerReadThroughMessageId(page.peerReadThroughMessageId);
+      applyReceipt(request, page.peerReadThroughMessageId);
       setConversationUnavailable(false);
       setError(null);
       try {
         await client.markMessagesRead(riderId);
-        await refreshMessages();
+        if (isCurrent()) await refreshMessages();
       } catch {
-        // The thread itself loaded successfully. Keep it usable even if the
-        // secondary read acknowledgement/unread-summary refresh is transiently
-        // unavailable; the realtime provider will reconcile it on recovery.
+        // The thread loaded. The realtime provider can reconcile the unread summary on recovery.
       }
     } catch (err) {
+      if (!isCurrent()) return;
       if (err instanceof ApiError && err.status === 403) {
         setConversationUnavailable(true);
         setError('This conversation is no longer available.');
@@ -230,23 +244,30 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
         setError('Couldn’t refresh messages. Check your connection and try again.');
       }
     } finally {
-      setLoading(false);
+      if (ownsRequest()) setLoading(false);
     }
-  }, [client, refreshMessages, riderId]);
+  }, [applyReceipt, client, refreshMessages, riderId]);
 
   const loadOlderMessages = React.useCallback(async () => {
-    if (!nextCursor || loadingOlder) return;
+    if (!nextCursor || olderRequest.current !== null) return;
+    const request = ++readSequence.current;
+    olderRequest.current = request;
+    const version = mutationVersion.current;
+    const ownsRequest = () => focusedRef.current && olderRequest.current === request;
+    const isCurrent = () => ownsRequest() && mutationVersion.current === version;
     setLoadingOlder(true);
     try {
       const page = await client.getMessages(riderId, { before: nextCursor, limit: 100 });
+      if (!isCurrent()) return;
       if (page.messages.length > 0) preserveViewportOnNextContentChange.current = true;
       hasLoadedOlderRef.current = true;
       setMessages((current) => mergeOlderMessagePage(current, page.messages));
       setNextCursor(page.nextCursor);
-      setPeerReadThroughMessageId(page.peerReadThroughMessageId);
+      applyReceipt(request, page.peerReadThroughMessageId);
       setConversationUnavailable(false);
       setError(null);
     } catch (err) {
+      if (!isCurrent()) return;
       if (err instanceof ApiError && err.status === 403) {
         setConversationUnavailable(true);
         setError('This conversation is no longer available.');
@@ -254,27 +275,39 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
         setError('Couldn’t load older messages. Check your connection and try again.');
       }
     } finally {
-      setLoadingOlder(false);
+      if (ownsRequest()) {
+        olderRequest.current = null;
+        setLoadingOlder(false);
+      }
     }
-  }, [client, loadingOlder, nextCursor, riderId]);
+  }, [applyReceipt, client, nextCursor, riderId]);
 
-  const loadHideouts = React.useCallback(async () => {
+  const loadHideouts = React.useCallback(async (showError = false) => {
+    const version = ++hideoutRequestVersion.current;
     try {
       const { hideouts: fetched } = await client.getHideouts(currentRiderId);
-      setHideouts(fetched.filter((h) => h.participantIds.includes(riderId)));
+      if (hideoutRequestVersion.current !== version) return true;
+      setHideouts(fetched.filter((point) => isFriendChatMeetingPoint(point, currentRiderId, riderId)));
+      return true;
     } catch {
-      // Hideouts are secondary to the chat itself — a failure here doesn't
-      // need its own error banner on top of the message-load one.
+      return !showError || hideoutRequestVersion.current !== version;
     }
   }, [client, currentRiderId, riderId]);
 
   useFocusEffect(
     React.useCallback(() => {
       focusedRef.current = true;
+      setLoadingOlder(false);
       void loadMessages(true);
       void loadHideouts();
-      return () => { focusedRef.current = false; };
-    }, [loadMessages, loadHideouts])
+      return () => {
+        focusedRef.current = false;
+        headRequest.current = 0;
+        olderRequest.current = null;
+        hideoutRequestVersion.current += 1;
+        dismissActionNotice();
+      };
+    }, [dismissActionNotice, loadMessages, loadHideouts])
   );
 
   React.useEffect(() => {
@@ -282,13 +315,27 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
     void loadMessages();
   }, [loadMessages, socialRevision]);
 
+  const refreshConversation = React.useCallback(async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    setRefreshing(true);
+    try {
+      const [, meetingPointsLoaded] = await Promise.all([loadMessages(), loadHideouts(true)]);
+      if (!meetingPointsLoaded) setError((current) => current ?? 'Couldn’t refresh meeting points. Pull down to try again.');
+    } finally {
+      refreshingRef.current = false;
+      setRefreshing(false);
+    }
+  }, [loadHideouts, loadMessages]);
+
   // Optimistic local echo: the user's own message appears instantly with a
   // temp id/`pending` status, then is reconciled with the server's copy (or
   // flipped to `failed`, with tap-to-retry on that one bubble) rather than
   // waiting on a full loadMessages() round trip before it shows up at all.
   const handleSend = React.useCallback(async () => {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || conversationUnavailable || sendingRef.current) return;
+    sendingRef.current = true;
     const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setMessages((current) => [
       ...current,
@@ -300,33 +347,44 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       // The temp id doubles as the client id, so a retry after a lost reply
       // can't post the message twice.
       const sent = await client.sendMessage(riderId, text, tempId);
+      if (!mounted.current) return;
+      mutationVersion.current += 1;
       setMessages((current) => acknowledgeOptimisticMessage(current, tempId, sent));
       setError(null);
       haptics.tap();
     } catch {
+      if (!mounted.current) return;
       setMessages((current) => current.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m)));
       haptics.warning();
     } finally {
-      setSending(false);
+      sendingRef.current = false;
+      if (mounted.current) setSending(false);
     }
-  }, [client, draft, riderId, currentRiderId]);
+  }, [client, conversationUnavailable, draft, riderId, currentRiderId]);
 
   const handleRetry = React.useCallback(
     async (localId: string) => {
       const target = messages.find((m) => m.id === localId);
-      if (!target) return;
+      if (target?.status !== 'failed' || conversationUnavailable || retryingMessages.current.has(localId)) return;
+      retryingMessages.current.add(localId);
       setMessages((current) => current.map((m) => (m.id === localId ? { ...m, status: 'pending' } : m)));
       try {
         const sent = await client.sendMessage(riderId, target.text, localId);
+        if (!mounted.current) return;
+        mutationVersion.current += 1;
         setMessages((current) => acknowledgeOptimisticMessage(current, localId, sent));
       } catch {
+        if (!mounted.current) return;
         setMessages((current) => current.map((m) => (m.id === localId ? { ...m, status: 'failed' } : m)));
+      } finally {
+        retryingMessages.current.delete(localId);
       }
     },
-    [client, messages, riderId]
+    [client, conversationUnavailable, messages, riderId]
   );
 
   const handleOpenHideout = React.useCallback(async (hideout: Hideout) => {
+    const showResult = beginActionNotice(hideout.id);
     if (navigationProvider === 'in_app') {
       navigation.navigate('Tabs', {
         screen: 'Map',
@@ -346,53 +404,57 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       navigationProvider
     );
     if (!url) {
-      Alert.alert('Location unavailable', 'That shared location can’t be opened.');
+      showResult('Location unavailable', 'That shared location can’t be opened.');
       return;
     }
 
     if (!(await openNavigationUrl(url, Linking))) {
-      Alert.alert('Couldn’t open directions', `Couldn’t open ${navigationProviderLabel(navigationProvider)} on this device.`);
+      showResult('Couldn’t open directions', `Couldn’t open ${navigationProviderLabel(navigationProvider)} on this device.`);
     }
-  }, [navigation, navigationProvider]);
+  }, [beginActionNotice, navigation, navigationProvider]);
 
   const handleCreateHideout = React.useCallback(
     async (name: string, lat: number, lon: number) => {
-      await client.createHideout(name, lat, lon, [riderId]);
-      await loadHideouts();
+      const point = await client.createHideout(name, lat, lon, [riderId]);
+      hideoutRequestVersion.current += 1;
+      setHideouts((current) => [point, ...current.filter((existing) => existing.id !== point.id)]);
     },
-    [client, riderId, loadHideouts]
+    [client, riderId]
   );
 
   const handleDeleteHideout = React.useCallback(
     async (hideoutId: string) => {
       try {
         await client.deleteHideout(hideoutId);
-        await loadHideouts();
+        hideoutRequestVersion.current += 1;
+        setHideouts((current) => current.filter((point) => point.id !== hideoutId));
       } catch (err) {
-        setError(userFacingError(err, 'Couldn’t delete that hideout.'));
+        setError(userFacingError(err, 'Couldn’t delete that meeting point.'));
       }
     },
-    [client, loadHideouts]
+    [client]
   );
 
   const reportRider = React.useCallback((reason: 'harassment' | 'unsafe' | 'spam' | 'sexual' | 'other') => {
+    const showResult = beginActionNotice();
     void client.reportRider(riderId, reason, 'Reported from the direct-message screen')
-      .then(() => Alert.alert('Report received', 'Thank you. Our team reviews reports within 24 hours and acts on anything that breaks the Community Guidelines.'))
-      .catch(() => Alert.alert('Couldn’t send report', 'Try again when you have a connection.'));
-  }, [client, riderId]);
+      .then(() => showResult('Report received', 'Thank you. Our team reviews reports within 24 hours and acts on anything that breaks the Community Guidelines.', 'positive'))
+      .catch(() => showResult('Couldn’t send report', 'Try again when you have a connection.'));
+  }, [beginActionNotice, client, riderId]);
 
   const openSafetyActions = React.useCallback(() => {
     Alert.alert('Safety options', `Choose what to do about ${displayName}.`, [
       { text: 'Report harassment', onPress: () => reportRider('harassment') },
       { text: 'Report unsafe behaviour', onPress: () => reportRider('unsafe') },
       { text: 'Block rider', style: 'destructive', onPress: () => {
+        const showResult = beginActionNotice();
         void client.blockRider(riderId)
           .then(async () => { await refreshFriends(); navigation.goBack(); })
-          .catch(() => Alert.alert('Couldn’t block rider', 'Check your connection and try again.'));
+          .catch(() => showResult('Couldn’t block rider', 'Check your connection and try again.'));
       } },
       { text: 'Cancel', style: 'cancel' },
     ]);
-  }, [client, displayName, navigation, refreshFriends, reportRider, riderId]);
+  }, [beginActionNotice, client, displayName, navigation, refreshFriends, reportRider, riderId]);
 
   return (
     <KeyboardAvoidingView
@@ -400,52 +462,49 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <View style={[styles.header, { paddingTop: insets.top + spacing.md }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back to friends" onPress={() => navigation.goBack()} style={({ pressed }) => [styles.backButton, pressed && pressedFeedback]} hitSlop={8}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to friends" onPress={() => navigation.goBack()} style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}>
           <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
         </Pressable>
         <RiderAvatar avatarId={avatarId} size={40} />
-        <Text style={styles.headerName}>{displayName}</Text>
+        <Text accessibilityRole="header" accessibilityLabel={displayName} numberOfLines={2} style={styles.headerName}>{displayName}</Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Plan a hideout"
+          accessibilityLabel="Share a meeting point"
           onPress={() => setPlanOpen(true)}
-          style={({ pressed }) => [styles.planButton, pressed && pressedFeedback]}
-          hitSlop={8}
+          style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}
         >
           <MaterialCommunityIcons name="map-marker-plus-outline" size={20} color={colors.accent} />
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Report or block rider" onPress={openSafetyActions} style={({ pressed }) => [styles.safetyButton, pressed && pressedFeedback]} hitSlop={8}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Report or block rider" onPress={openSafetyActions} style={({ pressed }) => [menuChrome.headerControl, pressed && pressedFeedback]}>
           <Ionicons name="shield-checkmark-outline" size={21} color={colors.textSecondary}/>
         </Pressable>
       </View>
 
       {error && (
-        <View style={styles.errorBox} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-          <Ionicons name="alert-circle" size={18} color={colors.danger} />
-          <Text style={styles.errorText}>{error}</Text>
-          {!conversationUnavailable ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Retry loading conversation"
-              onPress={() => void loadMessages(true)}
-              hitSlop={8}
-            >
-              <Text style={styles.retryText}>Retry</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        <RiderStatusBanner tone="error" message={error} action={conversationUnavailable ? undefined : {
+          label: 'Retry loading conversation', text: 'Retry', onPress: () => void refreshConversation(),
+        }} />
+      )}
+
+      {!error && actionNotice && (
+        <RiderStatusBanner tone={actionNotice.tone} message={actionNotice.message}
+          action={{ label: 'Dismiss chat message', text: 'Dismiss', onPress: dismissActionNotice }} />
       )}
 
       {hideouts.length > 0 && (
         <View style={styles.hideoutList}>
           {hideouts.map((h) => (
-            <HideoutRow key={h.id} hideout={h} onDelete={handleDeleteHideout} onOpen={handleOpenHideout} currentRiderId={currentRiderId} />
+            <HideoutRow key={h.id} hideout={h} onDelete={handleDeleteHideout} onOpen={handleOpenHideout} currentRiderId={currentRiderId}
+              directionsFailed={!error && actionNotice?.hideoutId === h.id} />
           ))}
         </View>
       )}
 
       <FlatList
-        ref={listRef}
+        alwaysBounceVertical={false}
+        alwaysBounceHorizontal={false}
+        overScrollMode="auto"
+        ref={listRef} testID="friend-chat-thread"
         data={messages}
         keyExtractor={(m) => m.id}
         renderItem={({ item, index }) => {
@@ -453,9 +512,16 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
           return (
             <>
               {newDay ? (
-                <Text style={styles.dayLabel} accessibilityRole="header">{formatMessageDay(item.createdAt)}</Text>
+                <View style={styles.dayDivider}>
+                  <View style={styles.dayRule} />
+                  <Text style={styles.dayLabel} accessibilityRole="header">{formatMessageDay(item.createdAt)}</Text>
+                  <View style={styles.dayRule} />
+                </View>
               ) : null}
-              <MessageBubble message={item} currentRiderId={currentRiderId} onRetry={handleRetry} readByPeer={item.id === peerReadThroughMessageId} follows={messageFollows(messages[index - 1], item, newDay)} onLongPress={handleMessageOptions} />
+              <MessageBubble message={item} currentRiderId={currentRiderId}
+                senderName={item.fromRiderId === currentRiderId ? ownDisplayName || 'You' : displayName}
+                senderAvatarId={item.fromRiderId === currentRiderId ? ownAvatarId ?? null : avatarId}
+                onRetry={handleRetry} readByPeer={item.id === peerReadThroughMessageId} follows={messageFollows(messages[index - 1], item, newDay)} onLongPress={handleMessageOptions} />
             </>
           );
         }}
@@ -471,6 +537,9 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
           </Pressable>
         ) : undefined}
         contentContainerStyle={[styles.messageList, messages.length === 0 && styles.messageListEmpty]}
+        refreshing={refreshing}
+        onRefresh={() => void refreshConversation()}
+        keyboardShouldPersistTaps="handled"
         inverted={false}
         maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         onContentSizeChange={() => {
@@ -495,38 +564,40 @@ function FriendChatScreenContent({ route, navigation }: Props): React.JSX.Elemen
       {peerTyping ? (
         <Text style={styles.typingLabel} accessibilityLiveRegion="polite">{displayName} is typing…</Text>
       ) : null}
-      <View style={styles.composer}>
-        <TextInput
-          style={styles.composerInput}
-          placeholder="Message"
-          placeholderTextColor={colors.textMuted}
-          value={draft}
-          onChangeText={handleDraftChange}
-          editable={!conversationUnavailable}
-          accessibilityState={{ disabled: conversationUnavailable }}
-          multiline
-          maxLength={1000}
-          accessibilityLabel={`Message ${displayName}`}
-        />
-        <Pressable
-          style={({ pressed }) => [
-            styles.sendButton,
-            pressed && draft.trim() && styles.sendButtonPressed,
-            (!draft.trim() || sending || conversationUnavailable) && styles.sendButtonDisabled,
-          ]}
-          onPress={handleSend}
-          disabled={!draft.trim() || sending || conversationUnavailable}
-          accessibilityRole="button"
-          accessibilityLabel="Send message"
-          accessibilityHint={sending ? 'Sending message' : undefined}
-          accessibilityState={{ disabled: !draft.trim() || sending || conversationUnavailable, busy: sending }}
-        >
-          {sending ? (
-            <ActivityIndicator color={colors.accentText} size="small" />
-          ) : (
-            <Ionicons name="send" size={18} color={colors.accentText} />
-          )}
-        </Pressable>
+      <View style={[styles.composer, { paddingBottom: keyboardVisible ? spacing.sm : Math.max(insets.bottom, spacing.sm) }]}>
+        <View style={styles.composerRail}>
+          <TextInput
+            style={styles.composerInput}
+            placeholder="Message"
+            placeholderTextColor={colors.textMuted}
+            value={draft}
+            onChangeText={handleDraftChange}
+            editable={!conversationUnavailable}
+            accessibilityState={{ disabled: conversationUnavailable }}
+            multiline
+            maxLength={1000}
+            accessibilityLabel={`Message ${displayName}`}
+          />
+          <Pressable
+            style={({ pressed }) => [
+              styles.sendButton,
+              pressed && draft.trim() && styles.sendButtonPressed,
+              (!draft.trim() || sending || conversationUnavailable) && styles.sendButtonDisabled,
+            ]}
+            onPress={handleSend}
+            disabled={!draft.trim() || sending || conversationUnavailable}
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
+            accessibilityHint={sending ? 'Sending message' : undefined}
+            accessibilityState={{ disabled: !draft.trim() || sending || conversationUnavailable, busy: sending }}
+          >
+            {sending ? (
+              <ActivityIndicator color={colors.accentText} size="small" />
+            ) : (
+              <Ionicons name="send" size={18} color={colors.accentText} />
+            )}
+          </Pressable>
+        </View>
       </View>
 
       <PlanHideoutModal

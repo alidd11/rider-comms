@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useAuth } from '../auth/AuthContext';
 import { colors, elevation, radii, spacing, type, pressedFeedback } from '../theme';
 import { useRide } from './RideContext';

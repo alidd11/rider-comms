@@ -66,7 +66,7 @@ The current backend uses Google Routes (`computeRoutes`) with legacy Directions 
 
 The PR currently saves *user-declared, device-local* selections with an on-screen warning. They **do not yet alter routes, fees, legal eligibility or external provider settings**. Do not merge as a completed Waze-equivalent feature.
 
-After modifying `docs/app/*.js`, regenerate and commit `docs/app.js` using `npm run build:pwa-app`; CI rejects stale generated output. Test lint, typecheck, unit tests, native Jest/coverage and affected PWA Playwright interactions on the **exact PR head** before marking ready. **All work for this effort remains in PR #566; no sibling PRs.**
+The archived #566 browser instructions applied before retirement. Use the current native and retained Pages checks for changes to active surfaces.
 
 ## Implemented development increment — charging rule evaluator (future only)
 

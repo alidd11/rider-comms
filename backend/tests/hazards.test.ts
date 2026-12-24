@@ -44,11 +44,12 @@ describe('hazard reports API', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     assert.equal((await authenticatedFetch(ctx, 'reporter-missing', '/hazards/nearby?lat=40.0')).status, 400);
   });
 
-  it('creates a report and returns it from nearby', async () => {
+  it('keeps reporter identity out of create and nearby responses', async () => {
     const created = await postJson(ctx, 'reporter-1', '/hazards', { type: 'police', lat: 40.0, lon: -74.0 });
     assert.equal(created.status, 201);
     const report = await created.json() as { id: string; type: string };
     assert.equal(report.type, 'police');
+    assert.ok(!('reportedBy' in report), 'create must not return internal reporter identity');
 
     const nearby = await authenticatedFetch(ctx, 'reporter-1', '/hazards/nearby?lat=40.0&lon=-74.0');
     assert.equal(nearby.status, 200);

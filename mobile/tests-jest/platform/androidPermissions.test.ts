@@ -1,5 +1,5 @@
 import { PermissionsAndroid, Platform } from 'react-native';
-import { requestOptionalAndroidPermissions } from '../../src/androidPermissions';
+import { requestOptionalAndroidPermissions } from '../../src/androidPermissions.ts';
 
 function setPlatform(os: string, version: number) {
   Object.defineProperty(Platform, 'OS', { configurable: true, get: () => os });

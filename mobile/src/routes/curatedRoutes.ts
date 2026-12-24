@@ -177,7 +177,7 @@ export const CURATED_ROUTES: readonly CuratedRoute[] = [
     "name": "Norfolk B1145",
     "region": "Norfolk",
     "road": "B1145 · Bawdeswell to Gayton",
-    "description": "Seventeen miles of flowing rural B-road through open Norfolk countryside, linking Bawdeswell, North Elmham, Litcham and Gayton.",
+    "description": "A rural Norfolk ride that mostly follows the B1145, with short connecting roads through Bawdeswell, North Elmham, Litcham and Gayton.",
     "riderNote": "A rare East Anglia road that works for both bikes and nimble cars: less about elevation, more about rhythm, sightlines and linking bends while staying within the posted limits.",
     "vehicleSuitability": [
       "motorcycle_small",
@@ -186,8 +186,8 @@ export const CURATED_ROUTES: readonly CuratedRoute[] = [
       "car"
     ],
     "roadType": "rural",
-    "distanceMiles": 17,
-    "estimatedDurationMinutes": 35,
+    "distanceMiles": 23,
+    "estimatedDurationMinutes": 36,
     "difficulty": "moderate",
     "highlights": [
       "Open Norfolk countryside",
@@ -224,7 +224,7 @@ export const CURATED_ROUTES: readonly CuratedRoute[] = [
     ],
     "routeSourceUrl": "https://www.mslmagazine.co.uk/day-ride-norfolk-loop/",
     "conditionsUrl": "https://one.network/uk",
-    "reviewedAt": "2026-09-19",
+    "reviewedAt": "2026-12-12",
     "image": {
       "uri": "https://upload.wikimedia.org/wikipedia/commons/f/f3/Bend_on_the_B1145_west_of_Gayton%2C_Norfolk_-_geograph.org.uk_-_564445.jpg",
       "alt": "A bend on the B1145 west of Gayton in Norfolk",
@@ -1371,6 +1371,61 @@ export const CURATED_ROUTES: readonly CuratedRoute[] = [
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
       "sourceUrl": "https://commons.wikimedia.org/wiki/File:The_cliff_top_Annalong_Road_on_the_north-eastern_outskirts_of_Ballymartin_-_geograph.org.uk_-_5927104.jpg"
     }
+  },
+  {
+    "id": "a7-selkirk-hawick",
+    "name": "A7 Borders Drive",
+    "region": "Scottish Borders",
+    "road": "A7 · Selkirk to Hawick",
+    "description": "A short Scottish Borders drive along the A7 from Selkirk, past the Ashkirk turn, to the north edge of Hawick. It is a small section of the longer Borders Historic Route.",
+    "vehicleSuitability": [
+      "motorcycle_small",
+      "motorcycle_large",
+      "car",
+      "van"
+    ],
+    "highlights": [
+      "Border countryside",
+      "Ashkirk"
+    ],
+    "reviewedAt": "2026-12-09",
+    "riderNote": "Stay on the signed A7. The pins are pass-through route points, not parking or overnight spots.",
+    "roadType": "rural",
+    "distanceMiles": 9,
+    "estimatedDurationMinutes": 20,
+    "difficulty": "moderate",
+    "safetyNotices": [
+      "The app uses standard driving directions, not height, width, weight or towing-aware routing. Check your own vehicle dimensions against signs, including on the approach, any diversion and at parking entrances.",
+      "Check Traffic Scotland before leaving. Temporary traffic control can delay journeys, and signed restrictions and official diversions take precedence.",
+      "The A7 has bends, changes in gradient and faster traffic between settlements. Do not stop by a checkpoint unless parking is permitted."
+    ],
+    "start": {
+      "lat": 55.54261,
+      "lon": -2.83305,
+      "label": "A7, The Loan junction at Selkirk"
+    },
+    "end": {
+      "lat": 55.44106,
+      "lon": -2.7755,
+      "label": "A7, Galalaw at Hawick"
+    },
+    "waypoints": [
+      {
+        "lat": 55.49363,
+        "lon": -2.83531,
+        "label": "A7, Ashkirk"
+      }
+    ],
+    "routeSourceUrl": "https://www.visitscotland.com/planning/travel-in-scotland/driving-road-trips/borders-historic-route",
+    "conditionsUrl": "https://www.traffic.gov.scot/traffic-information/roadworks",
+    "image": {
+      "uri": "https://upload.wikimedia.org/wikipedia/commons/d/d4/A7_north_of_Hawick_-_geograph.org.uk_-_7486209.jpg",
+      "alt": "The A7 winding through fields north of Hawick",
+      "author": "Steven Brown",
+      "licenseName": "CC BY-SA 2.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:A7_north_of_Hawick_-_geograph.org.uk_-_7486209.jpg"
+    }
   }
 ];
 
@@ -1417,4 +1472,14 @@ export function googleMapsDirectionsUrl(route: CuratedRoute): string {
     params.set('waypoints', route.waypoints.map(({ lat, lon }) => `${lat},${lon}`).join('|'));
   }
   return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+
+/** iOS keeps the complete ordered itinerary in its native MapKit preview.
+ * Do not offer an external preview that can drop stops on that platform. */
+export function externalScenicPreview(platform: string, route: CuratedRoute): { url: string; mayOmitWaypoints: boolean } | null {
+  return platform === 'android' ? {
+    url: googleMapsDirectionsUrl(route),
+    mayOmitWaypoints: route.waypoints.length > 3,
+  } : null;
 }

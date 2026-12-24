@@ -2,31 +2,35 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const settingsSource = await readFile(new URL('../src/screens/SettingsScreen.tsx', import.meta.url), 'utf8')
+const notificationSource = await readFile(new URL('../src/screens/NotificationsPage.tsx', import.meta.url), 'utf8');
+const settingsScreenSource = await readFile(new URL('../src/screens/SettingsScreen.tsx', import.meta.url), 'utf8')
   + await readFile(new URL('../src/screens/SettingsScreen.styles.ts', import.meta.url), 'utf8')
   + await readFile(new URL('../src/screens/SettingsListUi.tsx', import.meta.url), 'utf8');
+
+const settingsSource = settingsScreenSource.replace('/** Privacy: Nearby visibility', () => notificationSource + '\n/** Privacy: Nearby visibility');
+assert.match(settingsScreenSource, /page === 'notifications' \? <><NotificationsPage \/><MemberInboxOffersSettings \/><\/> : null/);
 
 describe('Settings mockup contract', () => {
   it('has a root of categories, each opening its own page', () => {
     const root = settingsSource.slice(settingsSource.indexOf('export function SettingsScreen()'), settingsSource.indexOf('function GeneralPage('));
-    const categories = ['title="General"', 'title="Map & navigation"', 'title="Voice and sound"', 'title="Notifications"', 'title="Riding"', 'title="Ride Safe"', 'title="Vehicle details"', 'title="Account"', 'title="Account and login"', 'title="Privacy"', 'title="Your plan"', 'title="Help & Support"'];
+    const categories = ['title="General"', 'title="Map & navigation"', 'title="Voice and sound"', 'title="Notifications"', 'title="Riding"', 'title="Vehicle details"', 'title="Account"', 'title="Account and login"', 'title="Privacy"', 'title="Store"', 'title="Help & Support"'];
     let cursor = -1;
     for (const label of categories) {
       const next = root.indexOf(label, cursor + 1);
       assert.ok(next > cursor, `Expected ${label} after the previous Settings category`);
       cursor = next;
     }
-    assert.equal((root.match(/<CategoryRow /g) ?? []).length, 10);
+    assert.equal((root.match(/<CategoryRow /g) ?? []).length, 9);
     // The root shows the current choice where there is one.
-    assert.match(root, /title="Vehicle details" value=\{riderVehicleLabel\(riderVehicle\)\}/);
-    assert.match(root, /title="Your plan" value=\{PLAN_INFO\[zoneTier\]\.name\} onPress=\{\(\) => navigation\.push\('Billing'\)\}/);
+    assert.match(root, /title="Vehicle details" value=\{riderVehicleSummary\(riderVehicle, Platform\.OS\)\} spokenValue=\{riderVehicleLabel\(riderVehicle, Platform\.OS\)\}/);
+    assert.match(root, /title="Store" value=\{PLAN_INFO\[zoneTier\]\.name\} onPress=\{\(\) => navigation\.push\('Billing'\)\}/);
     // The version is on the About page, not under the list.
     assert.doesNotMatch(root, /Version \{appVersion\}/);
     // The pages, in the same order as the PWA's.
     const pages = settingsSource.slice(settingsSource.indexOf('function GeneralPage('), settingsSource.indexOf('const VISIBILITY_LABELS'));
-    const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"', 'title="Ride Safe auto-lock"', 'title={heading}',
+    const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"',
       'title="Nearby rider visibility"', 'title="Blocked riders"', 'title="Login info"', 'title="Email"', 'title="Signed-in devices"',
-      'title="Advanced"', 'title="Sign out"', 'title="Reset settings"', 'title="Delete account"'];
+      'title="Advanced"', "title={signingOut ? 'Signing out…' : 'Sign out'}", 'title="Reset settings"', 'title="Delete account"'];
     cursor = -1;
     for (const label of rows) {
       const next = pages.indexOf(label, cursor + 1);
@@ -35,7 +39,7 @@ describe('Settings mockup contract', () => {
     }
     // Both clients keep the current Avoid tolls toggle visible while the
     // future tolls page is feature-gated. The draft also has a hidden copy.
-    assert.equal((pages.match(/<SwitchRow /g) ?? []).length, 12);
+    assert.equal((pages.match(/<SwitchRow /g) ?? []).length, 11);
     assert.ok(pages.includes('disabled={!tollExemptionsLoaded}'),
       'Toll exemption controls must remain disabled until saved preferences finish loading');
     assert.ok(pages.includes('!TOLLS_EXEMPTIONS_RELEASED ? <SwitchRow title="Avoid tolls"'),
@@ -44,15 +48,17 @@ describe('Settings mockup contract', () => {
     assert.match(pages, /<SegmentedRow first title="Distance units"/);
     assert.match(pages, /title="Navigation app" value=\{navigationAppLabel\}/);
     assert.match(pages, /title="Email" value=\{emailVerified \? 'Verified' : 'Not verified'\}/);
-    // Turning Ride Safe off asks first; deleting the account asks first.
-    assert.match(pages, /function changeRideSafe[\s\S]*Turn off Automatic Ride Safe\?/);
+    // Removing the old lock must not remove account deletion confirmation.
+    assert.doesNotMatch(settingsSource, /Ride Safe|RideSafePage/);
     assert.match(pages, /function confirmDeleteAccount[\s\S]*Delete account\?/);
     assert.match(pages, /title="Delete account" danger chevron=\{false\}/);
   assert.match(pages, /Account deletion is permanent\. See the Privacy Policy for details on what may be retained\./);
   assert.doesNotMatch(pages, /permanently removes it and its data straight away/);
-    // Sub-pages have back and an X that closes every Settings level.
-    assert.match(settingsSource, /MENU_PAGES\.has\(page\) \? \(\) => navigation\.popToTop\(\) : \(\) => navigation\.popTo\('Settings'\)/);
-    assert.match(settingsSource, /onClose=\{close\}/);
+    // Back follows the stack; the iPhone only offers Close for a distinct
+    // Settings shortcut (the stack permutations are covered in Jest).
+    assert.match(settingsSource, /const fromMenu = MENU_PAGES\.has\(page\)/);
+    assert.match(settingsSource, /navigation\.popTo\('Settings'\)/);
+    assert.match(settingsSource, /onBack=\{\(\) => navigation\.goBack\(\)\} onClose=\{close\}/);
     for (const old of ['Communication', 'Units & Preferences', 'accountHub', 'unitsPreferences']) {
       assert.ok(!settingsSource.includes(old), `Old Settings category still present: ${old}`);
     }
@@ -78,13 +84,22 @@ describe('Settings mockup contract', () => {
     assert.match(settingsSource, /settingRow:\s*\{[^\n]*minHeight:\s*48/);
   });
 
+  it('uses shared iPhone card and header styles without changing screen destinations', async () => {
+    const menu = await readFile(new URL('../src/screens/MenuScreen.tsx', import.meta.url), 'utf8');
+    assert.match(menu, /menuChrome\.headerControl/);
+    assert.match(menu, /menuChrome\.card, styles\.profile/);
+    assert.match(settingsSource, /usesInsetSettings && menuChrome\.headerControl/);
+    assert.match(settingsSource, /usesInsetSettings && menuChrome\.insetContent/);
+    assert.match(settingsSource, /styles\.settingsGroup, usesInsetSettings && menuChrome\.card/);
+  });
+
   it('opens a page only for choices and lists', () => {
-    for (const key of ['general', 'mapNavigation', 'voiceSound', 'rideSafe', 'vehicle', 'notifications', 'account', 'privacy']) {
+    for (const key of ['general', 'mapNavigation', 'voiceSound', 'vehicle', 'notifications', 'account', 'privacy']) {
       assert.ok(settingsSource.includes(`page === '${key}'`), `Missing Settings page: ${key}`);
       assert.ok(settingsSource.includes(`openPage('${key}')`), `Settings root doesn’t open page: ${key}`);
     }
-    // About closes Help & Support rather than taking a row on the root.
-    assert.ok(settingsSource.includes('<AboutPage title="About" />'), 'Help & Support must end with About');
+    // App Information closes Help & Support rather than taking a row on the root.
+    assert.ok(settingsSource.includes('<AboutPage title="App Information" />'), 'Help & Support must end with App Information');
     for (const key of ['navigationApp', 'blockedRiders', 'email', 'devices']) {
       assert.ok(settingsSource.includes(`page === '${key}'`), `Missing Settings page: ${key}`);
       assert.ok(settingsSource.includes(`navigation.push('SettingsPage', { page: '${key}' })`), `No row opens page: ${key}`);
@@ -100,7 +115,9 @@ describe('Settings mockup contract', () => {
     assert.ok(!settingsSource.includes('<SettingsSheet'));
     assert.ok(!settingsSource.includes('setActiveSheet('));
     assert.match(settingsSource, /function MyProfilePage\(\)[\s\S]*title="Connected profiles"/);
-    assert.match(settingsSource, /function EditProfilePage\(\)[\s\S]*title="Avatar"[\s\S]*title="Name"[\s\S]*title="Connected profiles"/);
+    const edit = settingsSource.slice(settingsSource.indexOf('function EditProfilePage()'), settingsSource.indexOf('function EmailPage()'));
+    assert.match(edit, /title="Profile preview"[\s\S]*<RiderProfileIdentity[\s\S]*accessibilityLabel="Change profile avatar"/);
+    assert.match(edit, /title="Profile details"[\s\S]*accessibilityLabel="Rider name"[\s\S]*accessibilityLabel="Rider handle"[\s\S]*title="Connected profiles"/);
     assert.match(settingsSource, /function DevicesPage\(\)[\s\S]*Refresh devices/);
     assert.match(settingsSource, /function EmailPage\(\)[\s\S]*Resend verification email/);
     // No settings for features that don't work yet (App Review 2.1):
@@ -116,9 +133,18 @@ describe('Settings mockup contract', () => {
     assert.match(settingsSource, /trackColor=\{\{ false: colors\.switchTrackOff/);
   });
 
+  it('gives native notification setup steps without advertising the web app or invite-only social features', () => {
+    const answer = settingsSource.split('\n').find((line) => line.includes('I’m not getting notifications'));
+    assert.match(answer ?? '', /Notifications on this device.*phone’s settings/);
+    assert.doesNotMatch(answer ?? '', /web app|Home Screen/);
+    const edit = settingsSource.slice(settingsSource.indexOf('function EditProfilePage()'), settingsSource.indexOf('function EmailPage()'));
+    assert.match(edit, /Shown on your Rider Comms profile/);
+    assert.doesNotMatch(edit, /Rider Social/);
+  });
+
   it('matches backend and PWA profile field limits', () => {
     assert.match(settingsSource, /value=\{nameDraft\}[\s\S]*?maxLength=\{50\}/);
-    assert.match(settingsSource, /value=\{handleDraft\}[\s\S]*?maxLength=\{25\}/);
+    assert.match(settingsSource, /editable=\{!handleLocked\}[^\n]+value=\{handleLocked \? handle : handleDraft\}[^\n]+maxLength=\{25\}/);
   });
 
   it('only shows Instagram and TikTok controls for already-linked profiles', () => {

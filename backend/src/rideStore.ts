@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
+  MONTHLY_RIDE_HOST_LIMITS,
   RIDE_CODE_IDLE_TTL_MS,
   createRideCodeRecord,
   isRideCodeExpired,
 } from '@rider-comms/shared';
-import type { RegroupPoint, RideCodeRecord } from '@rider-comms/shared';
+import type { RegroupPoint, RideCodeRecord, SharedRideRoute } from '@rider-comms/shared';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
+import { effectiveZoneTier, ProfileStore } from './profileStore.ts';
 
 export interface Ride {
   id: string;
@@ -13,6 +15,7 @@ export interface Ride {
   createdAt: number;
   memberIds: Set<string>;
   regroup: RegroupPoint | null;
+  sharedRoute?: SharedRideRoute | null;
 }
 
 export interface RideSession {
@@ -30,6 +33,37 @@ export type JoinRideResult =
 // someone joins, that's just bootstrapping, not a violation. Only the upper
 // bound needs active enforcement.
 const MAX_RIDE_MEMBERS = 20;
+const rideHostMonth = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  year: 'numeric',
+  month: '2-digit',
+});
+
+type RideHostAllowance =
+  | { mode: 'unlimited' }
+  | { mode: 'limited'; remaining: number; limit: number; resetsOn: string };
+
+interface RideHostPlanRow {
+  zone_tier: string;
+  zone_tier_expires_at: string | null;
+  free_ride_host_month: string | null;
+  free_ride_hosts_used: number;
+}
+
+function limitedRideHostMonth(host: RideHostPlanRow | undefined, now: number) {
+  const month = rideHostMonth.format(now);
+  const used = host?.free_ride_host_month === month ? host.free_ride_hosts_used : 0;
+  return { month, used };
+}
+
+export class RideHostAllowanceError extends Error {
+  readonly code: 'free_ride_host_limit_reached' | 'premium_ride_host_limit_reached';
+  constructor(tier: 'free' | 'premium') {
+    const code = tier === 'free' ? 'free_ride_host_limit_reached' : 'premium_ride_host_limit_reached';
+    super(code);
+    this.code = code;
+  }
+}
 
 export type RideActionResult =
   | { ok: true; ride: Ride }
@@ -67,6 +101,7 @@ interface RideRow {
   regroup_lon: number | null;
   regroup_label: string | null;
   regroup_set_at: string | number | null;
+  shared_route: SharedRideRoute | null;
 }
 
 function regroupFromRow(row: RideRow): RegroupPoint | null {
@@ -112,6 +147,22 @@ async function slideRideCode(db: { query: (sql: string, values: unknown[]) => Pr
 }
 
 export class RideStore {
+  private readonly profiles = new ProfileStore();
+
+  private readonly now: () => number;
+  private readonly premiumHostCapEnabled: boolean;
+
+  constructor(
+    now: () => number = Date.now,
+    premiumHostCapEnabled = process.env.PREMIUM_RIDE_HOST_CAP_ENABLED === 'true',
+  ) {
+    this.now = now;
+    this.premiumHostCapEnabled = premiumHostCapEnabled;
+  }
+
+  private hostLimit(tier: 'free' | 'premium' | 'premium_plus'): number | null {
+    return tier === 'premium' && !this.premiumHostCapEnabled ? null : MONTHLY_RIDE_HOST_LIMITS[tier];
+  }
 
   private async loadRide(rideId: string): Promise<Ride | undefined> {
     const pool = getPool();
@@ -127,16 +178,55 @@ export class RideStore {
       createdAt: Number(rows[0].created_at),
       memberIds: new Set(memberRows.map((row) => row.rider_id)),
       regroup: regroupFromRow(rows[0]),
+      sharedRoute: rows[0].shared_route ?? null,
     };
   }
 
-  async createRide(creatorId: string): Promise<{ ride: Ride; codeRecord: RideCodeRecord }> {
+  /** Read-only snapshot for this rider; creating a ride still checks the live
+   * allowance again in the write transaction. First-time riders need no row. */
+  async getHostAllowance(riderId: string): Promise<RideHostAllowance> {
     await ensureMigrated();
+    const { rows: [host] } = await getPool().query<RideHostPlanRow>(
+      `SELECT zone_tier, zone_tier_expires_at, free_ride_host_month, free_ride_hosts_used
+       FROM rider_profiles WHERE rider_id = $1`,
+      [riderId],
+    );
+    const now = this.now();
+    const tier = host ? effectiveZoneTier(host.zone_tier, host.zone_tier_expires_at, now) : 'free';
+    const limit = this.hostLimit(tier);
+    if (limit === null) return { mode: 'unlimited' };
+    const { month, used } = limitedRideHostMonth(host, now);
+    const [monthNumber, year] = month.split('/').map(Number);
+    // Construct the next UK civil date, not a timestamp at UTC midnight.
+    const resetsOn = new Date(Date.UTC(year!, monthNumber!, 1)).toISOString().slice(0, 10);
+    return { mode: 'limited', remaining: Math.max(0, limit - used), limit, resetsOn };
+  }
+
+  async createRide(creatorId: string): Promise<{ ride: Ride; codeRecord: RideCodeRecord }> {
+    await this.profiles.getOrCreate(creatorId);
     const id = randomUUID();
-    const createdAt = Date.now();
     let codeRecord = createRideCodeRecord(id);
-    await withTransaction(async (client) => {
-      await client.query('INSERT INTO rides (id, created_by, created_at) VALUES ($1, $2, $3)', [id, creatorId, createdAt]);
+    const createdAt = await withTransaction(async (client) => {
+      // Serialise creation per account, alongside any entitlement update. Keep
+      // the tally on the profile so ending a ride does not refund a host slot.
+      const { rows: [host] } = await client.query<RideHostPlanRow>(
+        `SELECT zone_tier, zone_tier_expires_at, free_ride_host_month, free_ride_hosts_used
+         FROM rider_profiles WHERE rider_id = $1 FOR UPDATE`,
+        [creatorId],
+      );
+      if (!host) throw new Error('Ride host profile no longer exists.');
+      const now = this.now();
+      const tier = effectiveZoneTier(host.zone_tier, host.zone_tier_expires_at, now);
+      const limit = this.hostLimit(tier);
+      if (tier !== 'premium_plus' && limit !== null) {
+        const { month, used } = limitedRideHostMonth(host, now);
+        if (used >= limit) throw new RideHostAllowanceError(tier);
+        await client.query(
+          'UPDATE rider_profiles SET free_ride_host_month = $2, free_ride_hosts_used = $3 WHERE rider_id = $1',
+          [creatorId, month, used + 1],
+        );
+      }
+      await client.query('INSERT INTO rides (id, created_by, created_at) VALUES ($1, $2, $3)', [id, creatorId, now]);
       await client.query('INSERT INTO ride_members (ride_id, rider_id) VALUES ($1, $2)', [id, creatorId]);
 
       // A conflict does not abort the transaction, unlike catching a unique
@@ -152,6 +242,7 @@ export class RideStore {
         if (inserted.rowCount) break;
         codeRecord = createRideCodeRecord(id);
       }
+      return now;
     });
 
     const ride: Ride = { id, createdBy: creatorId, createdAt, memberIds: new Set([creatorId]), regroup: null };
@@ -321,14 +412,19 @@ export class RideStore {
     const result = await this.getRideForMember(rideId, riderId);
     if (!result.ok) return result;
     return withTransaction(async (client) => {
+      // Serialize consent transitions with location publication. Purge any
+      // legacy hidden fix before enabling again; repeated enable is harmless.
+      const { rows: [member] } = await client.query<{ location_sharing_enabled: boolean }>(
+        'SELECT location_sharing_enabled FROM ride_members WHERE ride_id = $1 AND rider_id = $2 FOR NO KEY UPDATE',
+        [rideId, riderId],
+      );
+      if (!member) return { ok: false, reason: 'not_member' };
       const updated = await client.query(
         'UPDATE ride_members SET location_sharing_enabled = $3 WHERE ride_id = $1 AND rider_id = $2 RETURNING rider_id',
-        [rideId, riderId, enabled]
+        [rideId, riderId, enabled],
       );
-      if (updated.rowCount === 0) {
-        return { ok: false, reason: 'not_member' };
-      }
-      if (!enabled) {
+      if (updated.rowCount === 0) return { ok: false, reason: 'not_member' };
+      if (!enabled || !member.location_sharing_enabled) {
         await client.query('DELETE FROM ride_locations WHERE ride_id = $1 AND rider_id = $2', [rideId, riderId]);
       }
       return result;
@@ -352,6 +448,26 @@ export class RideStore {
       [rideId, regroup?.lat ?? null, regroup?.lon ?? null, regroup?.label ?? null, regroup?.setAt ?? null],
     );
     return { ok: true, ride: { ...ride, regroup } };
+  }
+
+  async setSharedRoute(rideId: string, actorId: string, route: Omit<SharedRideRoute, 'setAt'> | null): Promise<RideActionResult> {
+    await ensureMigrated();
+    return withTransaction(async (db) => {
+      const { rows: [ride] } = await db.query<RideRow>('SELECT * FROM rides WHERE id = $1 FOR UPDATE', [rideId]);
+      if (!ride) return { ok: false, reason: 'not_found' };
+      const { rows: members } = await db.query<{ rider_id: string }>(
+        'SELECT rider_id FROM ride_members WHERE ride_id = $1', [rideId],
+      );
+      const memberIds = new Set(members.map((member) => member.rider_id));
+      if (!memberIds.has(actorId)) return { ok: false, reason: 'not_found' };
+      if (ride.created_by !== actorId) return { ok: false, reason: 'forbidden' };
+      const sharedRoute = route ? { ...route, setAt: Math.max(this.now(), (ride.shared_route?.setAt ?? 0) + 1) } : null;
+      await db.query('UPDATE rides SET shared_route = $2 WHERE id = $1', [rideId, sharedRoute]);
+      return { ok: true, ride: {
+        id: rideId, createdBy: ride.created_by, createdAt: Number(ride.created_at),
+        memberIds, regroup: regroupFromRow(ride), sharedRoute,
+      } };
+    });
   }
 
   async endRide(rideId: string, actorId: string): Promise<RideActionResult> {
@@ -393,22 +509,33 @@ export class RideStore {
    * explicit, per-ride consent. Membership alone never enables upload.
    * Return the same fresh ride-location snapshot that the read endpoint
    * exposes so clients do not need a second authenticated request per tick. */
-  async updateMemberLocation(rideId: string, riderId: string, lat: number, lon: number, batteryLow = false): Promise<RideLocationUpdateResult> {
+  async updateMemberLocation(rideId: string, riderId: string, lat: number, lon: number, batteryLow = false, receivedAt = Date.now()): Promise<RideLocationUpdateResult> {
     const result = await this.getRideForMember(rideId, riderId);
     if (!result.ok) return result;
     const pool = getPool();
-    const updated = await pool.query(
-      `INSERT INTO ride_locations (ride_id, rider_id, lat, lon, updated_at, battery_low)
-       SELECT $1, $2, $3, $4, $5, $6
-       FROM ride_members
-       WHERE ride_id = $1 AND rider_id = $2 AND location_sharing_enabled = TRUE
-       ON CONFLICT (ride_id, rider_id)
-       DO UPDATE SET lat = $3, lon = $4, updated_at = $5, battery_low = $6
-       RETURNING rider_id`,
-      [rideId, riderId, lat, lon, Date.now(), batteryLow]
+    // Capture server receipt before asynchronous work. A slower older request
+    // must not replace a later one or extend its last-seen time. Consent is
+    // locked and checked in the same statement; stale writes are successful
+    // no-ops returning the current snapshot, not false consent errors.
+    const { rows: [outcome] } = await pool.query<{ permitted: boolean; accepted: boolean }>(
+      `WITH permitted AS MATERIALIZED (
+         SELECT rider_id FROM ride_members
+         WHERE ride_id = $1 AND rider_id = $2 AND location_sharing_enabled = TRUE
+         FOR NO KEY UPDATE
+       ), written AS (
+         INSERT INTO ride_locations (ride_id, rider_id, lat, lon, updated_at, battery_low)
+         SELECT $1, $2, $3, $4, $5, $6 FROM permitted
+         ON CONFLICT (ride_id, rider_id)
+         DO UPDATE SET lat = $3, lon = $4, updated_at = $5, battery_low = $6
+         WHERE ride_locations.updated_at < EXCLUDED.updated_at
+         RETURNING rider_id
+       )
+       SELECT EXISTS (SELECT 1 FROM permitted) AS permitted,
+              EXISTS (SELECT 1 FROM written) AS accepted`,
+      [rideId, riderId, lat, lon, receivedAt, batteryLow],
     );
-    if (updated.rowCount === 0) return { ok: false, reason: 'location_sharing_disabled' };
-    await slideRideCode(pool, rideId);
+    if (!outcome?.permitted) return { ok: false, reason: 'location_sharing_disabled' };
+    if (outcome.accepted) await slideRideCode(pool, rideId);
     return { ...result, locations: await this.loadFreshMemberLocations(rideId) };
   }
 

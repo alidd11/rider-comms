@@ -30,11 +30,11 @@ export const MAX_ALERT_SAMPLES = 20;
 const MAX_SUMMARY_LENGTH = 300;
 
 const KIND_LABELS: Record<AlertKind, string> = {
-  uncaught_exception: 'Backend crash (process restarted)',
+  uncaught_exception: 'Backend uncaught exception (process exit expected)',
   unhandled_rejection: 'Backend unhandled rejection',
   request_failed: 'Backend request failure (HTTP 500)',
-  client_error: 'App crash/error report',
-  web_app_down: 'Web app or public page unreachable',
+  client_error: 'App diagnostic report (not proof of an app crash)',
+  web_app_down: 'Public website health check failed',
 };
 
 export class ErrorAlerter {
@@ -75,10 +75,13 @@ export class ErrorAlerter {
     this.counts = new Map();
     this.lastSentAt = this.now();
     const previous = this.flushing ?? Promise.resolve();
-    this.flushing = previous.then(() => this.send(samples, counts)).finally(() => {
-      this.flushing = undefined;
+    const pending = previous.then(() => this.send(samples, counts)).finally(() => {
+      // An older send must not clear a newer queued flush. Crash shutdown
+      // relies on flush() continuing to await the full pending chain.
+      if (this.flushing === pending) this.flushing = undefined;
     });
-    return this.flushing;
+    this.flushing = pending;
+    return pending;
   }
 
   private async send(samples: AlertEntry[], counts: Map<AlertKind, number>): Promise<void> {
@@ -109,7 +112,7 @@ export function formatAlert(samples: AlertEntry[], counts: Map<AlertKind, number
   lines.push('', 'Examples (newest last):');
   for (const entry of samples) lines.push(`- ${new Date(entry.at).toISOString()} [${entry.kind}] ${entry.summary}`);
   if (total > samples.length) lines.push(`- ...and ${total - samples.length} more`);
-  lines.push('', 'Full details, including stack traces, are in the Railway logs: search for the event names above.');
+  lines.push('', 'Check Railway logs for the event names above. Stack traces may be absent or intentionally omitted; client reports are unverified.');
   return { subject, text: lines.join('\n') };
 }
 

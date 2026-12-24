@@ -88,6 +88,9 @@ async function verifyScreen(page, testInfo, name) {
 }
 
 test('production: every major route and empty state is visible, navigable and error-free', async ({ page }, testInfo) => {
+  // WebKit renders and captures every major screen in this journey.
+  // Bound the whole run separately from the individual assertions.
+  test.setTimeout(90_000);
   const uncaught = [];
   page.on('pageerror', e => uncaught.push(e.message));
   const response = await page.goto('/');

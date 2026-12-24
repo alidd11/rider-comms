@@ -4,6 +4,7 @@ import {
   LIVE_ACTIVITY_MIN_UPDATE_MS,
   NavigationLiveActivity,
   liveActivityImageForManeuver,
+  hasStructuredNavigationManeuver,
   navigationLiveActivityContent,
   rideLiveActivityContent,
   type LiveActivityApi,
@@ -23,7 +24,7 @@ function fakeApi(startId: string | null = 'activity-1') {
 }
 
 describe('navigation Live Activity', () => {
-  it('picks an arrow for every Google maneuver', () => {
+  it('selects the bundled arrows only for recognized maneuvers', () => {
     assert.equal(liveActivityImageForManeuver('turn-left'), 'nav_left');
     assert.equal(liveActivityImageForManeuver('turn-sharp-right'), 'nav_right');
     assert.equal(liveActivityImageForManeuver('turn-slight-left'), 'nav_slight_left');
@@ -32,8 +33,20 @@ describe('navigation Live Activity', () => {
     assert.equal(liveActivityImageForManeuver('roundabout-left'), 'nav_roundabout');
     assert.equal(liveActivityImageForManeuver('uturn-right'), 'nav_uturn');
     assert.equal(liveActivityImageForManeuver('straight'), 'nav_straight');
-    assert.equal(liveActivityImageForManeuver(''), 'nav_straight');
+    assert.equal(liveActivityImageForManeuver(''), undefined);
+    assert.equal(liveActivityImageForManeuver('unknown-left'), undefined);
     assert.equal(liveActivityImageForManeuver('arrive'), 'nav_arrive');
+  });
+
+  it('does not publish stale ETA, arrow or progress after losing GPS', () => {
+    assert.deepEqual(navigationLiveActivityContent({ ...input, gpsUnavailable: true }), {
+      title: 'GPS unavailable', subtitle: 'Open Rider Comms to check navigation',
+    });
+    for (const maneuver of ['turn-left', 'merge', 'ferry', 'ferry-train']) {
+      assert.equal(hasStructuredNavigationManeuver(maneuver), true);
+    }
+    assert.equal(hasStructuredNavigationManeuver('unknown-left'), false);
+    assert.equal(hasStructuredNavigationManeuver(undefined), false);
   });
 
   it('builds the lock-screen content', () => {
@@ -46,6 +59,26 @@ describe('navigation Live Activity', () => {
     });
     assert.equal(navigationLiveActivityContent({ ...input, progress: Number.NaN }).progressBar?.progress, 0);
     assert.equal(navigationLiveActivityContent({ ...input, progress: 3 }).progressBar?.progress, 1);
+  });
+
+  it('keeps the provider instruction and distance without a guessed arrow for text-only steps', () => {
+    for (const maneuver of [undefined, 'unknown-left']) {
+      const content = navigationLiveActivityContent({ ...input, maneuver });
+      assert.equal(content.title, '420 ft · Turn left onto Salterton Rd');
+      assert.deepEqual(content.progressBar, { progress: 0.42 });
+      assert.equal(content.dynamicIslandImageName, undefined);
+      assert.equal(content.imageName, undefined);
+    }
+  });
+
+  it('clears the previous arrow immediately when the next step only has text', () => {
+    const { api, calls } = fakeApi();
+    const activity = new NavigationLiveActivity(api);
+    activity.update(navigationLiveActivityContent(input));
+    activity.update(navigationLiveActivityContent({ ...input, maneuver: undefined, instruction: 'At the lights, keep left' }));
+    assert.deepEqual(calls.map(([kind]) => kind), ['start', 'update']);
+    assert.equal(calls[1]![1].dynamicIslandImageName, undefined);
+    assert.equal(calls[1]![1].title, '420 ft · At the lights, keep left');
   });
 
   it('starts once, skips identical updates and stops with a final state', () => {

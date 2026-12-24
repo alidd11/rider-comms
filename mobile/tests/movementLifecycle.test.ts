@@ -8,14 +8,16 @@ test('native discards GPS subscriptions that resolve after resume or unmount', a
   const effects: Array<() => () => void> = [];
   const pending: Array<(value: { remove(): void }) => void> = [];
   let onAppState: (state: string) => void = () => {};
-  let defaultLocked: boolean | undefined;
+  let defaultAccess: string | undefined;
   const react = {
-    createContext(value: { lockedForSafety: boolean }) {
-      defaultLocked = value.lockedForSafety;
+    createContext(value: { locationAccess: string } | null | 'unknown') {
+      if (value && typeof value === 'object') defaultAccess = value.locationAccess;
       return { Provider: 'provider' };
     },
     useRef: (current: unknown) => ({ current }),
-    useState: (initial: unknown) => [initial, () => {}],
+    // This regression fixture exercises Android while Nearby Voice has requested motion tracking.
+    useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial === false ? true : initial, () => {}],
+    useCallback: (callback: () => unknown) => callback,
     useEffect: (effect: () => () => void) => effects.push(effect),
     useMemo: (factory: () => unknown) => factory(),
     createElement: () => null,
@@ -30,28 +32,27 @@ test('native discards GPS subscriptions that resolve after resume or unmount', a
     require(name: string) {
       if (name === 'react') return react;
       if (name === 'react-native') return {
+        Platform: { OS: 'android' },
         AppState: { addEventListener: (_: string, callback: typeof onAppState) => {
           onAppState = callback;
           return { remove() {} };
         } }, Linking: {},
       };
       if (name === 'expo-location') return {
-        Accuracy: { Balanced: 3 },
+        Accuracy: { High: 4 },
         hasServicesEnabledAsync: async () => true,
         getForegroundPermissionsAsync: async () => ({ granted: true }),
         watchPositionAsync: () => new Promise(resolve => pending.push(resolve)),
       };
       if (name === '@rider-comms/shared') return {
         MovementStateTracker: class { markUnavailable() { return 'unknown'; } },
-        isLockedForSafety: () => false,
       };
       if (name === './movementAdapter') return {};
-      if (name === '../settings/SettingsContext') return { useSettings: () => ({ rideSafeEnabled: true, rideSafeLoaded: true }) };
       throw new Error(`Unexpected import ${name}`);
     },
   });
   exports.MovementSafetyProvider!({ children: null });
-  assert.equal(defaultLocked, false, 'unknown initial state must not lock controls');
+  assert.equal(defaultAccess, 'checking', 'initial state waits for actual location permission');
   const cleanup = effects[0]();
   const flush = () => new Promise(resolve => setImmediate(resolve));
   await flush();

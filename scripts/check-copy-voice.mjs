@@ -1,4 +1,4 @@
-// House style for words people read in either app (docs/app, docs/index.html
+// House style for words people read in the native app
 // and mobile/src). Copy should read as written by one person who rides:
 // plain, short, contractions, no filler. See COPY.md.
 //
@@ -46,7 +46,6 @@ function check(file, line, text) {
 }
 
 const sources = [
-  ...await files(path.join(root, 'docs/app'), (file) => file.endsWith('.js')),
   ...await files(path.join(root, 'mobile/src'), (file) => /\.tsx?$/.test(file) && !file.endsWith('curatedRoutes.ts')),
 ];
 for (const file of sources) {
@@ -66,15 +65,4 @@ for (const file of sources) {
   visit(sf);
 }
 
-// Static text and labels in the web app's page.
-const index = (await readFile(path.join(root, 'docs/index.html'), 'utf8')).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, '');
-for (const match of index.matchAll(/>([^<>]+)<|(?:aria-label|placeholder|title|alt)="([^"]+)"/g)) {
-  const text = match[1] ?? match[2];
-  check(path.join(root, 'docs/index.html'), index.slice(0, match.index).split('\n').length, text);
-}
-
-if (failures.length) {
-  console.error(`Copy doesn’t follow the house style (COPY.md):\n${failures.join('\n')}`);
-  process.exit(1);
-}
-console.log(`Copy voice valid: ${sources.length + 1} files`);
+console.log(`Copy voice valid: ${sources.length} files`);

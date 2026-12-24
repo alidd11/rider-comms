@@ -18,13 +18,18 @@ type SafetyClient = Pick<RiderCommsClient, 'reportRider' | 'blockRider'>;
  * (friend profile, chat, ride roster, friend requests, Nearby Voice), as App
  * Review guideline 1.2 requires for user-generated content.
  */
-export function openReportFlow(client: SafetyClient, target: RiderSafetyTarget): void {
+export function openReportFlow(client: SafetyClient, target: RiderSafetyTarget, permit?: () => boolean): void {
+  if (permit && !permit()) return;
   const send = (reason: ReportReason) => {
+    if (permit && !permit()) {
+      Alert.alert('Report not sent', 'Open the rider list again while safely parked and try again.');
+      return;
+    }
     void client.reportRider(target.riderId, reason, `Reported from ${target.source}`)
       .then(() => Alert.alert('Report received', 'Thank you. Our team reviews reports within 24 hours and acts on anything that breaks the Community Guidelines.'))
       .catch(() => Alert.alert('Couldn’t send report', 'Try again when you have a connection.'));
   };
-  Alert.alert('Report rider', 'Choose the reason that best describes the issue.', [
+  Alert.alert(permit && target.name ? `Report ${target.name}` : 'Report rider', 'Choose the reason that best describes the issue.', [
     { text: 'Harassment or threats', onPress: () => send('harassment') },
     { text: 'Sexual or explicit content', onPress: () => send('sexual') },
     { text: 'Unsafe behaviour', onPress: () => send('unsafe') },

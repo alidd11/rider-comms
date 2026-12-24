@@ -47,6 +47,7 @@
       "expo-status-bar",
       "expo-speech-recognition",
       "react-native-maps",
+      "./plugins/withIosRouteOverlayOrder.cjs",
       "expo-live-activity",
       [
         "expo-iap",
@@ -79,6 +80,7 @@
       "buildNumber": "1",
       "supportsTablet": false,
       "infoPlist": {
+        "NSAppleMusicUsageDescription": "Rider Comms can show what’s playing and let you play library playlists, pause or skip tracks while parked.",
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
         "NSLocationWhenInUseUsageDescription": "Rider Comms uses your location to show your position on the map and continue directions on an active route with the screen locked. Group sharing and Nearby matching are opt-in.",
         "NSMicrophoneUsageDescription": "Rider Comms uses your microphone when you turn on voice chat or tap to search by voice. Spoken turn directions do not need your microphone.",
@@ -157,12 +159,29 @@
             "NSPrivacyCollectedDataTypeLinked": true,
             "NSPrivacyCollectedDataTypeTracking": false,
             "NSPrivacyCollectedDataTypePurposes": [
-              "NSPrivacyCollectedDataTypePurposeAnalytics"
+              "NSPrivacyCollectedDataTypePurposeAnalytics",
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
             ]
           },
           {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
-            "NSPrivacyCollectedDataTypeLinked": false,
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeDeviceID",
+            "NSPrivacyCollectedDataTypeLinked": true,
             "NSPrivacyCollectedDataTypeTracking": false,
             "NSPrivacyCollectedDataTypePurposes": [
               "NSPrivacyCollectedDataTypePurposeAppFunctionality"
@@ -201,23 +220,6 @@
       "package": "com.ridercomms.app",
       "versionCode": 1,
       "backgroundColor": "#080D10",
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [
-            {
-              "scheme": "https",
-              "host": "alidd11.github.io",
-              "pathPrefix": "/rider-comms/navigate"
-            }
-          ],
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ]
-        }
-      ],
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",

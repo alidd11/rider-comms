@@ -54,7 +54,14 @@ export interface AdminOverview {
   social: { friendships: number; pendingFriendRequests: number; messages24h: number; messages7d: number; messages30d: number };
   content: { activeHazards: number; scenicRoutes: number; hideouts: number };
   /** filterRejections7d: names, messages and hideouts the content filter turned away in the last 7 days. */
-  safety: { openReports: number; reports7d: number; moderationActions7d: number; filterRejections7d: number };
+  safety: {
+    openReports: number;
+    /** Rider Social posts hidden after reports, waiting for a moderator. */
+    openSocialPosts: number;
+    reports7d: number;
+    moderationActions7d: number;
+    filterRejections7d: number;
+  };
   /** The same measures for the period before, so the dashboard can show change. */
   previous: { new7d: number; new30d: number; messages7d: number; messages30d: number; reports7d: number };
   zoneTiers: Record<string, number>;
@@ -222,6 +229,7 @@ export class AdminStatsStore {
       pool.query(
         `SELECT
            (SELECT count(*) FROM safety_reports WHERE status = 'open') AS open_reports,
+           (SELECT count(*) FROM social_posts WHERE hidden_at IS NOT NULL) AS open_social_posts,
            (SELECT count(*) FROM safety_reports WHERE created_at >= $1) AS reports_7d,
            (SELECT count(*) FROM moderation_actions WHERE created_at >= $1) AS actions_7d,
            (SELECT coalesce(sum(value), 0) FROM daily_metrics WHERE metric = 'filter_rejections' AND day >= $2::date) AS filter_rejections_7d`,
@@ -265,7 +273,7 @@ export class AdminStatsStore {
         messages24h: count(s.messages_24h), messages7d: count(s.messages_7d), messages30d: count(s.messages_30d),
       },
       content: { activeHazards: count(c.active_hazards), scenicRoutes: count(c.scenic_routes), hideouts: count(c.hideouts) },
-      safety: { openReports: count(f.open_reports), reports7d: count(f.reports_7d), moderationActions7d: count(f.actions_7d), filterRejections7d: count(f.filter_rejections_7d) },
+      safety: { openReports: count(f.open_reports), openSocialPosts: count(f.open_social_posts), reports7d: count(f.reports_7d), moderationActions7d: count(f.actions_7d), filterRejections7d: count(f.filter_rejections_7d) },
       previous: {
         new7d: count(p.new_prev_7d), new30d: count(p.new_prev_30d),
         messages7d: count(p.messages_prev_7d), messages30d: count(p.messages_prev_30d),

@@ -11,7 +11,10 @@ export async function handleHazardRoutes(ctx: RouteContext): Promise<unknown> {
     const body = await readJsonBody(req);
     if (typeof body.type !== 'string' || !HAZARD_TYPES.includes(body.type as HazardType)) return sendJson(res, 400, { error: 'valid type is required' });
     if (!isCoordinate(body.lat, body.lon)) return sendJson(res, 400, { error: 'valid lat and lon are required' });
-    return sendJson(res, 201, await hazardStore.create(body.type as HazardType, body.lat as number, body.lon as number, actorId));
+    // A create can return an existing report for the same incident. Use the
+    // same rider-facing fields as the map lists; ownership is server-only.
+    const { reportedBy: _reportedBy, ...hazard } = await hazardStore.create(body.type as HazardType, body.lat as number, body.lon as number, actorId);
+    return sendJson(res, 201, hazard);
   }
   if (req.method === 'GET' && url.pathname === '/hazards/nearby') {
     // Number(null) is 0, so a missing parameter must be rejected explicitly or

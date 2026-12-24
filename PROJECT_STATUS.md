@@ -1,6 +1,6 @@
 # Rider Comms project status
 
-> **For the current state (15 November 2026), start with `HANDOVER.md`.** This file is an older snapshot.
+> **Historical October snapshot.** The PWA and Ride Safe descriptions below are not current product scope. Use live GitHub state and the current release checklist; do not restore retired features or web links on the basis of this document.
 
 > Snapshot: 3 October 2026. This file is a handover/status snapshot, not a substitute for live GitHub state. Before changing code, re-check current `main`, open PRs, their exact HEAD SHAs/checks, and file overlap.
 
@@ -8,7 +8,6 @@
 
 - **Lifecycle:** release candidate. The code is ready for store submission; the remaining steps need the owner and are listed in order in `LAUNCH_CHECKLIST.md`.
 - **Main verification:** every change merges through a PR with a green CI `verify` job. Railway deploys the backend from `main` behind the `/ready` health check (a deploy that can't reach the database never takes traffic); GitHub Pages deploys the PWA.
-- **Client parity:** `client-parity.json` records PWA/native parity for every tracked capability except **navigation**, which remains a `behavior-gap`: native navigation keeps guiding with the phone locked, which the PWA can't, and physical ride validation is pending.
 - **Device evidence:** a two-rider ride over helmet intercoms works on real devices, and the installed-iPhone PWA chat composer fix (#386) is confirmed.
 - **Recent work (#379–#390):**
   - PWA safety parity, report sources and filter-rejection counts (#379);
@@ -39,7 +38,7 @@
 - Private group rides: create, join, leave, end, host removal and explicit per-ride location-sharing consent.
 - Public proximity presence with server-controlled radius and fresh/accurate location validation. A fix implying more than 250 mph since the rider's last one (kept 30 minutes) is rejected, and updates are limited to 20 per rider per minute, so fabricated positions can't be used to locate other riders.
 - Crowdsourced hazards with matching PWA/native behavior. Nearby hazards no longer reveal who reported them, and voting is POST-only behind email verification.
-- Shared Ride Safe behavior at approximately 8 mph sustained movement; stale/unknown GPS warns rather than falsely locking the UI.
+- This native candidate retires the configurable automatic screen lock on both platforms.
 
 ### Maps, routes and navigation
 
@@ -66,9 +65,8 @@
   - Encrypted database backups have a restore check (`BACKUP_RESTORE.md`).
   - App crash reports go to `POST /client-errors`.
   - Staff get batched error alert emails, at most one every 15 minutes, sent to `ALERT_EMAIL` or verified admins. Delivery was verified on production on 29 September.
-- The PWA is edited in `docs/app/*.js` and assembled into `docs/app.js` with `npm run build:pwa-app`. Lint fails if the assembled file is stale.
 - The native workspace has a Jest + `jest-expo` suite (`mobile/tests-jest`, 137 tests at this snapshot) covering the extracted map hooks (`usePresence`, `useRideProfiles`, `useNavigationSummary`, `useHazardReports`, `useInAppNavigation`), `useVoiceActivity`, and the Auth, Ride, Settings, Friends and MovementSafety contexts. It runs as part of root `npm test` alongside the legacy `node:test` client suite.
-- `main` deploys the PWA through GitHub Pages.
+- `main` deploys Staff and public pages through GitHub Pages.
 
 ## Open PRs at this snapshot
 
@@ -94,8 +92,7 @@ When documents disagree, use this order:
 
 1. current repository code on `main`;
 2. live open PR diffs and exact-head CI checks;
-3. `client-parity.json` for machine-tracked client parity;
 4. `PROJECT_STATUS.md` for the latest documented handover snapshot;
-5. `AUDIT.md`, `CLIENT_PARITY.md`, `COMPLIANCE.md` and `docs/spec.md` for engineering, parity, compliance and product intent.
+5. `AUDIT.md`, `COMPLIANCE.md` and `docs/spec.md` for engineering, parity, compliance and product intent.
 
 Update this status file whenever a meaningful batch of PRs lands or the release posture changes.

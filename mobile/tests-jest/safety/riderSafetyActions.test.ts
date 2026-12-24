@@ -100,3 +100,15 @@ test('every report reason maps to the right category', async () => {
     expect(api.reportRider).toHaveBeenLastCalledWith('rider-3', reason, 'Reported from chat');
   }
 });
+
+test('does not open or send a safety report after the caller loses eligibility', () => {
+  const api = client();
+  const target = { riderId: 'rider-2', source: 'Nearby Voice' };
+  const permit = jest.fn().mockReturnValueOnce(false).mockReturnValueOnce(true).mockReturnValue(false);
+  openReportFlow(api as never, target, permit);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  openReportFlow(api as never, target, permit);
+  press('Harassment or threats');
+  expect(api.reportRider).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenLastCalledWith('Report not sent', expect.stringContaining('parked'));
+});

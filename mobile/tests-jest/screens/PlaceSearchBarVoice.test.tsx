@@ -20,6 +20,8 @@ const mockClient = {
 };
 let mockVoiceConnected = false;
 
+jest.mock('../../src/screens/ApplePlaceResultsMap', () => ({ ApplePlaceResultsMap: () => null }));
+
 jest.mock('../../src/auth/AuthContext', () => ({
   useAuth: () => ({ riderId: 'rider-1', client: mockClient }),
 }));
@@ -210,6 +212,8 @@ test('a native start exception returns to idle and leaves typing available', asy
   await fireEvent.press(screen.getByLabelText('Search by voice'));
   expect(screen.getByText('Couldn’t hear that. Try again or type instead.')).toBeTruthy();
   expect(screen.getByLabelText('Search by voice')).toBeTruthy();
+  const browseField = screen.queryByRole('button', { name: 'Type a place or address' });
+  if (browseField) await fireEvent.press(browseField);
   await fireEvent.changeText(screen.getByLabelText('Search for a place'), 'Ace cafe');
   expect(screen.getByDisplayValue('Ace cafe')).toBeTruthy();
 });

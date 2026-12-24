@@ -14,14 +14,14 @@ import {
   REAR_WHEEL_X,
   FRONT_WHEEL_X,
 } from '@rider-comms/shared';
-import { getAvatarPreset, type AvatarPreset } from '../settings/avatars';
+import { DEFAULT_AVATAR_ID, getAvatarPreset, type AvatarPreset } from '../settings/avatars';
 
 export const GROUP_RING_COLOUR = '#A78BFA';
 
 export type RiderAvatarStatus = 'none' | 'online' | 'stale';
 
 interface RiderAvatarProps {
-  avatarId: string;
+  avatarId: string | null;
   size?: number;
   mapMarker?: boolean;
   selected?: boolean;
@@ -119,7 +119,7 @@ export function RiderAvatar({
   status = 'none',
   groupRing = false,
 }: RiderAvatarProps): React.JSX.Element {
-  const preset = getAvatarPreset(avatarId);
+  const preset = getAvatarPreset(avatarId ?? DEFAULT_AVATAR_ID);
   // Gradient ids only need to be unique inside this Svg.
   const uid = preset.id;
   const viewBoxHeight = mapMarker ? 72 : 64;

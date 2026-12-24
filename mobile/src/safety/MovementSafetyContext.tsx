@@ -3,40 +3,37 @@ import { AppState, Linking } from 'react-native';
 import * as Location from 'expo-location';
 import {
   MovementStateTracker,
-  isLockedForSafety,
   type MovementState,
 } from '@rider-comms/shared';
 import { toMovementFix } from './movementAdapter';
-import { useSettings } from '../settings/SettingsContext';
 
 type MovementSafetyValue = {
   movementState: MovementState;
-  lockedForSafety: boolean;
-  /** Latest GPS speed in metres per second, or null without a usable fix. */
-  speedMps: number | null;
+  canReportWhileStopped: () => boolean;
   locationAccess: 'checking' | 'promptable' | 'granted' | 'blocked' | 'services_disabled' | 'unavailable';
   trackingError: string | null;
   refreshTracking: () => Promise<void>;
+  setNearbyMotionTracking: (enabled: boolean) => void;
   requestLocationAccess: () => Promise<void>;
   openLocationSettings: () => Promise<void>;
 };
 
 const MovementSafetyContext = React.createContext<MovementSafetyValue>({
   movementState: 'unknown',
-  lockedForSafety: false,
-  speedMps: null,
+  canReportWhileStopped: () => false,
   locationAccess: 'checking',
   trackingError: null,
   refreshTracking: async () => {},
+  setNearbyMotionTracking: () => {},
   requestLocationAccess: async () => {},
   openLocationSettings: async () => {},
 });
 
+
 export function MovementSafetyProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const { rideSafeEnabled, rideSafeLoaded } = useSettings();
-  const tracker = React.useRef(new MovementStateTracker()).current;
+  const [tracker] = React.useState(() => new MovementStateTracker());
+  const [nearbyMotionTracking, setNearbyMotionTracking] = React.useState(false);
   const [movementState, setMovementState] = React.useState<MovementState>('unknown');
-  const [speedMps, setSpeedMps] = React.useState<number | null>(null);
   const [locationAccess, setLocationAccess] = React.useState<MovementSafetyValue['locationAccess']>('checking');
   const [trackingError, setTrackingError] = React.useState<string | null>(null);
   const startRef = React.useRef<() => Promise<void>>(async () => {});
@@ -44,6 +41,8 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
 
   React.useEffect(() => {
     let mounted = true;
+    // AppState can be unknown until React Native reads the launch state.
+    let foreground = AppState.currentState == null || AppState.currentState === 'active';
     let generation = 0;
     let subscription: Location.LocationSubscription | null = null;
 
@@ -54,9 +53,11 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
     };
 
     const start = async () => {
+      if (!mounted || !foreground) return;
       stop();
+      setMovementState(tracker.markUnavailable());
       const requestGeneration = generation;
-      const isCurrent = () => mounted && requestGeneration === generation;
+      const isCurrent = () => mounted && foreground && requestGeneration === generation;
       try {
         const servicesEnabled = await Location.hasServicesEnabledAsync();
         if (!isCurrent()) return;
@@ -76,22 +77,19 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
         }
         setLocationAccess('granted');
         setTrackingError(null);
-        if (!rideSafeEnabled) {
-          setMovementState(tracker.markUnavailable());
-          return;
-        }
+        // Permission checks are useful to the map; the separate motion watch
+        // is only needed for Android’s active Nearby reporting guard.
+        if (!nearbyMotionTracking) return;
         const nextSubscription = await Location.watchPositionAsync(
           {
-            accuracy: Location.Accuracy.Balanced,
+            accuracy: Location.Accuracy.High,
             timeInterval: 1_000,
             distanceInterval: 0,
           },
           (position) => {
             if (!isCurrent()) return;
-            const next = tracker.addFix(toMovementFix(position));
-            const speed = position.coords.speed;
-            setSpeedMps(typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? speed : null);
-            setMovementState(next);
+            tracker.addFix(toMovementFix(position));
+            setMovementState(tracker.stateAt(Date.now()));
           }
         );
         if (isCurrent()) subscription = nextSubscription;
@@ -105,9 +103,10 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
     };
     startRef.current = start;
     requestRef.current = async () => {
+      if (!mounted || !foreground) return;
       try {
         const permission = await Location.requestForegroundPermissionsAsync();
-        if (!mounted) return;
+        if (!mounted || !foreground) return;
         if (!permission.granted) {
           setLocationAccess(permission.canAskAgain ? 'promptable' : 'blocked');
           setTrackingError(permission.canAskAgain ? 'Location access wasn’t granted.' : 'Location access is blocked in device settings.');
@@ -116,29 +115,21 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
         }
         await start();
       } catch {
-        if (!mounted) return;
+        if (!mounted || !foreground) return;
         setLocationAccess('unavailable');
         setTrackingError('Location permission couldn’t be requested.');
         setMovementState(tracker.markUnavailable());
       }
     };
 
-    if (!rideSafeLoaded) {
-      setLocationAccess('checking');
-      setTrackingError(null);
-      setMovementState(tracker.markUnavailable());
-      return () => {
-        mounted = false;
-        stop();
-      };
-    }
-
+    setMovementState(tracker.markUnavailable());
     void start();
-    const staleTimer = setInterval(() => {
+    const staleTimer = nearbyMotionTracking ? setInterval(() => {
       if (mounted) setMovementState(tracker.stateAt(Date.now()));
-    }, 2_000);
+    }, 2_000) : null;
     const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void start();
+      foreground = state === 'active';
+      if (foreground) void start();
       else {
         stop();
         setMovementState(tracker.markUnavailable());
@@ -147,24 +138,36 @@ export function MovementSafetyProvider({ children }: { children: React.ReactNode
 
     return () => {
       mounted = false;
+      tracker.markUnavailable();
       stop();
-      clearInterval(staleTimer);
+      if (staleTimer !== null) clearInterval(staleTimer);
       appStateSubscription.remove();
     };
-  }, [rideSafeEnabled, rideSafeLoaded, tracker]);
+  }, [nearbyMotionTracking, tracker]);
 
+  const refreshTracking = React.useCallback(() => startRef.current(), []);
+  const requestLocationAccess = React.useCallback(() => requestRef.current(), []);
+  const openLocationSettings = React.useCallback(() => Linking.openSettings(), []);
+  const canReportWhileStopped = React.useCallback(
+    () => tracker.stateAt(Date.now()) === 'stationary',
+    [tracker]
+  );
   const value = React.useMemo(() => ({
     movementState,
-    lockedForSafety: rideSafeEnabled && isLockedForSafety(movementState),
-    speedMps: movementState === 'unknown' ? null : speedMps,
+    canReportWhileStopped,
     locationAccess,
     trackingError,
-    refreshTracking: () => startRef.current(),
-    requestLocationAccess: () => requestRef.current(),
-    openLocationSettings: () => Linking.openSettings(),
-  }), [locationAccess, movementState, rideSafeEnabled, speedMps, trackingError]);
+    refreshTracking,
+    setNearbyMotionTracking,
+    requestLocationAccess,
+    openLocationSettings,
+  }), [locationAccess, movementState, canReportWhileStopped, trackingError, refreshTracking, requestLocationAccess, openLocationSettings]);
 
-  return <MovementSafetyContext.Provider value={value}>{children}</MovementSafetyContext.Provider>;
+  return (
+    <MovementSafetyContext.Provider value={value}>
+      {children}
+    </MovementSafetyContext.Provider>
+  );
 }
 
 export function useMovementSafety(): MovementSafetyValue {

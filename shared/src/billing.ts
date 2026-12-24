@@ -1,8 +1,15 @@
 import type { ZoneTier } from './types.ts';
 
+export const MONTHLY_RIDE_HOST_LIMITS = { free: 2, premium: 10, premium_plus: null } as const satisfies Record<ZoneTier, number | null>;
+
+export function rideHostingBenefit(tier: ZoneTier): string {
+  const limit = MONTHLY_RIDE_HOST_LIMITS[tier];
+  return limit === null ? 'Unlimited group ride hosting' : `Host ${limit} group rides per month`;
+}
+
 /**
- * Paid plans are auto-renewing monthly subscriptions sold through the App
- * Store and Google Play. The product IDs are the same on both stores; the
+ * Paid plans are auto-renewing subscriptions. Monthly products are available
+ * on both stores; annual products are App Store only. The
  * backend verifies every purchase with the store before granting a tier.
  */
 export type PaidZoneTier = Exclude<ZoneTier, 'free'>;
@@ -20,9 +27,20 @@ export const SUBSCRIPTION_FALLBACK_PRICES: Record<PaidZoneTier, string> = {
 
 const TIER_RANK: Record<ZoneTier, number> = { free: 0, premium: 1, premium_plus: 2 };
 
-export function tierForProductId(productId: string): PaidZoneTier | null {
+export const APPLE_ANNUAL_PRODUCT_IDS: Record<PaidZoneTier, string> = {
+  premium: 'premium_annual',
+  premium_plus: 'premium_plus_annual',
+};
+
+export type SubscriptionPeriod = 'month' | 'year';
+
+export function tierForProductId(productId: string, platform?: BillingPlatform): PaidZoneTier | null {
   if (productId === SUBSCRIPTION_PRODUCT_IDS.premium) return 'premium';
   if (productId === SUBSCRIPTION_PRODUCT_IDS.premium_plus) return 'premium_plus';
+  if (platform === 'apple') {
+    if (productId === APPLE_ANNUAL_PRODUCT_IDS.premium) return 'premium';
+    if (productId === APPLE_ANNUAL_PRODUCT_IDS.premium_plus) return 'premium_plus';
+  }
   return null;
 }
 

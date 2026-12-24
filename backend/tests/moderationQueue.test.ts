@@ -40,7 +40,8 @@ describe('moderation queue API', { skip: !hasDatabase && 'DATABASE_URL not set; 
   });
 
   beforeEach(async () => {
-    await getPool().query('TRUNCATE safety_report_assignment_events, safety_reports, moderation_actions');
+    await getPool().query('TRUNCATE safety_report_assignment_events, safety_reports, decision_reviews, data_access_decisions');
+    await getPool().query('DELETE FROM moderation_actions');
     await getPool().query(`DELETE FROM users WHERE id = ANY($1::text[]) OR username LIKE 'modq_%'`, [SEEDED]);
     await getPool().query(
       `INSERT INTO users (id, username, password_hash, email_verified_at, is_admin, terms_version) VALUES
@@ -230,7 +231,7 @@ describe('moderation queue API', { skip: !hasDatabase && 'DATABASE_URL not set; 
     assert.equal((await getPool().query('SELECT 1 FROM moderation_actions')).rowCount, 0);
   });
 
-  it('removes audit entries about a rider when that rider deletes their account', async () => {
+  it('keeps reports and audit entries about a rider after that rider deletes their account', async () => {
     await insertReport('d-1', REPORTED, 1_000);
     const store = new ModerationStore();
     const result = await store.resolveReport('d-1', ADMIN, 'dismiss', 'ok');
@@ -239,7 +240,8 @@ describe('moderation queue API', { skip: !hasDatabase && 'DATABASE_URL not set; 
 
     await new AccountDeletionStore().deleteRider(REPORTED);
 
-    assert.deepEqual(await store.listActions(REPORTED), []);
-    assert.equal(await reportStatus('d-1'), undefined);
+    // Moderation evidence has its own 2-year limit (retentionStore.ts).
+    assert.equal((await store.listActions(REPORTED)).length, 1);
+    assert.equal(await reportStatus('d-1'), 'dismissed');
   });
 });

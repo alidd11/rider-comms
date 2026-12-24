@@ -1,12 +1,11 @@
 # Rider Comms
 
-Pre-alpha Expo/React Native and installable PWA for proximity-based rider communication and private group rides. The monorepo contains both clients, a dependency-light Node.js API, PostgreSQL persistence, and shared TypeScript logic.
+Expo/React Native for proximity-based rider communication and private group rides. The monorepo contains the native app, a dependency-light Node.js API, PostgreSQL persistence, and shared TypeScript logic.
 
 ## Project snapshot
 
-- **Lifecycle:** release candidate. The code is ready for store submission; what remains needs the owner (accounts, legal details, device checks) and is listed in order in [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
-- **Main checks:** every change lands through a pull request whose CI `verify` job is green; Railway deploys the backend from `main` behind a database-aware health check (`/ready`), and GitHub Pages deploys the PWA.
-- **PWA/native parity:** all tracked capabilities are at parity except navigation, a deliberate `behavior-gap`: the native app keeps guiding with the phone locked, which browsers can't do, and physical ride validation is still pending.
+- **Lifecycle:** release candidate. Store submission requires the release-specific acceptance evidence and outstanding checks in [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
+- **Main checks:** every change lands through a pull request whose CI `verify` job is green; Railway deploys the backend from `main` behind a database-aware health check (`/ready`), and the branded public site and Staff Hub have their own release paths.
 
 See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the detailed current handover, active PR ownership/overlap, release blockers and source-of-truth rules.
 
@@ -21,17 +20,17 @@ Working and verified in this repository:
 - Opt-in foreground GPS presence with server-controlled mutual radius, fresh/accurate fix validation, indexed geographic candidate queries and durable cross-replica transition state.
 - In-app plan preview, privacy/safety information, and direct-message block/report controls.
 - Shared geo, ride-code, rate-limit, zone-transition, and audio-priority algorithms.
-- Shared 8 mph Ride Safe behavior in native and PWA: sustained movement at/above the threshold locks distracting controls; unknown/stale GPS shows a warning without making product areas disappear, and confirmed below-threshold movement unlocks after the shared hysteresis delay.
-- Active-ride voice surfaces report token, LiveKit and native audio-routing failures explicitly. While movement-locked, voice remains hands-free and the ride bar exposes only the essential leave action. The ride sheet shows whether music is playing; on Android it also has previous, play/pause and next buttons for the rider's music app (iOS doesn't allow controlling other apps, so it points to helmet buttons).
+- Foreground GPS and navigation health remain independent of app settings.
+- Active-ride voice surfaces report token, LiveKit and native audio-routing failures explicitly. The ride sheet shows whether music is playing; on Android it also has previous, play/pause and next buttons for the rider's music app (iOS doesn't allow controlling other apps, so it points to helmet buttons).
 - Android and iOS Metro exports plus an EAS internal Android APK profile.
 
 Known limitations:
 
 - Account credentials, expiring sessions, profiles, rides, friendships, messages, hideouts, presence, hazards, moderation records and scenic-route submissions are durable in Postgres. Anonymous guest sessions are process-local and disappear on restart by design; they are not recoverable accounts.
 - The native client uses a real Apple Maps/Google Maps surface for the rider's own location, selected places, shared destinations and hazard coordinates. Nearby riders are deliberately shown as a privacy-preserving count because the public presence API does not expose their exact coordinates. Riders can choose Rider Comms in-app guidance or explicit Google Maps, Waze, or Apple Maps handoff in Settings; the native in-app route client remains a pre-release development path until physical riding/background/voice validation is complete. A production Android build still needs a restricted Maps SDK key.
-- LiveKit ride/public proximity voice and VOX gating have been confirmed working on physical devices. Native audio-session/Bluetooth coexistence is implemented, and Android voice now starts a microphone-typed foreground service before LiveKit audio so an active call remains eligible for background execution. A two-rider ride over helmet intercoms has been confirmed on real devices. Wind/engine-noise, Android locked-screen continuity, navigation-prompt and external-music coexistence still need physical-device validation.
+- Earlier physical-device tests confirmed LiveKit ride/public proximity voice and VOX gating; they do not establish acceptance of the current signed build. Native audio-session/Bluetooth coexistence is implemented, and Android voice now starts a microphone-typed foreground service before LiveKit audio so an active call remains eligible for background execution. Repeat two-rider voice, headset and reconnect acceptance on the current signed candidate. Wind/engine-noise, Android locked-screen continuity, navigation-prompt and external-music coexistence still need physical-device validation.
 - Store billing is implemented with server-side Apple App Store and Google Play verification, renewal refreshes, and account-bound subscriptions. Purchases remain disabled until the production store credentials and store-side products/notifications are configured; see [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md).
-- The proposed stationary-only video feed remains a documented follow-up. Scenic-route discovery is available, but still needs broader route coverage and live road-condition data.
+- Scenic-route discovery is available, but still needs broader route coverage and live road-condition data.
 
 Account recovery, the retention schedule, moderation tooling, monitoring and provider backups are in place. Before real riders' data goes in, the owner still needs to complete the off-site backup configuration, legal details, support/moderation operations, store setup, and physical-device checks; see [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) and [COMPLIANCE.md](COMPLIANCE.md).
 
@@ -42,15 +41,11 @@ Node.js 22 or newer is required.
 ```bash
 npm install
 npm run check
-npm run test:pwa:visual
+npm run test:pages:visual
 npx expo-doctor mobile
 ```
 
-The PWA visual smoke audit captures Map, Group Ride, Routes, Friends,
-Settings and Search, plus Ride Safe warning behavior, at small-phone,
-modern-phone, WebKit iPhone, tablet and landscape viewports. It fails on application runtime
-errors or horizontal viewport overflow. CI publishes the resulting screenshots
-and HTML report in the `pwa-visual-audit` artifact.
+The Pages browser checks exercise Staff Hub, public pages and the isolated native map preview. Native rider flows have their own Jest and device acceptance checks.
 
 Run the API:
 
@@ -73,7 +68,7 @@ EXPO_PUBLIC_API_URL=https://api.example.com npm run start --workspace=mobile
 For a deployed API, configure the exact browser origins that may call it:
 
 ```bash
-CORS_ALLOWED_ORIGINS=https://alidd11.github.io
+CORS_ALLOWED_ORIGINS=https://staff.btslabs.co.uk
 TRUST_PROXY=true
 HOST=0.0.0.0
 PORT=4000
@@ -108,18 +103,9 @@ PostgreSQL connection and migration state. Production startup applies all
 pending migrations before opening the HTTP listening socket, and graceful
 shutdown drains both HTTP traffic and the PostgreSQL pool.
 
-### PWA deployment and Google Maps
+### Branded Staff Hub and public website
 
-Pushing `main` runs `.github/workflows/pages.yml`, verifies the repository,
-builds the static PWA, and deploys it to GitHub Pages. The service worker checks
-the network first and announces waiting updates inside the installed app, so
-testers do not need to clear browser storage between releases.
-
-To enable Google Maps in the PWA, add a GitHub Actions repository secret named
-`GOOGLE_MAPS_API_KEY`. Restrict that browser key in Google Cloud to the Maps
-JavaScript API and the exact GitHub Pages HTTPS origin. The workflow injects it
-into the deployed artifact; it is never committed to source. Without a valid
-key, the PWA uses its accessible simplified rider map instead of failing blank.
+Use the branded [Staff sign-in](https://btslabs.co.uk/staff/), [Staff Hub](https://staff.btslabs.co.uk/staff/) and [Support](https://btslabs.co.uk/support/). Rider Comms is distributed through the native apps only; the manual legacy Pages workflow is not the release path for these branded sites. Do not dispatch it as part of a native release.
 
 The native Expo client uses `react-native-maps`, which can be tested in Expo Go
 without additional native setup. iOS uses Apple Maps by default. A standalone
@@ -134,10 +120,9 @@ optionally, a separate `GOOGLE_PLACES_API_KEY` on the backend only (see
 
 ### Native app links and maps handoff
 
-The native client accepts validated navigation links in these forms:
+The native client accepts validated navigation links using the app scheme:
 
 ```text
-https://alidd11.github.io/rider-comms/navigate?lat=51.5074&lon=-0.1278&label=Tower%20Bridge
 ridercomms://navigate?lat=51.5074&lon=-0.1278&label=Tower%20Bridge
 ```
 
@@ -149,15 +134,7 @@ hideout destinations use the same preference. External navigation is OS/web
 linking only; it does not provide or imply an Uber Eats, Deliveroo, or other
 partner integration.
 
-Production App Link and Universal Link verification is still required. The
-corresponding `assetlinks.json` and `apple-app-site-association` files must be
-served from `https://alidd11.github.io/.well-known/` (or, preferably, a
-controlled production domain) with the final Android signing certificate and
-Apple Team ID. A project-level GitHub Pages path cannot by itself publish those
-domain-root association files. The iOS associated domain is therefore left
-out of `mobile/app.json` until the association file and Team ID exist (add
-`"associatedDomains": ["applinks:<domain>"]` under `ios` then); Android's
-`autoVerify` filter stays a declaration until `assetlinks.json` is hosted.
+These links require Rider Comms to be installed on iOS or Android.
 
 With an authenticated Expo account, build an installable Android preview:
 
@@ -166,4 +143,50 @@ cd mobile
 npx eas-cli build --profile preview --platform android
 ```
 
-See [docs/spec.md](docs/spec.md) for the product specification, [CLIENT_PARITY.md](CLIENT_PARITY.md) for the PWA/native parity contract, and [AUDIT.md](AUDIT.md) for the engineering assessment.
+See [docs/spec.md](docs/spec.md) for the product specification and [AUDIT.md](AUDIT.md) for the engineering assessment.
+
+## Branded Staff Hub operations
+
+The public [Staff sign-in](https://btslabs.co.uk/staff/) links to the
+[Staff Hub](https://staff.btslabs.co.uk/staff/). Public help belongs at
+[Support](https://btslabs.co.uk/support/). Keep these entry points on their
+branded hosts; do not revive the retired Rider browser app or publish a legacy
+redirect.
+
+Keep the backend's existing authorised staff origins, including
+`https://staff.btslabs.co.uk`, in `CORS_ALLOWED_ORIGINS`. Do not add the public
+marketing origin to authenticated staff endpoints. The list takes origins
+only (no path, trailing slash or wildcard). Public support and recovery
+origin rules are separate. Do not edit production configuration solely to
+perform a rehearsal.
+
+Before a Staff Hub release, verify the deployed bundle and service worker,
+and the staff login, `GET /admin/me` and logout preflights from the branded
+staff origin; the marketing origin must still be denied on staff paths.
+Use a designated staff account in a fresh browser profile to verify login,
+existing MFA/recovery, role access and sign-out. An allowed preflight
+is not successful authentication. Passkey activation is a separate change.
+
+The repository can build an isolated Staff shell with
+`node scripts/build-pwa.mjs --branded-staff` for local rehearsal. The independent
+branded site's authoritative source and version must be checked before
+publishing; a repository build alone is not evidence of the deployed version.
+Serve a single installable shell at `https://staff.btslabs.co.uk/staff/`
+with its manifest, worker and assets on the same host. Preserve restrictive
+CSP, no-index and server-side role checks. No-index is not access control.
+Use a host identity gate for a private preview, in addition to backend checks.
+
+Browser sessions, Home Screen installs and caches are origin-specific.
+Sign in afresh at the branded address and reinstall there if needed. Never
+copy tokens between origins. Verify refresh, role denial, sign-out and
+worker rollover. For rollback, restore the last verified branded site
+version with its matching worker/cache revision; do not restore old public
+URLs or change staff access rules. Verify public support using disposable
+data before a public website release.
+
+Local rehearsal: run `node --experimental-strip-types --test tests/brandedStaffCors.test.ts`
+from `backend/` against an empty disposable PostgreSQL test database.
+The rehearsal exercises allowed/denied origins, role checks, authenticator
+enrollment, recovery and sign-out on separate sessions. Legacy-origin cases
+in this fixture test compatibility only and do not authorise redeployment.
+It does not verify the live host, browser installation or production secrets.

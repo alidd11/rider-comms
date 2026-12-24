@@ -17,7 +17,7 @@ The step-by-step App Store submission guide, with App Store Connect answers and 
 - In-app privacy, safety and community-rule summaries linking to the published pages.
 - iOS privacy manifest declaring collected data types and required-reason APIs, a full-bleed app icon and splash screen, explicit application identifiers, Android versioning, and an EAS internal APK profile.
 - No advertising SDK, tracking permission, background-location permission, billing unlock, or unimplemented video feed is exposed in the native build. Microphone permission is declared only for the explicit rider voice features.
-- Movement-aware Ride Safe surfaces in both clients use the same 8 mph threshold. Confirmed sustained movement locks distracting controls; unknown/stale GPS remains a visible warning state without hiding product areas, and below-threshold evidence must be sustained before an existing movement lock clears.
+- Location permissions, consent and active navigation GPS checks are kept separate.
 
 ## Required before public App Store or Play Store submission
 
@@ -25,8 +25,8 @@ The step-by-step App Store submission guide, with App Store Connect answers and 
 2. Complete the published legal pages: fill in `legal/site-details.json` (company name, support email, postal address), have a lawyer complete the bracketed legal sections the pages still show, run `npm run build:legal`, and configure a monitored support address.
 3. Staff the moderation queue. Reports now carry a review status, admins can dismiss them or suspend riders, and every decision goes to an audit log (see `MODERATION.md`). Still required: named moderators, published response targets, and a monitored appeals/support channel.
 4. Complete Apple privacy nutrition labels, Google Play Data safety, content-rating, target-audience, account-deletion URL, and testing-access declarations accurately.
-5. Add acceptance of Terms and Community Guidelines before any future user-generated video upload. The video feature must include proactive filtering, report/block tools, moderation, age controls, per-post Public/Friends/Private visibility, and a movement lock covering playback, posting, comments, likes, and feed scrolling.
-6. Complete physical-device accessibility and motorcycle distraction testing of the implemented movement lock, including permission denial, tunnels/GPS loss, passenger use, background/foreground transitions, false positives and the delayed unlock after stopping.
+5. Add acceptance of Terms and Community Guidelines before any future user-generated video upload. The video feature must include proactive filtering, report/block tools, moderation, age controls, per-post Public/Friends/Private visibility, and separate product and safety review before introducing any new video surface.
+6. Complete physical-device accessibility, navigation and motorcycle distraction testing, including permission denial, tunnels/GPS loss, reconnect and background/foreground transitions. The retired Ride Safe and parked-mode product features are not release requirements and must not be restored.
 7. Configure Apple and Google developer accounts, signing credentials, unique production identifiers, store listings, screenshots, reviewer notes, and TestFlight/Play internal testing groups.
 8. Verify every production third-party integration, including maps/navigation, voice, billing receipt validation, abuse tooling, and the deployed HTTPS API.
 

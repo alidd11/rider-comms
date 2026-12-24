@@ -1,4 +1,5 @@
-node_modules/
+# Ignore dependency directories and local worktree symlinks.
+node_modules
 dist/
 .expo/
 playwright-report/
@@ -15,3 +16,8 @@ backups/
 *.dump.age
 *.agekey
 coverage/
+
+# Expo Prebuild owns these generated native projects. An incomplete directory
+# in a release archive can cause EAS to skip generating the actual project.
+/mobile/ios/
+/mobile/android/

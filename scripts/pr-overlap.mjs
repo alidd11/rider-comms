@@ -14,7 +14,6 @@ export const MARKER = '<!-- pr-overlap-check -->';
 const NATIVE = /^(mobile\/|shared\/|package-lock\.json$|\.github\/workflows\/native-builds\.yml$)/;
 const NON_NATIVE = /^(backend\/|docs\/)/;
 /** Files every PR touches by regenerating them; overlaps there say nothing. */
-const IGNORED = new Set(['docs/app.js']);
 export const BROAD_THRESHOLD = 10;
 
 /** Migration names a PR adds, read from the added lines of its migrations.ts patch. */
@@ -30,7 +29,7 @@ export function buildReports(prs) {
     const clashes = [];
     for (const other of prs) {
       if (other.number === pr.number) continue;
-      const shared = pr.files.filter((file) => !IGNORED.has(file) && other.files.includes(file));
+      const shared = pr.files.filter((file) => other.files.includes(file));
       if (shared.length) overlaps.push({ number: other.number, title: other.title, files: shared });
       for (const mine of pr.migrations) {
         const theirs = other.migrations.find((migration) => migration.number === mine.number);
@@ -136,15 +135,15 @@ function selfTest() {
   const patch = "@@\n+  {\n+    name: '0070_staff_content_removal',\n-    name: '0001_old',\n";
   assert.deepEqual(addedMigrations(patch), [{ number: '0070', name: 'staff_content_removal' }]);
   const reports = buildReports([
-    { number: 1, title: 'A', files: ['docs/app.js', 'mobile/src/a.tsx', ...Array.from({ length: 10 }, (_, i) => `backend/src/f${i}.ts`)], migrations: [{ number: '0071', name: 'x' }] },
-    { number: 2, title: 'B', files: ['docs/app.js', 'backend/src/f1.ts'], migrations: [{ number: '0071', name: 'y' }] },
-    { number: 3, title: 'C', files: ['docs/app.js', 'README.md'], migrations: [] },
+    { number: 1, title: 'A', files: ['mobile/src/a.tsx', ...Array.from({ length: 10 }, (_, i) => `backend/src/f${i}.ts`)], migrations: [{ number: '0071', name: 'x' }] },
+    { number: 2, title: 'B', files: ['backend/src/f1.ts'], migrations: [{ number: '0071', name: 'y' }] },
+    { number: 3, title: 'C', files: ['README.md'], migrations: [] },
   ]);
   assert.deepEqual(reports.get(1).overlaps, [{ number: 2, title: 'B', files: ['backend/src/f1.ts'] }]);
   assert.deepEqual(reports.get(1).clashes, [{ number: 2, migration: '0071', mine: 'x', theirs: 'y' }]);
-  assert.deepEqual(reports.get(1).broad, { native: 1, nonNative: 11 });
+  assert.deepEqual(reports.get(1).broad, { native: 1, nonNative: 10 });
   assert.equal(reports.get(2).broad, null);
-  assert.equal(commentBody(reports.get(3)), null, 'a regenerated file alone is not an overlap');
+  assert.equal(commentBody(reports.get(3)), null, 'disjoint files do not create an overlap');
   const body = commentBody(reports.get(1));
   assert.ok(body.startsWith(MARKER) && body.includes('#2 (B): `backend/src/f1.ts`') && body.includes('`0071`') && body.includes('35-minute'));
   console.log('PR overlap check logic valid');

@@ -38,7 +38,7 @@ test('a crashing screen shows its own fallback and reports it as non-fatal with 
   const fetchMock = globalThis.fetch as unknown as jest.Mock;
   expect(fetchMock).toHaveBeenCalledTimes(1);
   const body = JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body));
-  expect(body).toEqual(expect.objectContaining({ message: 'Error: settings render failed', fatal: false, context: 'render:settings' }));
+  expect(body).toEqual(expect.objectContaining({ message: 'Error', stack: '', platform: 'ios', fatal: false, context: 'render:settings' }));
 });
 
 test('Try again remounts the screen', async () => {

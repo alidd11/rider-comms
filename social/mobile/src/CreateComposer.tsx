@@ -6,6 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { CameraCapture } from './CameraCapture';
+import { ManualRideRecap } from './ManualRideRecap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CDark as C, s } from './styles';
 import { cropRect } from './imageEdit';
@@ -91,6 +92,7 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   const [title, setTitle] = useState('');
   const [paidContent, setPaidContent] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [recapOpen, setRecapOpen] = useState(false);
   const [pendingMode, setPendingMode] = useState<ComposerMode | null>(null);
   const [category, setCategory] = useState<Topic>('motorcycles');
   const [audience, setAudience] = useState<Audience>('private');
@@ -410,6 +412,8 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
   const secondary = '#A5AAB0';
   const white = '#FFFFFF';
 
+  if (recapOpen) return <ManualRideRecap onClose={() => setRecapOpen(false)}/>;
+
   return <View testID="create-studio" nativeID="social-create-studio"
     style={{ flex: 1, minHeight: 0, backgroundColor: heroBg, paddingBottom: bottomInset }}>
 
@@ -418,6 +422,13 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
         onCapture={captureFromCamera} onLibrary={() => void chooseMedia()} onClose={onClose}/>
       <View style={{ backgroundColor: heroBg, paddingHorizontal: 12,
         paddingTop: 11, paddingBottom: 5 }}>
+        {mode === 'Post' && media.length === 0 ? <Pressable accessibilityRole="button"
+          disabled={selecting || processing} onPress={() => setRecapOpen(true)}
+          style={{ alignSelf: 'center', minHeight: 44, flexDirection: 'row', alignItems: 'center',
+            borderRadius: 20, paddingHorizontal: 14, gap: 7 }}>
+          <Ionicons name="time-outline" size={17} color={white}/>
+          <Text style={{ color: white, fontWeight: '700', fontSize: 13 }}>Preview a ride recap</Text>
+        </Pressable> : null}
         {media.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Continue editing"
           onPress={() => setStage('edit')} style={{ alignSelf: 'center',
             borderRadius: 20, paddingVertical: 9, paddingHorizontal: 17,
@@ -667,9 +678,12 @@ export function CreateComposer({ initialMode = 'Post', onClose, riderId, onPubli
             </View>
             <Text style={{ color: secondary, fontSize: 12, lineHeight: 17 }}>
               {onPublish
-                ? 'Riders testing Social can see this post. Location and camera details are removed from your photos and videos, and you can delete the post from your profile at any time.'
+                ? 'Other invited testers can see this post. You can delete it from your profile.'
                 : 'Posting isn’t open yet. Your photos and videos stay on this device.'}
             </Text>
+            {onPublish ? <Text style={{ color: secondary, fontSize: 12, lineHeight: 17 }}>
+              GPS metadata is removed, but route maps, street signs and addresses in photos, videos or captions can still reveal where you were. Remove anything you want to keep private before sharing.
+            </Text> : null}
           </View>
         </ScrollView>
 

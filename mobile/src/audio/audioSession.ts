@@ -9,9 +9,7 @@
  * the voice room, rather than the phone's own mic/speaker. It also asks
  * iOS to keep the rider's music/nav app playing (unducked) alongside the
  * call — see setAppleAudioConfiguration below — instead of the default
- * category, which silences other apps outright for the whole ride. There
- * is no equivalent web API for this (see docs/app.js's voice module for
- * why the PWA can't do the same), so this real coexistence is native-only.
+ * category, which silences other apps outright for the whole ride.
  *
  * This is real, typed configuration against @livekit/react-native's actual
  * AudioSession API (see node_modules/@livekit/react-native's audio module)
@@ -78,7 +76,7 @@ const NAVIGATION_APPLE_AUDIO_CONFIG = {
 type SessionMode = 'off' | 'voice' | 'navigation';
 
 let sessionMode: SessionMode = 'off';
-const sessionOwners = new Set<string>();
+const sessionOwners = new Map<string, { ready?: Promise<void> }>();
 let navigationActive = false;
 let sessionOperation: Promise<void> = Promise.resolve();
 
@@ -102,11 +100,8 @@ async function startVoiceAudioSession(): Promise<void> {
     // configureAudio()'s own `ios` option only covers output routing (see
     // AudioConfiguration above) — the actual AVAudioSession category/mode
     // is a separate call. Without this, iOS defaults to a category that
-    // silences the rider's music/nav app entirely for the whole ride, the
-    // same "why did it mute my music" behaviour the PWA has no fix for
-    // (there's no web API for this — see docs/app.js's voice module). The
-    // native app can ask for real coexistence instead: `mixWithOthers`
-    // keeps other apps' audio playing (unducked) alongside the call,
+    // silences the rider's music and navigation audio throughout the ride.
+    // `mixWithOthers` keeps that audio playing alongside the call.
     // `allowBluetooth(A2DP)`/`allowAirPlay` keep the earlier Bluetooth
     // routing config actually reachable under a play-and-record category,
     // and `voiceChat` audio mode applies the same echo-cancellation/
@@ -188,20 +183,27 @@ async function reconcileSession(): Promise<void> {
 export function acquireVoiceAudioSession(ownerId: string): Promise<void> {
   const owner = ownerId.trim();
   if (!owner) return Promise.reject(new Error('Voice audio session owner is required.'));
-  if (sessionOwners.has(owner)) return sessionOperation;
-  sessionOwners.add(owner);
+  const previous = sessionOwners.get(owner);
+  if (previous?.ready) return previous.ready;
+  const lease: { ready?: Promise<void> } = {};
+  sessionOwners.set(owner, lease);
 
-  return serializeSessionOperation(async () => {
-    if (!sessionOwners.has(owner)) return;
+  const ready = serializeSessionOperation(async () => {
+    if (sessionOwners.get(owner) !== lease) return;
     try {
       await reconcileSession();
     } catch (error) {
-      sessionOwners.delete(owner);
-      // Put navigation's prompt session back if voice could not start.
-      await reconcileSession().catch(() => {});
+      // A remount may already have requested a replacement under this same
+      // owner name. Its own queued operation owns the next start attempt.
+      if (sessionOwners.get(owner) === lease) {
+        sessionOwners.delete(owner);
+        await reconcileSession().catch(() => {});
+      }
       throw error;
     }
   });
+  lease.ready = ready;
+  return ready;
 }
 
 export function releaseVoiceAudioSession(ownerId: string): Promise<void> {

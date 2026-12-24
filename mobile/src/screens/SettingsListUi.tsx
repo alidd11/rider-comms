@@ -1,14 +1,15 @@
 import * as React from 'react';
-import { View, Text, Pressable, Switch, StyleSheet, useColorScheme } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { colors, pressedFeedback } from '../theme';
+import { View, Text, Pressable, Switch, StyleSheet, Platform, useColorScheme } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { colors, MIN_TOUCH_TARGET, spacing, type } from '../theme';
+import { HeaderGlyphButton } from '../components/ScreenHeader';
+import { menuChrome } from '../components/menuChrome';
 import { haptics } from '../haptics';
 
 /**
  * Settings: grouped full-width rows on a darker page, coloured
  * round icons on the category list, a centred title between back and
- * close, values in grey before the chevron. The PWA mirrors this in
- * docs/app.css ("Settings (Nov 2026)").
+ * close, values in grey before the chevron.
  */
 const PALETTE = {
   dark: { page: '#000000', group: '#202124', separator: 'rgba(255,255,255,0.1)', segmentTrack: '#3A3B3F', segmentOn: '#000000' },
@@ -21,24 +22,25 @@ export function useSettingsPalette(): (typeof PALETTE)['dark'] | (typeof PALETTE
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
+export const usesInsetSettings = Platform.OS === 'ios';
+
 /** Back on the left, centred title, optional close (X) on the right. */
-export function SettingsHeader({ title, topInset, onBack, onClose }: {
+export function SettingsHeader({ title, titleTestID, topInset, onBack, onClose }: {
   title: string;
+  titleTestID?: string;
   topInset: number;
   onBack: () => void;
   onClose?: () => void;
 }): React.JSX.Element {
   const palette = useSettingsPalette();
   return (
-    <View style={[ui.header, { paddingTop: topInset + 6, backgroundColor: palette.group, borderBottomColor: palette.separator }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={onBack} hitSlop={8} style={({ pressed }) => [ui.headerButton, pressed && pressedFeedback]}>
-        <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
-      </Pressable>
-      <Text numberOfLines={2} style={ui.headerTitle} accessibilityRole="header">{title}</Text>
+    <View style={[ui.header, { paddingTop: topInset + (usesInsetSettings ? spacing.sm : 6), backgroundColor: usesInsetSettings ? colors.background : palette.group, borderBottomColor: usesInsetSettings ? colors.border : palette.separator }, usesInsetSettings && menuChrome.insetContent]}>
+      <HeaderGlyphButton action="back" label="Go back" onPress={onBack} hitSlop={8} size={26}
+        style={[ui.headerButton, usesInsetSettings && menuChrome.headerControl]} />
+      <Text numberOfLines={2} style={[ui.headerTitle, usesInsetSettings && ui.insetHeaderTitle]} accessibilityRole="header" testID={titleTestID}>{title}</Text>
       {onClose ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Close settings" onPress={onClose} hitSlop={8} style={({ pressed }) => [ui.headerButton, pressed && pressedFeedback]}>
-          <Ionicons name="close" size={26} color={colors.textPrimary} />
-        </Pressable>
+        <HeaderGlyphButton action="close" label="Close settings" testID="settings-close" onPress={onClose} hitSlop={8}
+          size={usesInsetSettings ? 24 : 26} style={[ui.headerButton, usesInsetSettings && menuChrome.headerControl]} />
       ) : <View style={ui.headerButton} />}
     </View>
   );
@@ -56,7 +58,7 @@ export function SettingsGroup({ title, note, compact = false, children }: {
   return (
     <View style={[ui.groupWrap, compact && ui.groupWrapCompact]}>
       {title ? <Text style={ui.groupTitle} accessibilityRole="header">{title}</Text> : null}
-      <View style={[ui.group, { backgroundColor: palette.group, borderColor: palette.separator }]}>{children}</View>
+      <View style={[ui.group, { backgroundColor: palette.group, borderColor: palette.separator }, usesInsetSettings && menuChrome.card]}>{children}</View>
       {note ? <Text style={ui.groupNote}>{note}</Text> : null}
     </View>
   );
@@ -69,21 +71,23 @@ function Separator({ inset }: { inset: number }): React.JSX.Element {
 
 /** A Settings-root row: coloured round icon, title, the current choice in
  * grey when there is one, chevron. */
-export function CategoryRow({ icon, customIcon, tint, title, value, first = false, onPress }: {
+export function CategoryRow({ icon, customIcon, tint, title, value, spokenValue, first = false, testID, onPress }: {
   icon?: IconName;
   /** For glyphs Ionicons lacks (the motorbike), drawn white at 22pt. */
   customIcon?: React.ReactNode;
   tint: string;
   title: string;
   value?: string;
+  spokenValue?: string;
   first?: boolean;
+  testID?: string;
   onPress: () => void;
 }): React.JSX.Element {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, ui.categoryRow, pressed && ui.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, spokenValue ?? value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, ui.categoryRow, pressed && ui.pressed]}>
       {first ? null : <Separator inset={60} />}
-      <View style={[ui.categoryIcon, { backgroundColor: tint }]}>
-        {customIcon ?? (icon ? <Ionicons name={icon} size={17} color="#FFFFFF" /> : null)}
+      <View style={[ui.categoryIcon, { backgroundColor: tint }, usesInsetSettings && menuChrome.iconTile]}>
+        {customIcon ?? (icon ? <Ionicons name={icon} size={usesInsetSettings ? 19 : 17} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} /> : null)}
       </View>
       <Text numberOfLines={1} style={[ui.rowTitle, ui.categoryTitle]}>{title}</Text>
       {value ? <Text numberOfLines={1} style={[ui.rowValue, ui.categoryValue]}>{value}</Text> : null}
@@ -93,16 +97,18 @@ export function CategoryRow({ icon, customIcon, tint, title, value, first = fals
 }
 
 /** A plain row: title, optional grey value, chevron when it opens a page. */
-export function PlainRow({ title, value, danger = false, chevron = true, first = false, onPress }: {
+export function PlainRow({ title, value, danger = false, chevron = true, first = false, busy = false, testID, onPress }: {
   title: string;
   value?: string;
   danger?: boolean;
   chevron?: boolean;
   first?: boolean;
+  busy?: boolean;
+  testID?: string;
   onPress: () => void;
 }): React.JSX.Element {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, pressed && ui.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} disabled={busy} accessibilityState={{ disabled: busy, busy }} onPress={onPress} style={({ pressed }) => [ui.row, pressed && ui.pressed]}>
       {first ? null : <Separator inset={16} />}
       <Text style={[ui.rowTitle, danger && ui.danger]}>{title}</Text>
       {value ? <Text numberOfLines={1} style={ui.rowValue}>{value}</Text> : null}
@@ -138,11 +144,12 @@ export function CheckRow({ title, selected, first = false, onPress }: {
 }
 
 /** A row with a switch that acts in place. */
-export function SwitchRow({ title, value, first = false, disabled = false, onValueChange }: {
+export function SwitchRow({ title, value, first = false, disabled = false, busy = false, onValueChange }: {
   title: string;
   value: boolean;
   first?: boolean;
   disabled?: boolean;
+  busy?: boolean;
   onValueChange: (next: boolean) => void;
 }): React.JSX.Element {
   return (
@@ -151,6 +158,7 @@ export function SwitchRow({ title, value, first = false, disabled = false, onVal
       <Text style={ui.rowTitle}>{title}</Text>
       <Switch
         accessibilityLabel={title}
+        accessibilityState={{ busy, disabled }}
         disabled={disabled}
         value={value}
         onValueChange={(next) => {
@@ -209,9 +217,10 @@ const ui = StyleSheet.create({
   },
   headerButton: { width: 48, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, minWidth: 0, textAlign: 'center', fontSize: 19, fontWeight: '700', color: colors.textPrimary },
-  groupWrap: { marginTop: 28 },
-  groupWrapCompact: { marginTop: 16 },
-  groupTitle: { paddingHorizontal: 16, paddingBottom: 8, fontSize: 15, color: colors.textSecondary },
+  insetHeaderTitle: { ...type.subheading, textAlign: 'center' },
+  groupWrap: { marginTop: usesInsetSettings ? 18 : 28 },
+  groupWrapCompact: { marginTop: usesInsetSettings ? 13 : 16 },
+  groupTitle: { paddingHorizontal: usesInsetSettings ? 4 : 16, paddingBottom: 8, fontSize: 15, color: colors.textSecondary },
   group: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
   groupNote: { paddingHorizontal: 16, paddingTop: 10, fontSize: 13, lineHeight: 18, color: colors.textSecondary },
   row: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 8 },
@@ -226,10 +235,10 @@ const ui = StyleSheet.create({
   // stays on one line, as in iOS Settings, so every row keeps its height.
   categoryTitle: { flex: undefined, flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   categoryValue: { flexShrink: 1, maxWidth: undefined },
-  danger: { color: '#F07474' },
+  danger: { color: usesInsetSettings ? colors.danger : '#F07474' },
   stackRow: { flexDirection: 'column', alignItems: 'stretch', gap: 10, paddingVertical: 14 },
   segmented: { flexDirection: 'row', padding: 3, borderRadius: 999 },
-  segment: { flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  segment: { flex: 1, minHeight: usesInsetSettings ? MIN_TOUCH_TARGET : 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   segmentText: { fontSize: 15, fontWeight: '600', color: colors.textSecondary },
   segmentTextOn: { color: colors.textPrimary },
 });

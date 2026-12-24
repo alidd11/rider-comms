@@ -8,6 +8,8 @@ export interface Rider {
   location: GeoPoint;
   /** Rider's current subscription radius in miles (Free=1, Premium=~6, Premium+=~20) */
   radiusMiles: number;
+  /** An explicit setting is a hard cap, not a GPS exit-margin threshold. */
+  radiusIsExplicit?: boolean;
   /** Unix ms timestamp of the last location update */
   updatedAt: number;
 }

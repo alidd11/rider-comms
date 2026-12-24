@@ -10,7 +10,7 @@
 **Last updated:** [date]
 
 These terms are an agreement between you and [Company legal name] for your
-use of Rider Comms (the app and web app). By creating an account you agree to
+use of the Rider Comms iOS and Android apps. By creating an account you agree to
 them, to our [Community Guidelines](COMMUNITY_GUIDELINES.md) and to our
 [Privacy Policy](PRIVACY_POLICY_DRAFT.md). There is no tolerance for objectionable content or abusive
 behaviour.
@@ -20,8 +20,7 @@ behaviour.
 - Rider Comms is a companion for riding. It is **not** a substitute for your
   own attention, judgment, training, or the rules of the road.
 - **Don't look at or touch the app while moving.** Stop somewhere safe before
-  using visual or touch controls. The app locks distracting controls when it
-  detects sustained movement. That lock is an aid, not a guarantee.
+  using visual or touch controls.
 - Use only hands-free, legally permitted equipment (such as a helmet
   intercom) and follow local laws on device use while riding.
 - **Navigation, hazard reports and nearby-rider information can be wrong,
@@ -63,7 +62,7 @@ You must not use Rider Comms to:
 You can report and block other riders. We review reports within 24 hours and may remove
 content, restrict features, or suspend or terminate accounts that break these
 terms or put others at risk, with or without notice where safety requires. You
-can appeal a decision by contacting [support email]; someone other than the
+can appeal a decision through the [BTS Labs support form](https://btslabs.co.uk/support/#help-contact-title); someone other than the
 original moderator will review it.
 
 ## 5. Content you share
@@ -147,4 +146,4 @@ quickly.
 
 ## Contact
 
-[Company legal name] · [support email] · [postal address]
+[Company legal name] · [BTS Labs support form](https://btslabs.co.uk/support/#help-contact-title) · [postal address]

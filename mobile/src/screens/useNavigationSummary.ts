@@ -5,7 +5,7 @@ import type { NavigationTarget } from '../navigationLinks';
 import { combineNavigationCameraPaths } from '../navigationCamera';
 import { navigationInstructionRoad, navigationManeuverAction } from '../navigationGuidance';
 import { isNavigationGpsNotice } from '../navigationGpsHealth';
-import { navigationHazardsAhead, type NavigationRouteHazard } from '../navigationRoadEvents';
+import { createNavigationHazardResolver, type NavigationRouteHazard } from '../navigationRoadEvents';
 
 export interface NavigationSummary {
   currentNavigationStep: InAppNavigationRoute['steps'][number] | null;
@@ -25,8 +25,8 @@ export interface NavigationSummary {
  * Pure derived state for the active in-app navigation step: which step is
  * current/upcoming/following, road-ahead hazard alerts along the remaining
  * route, and the rolled-up remaining distance/time for the summary bar.
- * No side effects, refs or imperative map calls -- everything here is a
- * plain computation from its inputs.
+ * No effects or imperative map calls. Cached route geometry does not change
+ * freshness, rider progress or alert ordering.
  */
 export function useNavigationSummary(
   activeRoute: InAppNavigationRoute | null,
@@ -47,13 +47,17 @@ export function useNavigationSummary(
       : [],
     [activeRoute, navigationStepIndex],
   );
+  const resolveNavigationHazards = React.useMemo(
+    () => createNavigationHazardResolver(navigationRoadAlertPath),
+    [navigationRoadAlertPath],
+  );
   const navigationRoadAlerts = React.useMemo(
     () => activeRoute && currentLocation && !isNavigationGpsNotice(navigationNotice)
-      ? navigationHazardsAhead(currentLocation, navigationRoadAlertPath, hazards, {
+      ? resolveNavigationHazards(currentLocation, hazards, {
           currentAccuracyMeters,
         })
       : [],
-    [activeRoute, currentAccuracyMeters, currentLocation, hazards, navigationNotice, navigationRoadAlertPath],
+    [activeRoute, currentAccuracyMeters, currentLocation, hazards, navigationNotice, resolveNavigationHazards],
   );
 
   const navigationGuidanceInstruction = upcomingNavigationStep?.instruction

@@ -32,7 +32,8 @@ export class AccountDeletionStore {
     this.dependencies = dependencies;
   }
 
-  async deleteRider(riderId: string): Promise<void> {
+  /** `alongside` writes related rows (an audit entry) before the commit. */
+  async deleteRider(riderId: string, alongside?: (client: DeletionClient) => Promise<void>): Promise<void> {
     await this.dependencies.ensureMigrated();
     const client = await this.dependencies.getPool().connect() as DeletionClient;
     try {
@@ -69,13 +70,16 @@ export class AccountDeletionStore {
       await client.query('DELETE FROM social_rate_events WHERE actor_id = $1', [riderId]);
       await deleteRiderSocialContent(client, riderId);
       await client.query('DELETE FROM rider_profiles WHERE rider_id = $1', [riderId]);
+      // Internal staff notes about them (riderNotes.ts) go with the account.
+      await client.query('DELETE FROM rider_staff_notes WHERE rider_id = $1', [riderId]);
       // The store subscription itself carries on until the rider cancels it
       // in App Store or Google Play settings (the delete screen says so); the
       // link to this account goes, so it can be restored to a new account.
       await client.query('DELETE FROM store_subscriptions WHERE rider_id = $1', [riderId]);
       await client.query('DELETE FROM rider_blocks WHERE rider_id = $1 OR blocked_rider_id = $1', [riderId]);
-      await client.query('DELETE FROM safety_reports WHERE reporter_id = $1 OR reported_rider_id = $1', [riderId]);
-      await client.query('DELETE FROM moderation_actions WHERE target_rider_id = $1', [riderId]);
+      // Safety reports and moderation decisions about or by this rider are
+      // kept as moderation evidence: open reports until a moderator closes
+      // them, then 2 years; decisions for 2 years (retentionStore.ts).
       await client.query(
         'DELETE FROM hazard_report_votes WHERE rider_id = $1 OR report_id IN (SELECT id FROM hazard_reports WHERE reported_by = $1)',
         [riderId],
@@ -86,6 +90,7 @@ export class AccountDeletionStore {
       // Sessions and email-verification tokens cascade from a persistent
       // account. Guest riders have no users row, which is an intentional no-op.
       await client.query('DELETE FROM users WHERE id = $1', [riderId]);
+      await alongside?.(client);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');

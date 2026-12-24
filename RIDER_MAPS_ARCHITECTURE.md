@@ -70,7 +70,15 @@ Allowed open-basemap layers need provenance and licences:
 - OSRM GeoJSON route response: https://project-osrm.org/docs/v26.6.1/http.html
 
 
-## Admin beta launch — draft only
+## Browser Map beta retirement
+
+The native Settings launcher and public browser preview are removed in the
+retirement candidate. The shipped Apple and Google Maps surfaces are
+independent of that preview. Experimental MapLibre remains a developer-only
+research fixture in `map-lab/`; a native experimental renderer is outside
+this retirement. The sections below record the former launcher and findings.
+
+## Former admin beta launcher — historical
 - Under Map & navigation, admins have a server-verified entry after `GET /admin/me` returns `role: "admin"`; support/moderator/analyst and unreachable sessions fail closed. Re-check at tap to handle role revocation.
 - The PWA navigates to `docs/map-beta/`; the native build launches that same stand-alone beta in the system browser. MapLibre Native is not installed yet. Both provide a return to classic map. This is a **map-only preview, not an in-app routing mode**; Google Directions/Places, rider positions, overlays and active navigation are untouched.
 - The static preview URL is accessible by direct link because it serves public OSM data only; the **button is admin-only**, not the static public geography. Never add confidential rider/admin data there.
@@ -143,7 +151,7 @@ The initial `docs/map-beta/` was a direct top-level Rider Comms origin document 
 ## Test-first Maps beta validation — 23 November 2026
 - The published research launcher now offers an explicit **Reload map** button. It reloads only the trusted, sandboxed, opaque-origin `srcdoc` child and never navigates the account-bearing parent, reads a token, requests GPS, calls the backend, or relaxes CSP. This is manual recovery after transient CDN/tile failures, **not** automatic retry traffic.
 - Required offline-CDN Playwright coverage now proves that clicking Reload discards the previous child execution context, keeps `sandbox="allow-scripts"`, and reports the error again while the CDN remains blocked. A guard checks the fixed-document retry implementation.
-- An optional, **external-network** Playwright smoke in `tests/visual/map-beta-live.spec.js` checks that real MapLibre/OpenFreeMap tiles can produce `data-load-state="loaded"`, the map canvas exists and day/night styles recover, then captures full-page screenshots. Run after `npm run build:web` with `RIDER_MAPS_LIVE_TILE_QA=1 npx playwright test tests/visual/map-beta-live.spec.js --project=phone-modern` (replace project with a supported local name). This is deliberately skipped in ordinary CI because free community CDN/tile services have no uptime guarantee.
+- An optional, **external-network** Playwright smoke in `tests/visual/map-beta-live.spec.js` checks that real MapLibre/OpenFreeMap tiles can produce `data-load-state="loaded"`, the map canvas exists and day/night styles recover, then captures full-page screenshots. Run after `npm run build:web:test` with `RIDER_MAPS_LIVE_TILE_QA=1 npx playwright test tests/visual/map-beta-live.spec.js --project=phone-modern` (replace project with a supported local name). This is deliberately skipped in ordinary CI because free community CDN/tile services have no uptime guarantee.
 - This test is **not a substitute** for installed iPhone/Android visual and performance verification. A successful test is evidence for its exact environment only. Keep the PR draft/unreleased and do not claim actual tile rendering until the optional live test succeeds and screenshots are inspected.
 
 - The draft PR's CI workflow also runs the opt-in test once in the `phone-modern` Chromium device profile after deterministic PWA regression tests. This is **advisory only** (`continue-on-error`) and produces a separate `test-results/maps-beta-live` screenshot/failure artifact plus a `maps-beta-live-result.txt` status line. The main CI, native, accessibility and security gates remain strict. Review the artifact and the advisory outcome **separately**: green ordinary CI does not mean public tiles rendered successfully.

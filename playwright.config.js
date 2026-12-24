@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests/visual',
+  testMatch: /(?:admin|map-beta-layout|map-beta-live|web-retired)\.spec\.js$/,
   outputDir: 'test-results/playwright',
   // In CI the github reporter turns each failure into a check annotation, so
   // the failing test and line are visible without downloading the report.
@@ -16,8 +17,8 @@ export default defineConfig({
     serviceWorkers: 'block',
   },
   webServer: {
-    command: 'python3 -m http.server 4173 --bind 127.0.0.1 --directory dist/pwa',
-    url: 'http://127.0.0.1:4173',
+    command: 'python3 scripts/serve-pages-test.py 4173',
+    url: 'http://127.0.0.1:4173/staff/',
     reuseExistingServer: true,
   },
   projects: [

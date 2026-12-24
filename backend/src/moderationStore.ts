@@ -1,3 +1,5 @@
+import { recordReporterOutcomes, recordRestrictionNotice, type RiderDecisionDetails } from './decisionNoticeStore.ts';
+import { REASON_CATEGORY } from './moderationCategories.ts';
 import { randomUUID } from 'node:crypto';
 import type { GrantableStaffRole, StaffRole } from './staffRoles.ts';
 import type { PoolClient } from 'pg';
@@ -20,7 +22,7 @@ export const REPORT_STATUSES = ['open', 'dismissed', 'actioned'] as const;
 export type ReportStatus = (typeof REPORT_STATUSES)[number];
 export const REPORT_RESOLUTIONS = ['dismiss', 'suspend'] as const;
 export type ReportResolution = (typeof REPORT_RESOLUTIONS)[number];
-export type ModerationActionType = ReportResolution | 'unsuspend' | 'verify_email' | 'social_post_restore' | 'social_post_remove' | 'staff_grant' | 'staff_revoke' | 'data_export' | 'sign_out_everywhere' | 'password_reset_sent' | 'staff_mfa_reset' | 'push_broadcast' | 'hazard_remove' | 'scenic_route_remove' | 'app_switch_on' | 'app_switch_off' | 'announcement_publish' | 'announcement_end' | 'scenic_route_edit' | 'hazard_expire' | 'app_setting_change' | 'social_brand_change';
+export type ModerationActionType = ReportResolution | 'unsuspend' | 'verify_email' | 'social_post_restore' | 'social_post_remove' | 'staff_grant' | 'staff_revoke' | 'data_export' | 'sign_out_everywhere' | 'password_reset_sent' | 'staff_mfa_reset' | 'push_broadcast' | 'hazard_remove' | 'scenic_route_remove' | 'app_switch_on' | 'app_switch_off' | 'announcement_publish' | 'announcement_end' | 'scenic_route_edit' | 'hazard_expire' | 'app_setting_change' | 'social_brand_change' | 'account_delete' | 'appeal_decision';
 export const MAX_MODERATION_NOTE_LENGTH = 1000;
 
 export interface QueuedSafetyReport extends SafetyReport {
@@ -38,6 +40,16 @@ export interface QueuedSafetyReport extends SafetyReport {
   /** Persistent assigned case owner, unlike the 30-minute quick claim. */
   assignedTo: string | null;
   assignedAt: number | null;
+  /** What a moderator needs without leaving the queue: who the reported
+   *  rider is, their history, and how often this reporter's reports hold up. */
+  context: {
+    reportedRiderJoinedAt: number | null;
+    reportedRiderVerified: boolean | null;
+    priorSuspensions: number;
+    staffNotes: number;
+    reporterReports: number;
+    reporterDismissed: number;
+  };
 }
 
 /** A moderator's claim on a report lapses after this long. */
@@ -126,6 +138,12 @@ interface QueuedReportRow {
   claimed_at: string | number | null;
   assigned_to: string | null;
   assigned_at: string | number | null;
+  reported_rider_joined_at?: string | number | null;
+  reported_rider_verified?: boolean | null;
+  prior_suspensions?: string | number;
+  staff_notes?: string | number;
+  reporter_reports?: string | number;
+  reporter_dismissed?: string | number;
 }
 
 function mapQueuedReport(row: QueuedReportRow): QueuedSafetyReport {
@@ -146,6 +164,14 @@ function mapQueuedReport(row: QueuedReportRow): QueuedSafetyReport {
     claimedAt: row.claimed_at === null || row.claimed_at === undefined ? null : Number(row.claimed_at),
     assignedTo: row.assigned_to ?? null,
     assignedAt: row.assigned_at === null || row.assigned_at === undefined ? null : Number(row.assigned_at),
+    context: {
+      reportedRiderJoinedAt: row.reported_rider_joined_at === null || row.reported_rider_joined_at === undefined ? null : Number(row.reported_rider_joined_at),
+      reportedRiderVerified: row.reported_rider_verified ?? null,
+      priorSuspensions: Number(row.prior_suspensions ?? 0),
+      staffNotes: Number(row.staff_notes ?? 0),
+      reporterReports: Number(row.reporter_reports ?? 0),
+      reporterDismissed: Number(row.reporter_dismissed ?? 0),
+    },
   };
 }
 
@@ -379,6 +405,14 @@ export class ModerationStore {
                 AS reports_against_rider,
               COALESCE(u.suspended_at IS NOT NULL, FALSE) AS reported_rider_suspended,
               u.suspended_until AS reported_rider_suspended_until,
+              (EXTRACT(EPOCH FROM u.created_at) * 1000)::bigint AS reported_rider_joined_at,
+              (u.email_verified_at IS NOT NULL) AS reported_rider_verified,
+              (SELECT count(*) FROM moderation_actions a
+                WHERE a.target_rider_id = report.reported_rider_id AND a.action = 'suspend') AS prior_suspensions,
+              (SELECT count(*) FROM rider_staff_notes n WHERE n.rider_id = report.reported_rider_id) AS staff_notes,
+              (SELECT count(*) FROM safety_reports mine WHERE mine.reporter_id = report.reporter_id) AS reporter_reports,
+              (SELECT count(*) FROM safety_reports mine
+                WHERE mine.reporter_id = report.reporter_id AND mine.status = 'dismissed') AS reporter_dismissed,
               CASE WHEN report.claimed_at > $3 THEN report.claimed_by END AS claimed_by,
               CASE WHEN report.claimed_at > $3 THEN report.claimed_at END AS claimed_at,
               report.assigned_to, report.assigned_at
@@ -410,6 +444,14 @@ export class ModerationStore {
                 AS reports_against_rider,
               COALESCE(u.suspended_at IS NOT NULL, FALSE) AS reported_rider_suspended,
               u.suspended_until AS reported_rider_suspended_until,
+              (EXTRACT(EPOCH FROM u.created_at) * 1000)::bigint AS reported_rider_joined_at,
+              (u.email_verified_at IS NOT NULL) AS reported_rider_verified,
+              (SELECT count(*) FROM moderation_actions a
+                WHERE a.target_rider_id = report.reported_rider_id AND a.action = 'suspend') AS prior_suspensions,
+              (SELECT count(*) FROM rider_staff_notes n WHERE n.rider_id = report.reported_rider_id) AS staff_notes,
+              (SELECT count(*) FROM safety_reports mine WHERE mine.reporter_id = report.reporter_id) AS reporter_reports,
+              (SELECT count(*) FROM safety_reports mine
+                WHERE mine.reporter_id = report.reporter_id AND mine.status = 'dismissed') AS reporter_dismissed,
               CASE WHEN report.claimed_at > $2 THEN report.claimed_by END AS claimed_by,
               CASE WHEN report.claimed_at > $2 THEN report.claimed_at END AS claimed_at,
               report.assigned_to, report.assigned_at
@@ -542,10 +584,10 @@ export class ModerationStore {
   }
 
   /** Suspends a rider without a report (what staff saw elsewhere), closing open reports against them. */
-  async suspendRider(riderId: string, moderatorId: string, note: string, until: number | null, now = Date.now()): Promise<SuspendResult> {
+  async suspendRider(riderId: string, moderatorId: string, note: string, until: number | null, now = Date.now(), details?: RiderDecisionDetails): Promise<SuspendResult> {
     await ensureMigrated();
     return withTransaction(async (client) => {
-      const current = await client.query<{ suspended_at: string | null }>('SELECT suspended_at FROM users WHERE id = $1', [riderId]);
+      const current = await client.query<{ suspended_at: string | null }>('SELECT suspended_at FROM users WHERE id = $1 FOR UPDATE', [riderId]);
       if (current.rows[0] && current.rows[0].suspended_at !== null) return { ok: false, error: 'already_suspended' };
       const refused = await this.applySuspension(client, riderId, moderatorId, now, until);
       if (refused) return { ok: false, error: refused };
@@ -555,6 +597,9 @@ export class ModerationStore {
         [riderId, now, moderatorId],
       );
       const action = await this.recordAction(client, moderatorId, riderId, null, 'suspend', suspensionNote(note, until), now);
+      await recordRestrictionNotice(client, { riderId, actionId: action.id, kind: 'account_suspended',
+        scope: 'account', source: 'staff', until, now, details, category: 'OTHER_VIOLATION_TC' });
+      await recordReporterOutcomes(client, resolved.rows.map((row) => row.id), action.id, 'action_taken', now);
       return { ok: true, action, resolvedReportIds: resolved.rows.map((row) => row.id).sort() };
     });
   }
@@ -564,7 +609,7 @@ export class ModerationStore {
     await ensureMigrated();
     return withTransaction(async (client) => {
       const { rows } = await client.query<{ id: string }>(
-        `UPDATE users SET suspended_at = NULL, suspended_until = NULL
+        `UPDATE users SET suspended_at = NULL, suspended_until = NULL, active_suspension_notice_id = NULL
          WHERE suspended_until IS NOT NULL AND suspended_until <= $1 RETURNING id`,
         [now],
       );
@@ -644,11 +689,12 @@ export class ModerationStore {
     note: string,
     now = Date.now(),
     suspendUntil: number | null = null,
+    details?: RiderDecisionDetails,
   ): Promise<ResolveReportResult> {
     await ensureMigrated();
     return withTransaction(async (client) => {
-      const { rows } = await client.query<{ reported_rider_id: string; status: ReportStatus }>(
-        'SELECT reported_rider_id, status FROM safety_reports WHERE id = $1 FOR UPDATE',
+      const { rows } = await client.query<{ reported_rider_id: string; status: ReportStatus; reason: ReportReason }>(
+        'SELECT reported_rider_id, status, reason FROM safety_reports WHERE id = $1 FOR UPDATE',
         [reportId],
       );
       const report = rows[0];
@@ -673,6 +719,13 @@ export class ModerationStore {
         resolution === 'suspend' ? [reportId, now, moderatorId, targetRiderId] : [reportId, now, moderatorId],
       );
       const action = await this.recordAction(client, moderatorId, targetRiderId, reportId, resolution, resolution === 'suspend' ? suspensionNote(note, suspendUntil) : note, now);
+      if (resolution === 'suspend') {
+        await recordRestrictionNotice(client, { riderId: targetRiderId, actionId: action.id,
+          kind: 'account_suspended', scope: 'account', source: 'report', until: suspendUntil,
+          now, details, category: REASON_CATEGORY[report.reason] });
+      }
+      await recordReporterOutcomes(client, resolved.rows.map((row) => row.id), action.id,
+        resolution === 'suspend' ? 'action_taken' : 'no_action', now);
       return { ok: true, action, resolvedReportIds: resolved.rows.map((row) => row.id).sort() };
     });
   }
@@ -690,8 +743,10 @@ export class ModerationStore {
       if (rows[0].suspended_at === null) {
         return { ok: false, error: 'not_suspended' };
       }
-      await client.query('UPDATE users SET suspended_at = NULL, suspended_until = NULL WHERE id = $1', [riderId]);
+      await client.query('UPDATE users SET suspended_at = NULL, suspended_until = NULL, active_suspension_notice_id = NULL WHERE id = $1', [riderId]);
       const action = await this.recordAction(client, moderatorId, riderId, null, 'unsuspend', note, now);
+      await recordRestrictionNotice(client, { riderId, actionId: action.id,
+        kind: 'account_reinstated', scope: 'account', source: 'staff', now });
       return { ok: true, action };
     });
   }
@@ -811,9 +866,20 @@ export class ModerationStore {
   }
 
   /** Records that staff exported a rider's data, and why. */
-  async recordDataExport(riderId: string, staffId: string, note: string, now = Date.now()): Promise<ModerationAction> {
+  /** Logs an admin deleting a rider's account, on the deletion's own transaction. */
+  async recordAccountDeletion(client: PoolClient, staffId: string, riderId: string, note: string, now = Date.now()): Promise<ModerationAction> {
+    return this.recordAction(client, staffId, riderId, null, 'account_delete', note, now);
+  }
+
+  /** Logs a staff data export; `alongside` writes related rows in the same transaction. */
+  async recordDataExport(riderId: string, staffId: string, note: string, now = Date.now(),
+    alongside?: (client: PoolClient, actionId: string) => Promise<void>): Promise<ModerationAction> {
     await ensureMigrated();
-    return withTransaction((client) => this.recordAction(client, staffId, riderId, null, 'data_export', note, now));
+    return withTransaction(async (client) => {
+      const action = await this.recordAction(client, staffId, riderId, null, 'data_export', note, now);
+      await alongside?.(client, action.id);
+      return action;
+    });
   }
 
   /** The moderation audit log, newest first, optionally for one rider. */

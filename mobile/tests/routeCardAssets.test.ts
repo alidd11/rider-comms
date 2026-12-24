@@ -23,7 +23,7 @@ function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-test('bundles one synchronized local card image for every curated route', async () => {
+test('bundles one local card image for every curated route', async () => {
   const manifest = JSON.parse(
     await readFile(new URL('ROUTE_CARD_ASSETS.json', repoRoot), 'utf8'),
   ) as RouteCardManifest;
@@ -46,14 +46,8 @@ test('bundles one synchronized local card image for every curated route', async 
     const nativeBytes = await readFile(
       new URL(`mobile/assets/routes/cards/${entry.file}`, repoRoot),
     );
-    const pwaBytes = await readFile(
-      new URL(`docs/assets/routes/cards/${entry.file}`, repoRoot),
-    );
 
     assert.equal(nativeBytes.length, entry.bytes);
-    assert.equal(pwaBytes.length, entry.bytes);
     assert.equal(sha256(nativeBytes), entry.sha256);
-    assert.equal(sha256(pwaBytes), entry.sha256);
-    assert.deepEqual(nativeBytes, pwaBytes);
   }
 });

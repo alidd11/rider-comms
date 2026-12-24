@@ -1,15 +1,18 @@
 import * as React from 'react';
+import { RiderActionGlow, RiderStatusBanner, type RiderStatusTone } from '../components/RiderStatusBanner';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { listSignature, useListLayoutAnimation } from '../components/useListLayoutAnimation';
-import { View, Text, TextInput, Pressable, ScrollView, Alert, ActivityIndicator, Modal, Linking, RefreshControl, Share, Animated } from 'react-native';
+import { Platform, View, Text, TextInput, Pressable, Alert, ActivityIndicator, Modal, Linking, Animated, type ScrollViewInstance } from 'react-native';
+import { shareRiderId, toggleRideLocationSharing } from '../friends/profileActions';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons } from '@expo/vector-icons';
-import { CommonActions, useNavigation, useRoute } from '@react-navigation/native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { CommonActions, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { FriendActivity, FriendRequest, FriendSummary } from '@rider-comms/shared';
 import type { RootStackParamList, TabParamList } from '../navigation';
-import { colors, spacing, elevation, pressedFeedback } from '../theme';
+import { colors, spacing, pressedFeedback } from '../theme';
 import { useSettings } from '../settings/SettingsContext';
 import { FriendInviteCard } from '../components/FriendInviteCard';
 import { styles } from './FriendsScreen.styles';
@@ -19,6 +22,7 @@ import { DEFAULT_AVATAR_ID } from '../settings/avatars';
 import { RideBar } from '../ride/RideBar';
 import { useRide } from '../ride/RideContext';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { FriendsListScroll, FriendsSearchTools } from './FriendsListChrome';
 import { RiderAvatar } from '../components/RiderAvatar';
 import { openRiderSafetyMenu } from '../safety/riderSafetyActions';
 import type { PublicRiderProfile, RideMemberLocation } from '../api/client';
@@ -27,61 +31,67 @@ import { SHEET_GRAB_ZONE, useDragToDismiss } from '../components/useDragToDismis
 
 const FRIEND_RIDE_LOCATION_STALE_MS = 20_000;
 
-function YourRiderIdCard(): React.JSX.Element {
+function FriendIdentityCard({ allowShare = false }: { allowShare?: boolean }): React.JSX.Element {
   const { riderId } = useAuth();
-  const [copied, setCopied] = React.useState(false);
-  const copiedTimeout = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (copiedTimeout.current) clearTimeout(copiedTimeout.current);
-    };
-  }, []);
-
-  const handleCopy = React.useCallback(async () => {
-    if (!riderId) return;
-    await Clipboard.setStringAsync(riderId);
-    setCopied(true);
-    if (copiedTimeout.current) clearTimeout(copiedTimeout.current);
-    copiedTimeout.current = setTimeout(() => setCopied(false), 2000);
-  }, [riderId]);
-
+  const { handle, displayName } = useSettings();
+  const [feedback, setFeedback] = React.useState<{ label: string; copied: boolean } | null>(null);
+  const copying = React.useRef(false);
+  const copy = async (label: string, value: string) => {
+    if (copying.current) return;
+    copying.current = true;
+    setFeedback(null);
+    try {
+      setFeedback({ label, copied: await Clipboard.setStringAsync(value) });
+    } catch {
+      setFeedback({ label, copied: false });
+    } finally {
+      copying.current = false;
+    }
+  };
+  const identities = [
+    { label: 'handle', value: handle },
+    { label: 'rider ID', value: riderId },
+  ];
   return (
-    <View style={[styles.section, elevation.raised, styles.yourIdCard]}>
-      <View style={styles.yourIdRow}>
-        <View style={styles.yourIdBadge}>
-          <Ionicons name="person-circle-outline" size={20} color={colors.accent} />
+    <View style={styles.yourIdCard}>
+      {identities.map(({ label, value }) => value ? (
+        <View key={label} style={styles.yourIdRow}>
+          <View style={styles.yourIdInfo}>
+            <Text style={styles.yourIdLabel}>Your {label}</Text>
+            <Text style={styles.yourIdValue} selectable>{value}</Text>
+          </View>
+          <Pressable
+            style={({ pressed }) => [styles.yourIdCopyButton, pressed && pressedFeedback]}
+            onPress={() => void copy(label, value)}
+            accessibilityRole="button"
+            accessibilityLabel={`Copy ${label}`}
+          >
+            {feedback?.label === label ? (
+              <RiderActionGlow tone={feedback.copied ? 'positive' : 'error'} testID={`friend-copy-${label === 'handle' ? 'handle' : 'rider-id'}-glow`} />
+            ) : null}
+            <Ionicons name={feedback?.label === label && feedback.copied ? 'checkmark' : 'copy-outline'} size={18} color={colors.accent} />
+          </Pressable>
+          {allowShare && label === 'rider ID' ? (
+            <Pressable style={({ pressed }) => [styles.yourIdCopyButton, pressed && pressedFeedback]}
+              onPress={() => void shareRiderId(displayName ?? 'Rider', value)}
+              accessibilityRole="button" accessibilityLabel="Share my Rider ID">
+              <Ionicons name="share-outline" size={18} color={colors.accent} />
+            </Pressable>
+          ) : null}
         </View>
-        <View style={styles.yourIdInfo}>
-          <Text style={styles.yourIdLabel}>Your rider ID</Text>
-          <Text style={styles.yourIdValue} selectable>
-            {riderId}
-          </Text>
-        </View>
-        <Pressable
-          style={({ pressed }) => [styles.yourIdCopyButton, pressed && pressedFeedback]}
-          hitSlop={6}
-          onPress={() => void handleCopy()}
-          accessibilityRole="button"
-          accessibilityLabel="Copy rider ID"
-        >
-          <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={18} color={copied ? colors.success : colors.accent} />
-        </Pressable>
-      </View>
-      {copied ? (
-        <Text style={styles.addInlineSuccess}>Copied to clipboard</Text>
-      ) : (
-        <Text style={styles.addCaption}>
-          Share this with a friend so they can add you back.
-        </Text>
-      )}
+      ) : null)}
+      {feedback ? (
+        <RiderStatusBanner tone={feedback.copied ? 'positive' : 'error'}
+          message={feedback.copied ? `Copied your ${feedback.label}` : `Couldn’t copy your ${feedback.label}. The text can still be selected.`} />
+      ) : null}
     </View>
   );
 }
 
-function AddFriendCard(): React.JSX.Element {
+function AddFriendCard({ children }: React.PropsWithChildren): React.JSX.Element {
   const { sendRequest } = useFriends();
   const [riderId, setRiderId] = React.useState('');
+  const sendingRef = React.useRef(false);
   const [sending, setSending] = React.useState(false);
   const [inlineError, setInlineError] = React.useState<string | null>(null);
   const [sentConfirmation, setSentConfirmation] = React.useState(false);
@@ -96,21 +106,23 @@ function AddFriendCard(): React.JSX.Element {
   const canSubmit = riderId.trim().replace(/^@+/, '').length > 0 && !sending;
 
   const handleChangeText = React.useCallback((text: string) => {
-    // The @ is rendered as a fixed prefix, so avoid showing it twice when a
-    // rider types or pastes a conventional @handle.
-    setRiderId(text.replace(/^@+/, ''));
+    setRiderId(text);
+    setSentConfirmation(false);
     setInlineError(null);
   }, []);
 
   const handleSend = React.useCallback(async () => {
-    const entered = riderId.trim().replace(/^@+/, '');
-    if (!entered) return;
-    // Handles are stored with an @ prefix; Rider IDs are opaque values such
-    // as rider_123 and must remain unmodified.
-    const target = entered.startsWith('rider_') ? entered : `@${entered}`;
+    const raw = riderId.trim();
+    const entered = raw.replace(/^@+/, '');
+    if (!entered || sendingRef.current) return;
+    sendingRef.current = true;
+    // An explicit @ denotes a handle, even when the handle starts with
+    // rider_. Keep an unprefixed Rider ID intact.
+    const target = !raw.startsWith('@') && entered.startsWith('rider_') ? entered : `@${entered}`;
     setSending(true);
     setInlineError(null);
     setSentConfirmation(false);
+    if (confirmationTimeout.current) clearTimeout(confirmationTimeout.current);
     try {
       await sendRequest(target);
       setRiderId('');
@@ -119,23 +131,25 @@ function AddFriendCard(): React.JSX.Element {
     } catch (err) {
       setInlineError(err instanceof Error ? err.message : 'Couldn’t send that friend request.');
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }, [riderId, sendRequest]);
 
   return (
-    <View style={[styles.section, elevation.raised, styles.addCard]}>
+    <View style={styles.addCard}>
+      {children ? <Text accessibilityRole="header" style={styles.networkSectionLabel}>Add Rider</Text> : null}
       <View style={styles.addRow}>
         <View style={styles.addInputShell}>
-          <Text style={styles.addInputPrefix} accessible={false}>@</Text>
           <TextInput
             style={styles.addInput}
             accessibilityLabel="Friend handle or Rider ID"
-            accessibilityHint="Enter a handle without the at sign, or paste a Rider ID"
-            placeholder="handle or Rider ID"
+            accessibilityHint="Enter their handle or paste their Rider ID"
+            placeholder="@handle or Rider ID"
             placeholderTextColor={colors.textMuted}
             autoCapitalize="none"
             autoCorrect={false}
+            editable={!sending}
             value={riderId}
             onChangeText={handleChangeText}
             onSubmitEditing={handleSend}
@@ -152,24 +166,25 @@ function AddFriendCard(): React.JSX.Element {
           disabled={!canSubmit}
           accessibilityRole="button"
           accessibilityLabel="Send friend request"
-          accessibilityState={{ disabled: !canSubmit }}
+          accessibilityState={{ disabled: !canSubmit, busy: sending }}
         >
           {sending ? (
-            <ActivityIndicator color={colors.accentText} size="small" />
+            <View style={styles.addSending}><ActivityIndicator color={colors.accentText} size="small" /><Text style={styles.addButtonLabel}>Sending…</Text></View>
           ) : (
-            <Ionicons name="paper-plane" size={18} color={colors.accentText} />
+            <Text style={styles.addButtonLabel}>Send request</Text>
           )}
         </Pressable>
       </View>
       {inlineError ? (
-        <Text style={styles.addInlineError}>{inlineError}</Text>
+        <RiderStatusBanner tone="error" message={inlineError} />
       ) : sentConfirmation ? (
-        <Text style={styles.addInlineSuccess}>Request sent</Text>
+        <RiderStatusBanner tone="positive" message="Request sent" />
       ) : (
         <Text style={styles.addCaption}>
-          Enter an exact handle or complete Rider ID to send a private request.
+          Use their exact handle or Rider ID.
         </Text>
       )}
+      {children}
     </View>
   );
 }
@@ -178,12 +193,16 @@ function RequestRow({ request, profile }: { request: FriendRequest; profile?: Fr
   const { accept, decline, refresh } = useFriends();
   const { client } = useAuth();
   const [resolving, setResolving] = React.useState<'accept' | 'decline' | null>(null);
+  const resolvingRef = React.useRef(false);
   const resolve = async (action: 'accept' | 'decline') => {
+    if (resolvingRef.current) return;
+    resolvingRef.current = true;
     setResolving(action);
     try {
       if (action === 'accept') await accept(request.id);
       else await decline(request.id);
     } finally {
+      resolvingRef.current = false;
       setResolving(null);
     }
   };
@@ -203,10 +222,10 @@ function RequestRow({ request, profile }: { request: FriendRequest; profile?: Fr
       >
         <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
       </Pressable>
-      <Pressable accessibilityRole="button" style={({ pressed }) => [styles.requestDecline, pressed && pressedFeedback]} onPress={() => void resolve('decline')} disabled={resolving !== null} accessibilityLabel={`Decline request from ${profile?.displayName ?? 'rider'}`} hitSlop={8}>
+      <Pressable accessibilityRole="button" style={({ pressed }) => [styles.requestDecline, pressed && pressedFeedback]} onPress={() => void resolve('decline')} disabled={resolving !== null} accessibilityState={{ disabled: resolving !== null, busy: resolving === 'decline' }} accessibilityLabel={`Decline request from ${profile?.displayName ?? 'rider'}`} hitSlop={8}>
         {resolving === 'decline' ? <ActivityIndicator color={colors.danger} size="small" /> : <Ionicons name="close" size={20} color={colors.danger} />}
       </Pressable>
-      <Pressable accessibilityRole="button" style={({ pressed }) => [styles.requestAccept, pressed && pressedFeedback]} onPress={() => void resolve('accept')} disabled={resolving !== null} accessibilityLabel={`Accept request from ${profile?.displayName ?? 'rider'}`} hitSlop={8}>
+      <Pressable accessibilityRole="button" style={({ pressed }) => [styles.requestAccept, pressed && pressedFeedback]} onPress={() => void resolve('accept')} disabled={resolving !== null} accessibilityState={{ disabled: resolving !== null, busy: resolving === 'accept' }} accessibilityLabel={`Accept request from ${profile?.displayName ?? 'rider'}`} hitSlop={8}>
         {resolving === 'accept' ? <ActivityIndicator color={colors.accentText} size="small" /> : <Ionicons name="checkmark" size={20} color={colors.accentText} />}
       </Pressable>
     </View>
@@ -216,9 +235,12 @@ function RequestRow({ request, profile }: { request: FriendRequest; profile?: Fr
 function OutgoingRequestRow({ request, profile }: { request: FriendRequest; profile?: FriendSummary }): React.JSX.Element {
   const { cancel } = useFriends();
   const [cancelling, setCancelling] = React.useState(false);
+  const cancellingRef = React.useRef(false);
   const handleCancel = async () => {
+    if (cancellingRef.current) return;
+    cancellingRef.current = true;
     setCancelling(true);
-    try { await cancel(request.id); } finally { setCancelling(false); }
+    try { await cancel(request.id); } finally { cancellingRef.current = false; setCancelling(false); }
   };
   return (
     <View style={styles.requestRow}>
@@ -227,7 +249,7 @@ function OutgoingRequestRow({ request, profile }: { request: FriendRequest; prof
         <Text style={styles.requestName}>{profile?.displayName ?? 'Pending request'}</Text>
         <Text style={styles.requestHandle}>{profile?.handle ?? request.toRiderId}</Text>
       </View>
-      <Pressable accessibilityRole="button" style={({ pressed }) => [styles.cancelRequestButton, pressed && pressedFeedback]} onPress={() => void handleCancel()} disabled={cancelling} accessibilityLabel={`Cancel request to ${profile?.displayName ?? 'rider'}`}>
+      <Pressable accessibilityRole="button" style={({ pressed }) => [styles.cancelRequestButton, pressed && pressedFeedback]} onPress={() => void handleCancel()} disabled={cancelling} accessibilityState={{ disabled: cancelling, busy: cancelling }} accessibilityLabel={`Cancel request to ${profile?.displayName ?? 'rider'}`}>
         {cancelling ? <ActivityIndicator color={colors.textMuted} size="small" /> : <Text style={styles.cancelRequestText}>Cancel</Text>}
       </Pressable>
     </View>
@@ -313,7 +335,20 @@ function FriendProfileModal({
   const [error, setError] = React.useState<string | null>(null);
   const [locationShareBusy, setLocationShareBusy] = React.useState(false);
 
+  const [feedback, setFeedback] = React.useState<{
+    control: 'report' | 'instagram' | 'tiktok'; tone: RiderStatusTone; message: string;
+  } | null>(null);
+  const feedbackEpoch = React.useRef(0);
+  const reportPending = React.useRef<symbol | null>(null);
   const friendRiderId = friend?.riderId;
+  const discardFeedback = React.useCallback(() => {
+    feedbackEpoch.current++;
+    reportPending.current = null;
+  }, []);
+  React.useLayoutEffect(() => {
+    setFeedback(null);
+    return discardFeedback;
+  }, [client, discardFeedback, friendRiderId, profileRevision]);
   React.useEffect(() => {
     if (!friendRiderId) {
       setProfile(null);
@@ -336,13 +371,31 @@ function FriendProfileModal({
   if (!friend) return <></>;
   const activityCopy = activityLabel(activity);
   const sharedProfileCount = Number(Boolean(profile?.instagramUsername)) + Number(Boolean(profile?.tiktokUsername));
-  const openSocial = (url: string) => {
-    void Linking.openURL(url).catch(() => Alert.alert('Couldn’t open link', 'This profile link couldn’t be opened.'));
+  const openSocial = (control: 'instagram' | 'tiktok', url: string) => {
+    const request = ++feedbackEpoch.current;
+    setFeedback(null);
+    void Linking.openURL(url).catch(() => {
+      const message = 'This profile link couldn’t be opened.';
+      if (Platform.OS !== 'ios') Alert.alert('Couldn’t open link', message);
+      else if (request === feedbackEpoch.current) setFeedback({ control, tone: 'error', message });
+    });
   };
   const report = (reason: 'harassment' | 'unsafe' | 'spam') => {
+    const ios = Platform.OS === 'ios';
+    if (ios && reportPending.current) return;
+    const operation = Symbol('profile-report');
+    if (ios) reportPending.current = operation;
+    const request = ++feedbackEpoch.current;
+    setFeedback(null);
+    const show = (tone: RiderStatusTone, title: string, message: string) => {
+      if (!ios) Alert.alert(title, message);
+      else if (request === feedbackEpoch.current) setFeedback({ control: 'report', tone, message });
+    };
+    if (ios) show('warning', '', 'Sending your report…');
     void client.reportRider(friend.riderId, reason, 'Reported from the friend profile')
-      .then(() => Alert.alert('Report received', 'Thank you. Our team reviews reports within 24 hours and acts on anything that breaks the Community Guidelines.'))
-      .catch(() => Alert.alert('Couldn’t send report', 'Try again when you have a connection.'));
+      .then(() => show('positive', 'Report received', 'Thank you. Our team reviews reports within 24 hours and acts on anything that breaks the Community Guidelines.'))
+      .catch(() => show('error', 'Couldn’t send report', ios ? 'Couldn’t send your report. Try again when you have a connection.' : 'Try again when you have a connection.'))
+      .finally(() => { if (reportPending.current === operation) reportPending.current = null; });
   };
   const confirmRemove = () => Alert.alert('Remove friend?', `${friend.displayName} will be removed from your friends list.`, [
     { text: 'Cancel', style: 'cancel' },
@@ -360,7 +413,7 @@ function FriendProfileModal({
   ]);
   const safetyActions = () => Alert.alert('More actions', `Manage your connection with ${friend.displayName}.`, [
     { text: 'Share Rider ID', onPress: () => {
-      void Share.share({ message: `${profile?.displayName ?? friend.displayName} on Rider Comms: ${friend.riderId}` });
+      void shareRiderId(profile?.displayName ?? friend.displayName, friend.riderId);
     } },
     { text: 'Remove friend', onPress: confirmRemove },
     { text: 'Report rider', onPress: reportActions },
@@ -409,7 +462,11 @@ function FriendProfileModal({
           {profile?.bio ? <Text testID="friend-profile-bio" style={styles.profileBio}>{profile.bio}</Text> : null}
 
           {loading && <ActivityIndicator style={styles.profileLoader} color={colors.accent} />}
-          {error && <Text style={styles.profileError}>{error}</Text>}
+          {error && <RiderStatusBanner tone="error" message={error} />}
+          {feedback && <RiderStatusBanner tone={feedback.tone} message={feedback.message}
+            action={feedback.tone === 'warning' ? undefined : {
+              label: 'Dismiss profile message', text: 'Dismiss', onPress: () => setFeedback(null),
+            }} />}
 
           <View style={styles.profileActions}>
             <Pressable
@@ -421,42 +478,39 @@ function FriendProfileModal({
               accessibilityRole="button"
               accessibilityLabel="Message rider"
             >
-              <Ionicons name="chatbubble-outline" size={21} color={colors.accent} />
-              <Text style={styles.profileActionText}>Message</Text>
+              <RiderActionGlyph action="message" androidSize={21} color={colors.accent} />
+              {Platform.OS !== 'ios' && <Text style={styles.profileActionText}>Message</Text>}
             </Pressable>
-            <Pressable
-              style={({ pressed }) => [
-                styles.profileAction,
-                shareRideLocation && inActiveRide && styles.profileActionActive,
-                (!inActiveRide || locationShareBusy) && styles.profileActionDisabled,
-                pressed && inActiveRide && !locationShareBusy && styles.profileActionPressed,
-              ]}
-              onPress={() => {
-                if (!inActiveRide || locationShareBusy) return;
-                setLocationShareBusy(true);
-                void setRideLocationSharing(!shareRideLocation)
-                  .then((ok) => {
-                    if (!ok && !shareRideLocation) {
-                      Alert.alert('Location not shared', 'Couldn’t share your location with this ride. Check location permission and your connection.');
-                    }
-                  })
-                  .finally(() => setLocationShareBusy(false));
-              }}
-              disabled={!inActiveRide || locationShareBusy}
-              accessibilityRole="button"
-              accessibilityLabel={
-                !inActiveRide
-                  ? 'Share location unavailable outside a shared group ride'
-                  : shareRideLocation
-                    ? 'Stop sharing your location with the group ride'
-                    : 'Share your location with the group ride'
-              }
-              accessibilityState={{ disabled: !inActiveRide || locationShareBusy, selected: shareRideLocation && inActiveRide }}
-              accessibilityHint={inActiveRide ? 'Shares your location with everyone in your current group ride, not just this rider.' : 'Available when you are in the same group ride.'}
-            >
-              <Ionicons name="navigate-outline" size={21} color={inActiveRide ? colors.accent : colors.textMuted} />
-              <Text style={styles.profileActionText}>{inActiveRide && shareRideLocation ? 'Sharing location' : 'Share location'}</Text>
-            </Pressable>
+            {Platform.OS !== 'ios' ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.profileAction,
+                  shareRideLocation && inActiveRide && styles.profileActionActive,
+                  (!inActiveRide || locationShareBusy) && styles.profileActionDisabled,
+                  pressed && inActiveRide && !locationShareBusy && styles.profileActionPressed,
+                ]}
+                onPress={() => {
+                  if (!inActiveRide || locationShareBusy) return;
+                  setLocationShareBusy(true);
+                  void toggleRideLocationSharing(shareRideLocation, setRideLocationSharing)
+                    .finally(() => setLocationShareBusy(false));
+                }}
+                disabled={!inActiveRide || locationShareBusy}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  !inActiveRide
+                    ? 'Share location unavailable outside a shared group ride'
+                    : shareRideLocation
+                      ? 'Stop sharing your location with the group ride'
+                      : 'Share your location with the group ride'
+                }
+                accessibilityState={{ disabled: !inActiveRide || locationShareBusy, selected: shareRideLocation && inActiveRide }}
+                accessibilityHint={inActiveRide ? 'Shares your location with everyone in your current group ride, not just this rider.' : 'Available when you are in the same group ride.'}
+              >
+                <Ionicons name="navigate-outline" size={21} color={inActiveRide ? colors.accent : colors.textMuted} />
+                <Text style={styles.profileActionText}>{inActiveRide && shareRideLocation ? 'Sharing location' : 'Share location'}</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               style={({ pressed }) => [styles.profileAction, !rideLocation && styles.profileActionDisabled, pressed && rideLocation && styles.profileActionPressed]}
               onPress={viewOnMap}
@@ -465,8 +519,8 @@ function FriendProfileModal({
               accessibilityLabel={rideLocation ? 'View rider on map' : 'Rider location not shared'}
               accessibilityState={{ disabled: !rideLocation }}
             >
-              <Ionicons name="location-outline" size={21} color={rideLocation ? colors.accent : colors.textMuted} />
-              <Text style={styles.profileActionText}>Map</Text>
+              <RiderActionGlyph action="location" androidSize={21} color={rideLocation ? colors.accent : colors.textMuted} />
+              {Platform.OS !== 'ios' && <Text style={styles.profileActionText}>Map</Text>}
             </Pressable>
             <Pressable
               style={({ pressed }) => [styles.profileAction, pressed && styles.profileActionPressed]}
@@ -474,8 +528,9 @@ function FriendProfileModal({
               accessibilityRole="button"
               accessibilityLabel="More rider actions"
             >
-              <Ionicons name="ellipsis-horizontal" size={22} color={colors.textSecondary} />
-              <Text style={styles.profileActionText}>More</Text>
+              <RiderActionGlyph action="more" color={colors.textSecondary} />
+              {feedback?.control === 'report' && <RiderActionGlow tone={feedback.tone} testID="friend-profile-report-glow" />}
+              {Platform.OS !== 'ios' && <Text style={styles.profileActionText}>More</Text>}
             </Pressable>
           </View>
 
@@ -508,14 +563,16 @@ function FriendProfileModal({
               <Text style={styles.profileSectionLabel}>Shared profiles</Text>
               <View style={styles.socialList}>
                 {profile.instagramUsername ? (
-                  <Pressable accessibilityRole="link" style={({ pressed }) => [styles.socialRow, pressed && pressedFeedback]} onPress={() => openSocial(`https://www.instagram.com/${encodeURIComponent(profile.instagramUsername)}/`)}>
+                  <Pressable accessibilityRole="link" style={({ pressed }) => [styles.socialRow, pressed && pressedFeedback]} accessibilityLabel={`Instagram profile @${profile.instagramUsername}`} onPress={() => openSocial('instagram', `https://www.instagram.com/${encodeURIComponent(profile.instagramUsername)}/`)}>
+                    {feedback?.control === 'instagram' && <RiderActionGlow tone={feedback.tone} testID="friend-profile-instagram-glow" />}
                     <Ionicons name="logo-instagram" size={20} color={colors.textPrimary} />
                     <Text style={styles.socialText}>@{profile.instagramUsername}</Text>
                     <Ionicons name="open-outline" size={18} color={colors.textMuted} />
                   </Pressable>
                 ) : null}
                 {profile.tiktokUsername ? (
-                  <Pressable accessibilityRole="link" style={({ pressed }) => [styles.socialRow, pressed && pressedFeedback]} onPress={() => openSocial(`https://www.tiktok.com/@${encodeURIComponent(profile.tiktokUsername)}`)}>
+                  <Pressable accessibilityRole="link" style={({ pressed }) => [styles.socialRow, pressed && pressedFeedback]} accessibilityLabel={`TikTok profile @${profile.tiktokUsername}`} onPress={() => openSocial('tiktok', `https://www.tiktok.com/@${encodeURIComponent(profile.tiktokUsername)}`)}>
+                    {feedback?.control === 'tiktok' && <RiderActionGlow tone={feedback.tone} testID="friend-profile-tiktok-glow" />}
                     <Ionicons name="logo-tiktok" size={20} color={colors.textPrimary} />
                     <Text style={styles.socialText}>@{profile.tiktokUsername}</Text>
                     <Ionicons name="open-outline" size={18} color={colors.textMuted} />
@@ -546,12 +603,21 @@ export function FriendsScreen(): React.JSX.Element {
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<TabParamList, 'Friends'>>();
   const openedFromMenu = route.params?.fromMenu === true;
-  const { friends, incomingRequests, outgoingRequests, requestProfiles, activityByRider, conversations, friendProfileRevision, loading, error, refresh } = useFriends();
+  const { friends, incomingRequests, outgoingRequests, requestProfiles, activityByRider, conversations, friendProfileRevision, loading, error, refresh, setPresenceScreenVisible } = useFriends();
+  useFocusEffect(React.useCallback(() => {
+    setPresenceScreenVisible(true);
+    return () => setPresenceScreenVisible(false);
+  }, [setPresenceScreenVisible]));
   const insets = useSafeAreaInsets();
   const { roster, rideLocations, shareRideLocation, setRideLocationSharing } = useRide();
   const [query, setQuery] = React.useState('');
   const [selectedProfile, setSelectedProfile] = React.useState<FriendSummary | null>(null);
   const [addOpen, setAddOpen] = React.useState(false);
+  const list = React.useRef<ScrollViewInstance>(null);
+  const openAdd = () => {
+    list.current?.scrollTo({ y: 0, animated: false });
+    setAddOpen(true);
+  };
   const { handle: myHandle } = useSettings();
   // Pending requests already fill the screen; the "build your circle"
   // prompt is for a genuinely empty list (and a search still says so).
@@ -589,10 +655,7 @@ export function FriendsScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg }]}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} tintColor={colors.accent} />}
-      >
+      <View style={[styles.fixedChrome, { paddingTop: insets.top + spacing.md }]}>
         <ScreenHeader
           title="Friends"
           onBack={() => {
@@ -604,54 +667,24 @@ export function FriendsScreen(): React.JSX.Element {
             }
           }}
           backLabel={openedFromMenu ? 'Back to menu' : 'Back to map'}
-          action={(
-            <Pressable
-              style={({ pressed }) => [styles.headerAdd, addOpen && styles.headerAddActive, pressed && styles.headerAddPressed]}
-              onPress={() => setAddOpen((value) => !value)}
-              accessibilityRole="button"
-              accessibilityLabel={addOpen ? 'Close add friend' : 'Add friend'}
-            >
-              <Ionicons name={addOpen ? 'close' : 'person-add-outline'} size={21} color={addOpen ? colors.accentText : colors.textPrimary} />
-            </Pressable>
-          )}
+          backTestID={openedFromMenu ? 'friends-back-to-menu' : undefined}
         />
 
-        <View style={styles.friendSearchRow}>
-          <Ionicons name="search" size={19} color={colors.textMuted} />
-          <TextInput
-            style={styles.friendSearchInput}
-            accessibilityLabel="Search friends"
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search friends"
-            placeholderTextColor={colors.textMuted}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          {query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} hitSlop={8}><Ionicons name="close-circle" size={19} color={colors.textMuted} /></Pressable> : null}
-        </View>
-
+        <FriendsSearchTools query={query} onChangeQuery={setQuery} addOpen={addOpen}
+          onToggleAdd={() => addOpen ? setAddOpen(false) : openAdd()} />
+      </View>
+      <FriendsListScroll scrollRef={list} loading={loading} onRefresh={() => void refresh()}>
         {addOpen ? (
-          <View style={styles.addPanel}>
-            <AddFriendCard />
-            <YourRiderIdCard />
+          <View style={[styles.section, styles.addPanel]}>
+            {Platform.OS === 'ios'
+              ? <AddFriendCard><FriendIdentityCard allowShare /></AddFriendCard>
+              : <><AddFriendCard /><FriendIdentityCard /></>}
           </View>
         ) : null}
 
         {error && (
-          <View style={styles.errorBox} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-            <Ionicons name="alert-circle" size={18} color={colors.danger} />
-            <Text style={styles.errorText}>{error}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Retry loading friends"
-              accessibilityHint="Reloads your friends and pending requests"
-              onPress={() => void refresh()}
-              hitSlop={8}
-            >
-              <Text style={styles.retryText}>Retry</Text>
-            </Pressable>
-          </View>
+          <RiderStatusBanner tone="error" message={error}
+            action={{ label: 'Retry loading friends', text: 'Retry', onPress: () => void refresh() }} />
         )}
 
         {incomingRequests.length > 0 && (
@@ -682,7 +715,7 @@ export function FriendsScreen(): React.JSX.Element {
           <View style={styles.emptyState}>
             <Ionicons name="people-outline" size={28} color={colors.textMuted} />
             <Text style={styles.emptyTitle}>No friends yet</Text>
-            <Text style={styles.emptyText}>Use the add button above to connect by handle or Rider ID.</Text>
+            <Text style={styles.emptyText}>Connect with a rider using their handle or Rider ID.</Text>
           </View>
         ) : filteredFriends.length === 0 ? (
           <View style={styles.emptyState}>
@@ -711,10 +744,10 @@ export function FriendsScreen(): React.JSX.Element {
           </View>
         )}
         {/* A short list leaves the screen bare: offer a way to grow it (PWA: #friendInvite). */}
-        {friends.length > 0 && friends.length < 4 && !query.trim() ? (
-          <FriendInviteCard handle={myHandle} onAdd={() => setAddOpen(true)} />
+        {Platform.OS !== 'ios' && friends.length > 0 && friends.length < 4 && !query.trim() ? (
+          <FriendInviteCard handle={myHandle} onAdd={openAdd} />
         ) : null}
-      </ScrollView>
+      </FriendsListScroll>
 
       <View style={{ paddingBottom: insets.bottom }}>
         <RideBar />

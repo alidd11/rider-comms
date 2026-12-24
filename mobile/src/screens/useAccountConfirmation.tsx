@@ -20,14 +20,25 @@ export function useAccountConfirmation(
   const confirmationRequest = React.useRef(0);
   const currentApple = React.useRef<ReturnType<typeof createAppleAuthorizationFlow<{ reauthenticated: true }, 'step_up'>> | null>(null);
   const actionInProgress = React.useRef(false);
-  React.useEffect(() => () => {
-    confirmationRequest.current++;
-    currentApple.current?.cancel();
+  React.useLayoutEffect(() => {
+    // An offline session refresh can replace the client while confirmation
+    // is open. Close that sheet so its password or Apple result cannot carry
+    // over to the refreshed client.
+    setSensitiveAction(null);
+    setSensitivePassword('');
+    setSensitiveError(null);
+    setSensitiveBusy(false);
+    return () => {
+      confirmationRequest.current += 1;
+      const flow = currentApple.current;
+      currentApple.current = null;
+      actionInProgress.current = false;
+      flow?.cancel();
+    };
   }, [client]);
 
-
   function startSensitiveAction(action: 'export' | 'delete') {
-    if (sensitiveBusy) return;
+    if (sensitiveBusy || actionInProgress.current) return;
     setSensitivePassword('');
     setSensitiveError(null);
     setSensitiveAction(action);
@@ -41,7 +52,7 @@ export function useAccountConfirmation(
   }
 
   function cancelSensitiveAction() {
-    if (sensitiveBusy) return;
+    if (sensitiveBusy || actionInProgress.current) return;
     confirmationRequest.current++;
     setSensitivePassword('');
     setSensitiveError(null);
@@ -112,9 +123,11 @@ export function useAccountConfirmation(
           ? 'Couldn’t open your account-data file. Check your connection or file viewer and try again.'
           : 'Couldn’t delete your account. Check your connection and try again.');
     } finally {
-      actionInProgress.current = false;
-      currentApple.current = null;
-      if (request === confirmationRequest.current) setSensitiveBusy(false);
+      if (request === confirmationRequest.current) {
+        actionInProgress.current = false;
+        currentApple.current = null;
+        setSensitiveBusy(false);
+      }
     }
   }
 

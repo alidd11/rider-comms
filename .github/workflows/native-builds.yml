@@ -31,14 +31,14 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-26-intel
+    runs-on: ${{ github.event_name == 'pull_request' && github.head_ref == 'work/ios-review-preview' && 'macos-26-intel' || 'macos-26' }}
     # A healthy run takes about 40 minutes, but on a slow macOS runner the
     # build alone can take 28 and booting the simulator 25 (#455 timed out
     # twice at 60 minutes before Maestro could finish). A fast run never
     # uses the extra time.
     # Preserve time for the authenticated smoke when the runner takes 76
     # minutes just to reach it. The smoke is still required for a pass.
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -60,6 +60,7 @@ jobs:
         working-directory: mobile/ios
         run: pod install
       - name: Build for the iOS simulator
+        id: ios-build
         working-directory: mobile/ios
         # Release, so the JavaScript bundle is embedded and the app can start
         # without a Metro server. The full log is long; on failure the
@@ -68,6 +69,7 @@ jobs:
         # during the cold-relaunch test. No distribution credentials are used.
         env:
           EXPO_PUBLIC_API_URL: https://backend-production-7fa0.up.railway.app
+          EXPO_PUBLIC_TRACE_IOS_STARTUP: "${{ github.event_name == 'pull_request' && github.event.pull_request.number == 721 && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}"
         run: |
           if ! xcodebuild \
             -workspace RiderComms.xcworkspace \
@@ -114,6 +116,16 @@ jobs:
             exit 1
           fi
           echo "::notice title=iOS launch::Rider Comms is running 30 s after launch on $(xcrun simctl list devices | grep "$udid" | sed 's/ (.*//' | xargs)"
+      - name: Record iOS runner host readiness
+        env:
+          API_URL: https://backend-production-7fa0.up.railway.app
+        run: |
+          # Host reachability does not imply that the simulator can sign in.
+          status="$(curl --silent --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' "$API_URL/ready" || true)"
+          case "$status" in
+            [0-5][0-9][0-9]) echo "macOS host readiness: HTTP $status" ;;
+            *) echo "macOS host readiness: unavailable" ;;
+          esac
       - name: Create disposable native UI test account
         id: test-account
         env:
@@ -138,6 +150,7 @@ jobs:
         id: ios-maestro
         env:
           # Hosted simulators can take minutes to start Maestro's driver.
+          TRACE_IOS_STARTUP: "${{ github.event_name == 'pull_request' && github.event.pull_request.number == 721 && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}"
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
           TEST_USERNAME: ${{ steps.test-account.outputs.username }}
           TEST_PASSWORD: ${{ steps.test-account.outputs.password }}
@@ -156,12 +169,33 @@ jobs:
           if not password:
               raise SystemExit('Cannot archive Maestro logs without the masked test password')
           for arg in sys.argv[1:]:
-              path = Path(arg)
-              if path.is_file() and path.suffix in {'.xml', '.json', '.log'}:
-                  data = path.read_text(encoding='utf-8', errors='replace')
-                  path.write_text(data.replace(password, '[REDACTED TEST PASSWORD]'), encoding='utf-8')
+              root = Path(arg)
+              for path in root.rglob('*') if root.is_dir() else (root,):
+                  if path.is_file() and path.suffix in {'.xml', '.json', '.log'}:
+                      data = path.read_text(encoding='utf-8', errors='replace')
+                      path.write_text(data.replace(password, '[REDACTED TEST PASSWORD]'), encoding='utf-8')
           PY
           }
+          mkdir -p maestro-ios-artifacts
+          if [ "$TRACE_IOS_STARTUP" = 1 ]; then
+            # Info logs may not be persisted by iOS. Stream only the startup
+            # marker while Maestro is running, and print allow-listed fields.
+            trace_raw="$(mktemp)"
+            xcrun simctl spawn booted log stream --level info --style compact \
+              --predicate 'process == "RiderComms" AND eventMessage CONTAINS "[RiderComms startup]"' > "$trace_raw" 2>/dev/null &
+            trace_pid=$!
+            finish_startup_trace() {
+              kill "$trace_pid" 2>/dev/null || true
+              wait "$trace_pid" 2>/dev/null || true
+              echo "::group::iOS startup phases"
+              grep -Eo '\[RiderComms startup\][[:space:]]+(onboarding-done|link-started|link-resolved|link-timeout|link-failed|navigation-ready)[[:space:]]+[0-9]{13}([^0-9]|$)' "$trace_raw" \
+                | grep -Eo '\[RiderComms startup\][[:space:]]+(onboarding-done|link-started|link-resolved|link-timeout|link-failed|navigation-ready)[[:space:]]+[0-9]{13}' \
+                || echo "No startup phase markers captured"
+              echo "::endgroup::"
+              rm -f "$trace_raw"
+            }
+            trap finish_startup_trace EXIT
+          fi
           set +e
           # Only Maestro's XCTest transport failure may get a second attempt.
           # Never retry a normal UI assertion or product regression: they
@@ -170,8 +204,11 @@ jobs:
           for attempt in 1 2; do
             report="maestro-ios-attempt-${attempt}.xml"
             output="maestro-ios-attempt-${attempt}.log"
+            # Keep each attempt's artifacts separate from the post-failure hierarchy command.
+            attempt_artifacts="maestro-ios-artifacts/attempt-$attempt"
+            mkdir -p "$attempt_artifacts"
             # Maestro fills ${…} in a flow from -e values, not the shell environment.
-            maestro test -e TEST_USERNAME="$TEST_USERNAME" -e TEST_PASSWORD="$TEST_PASSWORD" mobile/maestro/authenticated-smoke.yaml --format junit --output "$report" > "$output" 2>&1
+            maestro test -e TEST_USERNAME="$TEST_USERNAME" -e TEST_PASSWORD="$TEST_PASSWORD" mobile/maestro/authenticated-smoke.yaml --format junit --output "$report" --test-output-dir "$attempt_artifacts" --debug-output "$attempt_artifacts" > "$output" 2>&1
             test_status=$?
             redact_test_password "$output" "$report" || { test_status=1; break; }
             cat "$output"
@@ -180,13 +217,21 @@ jobs:
             # A driver crash can also surface only as JUnit "Unknown error"; then
             # this run's own Maestro log shows the XCTest driver refusing
             # connections (PR #572). A real assertion never matches either test.
-            flow_log="$(ls -t "$HOME"/.maestro/tests/*/maestro.log 2>/dev/null | head -n 1)"
             transport=false
             if grep -Eq 'DeviceUnreachableException|Transport unreachable|Unreachable while processing deviceInfo' "$report" "$output" 2>/dev/null; then
               transport=true
-            elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null && [ -n "$flow_log" ] \
-              && grep -Eq 'xcTestDriverStatusCheck: \[Failed\]|Failed to connect to /127\.0\.0\.1' "$flow_log"; then
+            # A startup timeout is reported before Maestro can create JUnit.
+            # Recover the simulator once, but never match a recorded assertion.
+            elif [ ! -s "$report" ] && grep -Eq 'IOSDriverTimeoutException: iOS driver not ready in time|^iOS driver not ready in time' "$output"; then
               transport=true
+            elif grep -Fq '<failure>Unknown error</failure>' "$report" 2>/dev/null; then
+              # Maestro can put this attempt's log under the timestamp and flow name.
+              for flow_log in "$attempt_artifacts/maestro.log" "$attempt_artifacts"/*/authenticated-smoke/logs/maestro.log; do
+                if [ -f "$flow_log" ] && grep -Eq 'xcTestDriverStatusCheck: \[Failed\]|Failed to connect to /127\.0\.0\.1' "$flow_log"; then
+                  transport=true
+                  break
+                fi
+              done
             fi
             if [ "$attempt" -eq 2 ] || [ "$transport" != true ]; then
               break
@@ -205,17 +250,15 @@ jobs:
             sleep 10
           done
           if [ "$test_status" -ne 0 ]; then
+            # Emit only numeric codes from the app process, not raw CFNetwork logs.
+            python3 scripts/ios-smoke-network-codes.py || true
             # What was on screen when the flow failed, readable in the job log.
-            echo "::group::Screen at failure"
+            echo "::group::Post-failure hierarchy (later than exact step trace)"
             maestro hierarchy 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const texts=new Set();const walk=(n)=>{if(!n||typeof n!=="object")return;const a=n.attributes||{};for(const k of ["text","accessibilityText","hintText","resource-id"])if(a[k])texts.add(k+": "+a[k]);(n.children||[]).forEach(walk);};try{walk(JSON.parse(s));}catch{console.log(s.slice(0,4000));}console.log([...texts].join("\n"));})' || true
             echo "::endgroup::"
           fi
           set -e
-          mkdir -p maestro-ios-artifacts
-          find "$HOME/.maestro" -type f -name '*.png' -exec cp {} maestro-ios-artifacts/ \; 2>/dev/null || true
-          # Each command's outcome and Maestro's log, to see which step went wrong.
-          find "$HOME/.maestro/tests" -type f \( -name 'commands-*.json' -o -name 'maestro.log' \) -exec cp {} maestro-ios-artifacts/ \; 2>/dev/null || true
-          if ! redact_test_password maestro-ios-artifacts/* maestro-ios.xml maestro-ios-attempt-*.xml maestro-ios-attempt-*.log; then
+          if ! redact_test_password maestro-ios-artifacts maestro-ios.xml maestro-ios-attempt-*.xml maestro-ios-attempt-*.log; then
             # Fail closed: never upload raw typed credentials if redaction fails.
             rm -rf maestro-ios-artifacts maestro-ios.xml maestro-ios-attempt-*.xml maestro-ios-attempt-*.log
             test_status=1
@@ -229,14 +272,30 @@ jobs:
           API_URL: https://backend-production-7fa0.up.railway.app
           TEST_TOKEN: ${{ steps.test-account.outputs.token }}
         run: |
-          curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
-            -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w 'Account deletion: HTTP %{http_code}\n' || true
-      - name: Upload authenticated iOS screenshots
+          # Report cleanup separately so a failure cannot be mistaken for confirmed deletion.
+          delete_test_account() {
+            curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
+              -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w '%{http_code}'
+          }
+          curl_status=0
+          http_status="$(delete_test_account)" || curl_status=$?
+          # Curl exits 5/6 before making the request. Retry those DNS failures once.
+          if [ "$curl_status" -eq 5 ] || [ "$curl_status" -eq 6 ]; then
+            printf 'Cleanup DNS resolution failed; retrying once.\n'
+            curl_status=0
+            http_status="$(delete_test_account)" || curl_status=$?
+          fi
+          if [ "$curl_status" -eq 0 ] && [[ "$http_status" == 2[0-9][0-9] ]]; then
+            printf 'Test account deletion confirmed: HTTP %s\n' "$http_status"
+          else
+            printf '::warning title=Smoke fixture cleanup unconfirmed::Test account deletion returned HTTP %s (curl exit %s). This is separate from the smoke test result.\n' "${http_status:-000}" "$curl_status"
+          fi
+      - name: Upload iOS smoke evidence
         # Cancellations can interrupt log redaction. Never archive partial logs.
         if: always() && steps.ios-maestro.outputs.artifacts_sanitized == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ios-authenticated-ux
+          name: ${{ steps.ios-maestro.outcome == 'success' && 'ios-authenticated-ux' || 'ios-smoke-failure-diagnostics' }}
           path: |
             maestro-ios-artifacts
             maestro-ios.xml
@@ -250,6 +309,59 @@ jobs:
           name: ios-launch-screenshot
           path: ios-launch.png
           if-no-files-found: ignore
+
+      # Only this review branch emits an encrypted Intel simulator preview.
+      # The recipient's public certificate is safe to include; no app signing
+      # key, account credentials or simulator data enter this artifact.
+      - name: Package private Intel simulator preview
+        id: ios-preview
+        if: always() && !cancelled() && steps.ios-build.outcome == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'work/ios-review-preview'
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          app="build/Build/Products/Release-iphonesimulator/RiderComms.app"
+          xcrun lipo "$app/RiderComms" -verify_arch x86_64
+          codesign --verify "$app"
+          preview="$(mktemp -d)"
+          trap 'rm -rf "$preview"' EXIT
+          cat > "$preview/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMTCCApmgAwIBAgIUK5k+SFrgDPpParNtU2ngskuk/T4wDQYJKoZIhvcNAQEL
+          BQAwKDEmMCQGA1UEAwwdUmlkZXIgQ29tbXMgc2ltdWxhdG9yIHByZXZpZXcwHhcN
+          MjYxMjEwMTQxNjIyWhcNMjYxMjI0MTQxNjIyWjAoMSYwJAYDVQQDDB1SaWRlciBD
+          b21tcyBzaW11bGF0b3IgcHJldmlldzCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCC
+          AYoCggGBANxLxNbA0KQ+out7TGBHy0WpAkGhjRjvOCasJEgIC1hvhOgfKeR3Nbn2
+          3aRkic2qJC56NsCDocIKLlf8dG4zfMTmxJfoVQhcU4eBzDlmVBJzneB15DH7iEsv
+          DA3lll5wc4jb0w2t196SgtIsKrkXDu/AcsKwxcBg2TJ/Ie/WLSf+OcHFxrHL4d4O
+          5dpPEuzb2lKi5qBMRC11HOWUZwjL5DdqlCFfEVsJnEw/WYnENiYwF+KbsWEOz97Y
+          dPZszkYlL4qf6kFf+d2ePKaU8JJi5N7I26AK26Q1giBiXu+7C7eSNmhmZLLP/SNj
+          EPzZHZ+qvgB0XM6vHtyG5dcYL0PVxQsPOGjf9kDXZ0vE5zVQhIlqI4VqVEKbkDgx
+          DkZxhCBjqfrNRuL4YpRmWtlarslVnpv4LCyvJ3mI7SvyRL3Xc9dBfpOTufxh+rJE
+          QE38nlYlnAeJOSGAb8JKs/2jEhDiGV+RPmXh6ogp+HXzAWpzok0tJEAGFYgg2XYb
+          Cg3plWxEZQIDAQABo1MwUTAdBgNVHQ4EFgQUJv9bE1X2lGLhzmYtIAvCj3IIm3ow
+          HwYDVR0jBBgwFoAUJv9bE1X2lGLhzmYtIAvCj3IIm3owDwYDVR0TAQH/BAUwAwEB
+          /zANBgkqhkiG9w0BAQsFAAOCAYEAjiKO2WnKaruj0XnmbHEKTeQb5y2yi4hUe4oW
+          gsqgMmuHAXkwkgCaLWczQSK+sgdzHGOxA0Pcw+dNd31wgFXwQAZsSSYJ696HOPv6
+          PUE2TEhm9yicNtyUxBOsfS5JtRsRDsshhSqO9NaebDTubBQRhk/vB4r6n1dtr35A
+          Z3+NdLqwOnSR5s7k4Qs7fa4VOns1C552kP2+26ELhwOXqDlJ5Nc5lPx9z43/8Hb3
+          bHJsOLJp9n/WvTuPzR8XifGwmZzC4VHh8vSDRtlr4F39REVc+ZSWtTLAbWc953+9
+          zw9njQ3GmakevXqewFRJ+kCHkmE5XPOaS4Fp8JKq/REh4mVfVLnQXgkP8vsgm98b
+          IwW6CleO7VF5clxq8s/ynVoLCXxM5Sc0fNP+AjEzjibq6jO8BqaVlVJgZ0TmBGwO
+          gVKmXy1Yz8XmfmkpF1w9F1+HQRGyzqW0XHf8n3s/gHI4Ke8huSObibtlzQYfuJEb
+          howiH8yrCm5Dxpm9uaqXSAGyoAYd
+          -----END CERTIFICATE-----
+          CERT
+          ditto -c -k --keepParent "$app" "$preview/RiderComms.zip"
+          openssl smime -encrypt -binary -aes256 -in "$preview/RiderComms.zip" -outform DER \
+            -out "$GITHUB_WORKSPACE/ios-simulator-preview.cms" "$preview/recipient.pem"
+      - name: Archive the encrypted simulator preview
+        if: always() && !cancelled() && steps.ios-preview.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-preview
+          path: ios-simulator-preview.cms
+          retention-days: 3
+          if-no-files-found: error
 
   android:
     runs-on: ubuntu-24.04
@@ -413,8 +525,24 @@ jobs:
           API_URL: https://backend-production-7fa0.up.railway.app
           TEST_TOKEN: ${{ steps.test-account.outputs.token }}
         run: |
-          curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
-            -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w 'Account deletion: HTTP %{http_code}\n' || true
+          # Report cleanup separately so a failure cannot be mistaken for confirmed deletion.
+          delete_test_account() {
+            curl --silent --show-error --max-time 15 -X DELETE "$API_URL/auth/me" \
+              -H "authorization: Bearer $TEST_TOKEN" -o /dev/null -w '%{http_code}'
+          }
+          curl_status=0
+          http_status="$(delete_test_account)" || curl_status=$?
+          # Curl exits 5/6 before making the request. Retry those DNS failures once.
+          if [ "$curl_status" -eq 5 ] || [ "$curl_status" -eq 6 ]; then
+            printf 'Cleanup DNS resolution failed; retrying once.\n'
+            curl_status=0
+            http_status="$(delete_test_account)" || curl_status=$?
+          fi
+          if [ "$curl_status" -eq 0 ] && [[ "$http_status" == 2[0-9][0-9] ]]; then
+            printf 'Test account deletion confirmed: HTTP %s\n' "$http_status"
+          else
+            printf '::warning title=Smoke fixture cleanup unconfirmed::Test account deletion returned HTTP %s (curl exit %s). This is separate from the smoke test result.\n' "${http_status:-000}" "$curl_status"
+          fi
       - name: Upload authenticated Android screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
