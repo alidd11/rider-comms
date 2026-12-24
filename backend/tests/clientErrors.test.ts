@@ -2,16 +2,17 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { isGoogleMapsModuleLoadFailure, parseClientErrorReport } from '../src/clientErrors.ts';
 import { startTestServer } from './httpTestUtils.ts';
+import { configureErrorAlerts, ErrorAlerter, flushErrorAlerts } from '../src/errorAlerts.ts';
 
 describe('parseClientErrorReport', () => {
   it('accepts a minimal report and fills bounded defaults', () => {
     assert.deepEqual(parseClientErrorReport({ platform: 'web', message: '  TypeError: x is undefined  ' }), {
       platform: 'web',
-      message: 'TypeError: x is undefined',
+      message: 'TypeError',
       stack: '',
       fatal: false,
       appVersion: '',
-      context: '',
+      context: 'other',
     });
   });
 
@@ -21,7 +22,7 @@ describe('parseClientErrorReport', () => {
     assert.equal(parseClientErrorReport({ platform: 'web' }), null);
   });
 
-  it('truncates long fields and strips control characters that could forge log lines', () => {
+  it('discards arbitrary long fields and strips control characters that could forge log lines', () => {
     const report = parseClientErrorReport({
       platform: 'android',
       message: `boom\n{"level":"info","event":"fake"}${'x'.repeat(600)}`,
@@ -31,11 +32,9 @@ describe('parseClientErrorReport', () => {
       context: 'MapScreen',
     });
     assert.ok(report);
-    assert.equal(report.message.length, 500);
-    assert.equal(report.message.includes('\n'), false);
-    assert.equal(report.stack.length, 4000);
-    // Newlines in a stack are kept: they are escaped by JSON.stringify when logged.
-    assert.equal(report.stack.startsWith('at a\nat b'), true);
+    assert.equal(report.message, 'Unclassified client error');
+    assert.equal(report.stack, '');
+    assert.equal(report.context, 'other');
     assert.equal(report.appVersion, '1.2.3');
     assert.equal(report.fatal, true);
   });
@@ -92,7 +91,7 @@ describe('POST /client-errors', () => {
     assert.equal(entry.event, 'client_error');
     assert.equal(entry.level, 'fatal');
     assert.equal(entry.platform, 'web');
-    assert.equal(entry.message, 'ReferenceError: foo');
+    assert.equal(entry.message, 'ReferenceError');
     assert.equal(entry.context, 'boot');
   });
 
@@ -116,6 +115,46 @@ describe('POST /client-errors', () => {
     assert.ok(line);
     assert.equal(line.includes('private test'), false);
     assert.equal(JSON.parse(line).message, 'TypeError');
+  });
+
+  it('minimizes diagnostics even when a public request claims another platform', async () => {
+    const ctx = startTestServer();
+    await ctx.ready;
+    const lines: string[] = [];
+    const emails: string[] = [];
+    configureErrorAlerts(new ErrorAlerter({
+      recipients: async () => ['ops@example.invalid'],
+      send: async (_to, _subject, text) => { emails.push(text); return true; },
+    }));
+    const originalError = console.error;
+    console.error = (line: unknown) => { lines.push(String(line)); };
+    try {
+      for (const platform of ['android', 'web']) {
+        const res = await post(ctx, {
+          platform, message: 'TypeError: synthetic-private-fixture', stack: 'synthetic-private-fixture',
+          context: 'synthetic-private-fixture', appVersion: 'synthetic-private-fixture', fatal: true,
+        });
+        assert.equal(res.status, 202);
+      }
+      await flushErrorAlerts();
+    } finally {
+      configureErrorAlerts(undefined);
+      console.error = originalError;
+      await ctx.close();
+    }
+    assert.ok(emails.length > 0);
+    assert.doesNotMatch(emails.join('\n'), /synthetic-private-fixture/);
+    assert.match(emails.join('\n'), /unverified client report/);
+    const entries = lines.filter((line) => line.includes('client_error'));
+    assert.equal(entries.length, 2);
+    for (const line of entries) {
+      assert.doesNotMatch(line, /synthetic-private-fixture/);
+      const report = JSON.parse(line);
+      assert.equal(report.message, 'TypeError');
+      assert.equal(report.stack, '');
+      assert.equal(report.context, 'other');
+      assert.equal(report.appVersion, '');
+    }
   });
 
   it('logs an opaque cross-origin "Script error." as a warning, not a fatal error', async () => {

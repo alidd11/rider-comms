@@ -13,9 +13,10 @@ StoreKit and Google Play Billing supply the live device price; legacy fallback
 figures are not approved pricing. The website refers riders to the app for
 pricing rather than guessing the store, region, or billing period.
 
-Group Ride hosting is separate from Nearby Voice range. Free can host 2 and
-Premium 10 private group rides each UK calendar month. Premium+ has no
-monthly hosting cap. Joining by code, rejoining, and private voice never use a
+Group Ride hosting is separate from Nearby Voice range. The approved
+rollout policy is Free 2 and Premium 10 private group ride hosts each UK
+calendar month, with Premium+ unlimited. Until rollout is enabled, Premium
+remains unlimited; see the rollout control below. Joining by code, rejoining, and private voice never use a
 hosting slot. Successful hosts while on a capped plan share one monthly count;
 ending the ride or changing plan does not refund slots. Premium+ hosting is not
 counted or estimated retrospectively. All groups still have the existing
@@ -89,7 +90,7 @@ buying is switched off ("Subscriptions can't be bought right now").
 10. **Users and Access → Sandbox:** create a sandbox tester for testing
     purchases on a device.
 
-## 2. Google Play Console
+## 2. Google Play Console (paused; separate future release)
 
 1. **Monetization setup:** set up a payments profile (merchant account).
 2. **Your app → Monetize → Products → Subscriptions:** create two
@@ -137,8 +138,10 @@ To check them after deploying, look for this line in the deploy logs:
 
 ## 4. Test before submitting
 
-1. Install a development or TestFlight build and sign in.
-2. Open Settings → Account → Your plan. Check that the store prices load.
+1. Install the exact authorised signed TestFlight candidate and sign in.
+   Record its build and source commit. Earlier signed-build proof must not
+   be relabelled as proof of the new candidate.
+2. Open Menu → Store (or Settings → Store). Check that the store prices load.
 3. Buy Premium with the sandbox tester (iOS) or license tester (Android).
    - The plan should switch to Premium within a few seconds.
    - Going live on Nearby should report a 6 mi range.
@@ -174,5 +177,7 @@ auto-renew on an active annual subscription. Confirm the old billing period
 remains current until Apple reports the new effective transaction, and the
 same tier stays active until the paid-through date if renewal is cancelled.
 Verify Apple server notifications refresh the linked purchase and sandbox
-purchases stay restricted to the authorised test accounts. Repeat until these
-are verified on the exact signed candidate before submitting annual products.
+purchases stay restricted to the authorised test accounts. Verify these on the exact signed candidate before submitting annual products.
+The Build 13 UK price display and restore were confirmed on 21 December
+2026; that evidence does not establish a fresh purchase, renewal, cross-account
+restore or the future Premium cap rollout.
