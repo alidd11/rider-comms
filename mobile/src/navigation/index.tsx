@@ -98,19 +98,25 @@ const FriendChatStackScreen = withScreenBoundary('friend-chat', FriendChatScreen
 const CreateRideStackScreen = withScreenBoundary('create-ride', CreateRideScreen);
 
 /**
- * Map, Ride (the map's host segment) and Friends stay routes of their own,
- * so links and notifications keep opening them, but there is no tab bar:
- * the map's Where to drawer and the menu move between them, as in the PWA.
+ * Compatibility route only. A tab can remain mounted after focus redirects;
+ * using MapScreen here creates a second GPS, presence and Nearby Voice
+ * runtime. The Map tab is the sole owner of map and voice lifecycle work.
+ */
+function GroupRideRedirect(): null { return null; }
+
+/**
+ * Map, Ride (the map's host segment) and Friends keep stable route names so
+ * existing links can navigate to them. GroupRide redirects to the one Map
+ * instance; it never mounts another map or ride transport.
  */
 function Tabs(): React.JSX.Element {
   return (
     <Tab.Navigator tabBar={() => null} screenOptions={{ headerShown: false }}>
       <Tab.Screen name="Map" component={MapScreen} options={{ title: 'Map' }} />
-      {/* The Ride page is the map's host segment, one mounted map either
-          way; anything that opens this route lands there instead. */}
+      {/* Redirect-only: never mount a second map, even if the tab is retained. */}
       <Tab.Screen
         name="GroupRide"
-        component={MapScreen}
+        component={GroupRideRedirect}
         options={{ title: 'Ride' }}
         listeners={({ navigation }) => ({
           focus: () => navigation.navigate('Map', { segment: 'host', at: Date.now() }),

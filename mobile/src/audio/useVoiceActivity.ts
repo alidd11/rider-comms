@@ -2,7 +2,7 @@
  * The installed iOS adapter taps local WebRTC capture processing for the meter.
  * Whether the device keeps providing usable speech samples is a hardware check. */
 import { useEffect, useRef, useState } from 'react';
-import { useConnectionState, useLocalParticipant, useRemoteParticipants, useTrackVolume } from '@livekit/react-native';
+import { useConnectionState, useLocalParticipant, useRemoteParticipants, useTrackVolume, audioDeviceModuleEvents } from '@livekit/react-native';
 import { ConnectionState, createLocalAudioTrack, Track } from 'livekit-client';
 import type { LocalAudioTrack } from 'livekit-client';
 import { VoiceActivityGate } from '@rider-comms/shared';
@@ -21,6 +21,13 @@ const SAMPLE_INTERVAL_MS = 40;
 /** If the analyser stops reporting new levels (track swap, reconnect,
  * background), never leave the mic open on the last loud value. */
 const LEVEL_STALE_MS = 1500;
+// Apple's muted-talker callback can detect speech while a WebRTC microphone
+// track is muted and the published-track meter is silent. It may only wake
+// the existing gated transmitter for a short interval; normal fresh meter
+// samples must sustain transmission. Never make the mic permanently open.
+const NATIVE_SPEECH_WAKE_MS = 500;
+const NATIVE_SPEECH_COOLDOWN_MS = 2_000;
+const NATIVE_GATE_WARMUP_MS = 600;
 
 /**
  * One ordered, coalescing controller per published track. LiveKit operations
@@ -180,6 +187,25 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
     }
     gate.current = new VoiceActivityGate();
     lastVolumeChangeAt.current = Date.now();
+    const armedAt = Date.now() + NATIVE_GATE_WARMUP_MS;
+    let live = true;
+    let nativeWakeUntil = 0;
+    let lastNativeWakeAt = -Infinity;
+    const onNativeSpeech = ({ event }: { event: 'started' | 'ended' }) => {
+      if (!live || transmitController.current?.failed) return;
+      if (event === 'ended') {
+        nativeWakeUntil = 0;
+        return;
+      }
+      const now = Date.now();
+      if (now < armedAt || now - lastNativeWakeAt < NATIVE_SPEECH_COOLDOWN_MS) return;
+      lastNativeWakeAt = now;
+      nativeWakeUntil = now + NATIVE_SPEECH_WAKE_MS;
+    };
+    const nativeSpeechAvailable = Platform.OS === 'ios'
+      && typeof audioDeviceModuleEvents?.addSpeechActivityListener === 'function'
+      && typeof audioDeviceModuleEvents?.removeSpeechActivityListener === 'function';
+    if (nativeSpeechAvailable) audioDeviceModuleEvents.addSpeechActivityListener(onNativeSpeech);
     const timer = setInterval(() => {
       const now = Date.now();
       // A live mic level always flickers; a frozen loud value must close
@@ -190,9 +216,18 @@ export function useVoiceActivity(enabled: boolean, onError?: (message: string) =
       if (stale) gate.current?.reset();
       if (!stale && latestVolume.current > 0) observedAudio.current.input = true;
       const speaking = stale ? false : gate.current?.update(latestVolume.current, now) ?? false;
-      setSpeakingTrack(speaking ? track : null);
+      // The explicit native speech signal is fresh and independent of the
+      // muted track's meter. It does not override manual mute, disconnect,
+      // a failed controller, or the short bounded wake deadline.
+      const nativeWake = !transmitController.current?.failed && now < nativeWakeUntil;
+      setSpeakingTrack(speaking || nativeWake ? track : null);
     }, SAMPLE_INTERVAL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      live = false;
+      nativeWakeUntil = 0;
+      clearInterval(timer);
+      if (nativeSpeechAvailable) audioDeviceModuleEvents.removeSpeechActivityListener(onNativeSpeech);
+    };
   }, [enabled, connectionState, track]);
 
   useEffect(() => {

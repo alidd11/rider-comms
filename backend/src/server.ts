@@ -397,7 +397,16 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       const isBrandedPartnerForm = req.headers.origin === 'https://btslabs.co.uk'
         && url.pathname === '/partners/apply' && (req.method === 'POST'
           || (req.method === 'OPTIONS' && req.headers['access-control-request-method'] === 'POST'));
-      if (!applyCors(req, res, isBrandedPartnerForm ? new Set(['https://btslabs.co.uk']) : requestOrigins)) {
+      // Rider voice is native-only. An old cached rider web shell may still
+      // carry a valid rider session even after its assets are retired.
+      // Never allow a cross-origin browser to mint a media credential,
+      // including inherited Staff Hub or legacy Pages origins. The
+      // existing bearer authentication and ride/nearby grants still apply
+      // to native requests without an Origin header.
+      const corsOrigins = url.pathname === '/voice/token'
+        ? new Set<string>()
+        : isBrandedPartnerForm ? new Set(['https://btslabs.co.uk']) : requestOrigins;
+      if (!applyCors(req, res, corsOrigins)) {
         return sendJson(res, 403, { error: 'origin_not_allowed' });
       }
       if (req.method === 'OPTIONS') return sendEmpty(res, 204);

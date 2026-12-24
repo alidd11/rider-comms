@@ -16,7 +16,7 @@ import * as Clipboard from 'expo-clipboard';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { LiveKitRoom, useConnectionState } from '@livekit/react-native';
-import type { DisconnectReason } from 'livekit-client';
+import { DisconnectReason } from 'livekit-client';
 import { isVoiceTransportReconnecting, traceVoiceTransport } from '../voice/voiceTransportTrace';
 import { ApiError } from '../api/client';
 import { audioEngine } from '../audio/audioEngine';
@@ -82,17 +82,18 @@ function useRideVoiceToken(
   refreshKey: number,
 ): { token?: string; url?: string; error?: string; retryable?: boolean } {
   const { client } = useAuth();
-  const [state, setState] = React.useState<{ token?: string; url?: string; error?: string; retryable?: boolean }>({});
+  const request = React.useMemo(() => ({ rideId, client, refreshKey }), [rideId, client, refreshKey]);
+  const [state, setState] = React.useState<{ request?: typeof request; token?: string; url?: string; error?: string; retryable?: boolean }>({});
 
   React.useEffect(() => {
-    if (!rideId) { setState({}); return; }
+    if (!request.rideId) { setState({}); return; }
     let cancelled = false;
-    // Drop stale credentials before a terminal-reconnect attempt. A fresh
-    // token must be re-authorised by Rider Comms before a new media room
-    // instance can be created.
-    setState({});
-    client.getRideVoiceToken(rideId)
-      .then((res) => { if (!cancelled) setState({ token: res.token, url: res.url }); })
+    // The render-level request fence also hides the previous token before
+    // this effect runs, so retry callbacks cannot reconnect an old room
+    // while a new credential is still being authorised.
+    setState({ request });
+    request.client.getRideVoiceToken(request.rideId)
+      .then((res) => { if (!cancelled) setState({ request, token: res.token, url: res.url }); })
       .catch((err) => {
         if (cancelled) return;
         const retryable = !(err instanceof ApiError)
@@ -106,6 +107,7 @@ function useRideVoiceToken(
           ? String((err.body as Record<string, unknown>).error)
           : '';
         setState({
+          request,
           error: code === 'email_verification_required'
             ? 'Verify your email before using ride voice.'
             : userFacingError(err, 'Couldn’t connect to voice.'),
@@ -113,9 +115,9 @@ function useRideVoiceToken(
         });
       });
     return () => { cancelled = true; };
-  }, [rideId, client, refreshKey]);
+  }, [request]);
 
-  return state;
+  return state.request === request ? state : {};
 }
 
 const CHANNELS: Array<{ key: 'nav' | 'chat'; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
@@ -214,7 +216,9 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   // Map stays mounted behind the other tabs. Other bars can expose voice
   // controls but must not create a second connection with the same identity.
   const ownsVoice = route.name === 'Map';
-  const connectVoice = ownsVoice && voiceEnabled;
+  const [identityConflict, setIdentityConflict] = React.useState(false);
+  const identityConflictRef = React.useRef(false);
+  const connectVoice = ownsVoice && voiceEnabled && !identityConflict;
   const [voiceStarting, setVoiceStarting] = React.useState(false);
   const [voicePermissionError, setVoicePermissionError] = React.useState<string | null>(null);
   const voiceStartPending = React.useRef(false);
@@ -273,7 +277,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   // Reconnects back off (voiceRetry.ts); a connection resets the count.
   const voiceRetryAttempts = React.useRef(0);
   const scheduleVoiceRetry = React.useCallback(() => {
-    if (voiceRetryTimer.current) return;
+    if (identityConflictRef.current || voiceRetryTimer.current) return;
     const delay = voiceRetryDelayMs(voiceRetryAttempts.current);
     voiceRetryAttempts.current += 1;
     voiceRetryTimer.current = setTimeout(() => {
@@ -330,6 +334,20 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
     traceVoiceTransport('group', 'sdk-disconnected', reason);
     setRoomStatus('disconnected');
     setRemoteSpeakerIds(new Set());
+    if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+      // LiveKit expelled this connection because the same rider joined
+      // elsewhere. Retrying automatically makes both devices evict each
+      // other indefinitely. Relinquish the room and wait for a deliberate
+      // retry (which obtains fresh server authorization).
+      identityConflictRef.current = true;
+      currentRoomAttempt.current = null;
+      if (voiceRetryTimer.current) clearTimeout(voiceRetryTimer.current);
+      voiceRetryTimer.current = undefined;
+      setTalking(false);
+      setRoomError('Voice is connected elsewhere for this account. Retry once the other connection is closed.');
+      setIdentityConflict(true);
+      return;
+    }
     scheduleVoiceRetry();
   }, [isCurrentRoom, scheduleVoiceRetry]);
   const handleRoomError = React.useCallback(() => {
@@ -351,6 +369,8 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   // setup itself failed; ordinary token/LiveKit retries keep a healthy audio
   // session leased so Bluetooth/music playback is not needlessly disrupted.
   const retryVoiceManually = React.useCallback(() => {
+    identityConflictRef.current = false;
+    setIdentityConflict(false);
     voiceRetryAttempts.current = 0;
     if (voiceRetryTimer.current) {
       clearTimeout(voiceRetryTimer.current);

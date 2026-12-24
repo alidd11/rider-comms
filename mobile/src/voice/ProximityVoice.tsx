@@ -5,7 +5,7 @@ import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LiveKitRoom, useConnectionState, useRemoteParticipants } from '@livekit/react-native';
-import { ConnectionState, type DisconnectReason } from 'livekit-client';
+import { ConnectionState, DisconnectReason } from 'livekit-client';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError, type ProximityVoiceConnection } from '../api/client';
 import { acquireVoiceAudioSession, releaseVoiceAudioSession } from '../audio/audioSession';
@@ -175,6 +175,10 @@ export function ProximityVoice({
   const [localSpeakingPeers, setLocalSpeakingPeers] = React.useState<Set<string>>(new Set());
   const [peerNames, setPeerNames] = React.useState<Map<string, string>>(new Map());
   const [error, setError] = React.useState<string | null>(null);
+  // A duplicate rider identity is terminal for that pair until deliberate
+  // retry; a routine authorization refresh must not start an eviction loop.
+  const identityConflicts = React.useRef(new Set<string>());
+  const [identityConflictCount, setIdentityConflictCount] = React.useState(0);
   // Staff paused Nearby Voice for everyone: say so instead of looking like nobody is in range.
   const [paused, setPaused] = React.useState(false);
   const [audioSessionError, setAudioSessionError] = React.useState<string | null>(null);
@@ -316,6 +320,11 @@ export function ProximityVoice({
     handleLocalSpeaking(peerId, false);
     // Remove the failed credential so the refresh cannot preserve it.
     setConnections((current) => current.filter((item) => item.peerId !== peerId || item.token !== token));
+    if (event === 'disconnected' && reason === DisconnectReason.DUPLICATE_IDENTITY) {
+      identityConflicts.current.add(peerId);
+      setIdentityConflictCount(identityConflicts.current.size);
+      return;
+    }
     schedulePeerRetry();
   }, [handleLocalSpeaking, handlePeerSpeaking, schedulePeerRetry]);
 
@@ -339,6 +348,8 @@ export function ProximityVoice({
       if (peerRetryTimer.current) clearTimeout(peerRetryTimer.current);
       peerRetryTimer.current = undefined;
       peerRetry.current = { count: 0, lastAt: -Infinity };
+      identityConflicts.current.clear();
+      setIdentityConflictCount(0);
       setConnections([]);
       activeRoomTokens.current.clear();
       setConnectedPeers(new Set());
@@ -376,6 +387,10 @@ export function ProximityVoice({
         consecutiveRefreshFailures = 0;
         if (!cancelled && acceptResponse(request, timing.authorizationLeaseMs)) {
           const authorisedPeerIds = new Set(response.connections.map((connection) => connection.peerId));
+          // A pair that is no longer authorized is gone, not quarantined.
+          // A currently authorized conflicting pair stays disconnected.
+          identityConflicts.current = prunePeerSet(identityConflicts.current, authorisedPeerIds);
+          setIdentityConflictCount(identityConflicts.current.size);
           if ([...activeRoomTokens.current.keys()].some((peerId) => !authorisedPeerIds.has(peerId))) {
             traceVoiceTransport('nearby', 'authorization-removed-peer');
           }
@@ -384,7 +399,9 @@ export function ProximityVoice({
           // a fresh token; removed peers disappear and disconnect at once.
           setConnections((current) => {
             const previous = new Map(current.map((connection) => [connection.peerId, connection]));
-            return response.connections.map((connection) => previous.get(connection.peerId) ?? connection);
+            return response.connections
+              .filter((connection) => !identityConflicts.current.has(connection.peerId))
+              .map((connection) => previous.get(connection.peerId) ?? connection);
           });
           setConnectedPeers((current) => prunePeerSet(current, authorisedPeerIds));
           setRemotePeers((current) => prunePeerSet(current, authorisedPeerIds));
@@ -521,9 +538,14 @@ export function ProximityVoice({
   const speakingNames = speakingPeerIds.map((peerId) => peerNames.get(peerId) ?? 'Nearby rider');
   const speakingSummary = formatActiveSpeakerSummary(speakingNames);
   const localSpeaking = !manuallyMuted && [...localSpeakingPeers].some((peerId) => availablePeers.has(peerId));
-  const partialConnectionIssue = Boolean(error && connectedPeers.size > 0 && !audioSessionError && !authorizationExpired);
-  const statusHasIssue = Boolean(error || audioSessionError || authorizationExpired);
-  const statusText = partialConnectionIssue
+  const hasIdentityConflict = identityConflictCount > 0;
+  const partialConnectionIssue = Boolean((error || hasIdentityConflict) && connectedPeers.size > 0 && !audioSessionError && !authorizationExpired);
+  const statusHasIssue = Boolean(error || audioSessionError || authorizationExpired || hasIdentityConflict);
+  const statusText = hasIdentityConflict && !audioSessionError && !authorizationExpired
+    ? availablePeers.size > 0
+      ? `Nearby Voice · ${availablePeers.size} available · Connection elsewhere`
+      : 'Nearby Voice connected elsewhere'
+    : partialConnectionIssue
     ? `Nearby Voice · ${availablePeers.size} available · Reconnecting`
     : paused && !statusHasIssue && connectedPeers.size === 0
       ? 'Nearby Voice is paused right now'
@@ -543,7 +565,7 @@ export function ProximityVoice({
     ? 'Nearby Voice unavailable. Tap to retry.'
     : authorizationExpired
       ? 'Nearby Voice reconnecting. Tap to retry.'
-      : error
+      : (error || hasIdentityConflict)
         ? connectedPeers.size > 0
           ? `${statusText} — tap to retry disconnected riders`
           : 'Nearby Voice unavailable. Tap to retry.'
@@ -558,6 +580,17 @@ export function ProximityVoice({
     ? `${statusText} · Tap to retry`
     : statusText;
   const handleVoiceControlPress = () => {
+    if (hasIdentityConflict) {
+      identityConflicts.current.clear();
+      setIdentityConflictCount(0);
+      if (!audioSessionError && !authorizationExpired) {
+        setError(null);
+        // Only the disconnected pairs need new authorisation. Keep the
+        // existing healthy rooms and preserve the explicit microphone mute.
+        setRefreshVersion((version) => version + 1);
+        return;
+      }
+    }
     if (audioSessionError || authorizationExpired || (error && connectedPeers.size === 0)) {
       setError(null);
       setAudioSessionError(null);
