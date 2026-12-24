@@ -9,6 +9,10 @@ const mockUseConnectionState = jest.fn();
 const mockUseLocalParticipant = jest.fn();
 const mockUseTrackVolume = jest.fn();
 const mockUseRemoteParticipants = jest.fn();
+type NativeSpeechEvent = { event: 'started' | 'ended' };
+const mockSpeechListeners = new Set<(event: NativeSpeechEvent) => void>();
+const mockAddSpeechListener = jest.fn((fn: (event: NativeSpeechEvent) => void) => mockSpeechListeners.add(fn));
+const mockRemoveSpeechListener = jest.fn((fn: (event: NativeSpeechEvent) => void) => mockSpeechListeners.delete(fn));
 
 jest.mock('../../src/errors/privateDiagnostics', () => ({ reportPrivateDiagnostic: jest.fn() }));
 
@@ -17,6 +21,10 @@ jest.mock('@livekit/react-native', () => ({
   useLocalParticipant: () => mockUseLocalParticipant(),
   useRemoteParticipants: () => mockUseRemoteParticipants(),
   useTrackVolume: (...args: unknown[]) => mockUseTrackVolume(...args),
+  audioDeviceModuleEvents: {
+    addSpeechActivityListener: (fn: (event: NativeSpeechEvent) => void) => mockAddSpeechListener(fn),
+    removeSpeechActivityListener: (fn: (event: NativeSpeechEvent) => void) => mockRemoveSpeechListener(fn),
+  },
 }));
 
 const mockCreateLocalAudioTrack = jest.fn();
@@ -58,6 +66,9 @@ async function renderVoiceActivity(initialProps: Props) {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  mockSpeechListeners.clear();
+  mockAddSpeechListener.mockClear();
+  mockRemoveSpeechListener.mockClear();
   mockUseConnectionState.mockReturnValue(CONNECTED);
   mockUseTrackVolume.mockReturnValue(0);
   mockUseRemoteParticipants.mockReturnValue([]);
@@ -505,4 +516,144 @@ test('iPhone reports a silent published mic only while listening for speech', as
     info.mockRestore();
     platform.restore();
   }
+});
+
+test('iOS native speech wakes the muted microphone even when its volume meter remains zero, then fails closed', async () => {
+  const oldPlatform = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const track = fakeTrack();
+    setParticipant({ track });
+    const { result, unmount } = await renderVoiceActivity({ enabled: true });
+    await warmUp();
+    expect(track.unmute).not.toHaveBeenCalled();
+    await act(async () => {
+      for (const listener of mockSpeechListeners) listener({ event: 'started' });
+      jest.advanceTimersByTime(80);
+    });
+    expect(result.current).toBe(true);
+    expect(track.unmute).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(550); });
+    expect(result.current).toBe(false);
+    expect(track.mute).toHaveBeenCalledTimes(2);
+    // Repeated native starts cannot leave a silent track permanently open.
+    await act(async () => {
+      for (const listener of mockSpeechListeners) listener({ event: 'started' });
+      jest.advanceTimersByTime(80);
+    });
+    expect(track.unmute).toHaveBeenCalledTimes(1);
+    await act(async () => { unmount(); });
+    expect(mockSpeechListeners.size).toBe(0);
+  } finally { Platform.OS = oldPlatform; }
+});
+
+test('native wake is cancelled by manual mute and stale room listeners cannot transmit', async () => {
+  const oldPlatform = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const track = fakeTrack();
+    setParticipant({ track });
+    const { result, rerender } = await renderVoiceActivity({ enabled: true });
+    await warmUp();
+    const staleListener = [...mockSpeechListeners][0]!;
+    await act(async () => {
+      staleListener({ event: 'started' });
+      jest.advanceTimersByTime(80);
+    });
+    expect(result.current).toBe(true);
+    await rerender({ enabled: false });
+    expect(result.current).toBe(false);
+    expect(mockSpeechListeners.size).toBe(0);
+    await act(async () => {
+      staleListener({ event: 'started' });
+      jest.advanceTimersByTime(3_000);
+    });
+    expect(track.unmute).toHaveBeenCalledTimes(1);
+    expect(result.current).toBe(false);
+  } finally { Platform.OS = oldPlatform; }
+});
+
+test('fresh real capture samples sustain VOX beyond a native speech wake', async () => {
+  const oldPlatform = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const track = fakeTrack();
+    setParticipant({ track });
+    const { result, rerender } = await renderVoiceActivity({ enabled: true });
+    await warmUp();
+    await act(async () => {
+      for (const listener of mockSpeechListeners) listener({ event: 'started' });
+      jest.advanceTimersByTime(80);
+    });
+    mockUseTrackVolume.mockReturnValue(0.07);
+    await rerender({ enabled: true });
+    await act(async () => { jest.advanceTimersByTime(120); });
+    mockUseTrackVolume.mockReturnValue(0.08);
+    await rerender({ enabled: true });
+    await act(async () => { jest.advanceTimersByTime(500); });
+    expect(result.current).toBe(true);
+    expect(track.unmute).toHaveBeenCalledTimes(1);
+  } finally { Platform.OS = oldPlatform; }
+});
+
+test('native speech events are ignored on Android and during warmup', async () => {
+  const oldPlatform = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const track = fakeTrack();
+    setParticipant({ track });
+    const hook = await renderVoiceActivity({ enabled: true });
+    await act(async () => {
+      for (const listener of mockSpeechListeners) listener({ event: 'started' });
+      jest.advanceTimersByTime(800);
+    });
+    expect(hook.result.current).toBe(false);
+    expect(track.unmute).not.toHaveBeenCalled();
+    await act(async () => { hook.unmount(); });
+    Platform.OS = 'android';
+    const androidTrack = fakeTrack();
+    setParticipant({ track: androidTrack });
+    const androidHook = await renderVoiceActivity({ enabled: true });
+    await warmUp();
+    expect(mockSpeechListeners.size).toBe(0);
+    expect(androidHook.result.current).toBe(false);
+    await act(async () => { androidHook.unmount(); });
+  } finally { Platform.OS = oldPlatform; }
+});
+
+test('native speech end and transport disconnect close the bounded wake', async () => {
+  const oldPlatform = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const track = fakeTrack();
+    setParticipant({ track });
+    const { result, rerender } = await renderVoiceActivity({ enabled: true });
+    await warmUp();
+    const stale = [...mockSpeechListeners][0]!;
+    await act(async () => {
+      stale({ event: 'started' });
+      jest.advanceTimersByTime(80);
+    });
+    expect(result.current).toBe(true);
+    await act(async () => {
+      stale({ event: 'ended' });
+      jest.advanceTimersByTime(80);
+    });
+    expect(result.current).toBe(false);
+    await act(async () => {
+      jest.advanceTimersByTime(2_000);
+      stale({ event: 'started' });
+      jest.advanceTimersByTime(80);
+    });
+    expect(result.current).toBe(true);
+    mockUseConnectionState.mockReturnValue(DISCONNECTED);
+    await rerender({ enabled: true });
+    expect(result.current).toBe(false);
+    expect(mockSpeechListeners.size).toBe(0);
+    await act(async () => {
+      stale({ event: 'started' });
+      jest.advanceTimersByTime(3_000);
+    });
+    expect(track.unmute).toHaveBeenCalledTimes(2);
+  } finally { Platform.OS = oldPlatform; }
 });

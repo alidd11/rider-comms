@@ -34,6 +34,19 @@ const [appConfigSource, mobilePackageSource, appSource, rideBarSource, proximity
 // literal lives in.
 const mapScreenSource = mapScreenOwnSource + presenceHookSource;
 
+// Deep links and legacy route names may focus a tab that stays mounted. Only
+// the primary Map tab may create a MapScreen with presence/voice effects.
+const navigatorSource = await readFile(new URL('../mobile/src/navigation/index.tsx', import.meta.url), 'utf8');
+assert.equal([...navigatorSource.matchAll(/component=\{MapScreen\}/g)].length, 1,
+  'Exactly one native navigation route may mount MapScreen');
+assert.match(navigatorSource, /name="GroupRide"\s+component=\{GroupRideRedirect\}/,
+  'The GroupRide compatibility route must not mount a second map or voice runtime');
+assert.match(navigatorSource, /function GroupRideRedirect\(\): null \{ return null; \}/,
+  'The GroupRide alias must have no competing runtime effects');
+assert.match(navigatorSource, /focus: \(\) => navigation\.navigate\('Map', \{ segment: 'host', at: Date\.now\(\) \}\)/,
+  'The GroupRide compatibility route must still open the real host segment');
+
+
 const appConfig = JSON.parse(appConfigSource);
 const mobilePackage = JSON.parse(mobilePackageSource);
 // Plugins are either a name or a [name, options] pair.

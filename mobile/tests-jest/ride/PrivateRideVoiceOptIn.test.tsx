@@ -2,6 +2,7 @@ import * as React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Alert, AppState, Platform, Share, StyleSheet, type AppStateStatus } from 'react-native';
 import { ApiError } from '../../src/api/client';
+import { DisconnectReason } from 'livekit-client';
 import { parseRideInviteLink } from '../../src/ride/rideInvite';
 import { HostPanel } from '../../src/ride/HostPanel';
 import { RideBar } from '../../src/ride/RideBar';
@@ -23,7 +24,7 @@ let mockTransportState = 'connected';
 const mockRoom = jest.fn();
 type RoomProps = {
   children: React.ReactNode; token?: string; connect: boolean;
-  onConnected: () => void; onDisconnected: () => void; onError: (error: Error) => void; onMediaDeviceFailure: () => void;
+  onConnected: () => void; onDisconnected: (reason?: DisconnectReason) => void; onError: (error: Error) => void; onMediaDeviceFailure: () => void;
 };
 const mockConnectionSetup = jest.fn();
 const mockListenerSetup = jest.fn();
@@ -644,4 +645,54 @@ test('iPhone view-only riders see stale group positions and recovery without a L
   } finally {
     platform.restore();
   }
+});
+
+test('duplicate identity disconnect releases the room and never automatically fights the competing connection', async () => {
+  jest.useFakeTimers();
+  try {
+    mockRide = { rideId: 'ride-one', isHost: true };
+    mockMuted = true;
+    const view = await render(<RideBar />);
+    await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+    const previous = mockRoom.mock.lastCall?.[0] as RoomProps;
+    await roomEvent('onConnected');
+    await fireEvent.press(screen.getByLabelText('Open ride controls'));
+    await act(async () => { previous.onDisconnected(DisconnectReason.DUPLICATE_IDENTITY); });
+    expect(screen.getByText(/Voice is connected elsewhere/)).toBeTruthy();
+    expect(mockRoom.mock.lastCall?.[0].connect).toBe(false);
+    expect(mockRelease).toHaveBeenCalled();
+    await act(async () => {
+      previous.onError(new Error('late duplicate error'));
+      previous.onConnected();
+      jest.advanceTimersByTime(60_000);
+    });
+    expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(1);
+    expect(mockRoom.mock.lastCall?.[0].connect).toBe(false);
+    expect(mockSetMuted).not.toHaveBeenCalled();
+    mockClient.getRideVoiceToken.mockResolvedValueOnce({ token: 'deliberate-new-token', url: 'wss://local.invalid' });
+    await fireEvent.press(screen.getByLabelText('Retry voice connection'));
+    await waitFor(() => expect(mockRoom.mock.lastCall?.[0]).toMatchObject({ token: 'deliberate-new-token', connect: true }));
+    expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(2);
+    expect(mockSetMuted).not.toHaveBeenCalled();
+    expect(mockVox).not.toHaveBeenCalledWith(true);
+    await view.unmount();
+  } finally { jest.useRealTimers(); }
+});
+
+test('retry never renders the previous credential as connectable while awaiting fresh authorization', async () => {
+  mockRide = { rideId: 'ride-one', isHost: true };
+  const view = await render(<RideBar />);
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  await roomEvent('onConnected');
+  await roomEvent('onError', new Error('network dropped'));
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  let complete!: (result: { token: string; url: string }) => void;
+  mockClient.getRideVoiceToken.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  mockRoom.mockClear();
+  await fireEvent.press(screen.getByLabelText('Retry voice connection'));
+  expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(2);
+  expect(mockRoom.mock.calls.some(([props]) => props.connect && props.token === 'local-test-token')).toBe(false);
+  await act(async () => { complete({ token: 'fresh-token', url: 'wss://local.invalid' }); });
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0]).toMatchObject({ token: 'fresh-token', connect: true }));
+  await view.unmount();
 });
