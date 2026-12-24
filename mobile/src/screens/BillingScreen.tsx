@@ -72,7 +72,7 @@ function PlanCard({
       </View>
       {/* "Free" is already the plan's name; only paid plans show a price. */}
       {isPaidTier(option.tier) && showPrice ? (
-        <Text style={styles.planPrice}>{terms}</Text>
+        <Text style={[styles.planPrice, ios && styles.iosPlanPrice]}>{terms}</Text>
       ) : null}
       {renewal ? <Text style={styles.renewal}>{renewal}</Text> : null}
       <Text style={styles.planRange}>Up to {TIER_RADIUS_MILES[option.tier]} mi of Nearby Voice</Text>
@@ -347,8 +347,9 @@ const styles = StyleSheet.create({
   iosContent: { flexGrow: 1, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   iosPlanChooser: { gap: spacing.xs, marginBottom: spacing.sm },
   iosPlans: { gap: spacing.sm },
-  iosPlanCard: { padding: spacing.sm },
-  iosPlanButton: { marginTop: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  iosPlanCard: { padding: 12 },
+  iosPlanPrice: { ...type.subheading, color: colors.textPrimary, marginTop: spacing.xs },
+  iosPlanButton: { marginTop: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
   iosActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: spacing.md, rowGap: 0, marginTop: spacing.xs },
   iosLinkButton: { minWidth: MIN_TOUCH_TARGET, maxWidth: '100%' },
   iosFooter: { marginTop: 'auto', paddingTop: spacing.xs },

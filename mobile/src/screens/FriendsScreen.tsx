@@ -713,13 +713,17 @@ export function FriendsScreen(): React.JSX.Element {
           <SkeletonRows label="Loading friends" />
         ) : friends.length === 0 && hidesEmptyPrompt ? null : friends.length === 0 ? (
           <View style={styles.emptyState}>
-            <Ionicons name="people-outline" size={28} color={colors.textMuted} />
+            <View style={styles.emptyIconBadge} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <Ionicons name="people-outline" size={26} color={colors.accentInk} />
+            </View>
             <Text style={styles.emptyTitle}>No friends yet</Text>
             <Text style={styles.emptyText}>Connect with a rider using their handle or Rider ID.</Text>
           </View>
         ) : filteredFriends.length === 0 ? (
           <View style={styles.emptyState}>
-            <Ionicons name="search-outline" size={28} color={colors.textMuted} />
+            <View style={styles.emptyIconBadge} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <Ionicons name="search-outline" size={26} color={colors.accentInk} />
+            </View>
             <Text style={styles.emptyTitle}>No matching friends</Text>
             <Text style={styles.emptyText}>Try a different name, handle, or Rider ID.</Text>
           </View>

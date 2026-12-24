@@ -23,6 +23,8 @@ import {
   combineNavigationCameraPaths,
   navigationCameraAltitudeMeters,
   navigationCameraProfile,
+  navigationCameraZoomForDock,
+  NAVIGATION_SUMMARY_BASE_HEIGHT,
   navigationCentreAheadMeters,
   navigationMetresPerPoint,
   navigationRiderScreenOffset,
@@ -482,9 +484,15 @@ export function useInAppNavigation(
       maneuverDistanceMeters: maneuverDistance,
       maneuver: upcomingStep?.maneuver,
     });
-    const profile = Platform.OS === 'ios' && (!Number.isFinite(speedMps) || Number(speedMps) < 7)
+    const pitchProfile = Platform.OS === 'ios' && (!Number.isFinite(speedMps) || Number(speedMps) < 7)
       ? { ...defaultProfile, pitch: Math.min(38, defaultProfile.pitch) }
       : defaultProfile;
+    const profile = Platform.OS === 'ios' ? {
+      ...pitchProfile,
+      zoom: navigationCameraZoomForDock({ zoom: pitchProfile.zoom, viewportHeight,
+        topOcclusion: navigationTopOcclusion, bottomOcclusion: navigationSummaryHeight,
+        collapsedDockHeight: NAVIGATION_SUMMARY_BASE_HEIGHT + Math.max(insets.bottom, spacing.sm) }),
+    } : pitchProfile;
 
     const headingTarget = lookAheadCoordinateOnPath(
       here,
@@ -596,7 +604,7 @@ export function useInAppNavigation(
       recentre && !reduceMotionEnabled ? checkRecentre : measureAnchor,
       (reduceMotionEnabled ? 0 : settleDuration) + 80,
     );
-  }, [mapRef, mapReady, navigationTopOcclusion, navigationSummaryHeight, reduceMotionEnabled, viewportHeight]);
+  }, [mapRef, mapReady, navigationTopOcclusion, navigationSummaryHeight, reduceMotionEnabled, viewportHeight, insets.bottom, spacing.sm]);
 
   React.useEffect(() => {
     navigationFollowingRef.current = navigationFollowing;
@@ -1262,8 +1270,14 @@ export function useInAppNavigation(
         puckAlongMeters = match.distanceAlongMeters;
         const snappedAdvance = previousSnappedAlong === null ? null : match.distanceAlongMeters - previousSnappedAlong;
         previousSnappedAlong = match.snapped ? match.distanceAlongMeters : null;
-        // Trim the ridden part of the line every few metres.
-        if (match.snapped && (lineFromMeters === null || Math.abs(match.distanceAlongMeters - lineFromMeters) >= 5)) {
+        // A parked rider can be beside the route, and a missing speed does
+        // not prove travel. Keep the real puck and the last confirmed drawn
+        // progress consistent: do not trim either route or traffic based on
+        // an uncertain/stationary iPhone projection. Guidance and reroute
+        // logic below still use their original matched and raw GPS inputs.
+        const holdAtFix = Platform.OS === 'ios' && (speed === null || speed <= 1.5);
+        // Trim the ridden part of the line every few metres while moving.
+        if (!holdAtFix && match.snapped && (lineFromMeters === null || Math.abs(match.distanceAlongMeters - lineFromMeters) >= 5)) {
           const ahead = navigationPathAhead(puckPath, match.distanceAlongMeters);
           if (ahead.length >= 2) {
             lineFromMeters = match.distanceAlongMeters;
@@ -1279,7 +1293,6 @@ export function useInAppNavigation(
         // A parked rider may genuinely be on a pavement, drive or green next
         // to the route. Do not move the visible location onto the road until
         // iPhone fixes show travel; keep existing route progress/reroute logic.
-        const holdAtFix = Platform.OS === 'ios' && (speed === null || speed <= 1.5);
         const puckHere = holdAtFix ? raw : here;
         const puckTarget = holdAtFix ? raw : target;
         const routeGlide = Platform.OS === 'ios' && !holdAtFix && match.snapped && speed !== null

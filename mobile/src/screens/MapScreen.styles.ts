@@ -4,7 +4,8 @@ import { ROAD_REPORT_BG } from '../components/RoadHazardIcon';
 import { StyleSheet } from 'react-native';
 import { colors, darkColors, lightColors, spacing, elevation, MIN_TOUCH_TARGET, radii } from '../theme';
 
-export const NAVIGATION_SUMMARY_BASE_HEIGHT = 104;
+import { NAVIGATION_SUMMARY_BASE_HEIGHT } from '../navigationCamera';
+export { NAVIGATION_SUMMARY_BASE_HEIGHT };
 // Map screen controls (PWA: .map-bottom-bar, .map-action-small, .hud-button).
 // The map's controls share one compact size (above the 48pt touch minimum)
 // so they don't take over the map.
@@ -706,6 +707,8 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   navigationTripDetails: { paddingBottom: spacing.md },
   navigationTripActions: { flexDirection: 'row', gap: spacing.sm },
   navigationTripAction: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16, backgroundColor: colors.surfaceRaised },
+  navigationTripActionIos: { minHeight: 52, borderRadius: radii.lg, paddingHorizontal: spacing.sm },
+  navigationTripNearbyIos: { flex: 0, flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
   navigationTripActionText: { fontSize: 13, fontWeight: '700', color: colors.textPrimary },
   navigationTripHeading: { marginTop: spacing.md, marginBottom: spacing.xs, fontSize: 13, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase', color: colors.textMuted },
   navigationTripTurns: { maxHeight: 220 },

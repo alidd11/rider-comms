@@ -375,6 +375,18 @@ test('the speed badge can sit under the right side of the banner without keeping
   expect(StyleSheet.flatten(view.getByLabelText(/Current speed/).props.style).bottom).toBeUndefined();
 });
 
+test('iPhone expanded trip actions have separate, at least 48pt touch targets', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const view = await render(<NavigationTripSummary bottomPadding={10} arrivalLabel="19:02"
+      remainingSeconds={300} remainingMeters={7400} unitSystem="mi" onHeight={() => {}} onEnd={() => {}}
+      tripDetails={{ upcomingSteps: [], destinationLabel: 'Home', onAddStop: jest.fn(), onShareEta: jest.fn(), onOpenNearbyRiders: jest.fn() }} />);
+    await fireEvent.press(view.getByRole('button', { name: 'Show trip details' }));
+    expect(StyleSheet.flatten(view.getByRole('button', { name: 'Add stop' }).props.style)).toMatchObject({ minHeight: 52 });
+    expect(StyleSheet.flatten(view.getByRole('button', { name: 'Nearby riders' }).props.style)).toMatchObject({ minHeight: 52, marginTop: spacing.sm, flexDirection: 'row' });
+  } finally { platform.restore(); }
+});
+
 test('Trip details opens the parked Nearby riders controls and hides the action when unavailable', async () => {
   const openNearby = jest.fn();
   const base = { bottomPadding: 0, arrivalLabel: '11:08', remainingSeconds: 1740,

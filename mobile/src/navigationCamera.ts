@@ -46,3 +46,29 @@ export function combineNavigationCameraPaths(
   }
   return combined;
 }
+
+/** Nominal compact trip dock height, before the bottom safe-area padding. */
+export const NAVIGATION_SUMMARY_BASE_HEIGHT = 104;
+
+/** Preserve a similar visible ground span when the iPhone trip dock expands.
+ * This is a bounded framing adjustment, not a route or location change.
+ * It operates on actual measured occlusions, so it is independent of turn
+ * distance and cannot pump the scale at every maneuver. */
+export function navigationCameraZoomForDock({ zoom, viewportHeight, topOcclusion, bottomOcclusion, collapsedDockHeight }: {
+  zoom: number;
+  viewportHeight: number;
+  topOcclusion: number;
+  bottomOcclusion: number;
+  collapsedDockHeight: number;
+}): number {
+  if (![zoom, viewportHeight, topOcclusion, bottomOcclusion, collapsedDockHeight].every(Number.isFinite)
+    || viewportHeight <= 0 || bottomOcclusion <= collapsedDockHeight) return zoom;
+  const top = Math.max(0, topOcclusion);
+  const collapsedClear = viewportHeight - top - Math.max(0, collapsedDockHeight);
+  const minimumClear = viewportHeight * 0.2;
+  if (collapsedClear <= minimumClear) return zoom;
+  const clear = Math.max(minimumClear, viewportHeight - top - bottomOcclusion);
+  // Limit the adjustment to less than one zoom step even on small screens.
+  const reduction = Math.min(0.9, Math.max(0, Math.log2(collapsedClear / clear)));
+  return zoom - reduction;
+}
