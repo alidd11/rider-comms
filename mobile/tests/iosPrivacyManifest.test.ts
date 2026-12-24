@@ -12,12 +12,12 @@ interface CollectedData {
 const config = JSON.parse(readFileSync(new URL('../app.json', import.meta.url), 'utf8'));
 const manifest: { NSPrivacyTracking: boolean; NSPrivacyCollectedDataTypes: CollectedData[] } = config.expo.ios.privacyManifests;
 
-test('keeps crash diagnostics and opt-in notification IDs aligned with iOS privacy disclosures', () => {
+test('keeps crash and non-crash diagnostics and opt-in notification IDs aligned with iOS privacy disclosures', () => {
   // Request logging retains a network address and time alongside minimized
-  // crash events. Push routing IDs are stored against the signed-in rider.
+  // crash and non-crash events. Push routing IDs are stored against the signed-in rider.
   assert.equal(manifest.NSPrivacyTracking, false);
   const declarations = manifest.NSPrivacyCollectedDataTypes;
-  for (const category of ['CrashData', 'DeviceID']) {
+  for (const category of ['CrashData', 'OtherDiagnosticData', 'DeviceID']) {
     const exact = 'NSPrivacyCollectedDataType' + category;
     assert.deepEqual(declarations.filter((entry) => entry.NSPrivacyCollectedDataType === exact), [{
       NSPrivacyCollectedDataType: exact,

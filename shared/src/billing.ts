@@ -1,5 +1,12 @@
 import type { ZoneTier } from './types.ts';
 
+export const MONTHLY_RIDE_HOST_LIMITS = { free: 2, premium: 10, premium_plus: null } as const satisfies Record<ZoneTier, number | null>;
+
+export function rideHostingBenefit(tier: ZoneTier): string {
+  const limit = MONTHLY_RIDE_HOST_LIMITS[tier];
+  return limit === null ? 'Unlimited group ride hosting' : `Host ${limit} group rides per month`;
+}
+
 /**
  * Paid plans are auto-renewing subscriptions. Monthly products are available
  * on both stores; annual products are App Store only. The

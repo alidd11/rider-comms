@@ -55,7 +55,9 @@ The Terms set a minimum age of 16, so pick the rating band that covers that.
 
 ### App Privacy ("nutrition label")
 
-These match `mobile/app.json` → `privacyManifests` and the Privacy Policy.
+The following is the intended disclosure for the next signed candidate.
+Verify the generated privacy report and published App Privacy answers; the
+existing Build 13 archive cannot be modified in place.
 For every row: not used for tracking, and no third-party advertising.
 
 | Data type | Linked to the rider | Purpose |
@@ -66,8 +68,11 @@ For every row: not used for tracking, and no third-party advertising.
 | Location → Precise location | Yes | App functionality |
 | User content → Emails or text messages (chat) | Yes | App functionality |
 | User content → Other user content (profile, hideouts, hazard reports) | Yes | App functionality |
-| Usage data → Product interaction (last active, first ride) | Yes | Analytics |
-| Diagnostics → Crash data | No | App functionality |
+| Purchases → Purchase history | Yes | App functionality |
+| Usage data → Product interaction (last active, first ride, Inbox read state) | Yes | Analytics, app functionality |
+| Diagnostics → Crash data | Yes | App functionality |
+| Diagnostics → Other diagnostic data (non-crash error categories) | Yes | App functionality |
+| Identifiers → Device ID (push routing) | Yes | App functionality |
 
 Voice is carried live and never stored, so it isn't "collected" in Apple's
 sense. Answer **No** to tracking.

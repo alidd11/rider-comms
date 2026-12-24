@@ -1998,4 +1998,13 @@ export const MIGRATIONS: Migration[] = [
     name: '0117_private_ride_route',
     sql: 'ALTER TABLE rides ADD COLUMN IF NOT EXISTS shared_route JSONB;',
   },
+  {
+    name: '0118_premium_group_ride_host_allowance',
+    sql: `
+      ALTER TABLE rider_profiles
+        DROP CONSTRAINT rider_profiles_free_ride_hosts_used_check,
+        ADD CONSTRAINT rider_profiles_free_ride_hosts_used_check
+          CHECK (free_ride_hosts_used BETWEEN 0 AND 10);
+    `,
+  },
 ];

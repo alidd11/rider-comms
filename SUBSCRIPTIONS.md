@@ -13,16 +13,23 @@ StoreKit and Google Play Billing supply the live device price; legacy fallback
 figures are not approved pricing. The website refers riders to the app for
 pricing rather than guessing the store, region, or billing period.
 
-Group Ride hosting is separate from Nearby Voice range. Free accounts can
-host 2 private group rides each calendar month (resets at midnight UK time on
-the first). Joining by code, rejoining a ride, and private group voice do not
-use a hosting slot. A slot is used when a Free account successfully creates a
-ride; ending it does not refund that slot. An active Premium or Premium+
-subscription has no monthly hosting cap. All groups still have the existing
+Group Ride hosting is separate from Nearby Voice range. Free can host 2 and
+Premium 10 private group rides each UK calendar month. Premium+ has no
+monthly hosting cap. Joining by code, rejoining, and private voice never use a
+hosting slot. Successful hosts while on a capped plan share one monthly count;
+ending the ride or changing plan does not refund slots. Premium+ hosting is not
+counted or estimated retrospectively. All groups still have the existing
 20-rider capacity and request rate limits. On the hosting screen, riders see
 their current server balance and the next reset date. If it cannot be
 checked, no allowance is guessed; the server still checks before a ride
 is created.
+
+Rollout control: the backend defaults to unlimited Premium hosting until
+`PREMIUM_RIDE_HOST_CAP_ENABLED` is exactly `true`. Enable only with a compatible
+signed app and aligned service replicas. An older app can mislabel the Premium
+allowance; do not expose the new cap to that app. Keep the expanded database
+constraint and counters if rolling back the switch. Do not ship Store copy
+advertising the cap independently of enforcement.
 
 How it works:
 

@@ -106,7 +106,7 @@ describe('BillingScreen', () => {
       const card = within(cards[index]!);
       expect(card.getByRole('header', { name })).toBeTruthy();
       expect(card.getByText(/^Up to .* mi of Nearby Voice$/)).toBeTruthy();
-      for (const benefit of ['Up to 20 riders per ride, including the host', index === 0 ? 'Host 2 group rides per month' : 'Unlimited group ride hosting']) {
+      for (const benefit of ['Up to 20 riders per ride, including the host', ['Host 2 group rides per month', 'Host 10 group rides per month', 'Unlimited group ride hosting'][index]!]) {
         expect(card.getByText(benefit, { exact: true })).toBeTruthy();
       }
     }

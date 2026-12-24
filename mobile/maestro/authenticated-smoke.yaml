@@ -210,13 +210,27 @@ appId: com.ridercomms.app
           id: ^onboarding-tour-back$
       - takeScreenshot: authenticated-onboarding-ride
       - waitForAnimationToEnd
-      - tapOn:
-          id: ^onboarding-ride-next$
-          retryTapIfNoChange: false
-      - extendedWaitUntil:
-          visible:
-            id: ^onboarding-continue$
-          timeout: 45000
+      # #722: Maestro reported a successful tap, but the exact failure
+      # screenshot and tree still showed step 3. UIKit logged shouldSend=0
+      # for that touch, and the later hierarchy showed step 4. Retry this
+      # transition once only if the old, unique control still exists. Never
+      # tap a generic Continue or Open map; prove the location page below.
+      - retry:
+          maxRetries: 1
+          commands:
+            - waitForAnimationToEnd
+            - runFlow:
+                when:
+                  visible:
+                    id: ^onboarding-ride-next$
+                commands:
+                  - tapOn:
+                      id: ^onboarding-ride-next$
+                      retryTapIfNoChange: false
+            - extendedWaitUntil:
+                visible:
+                  id: ^onboarding-continue$
+                timeout: 45000
       - assertVisible:
           id: ^onboarding-location-title$
       - takeScreenshot: authenticated-onboarding-location

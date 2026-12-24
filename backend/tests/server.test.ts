@@ -9,6 +9,7 @@ import { PlacesProviderError } from '../src/placesProvider.ts';
 import type { PlaceSearchRequest } from '../src/placesProvider.ts';
 import { getPool } from '../src/db.ts';
 import { ProfileStore } from '../src/profileStore.ts';
+import { RideStore } from '../src/rideStore.ts';
 
 // DELETE /auth/me deletes the rider's rows in one transaction
 // (accountDeletionStore.ts); profileStore/rideStore/presenceStore are now Postgres-backed
@@ -22,7 +23,7 @@ describe('authenticated API', () => {
   let ctx: TestServer;
   before(async () => {
     await clearSharedTestState();
-    ctx = startTestServer();
+    ctx = startTestServer({ rideStore: new RideStore(Date.now, true) });
     await ctx.ready;
   });
   after(() => ctx.close());
@@ -620,7 +621,8 @@ describe('authenticated API', () => {
     const paidRider = 'allowance-endpoint-paid';
     await new ProfileStore().getOrCreate(paidRider);
     await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium', zone_tier_expires_at = $1 WHERE rider_id = $2", [Date.now() + 60_000, paidRider]);
-    assert.deepEqual(await (await authenticatedFetch(ctx, paidRider, path)).json(), { mode: 'unlimited' });
+    const paid = await (await authenticatedFetch(ctx, paidRider, path)).json() as { mode: string; limit: number; remaining: number };
+    assert.deepEqual([paid.mode, paid.limit, paid.remaining], ['limited', 10, 10]);
     const rider = 'allowance-endpoint-free';
     const before = await authenticatedFetch(ctx, rider, path + '?riderId=' + paidRider);
     assert.equal(before.status, 200);
@@ -651,9 +653,37 @@ describe('authenticated API', () => {
     const { code } = await other.json() as { code: string };
     assert.equal((await postJson(ctx, rider, '/rides/join', { code })).status, 200);
   });
+  it('atomically enforces Premium hosting on the public ride endpoint', needsDb, async () => {
+    const rider = 'premium-last-host';
+    await new ProfileStore().getOrCreate(rider);
+    const now = new Date();
+    const month = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit' }).format(now);
+    await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium', zone_tier_expires_at = $1, free_ride_host_month = $2, free_ride_hosts_used = 9 WHERE rider_id = $3", [now.getTime() + 60_000, month, rider]);
+    const results = await Promise.all([postJson(ctx, rider, '/rides', {}), postJson(ctx, rider, '/rides', {})]);
+    assert.deepEqual(results.map((reply) => reply.status).sort(), [201, 403]);
+    assert.deepEqual(await results.find((reply) => reply.status === 403)!.json(), { error: 'premium_ride_host_limit_reached' });
+    const allowance = await (await authenticatedFetch(ctx, rider, '/rides/hosting-allowance')).json() as { remaining: number };
+    assert.equal(allowance.remaining, 0);
+  });
+  it('keeps Premium hosting available while the rollout switch is off', needsDb, async () => {
+    const off = startTestServer({ rideStore: new RideStore(Date.now, false) });
+    await off.ready;
+    try {
+      const rider = 'premium-rollout-off';
+      await new ProfileStore().getOrCreate(rider);
+      const now = new Date();
+      const month = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit' }).format(now);
+      await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium', zone_tier_expires_at = $1, free_ride_host_month = $2, free_ride_hosts_used = 10 WHERE rider_id = $3", [now.getTime() + 60_000, month, rider]);
+      assert.deepEqual(await (await authenticatedFetch(off, rider, '/rides/hosting-allowance')).json(), { mode: 'unlimited' });
+      assert.equal((await postJson(off, rider, '/rides', {})).status, 201);
+      assert.equal((await getPool().query('SELECT free_ride_hosts_used FROM rider_profiles WHERE rider_id = $1', [rider])).rows[0].free_ride_hosts_used, 10);
+    } finally {
+      await off.close();
+    }
+  });
   it('limits how many rides one rider can start in a burst', needsDb, async () => {
     await new ProfileStore().getOrCreate('ride-spammer');
-    await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium', zone_tier_expires_at = $1 WHERE rider_id = $2", [Date.now() + 60_000, 'ride-spammer']);
+    await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium_plus', zone_tier_expires_at = $1 WHERE rider_id = $2", [Date.now() + 60_000, 'ride-spammer']);
     const statuses: number[] = [];
     for (let i = 0; i < 11; i += 1) {
       const made = await postJson(ctx, 'ride-spammer', '/rides', {});

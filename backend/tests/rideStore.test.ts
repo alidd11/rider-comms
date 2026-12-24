@@ -76,10 +76,10 @@ describe('RideStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Po
     await assert.rejects(store.createRide('allowance-midnight'), RideHostAllowanceError);
   });
 
-  it('does not count paid hosting against Free, and checks expiry on each creation', async () => {
+  it('counts Premium but not Premium+ hosting, and checks expiry on each creation', async () => {
     const rider = 'allowance-paid';
     let now = Date.parse('2026-07-17T12:00:00Z');
-    const store = new RideStore(() => now);
+    const store = new RideStore(() => now, true);
     await new ProfileStore().getOrCreate(rider);
     const expiresAt = now + 1000;
     for (const tier of ['premium', 'premium_plus']) {
@@ -87,9 +87,42 @@ describe('RideStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Po
       for (let index = 0; index < 3; index += 1) await store.createRide(rider);
     }
     now = expiresAt;
-    await store.createRide(rider);
-    await store.createRide(rider);
-    await assert.rejects(store.createRide(rider), RideHostAllowanceError);
+    assert.equal((await store.getHostAllowance(rider) as { remaining: number }).remaining, 0);
+    await assert.rejects(store.createRide(rider), { code: 'free_ride_host_limit_reached' });
+    assert.equal((await getPool().query('SELECT free_ride_hosts_used FROM rider_profiles WHERE rider_id = $1', [rider])).rows[0].free_ride_hosts_used, 3);
+  });
+
+  it('keeps the Premium cap off until explicitly enabled, preserving earlier counts', async () => {
+    const rider = 'allowance-switch';
+    const now = Date.parse('2026-07-17T12:00:00Z');
+    const db = getPool();
+    await new ProfileStore().getOrCreate(rider);
+    await db.query("UPDATE rider_profiles SET zone_tier = 'premium', zone_tier_expires_at = $1, free_ride_host_month = '07/2026', free_ride_hosts_used = 9 WHERE rider_id = $2", [now + 60_000, rider]);
+    const previous = process.env.PREMIUM_RIDE_HOST_CAP_ENABLED;
+    try {
+      for (const value of [undefined, 'false', 'TRUE']) {
+        if (value === undefined) delete process.env.PREMIUM_RIDE_HOST_CAP_ENABLED;
+        else process.env.PREMIUM_RIDE_HOST_CAP_ENABLED = value;
+        const store = new RideStore(() => now);
+        assert.deepEqual(await store.getHostAllowance(rider), { mode: 'unlimited' });
+        await store.createRide(rider);
+      }
+      process.env.PREMIUM_RIDE_HOST_CAP_ENABLED = 'true';
+      const capped = new RideStore(() => now);
+      assert.deepEqual(await capped.getHostAllowance(rider), { mode: 'limited', limit: 10, remaining: 1, resetsOn: '2026-08-01' });
+      await capped.createRide(rider);
+      await assert.rejects(capped.createRide(rider), { code: 'premium_ride_host_limit_reached' });
+      process.env.PREMIUM_RIDE_HOST_CAP_ENABLED = 'false';
+      const rollback = new RideStore(() => now);
+      await rollback.createRide(rider);
+      assert.deepEqual(await rollback.getHostAllowance(rider), { mode: 'unlimited' });
+      assert.equal((await db.query('SELECT free_ride_hosts_used FROM rider_profiles WHERE rider_id = $1', [rider])).rows[0].free_ride_hosts_used, 10);
+      await db.query("UPDATE rider_profiles SET zone_tier = 'free' WHERE rider_id = $1", [rider]);
+      assert.deepEqual(await rollback.getHostAllowance(rider), { mode: 'limited', limit: 2, remaining: 0, resetsOn: '2026-08-01' });
+    } finally {
+      if (previous === undefined) delete process.env.PREMIUM_RIDE_HOST_CAP_ENABLED;
+      else process.env.PREMIUM_RIDE_HOST_CAP_ENABLED = previous;
+    }
   });
 
   it('caps a ride at 20 members and returns ride_full past the cap', async () => {
@@ -251,6 +284,90 @@ describe('RideStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Po
       [ride.id, 'guest']
     );
     assert.equal(count.rows[0]?.count, '0');
+  });
+
+  it('serializes a concurrent location upload with withdrawal of consent', { timeout: 10000 }, async () => {
+    const store = new RideStore();
+    const { ride, codeRecord } = await store.createRide('host');
+    await store.joinRide(codeRecord.code, 'guest');
+    await store.setMemberLocationSharing(ride.id, 'guest', true);
+    const db = await getPool().connect();
+    let update: ReturnType<RideStore['updateMemberLocation']> | undefined;
+    try {
+      // Pause the withdrawal transaction after its purge, before commit.
+      await db.query('BEGIN');
+      await db.query('UPDATE ride_members SET location_sharing_enabled = FALSE WHERE ride_id = $1 AND rider_id = $2', [ride.id, 'guest']);
+      await db.query('DELETE FROM ride_locations WHERE ride_id = $1 AND rider_id = $2', [ride.id, 'guest']);
+      update = store.updateMemberLocation(ride.id, 'guest', 51.5, -0.1);
+      let waiting = false;
+      for (let i = 0; i < 100 && !waiting; i++) {
+        const { rows } = await getPool().query<{ waiting: boolean }>(
+          "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'WITH permitted AS MATERIALIZED%') AS waiting",
+        );
+        waiting = rows[0].waiting;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(waiting, true, 'publication must wait for the consent transaction');
+      await db.query('COMMIT');
+      assert.deepEqual(await update, { ok: false, reason: 'location_sharing_disabled' });
+      assert.equal((await getPool().query('SELECT 1 FROM ride_locations WHERE ride_id = $1', [ride.id])).rowCount, 0);
+      await store.setMemberLocationSharing(ride.id, 'guest', true);
+      assert.deepEqual(await store.getMemberLocations(ride.id, 'host'), { ok: true, locations: [] });
+    } finally {
+      await db.query('ROLLBACK');
+      db.release();
+      await update?.catch(() => undefined);
+    }
+  });
+
+  it('clears a legacy hidden fix when consent resumes without clearing a new fix on repeated enable', async () => {
+    const store = new RideStore();
+    const { ride, codeRecord } = await store.createRide('host');
+    await store.joinRide(codeRecord.code, 'guest');
+    // Simulate a hidden row left by the former concurrent-write bug.
+    await getPool().query('INSERT INTO ride_locations (ride_id, rider_id, lat, lon, updated_at) VALUES ($1, $2, $3, $4, $5)',
+      [ride.id, 'guest', 51.5, -0.1, Date.now()]);
+    await store.setMemberLocationSharing(ride.id, 'guest', true);
+    assert.deepEqual(await store.getMemberLocations(ride.id, 'host'), { ok: true, locations: [] });
+    assert.equal((await store.updateMemberLocation(ride.id, 'guest', 51.6, -0.1)).ok, true);
+    await store.setMemberLocationSharing(ride.id, 'guest', true);
+    const current = await store.getMemberLocations(ride.id, 'host');
+    assert.equal(current.ok && current.locations[0]?.lat, 51.6);
+  });
+
+  it('keeps the newer receipt when an older location request completes later', async () => {
+    const store = new RideStore();
+    const { ride, codeRecord } = await store.createRide('host');
+    await store.joinRide(codeRecord.code, 'guest');
+    await store.setMemberLocationSharing(ride.id, 'guest', true);
+    const receivedAt = Date.now() - 10;
+    const readMembership = store.getRideForMember.bind(store);
+    let release!: () => void;
+    let entered!: () => void;
+    const paused = new Promise<void>((resolve) => { release = resolve; });
+    const waiting = new Promise<void>((resolve) => { entered = resolve; });
+    let first = true;
+    store.getRideForMember = async (...args) => {
+      if (first) { first = false; entered(); await paused; }
+      return readMembership(...args);
+    };
+    const delayed = store.updateMemberLocation(ride.id, 'guest', 51.5, -0.1, true, receivedAt);
+    await waiting;
+    try {
+      const newer = await store.updateMemberLocation(ride.id, 'guest', 51.6, -0.1, false, receivedAt + 1);
+      assert.equal(newer.ok, true);
+    } finally {
+      release();
+      await delayed;
+    }
+    const prior = await delayed;
+    assert.equal(prior.ok && prior.locations[0]?.lat, 51.6);
+    // Same-millisecond duplicate cannot replace the position or battery state.
+    assert.equal((await store.updateMemberLocation(ride.id, 'guest', 51.7, -0.1, true, receivedAt + 1)).ok, true);
+    const current = await store.getMemberLocations(ride.id, 'host');
+    assert.deepEqual(current, { ok: true, locations: [
+      { riderId: 'guest', lat: 51.6, lon: -0.1, updatedAt: receivedAt + 1 },
+    ] });
   });
 
   it('purges a rider location when the host removes that member', async () => {

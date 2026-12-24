@@ -82,7 +82,8 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
       navigation.goBack();
     } catch (err) {
       setError(err instanceof ApiError && err.status === 403 ? rideRefusalMessage(err, 'host') : userFacingError(err, 'Couldn’t start the ride.'));
-      if (err instanceof ApiError && (err.body as { error?: unknown } | null)?.error === 'free_ride_host_limit_reached') checkAllowance();
+      const reason = err instanceof ApiError ? (err.body as { error?: unknown } | null)?.error : undefined;
+      if (reason === 'free_ride_host_limit_reached' || reason === 'premium_ride_host_limit_reached') checkAllowance();
     } finally {
       createInFlight.current = false;
       setLoading(false);

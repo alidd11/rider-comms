@@ -87,7 +87,7 @@ test('the Free hosting limit explains the reset and that invites still work', as
 test('shows the remaining Free rides and the server’s UK reset date', async () => {
   mockGetRideHostAllowance.mockResolvedValueOnce({ mode: 'limited', remaining: 1, limit: 2, resetsOn: '2026-06-01' });
   await renderCreate();
-  expect(await screen.findByText('1 of 2 Free rides left to host. Resets 1 June 2026 (UK time). You can still join with a code.')).toBeTruthy();
+  expect(await screen.findByText('1 of 2 rides left to host. Resets 1 June 2026 (UK time). You can still join with a code.')).toBeTruthy();
 });
 
 test('shows a live loading status without inventing a remaining count', async () => {
@@ -95,7 +95,7 @@ test('shows a live loading status without inventing a remaining count', async ()
   mockGetRideHostAllowance.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
   await renderCreate();
   expect(screen.getByText('Checking hosting allowance…')).toBeTruthy();
-  expect(screen.queryByText(/Free rides left/)).toBeNull();
+  expect(screen.queryByText(/rides left/)).toBeNull();
   await act(async () => complete({ mode: 'unlimited' }));
   expect(await screen.findByText('Your plan has no monthly hosting cap.')).toBeTruthy();
 });
@@ -103,11 +103,11 @@ test('shows a live loading status without inventing a remaining count', async ()
 test('rechecks an exhausted allowance without POST or microphone access and keeps joining reachable', async () => {
   mockGetRideHostAllowance.mockResolvedValueOnce({ mode: 'limited', remaining: 0, limit: 2, resetsOn: '2026-06-01' });
   const goBack = await renderCreate();
-  expect(await screen.findByText(/0 of 2 Free rides left/)).toBeTruthy();
+  expect(await screen.findByText(/0 of 2 rides left/)).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Check allowance' }));
   expect(mockCreateRide).not.toHaveBeenCalled();
   expect(mockPreflight).not.toHaveBeenCalled();
-  expect(await screen.findByText(/2 of 2 Free rides left/)).toBeTruthy();
+  expect(await screen.findByText(/2 of 2 rides left/)).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Back to Join a ride' }));
   expect(goBack).toHaveBeenCalledTimes(1);
 });
@@ -116,11 +116,11 @@ test('keeps hosting and Join accessible offline without guessing the allowance',
   mockGetRideHostAllowance.mockRejectedValueOnce(new ApiError(404, { error: 'not_found' }));
   await renderCreate();
   expect(await screen.findByText(/Couldn’t check hosting allowance/)).toBeTruthy();
-  expect(screen.queryByText(/Free rides left/)).toBeNull();
+  expect(screen.queryByText(/rides left/)).toBeNull();
   expect(screen.getByRole('button', { name: 'Create ride' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Back to Join a ride' })).toBeEnabled();
   await fireEvent.press(screen.getByRole('button', { name: 'Check again' }));
-  expect(await screen.findByText(/2 of 2 Free rides left/)).toBeTruthy();
+  expect(await screen.findByText(/2 of 2 rides left/)).toBeTruthy();
 });
 
 test.each([null, {}, { mode: 'limited' }, { mode: 'limited', limit: 2.5, remaining: 0, resetsOn: '2026-06-01' },
@@ -143,7 +143,7 @@ test('keeps a sticky host header and puts the verified allowance on the same sur
   expect(scroll).not.toContainElement(header);
   const action = screen.getByTestId('host-ride-action');
   expect(action).toContainElement(screen.getByRole('header', { name: 'Hosting allowance' }));
-  expect(action).toContainElement(screen.getByText(/2 of 2 Free rides left/));
+  expect(action).toContainElement(screen.getByText(/2 of 2 rides left/));
   expect(action).toContainElement(screen.getByRole('button', { name: 'Create ride' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
   expect(goBack).toHaveBeenCalledTimes(1);
@@ -159,9 +159,9 @@ test('foreground refresh discards an old allowance response instead of showing a
   const foreground = calls[calls.length - 1]![1] as (state: string) => void;
   await act(() => foreground('active'));
   expect(oldRequest.aborted).toBe(true);
-  expect(await screen.findByText(/2 of 2 Free rides left/)).toBeTruthy();
+  expect(await screen.findByText(/2 of 2 rides left/)).toBeTruthy();
   await act(() => settle({ mode: 'limited', remaining: 0, limit: 2, resetsOn: '2026-06-01' }));
-  expect(screen.queryByText(/0 of 2 Free rides left/)).toBeNull();
+  expect(screen.queryByText(/0 of 2 rides left/)).toBeNull();
   expect(screen.getByRole('button', { name: 'Create ride' })).toBeEnabled();
 });
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  MONTHLY_RIDE_HOST_LIMITS,
   RIDE_CODE_IDLE_TTL_MS,
   createRideCodeRecord,
   isRideCodeExpired,
@@ -32,7 +33,6 @@ export type JoinRideResult =
 // someone joins, that's just bootstrapping, not a violation. Only the upper
 // bound needs active enforcement.
 const MAX_RIDE_MEMBERS = 20;
-const FREE_HOSTS_PER_MONTH = 2;
 const rideHostMonth = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London',
   year: 'numeric',
@@ -50,14 +50,19 @@ interface RideHostPlanRow {
   free_ride_hosts_used: number;
 }
 
-function freeRideHostMonth(host: RideHostPlanRow | undefined, now: number) {
+function limitedRideHostMonth(host: RideHostPlanRow | undefined, now: number) {
   const month = rideHostMonth.format(now);
   const used = host?.free_ride_host_month === month ? host.free_ride_hosts_used : 0;
   return { month, used };
 }
 
 export class RideHostAllowanceError extends Error {
-  constructor() { super('free_ride_host_limit_reached'); }
+  readonly code: 'free_ride_host_limit_reached' | 'premium_ride_host_limit_reached';
+  constructor(tier: 'free' | 'premium') {
+    const code = tier === 'free' ? 'free_ride_host_limit_reached' : 'premium_ride_host_limit_reached';
+    super(code);
+    this.code = code;
+  }
 }
 
 export type RideActionResult =
@@ -145,9 +150,18 @@ export class RideStore {
   private readonly profiles = new ProfileStore();
 
   private readonly now: () => number;
+  private readonly premiumHostCapEnabled: boolean;
 
-  constructor(now: () => number = Date.now) {
+  constructor(
+    now: () => number = Date.now,
+    premiumHostCapEnabled = process.env.PREMIUM_RIDE_HOST_CAP_ENABLED === 'true',
+  ) {
     this.now = now;
+    this.premiumHostCapEnabled = premiumHostCapEnabled;
+  }
+
+  private hostLimit(tier: 'free' | 'premium' | 'premium_plus'): number | null {
+    return tier === 'premium' && !this.premiumHostCapEnabled ? null : MONTHLY_RIDE_HOST_LIMITS[tier];
   }
 
   private async loadRide(rideId: string): Promise<Ride | undefined> {
@@ -178,12 +192,14 @@ export class RideStore {
       [riderId],
     );
     const now = this.now();
-    if (host && effectiveZoneTier(host.zone_tier, host.zone_tier_expires_at, now) !== 'free') return { mode: 'unlimited' };
-    const { month, used } = freeRideHostMonth(host, now);
+    const tier = host ? effectiveZoneTier(host.zone_tier, host.zone_tier_expires_at, now) : 'free';
+    const limit = this.hostLimit(tier);
+    if (limit === null) return { mode: 'unlimited' };
+    const { month, used } = limitedRideHostMonth(host, now);
     const [monthNumber, year] = month.split('/').map(Number);
     // Construct the next UK civil date, not a timestamp at UTC midnight.
     const resetsOn = new Date(Date.UTC(year!, monthNumber!, 1)).toISOString().slice(0, 10);
-    return { mode: 'limited', remaining: FREE_HOSTS_PER_MONTH - used, limit: FREE_HOSTS_PER_MONTH, resetsOn };
+    return { mode: 'limited', remaining: Math.max(0, limit - used), limit, resetsOn };
   }
 
   async createRide(creatorId: string): Promise<{ ride: Ride; codeRecord: RideCodeRecord }> {
@@ -200,9 +216,11 @@ export class RideStore {
       );
       if (!host) throw new Error('Ride host profile no longer exists.');
       const now = this.now();
-      if (effectiveZoneTier(host.zone_tier, host.zone_tier_expires_at, now) === 'free') {
-        const { month, used } = freeRideHostMonth(host, now);
-        if (used >= FREE_HOSTS_PER_MONTH) throw new RideHostAllowanceError();
+      const tier = effectiveZoneTier(host.zone_tier, host.zone_tier_expires_at, now);
+      const limit = this.hostLimit(tier);
+      if (tier !== 'premium_plus' && limit !== null) {
+        const { month, used } = limitedRideHostMonth(host, now);
+        if (used >= limit) throw new RideHostAllowanceError(tier);
         await client.query(
           'UPDATE rider_profiles SET free_ride_host_month = $2, free_ride_hosts_used = $3 WHERE rider_id = $1',
           [creatorId, month, used + 1],
@@ -394,14 +412,19 @@ export class RideStore {
     const result = await this.getRideForMember(rideId, riderId);
     if (!result.ok) return result;
     return withTransaction(async (client) => {
+      // Serialize consent transitions with location publication. Purge any
+      // legacy hidden fix before enabling again; repeated enable is harmless.
+      const { rows: [member] } = await client.query<{ location_sharing_enabled: boolean }>(
+        'SELECT location_sharing_enabled FROM ride_members WHERE ride_id = $1 AND rider_id = $2 FOR NO KEY UPDATE',
+        [rideId, riderId],
+      );
+      if (!member) return { ok: false, reason: 'not_member' };
       const updated = await client.query(
         'UPDATE ride_members SET location_sharing_enabled = $3 WHERE ride_id = $1 AND rider_id = $2 RETURNING rider_id',
-        [rideId, riderId, enabled]
+        [rideId, riderId, enabled],
       );
-      if (updated.rowCount === 0) {
-        return { ok: false, reason: 'not_member' };
-      }
-      if (!enabled) {
+      if (updated.rowCount === 0) return { ok: false, reason: 'not_member' };
+      if (!enabled || !member.location_sharing_enabled) {
         await client.query('DELETE FROM ride_locations WHERE ride_id = $1 AND rider_id = $2', [rideId, riderId]);
       }
       return result;
@@ -486,22 +509,33 @@ export class RideStore {
    * explicit, per-ride consent. Membership alone never enables upload.
    * Return the same fresh ride-location snapshot that the read endpoint
    * exposes so clients do not need a second authenticated request per tick. */
-  async updateMemberLocation(rideId: string, riderId: string, lat: number, lon: number, batteryLow = false): Promise<RideLocationUpdateResult> {
+  async updateMemberLocation(rideId: string, riderId: string, lat: number, lon: number, batteryLow = false, receivedAt = Date.now()): Promise<RideLocationUpdateResult> {
     const result = await this.getRideForMember(rideId, riderId);
     if (!result.ok) return result;
     const pool = getPool();
-    const updated = await pool.query(
-      `INSERT INTO ride_locations (ride_id, rider_id, lat, lon, updated_at, battery_low)
-       SELECT $1, $2, $3, $4, $5, $6
-       FROM ride_members
-       WHERE ride_id = $1 AND rider_id = $2 AND location_sharing_enabled = TRUE
-       ON CONFLICT (ride_id, rider_id)
-       DO UPDATE SET lat = $3, lon = $4, updated_at = $5, battery_low = $6
-       RETURNING rider_id`,
-      [rideId, riderId, lat, lon, Date.now(), batteryLow]
+    // Capture server receipt before asynchronous work. A slower older request
+    // must not replace a later one or extend its last-seen time. Consent is
+    // locked and checked in the same statement; stale writes are successful
+    // no-ops returning the current snapshot, not false consent errors.
+    const { rows: [outcome] } = await pool.query<{ permitted: boolean; accepted: boolean }>(
+      `WITH permitted AS MATERIALIZED (
+         SELECT rider_id FROM ride_members
+         WHERE ride_id = $1 AND rider_id = $2 AND location_sharing_enabled = TRUE
+         FOR NO KEY UPDATE
+       ), written AS (
+         INSERT INTO ride_locations (ride_id, rider_id, lat, lon, updated_at, battery_low)
+         SELECT $1, $2, $3, $4, $5, $6 FROM permitted
+         ON CONFLICT (ride_id, rider_id)
+         DO UPDATE SET lat = $3, lon = $4, updated_at = $5, battery_low = $6
+         WHERE ride_locations.updated_at < EXCLUDED.updated_at
+         RETURNING rider_id
+       )
+       SELECT EXISTS (SELECT 1 FROM permitted) AS permitted,
+              EXISTS (SELECT 1 FROM written) AS accepted`,
+      [rideId, riderId, lat, lon, receivedAt, batteryLow],
     );
-    if (updated.rowCount === 0) return { ok: false, reason: 'location_sharing_disabled' };
-    await slideRideCode(pool, rideId);
+    if (!outcome?.permitted) return { ok: false, reason: 'location_sharing_disabled' };
+    if (outcome.accepted) await slideRideCode(pool, rideId);
     return { ...result, locations: await this.loadFreshMemberLocations(rideId) };
   }
 

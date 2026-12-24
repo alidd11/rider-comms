@@ -1,5 +1,5 @@
 import type { BillingStatus, PaidZoneTier, ZoneTier } from '@rider-comms/shared';
-import { SUBSCRIPTION_FALLBACK_PRICES, SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES, compareTiers } from '@rider-comms/shared';
+import { SUBSCRIPTION_FALLBACK_PRICES, SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES, compareTiers, rideHostingBenefit } from '@rider-comms/shared';
 
 // Plans set the Nearby range. Paid plans are monthly App Store / Google
 // Play subscriptions (guideline 3.1.1); the server grants a tier only after
@@ -16,17 +16,17 @@ export const PLAN_INFO: Record<ZoneTier, PlanInfo> = {
   free: {
     name: 'Free',
     blurb: 'Good for riding around town with friends close by.',
-    features: [`${TIER_RADIUS_MILES.free} mi Nearby range`, 'Host 2 group rides a month', 'Join friends’ rides by code', 'Voice chat, navigation and road alerts'],
+    features: [`${TIER_RADIUS_MILES.free} mi Nearby range`, rideHostingBenefit('free'), 'Join friends’ rides by code', 'Voice chat, navigation and road alerts'],
   },
   premium: {
     name: 'Premium',
     blurb: 'A wider range for group rides that spread out on the motorway.',
-    features: [`${TIER_RADIUS_MILES.premium} mi Nearby range`, 'No monthly hosting cap', 'Everything in Free'],
+    features: [`${TIER_RADIUS_MILES.premium} mi Nearby range`, rideHostingBenefit('premium'), 'Everything in Free'],
   },
   premium_plus: {
     name: 'Premium+',
     blurb: 'The widest range, for a long convoy spread over miles.',
-    features: [`${TIER_RADIUS_MILES.premium_plus} mi Nearby range`, 'No monthly hosting cap', 'Everything in Free'],
+    features: [`${TIER_RADIUS_MILES.premium_plus} mi Nearby range`, rideHostingBenefit('premium_plus'), 'Everything in Free'],
   },
 };
 
