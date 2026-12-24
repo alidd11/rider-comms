@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { AppState, Linking } from 'react-native';
-import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { AppState, Linking, Platform, Text } from 'react-native';
+import { act, render, renderHook, waitFor } from '@testing-library/react-native';
 import { MovementSafetyProvider, useMovementSafety } from '../../src/safety/MovementSafetyContext';
 
 const mockHasServicesEnabledAsync = jest.fn();
@@ -16,24 +16,28 @@ jest.mock('expo-location', () => ({
   Accuracy: { Balanced: 3 },
 }));
 
-let mockSettingsValue = { rideSafeEnabled: true, rideSafeLoaded: true };
 
 jest.mock('../../src/settings/SettingsContext', () => ({
-  useSettings: () => mockSettingsValue,
 }));
 
 function fix(lat: number, lon: number, timestamp: number, speed: number) {
-  return { coords: { latitude: lat, longitude: lon, accuracy: 5, speed }, timestamp };
+  jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000 + timestamp);
+  return { coords: { latitude: lat, longitude: lon, accuracy: 5, speed }, timestamp: Date.now() };
 }
 
-async function renderMovementSafety() {
-  return renderHook(() => useMovementSafety(), {
+async function renderMovementSafety(track = true) {
+  return renderHook(() => {
+    const value = useMovementSafety();
+    const { setNearbyMotionTracking } = value;
+    React.useEffect(() => { if (track) setNearbyMotionTracking(true); }, [track, setNearbyMotionTracking]);
+    return value;
+  }, {
     wrapper: ({ children }) => <MovementSafetyProvider>{children}</MovementSafetyProvider>,
   });
 }
 
 beforeEach(() => {
-  mockSettingsValue = { rideSafeEnabled: true, rideSafeLoaded: true };
+  jest.replaceProperty(Platform, 'OS', 'android');
   AppState.currentState = 'active';
   mockHasServicesEnabledAsync.mockReset().mockResolvedValue(true);
   mockGetForegroundPermissionsAsync.mockReset().mockResolvedValue({ granted: true, canAskAgain: true });
@@ -44,6 +48,18 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+test('an idle app checks access without starting a new location watch', async () => {
+  const { result } = await renderMovementSafety(false);
+  await waitFor(() => expect(result.current.locationAccess).toBe('granted'));
+  expect(mockWatchPositionAsync).not.toHaveBeenCalled();
+  await act(async () => result.current.setNearbyMotionTracking(true));
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalledTimes(1));
+  const watch = await mockWatchPositionAsync.mock.results[0]!.value;
+  await act(async () => result.current.setNearbyMotionTracking(false));
+  expect(watch.remove).toHaveBeenCalledTimes(1);
+  expect(result.current.movementState).toBe('unknown');
 });
 
 test('reports services_disabled when Location Services are off', async () => {
@@ -70,24 +86,11 @@ test('reports blocked when permission was permanently denied', async () => {
   await waitFor(() => expect(result.current.locationAccess).toBe('blocked'));
 });
 
-test('doesn’t start tracking while Ride Safe is disabled, even with permission granted', async () => {
-  mockSettingsValue = { rideSafeEnabled: false, rideSafeLoaded: true };
-  const { result } = await renderMovementSafety();
 
-  await waitFor(() => expect(result.current.locationAccess).toBe('granted'));
-  expect(mockWatchPositionAsync).not.toHaveBeenCalled();
-  expect(result.current.movementState).toBe('unknown');
-});
 
-test('waits for settings to load before deciding location access', async () => {
-  mockSettingsValue = { rideSafeEnabled: true, rideSafeLoaded: false };
-  const { result } = await renderMovementSafety();
 
-  expect(result.current.locationAccess).toBe('checking');
-  expect(mockGetForegroundPermissionsAsync).not.toHaveBeenCalled();
-});
 
-test('confirms moving after sustained above-threshold speed and locks distracting controls', async () => {
+test('detects moving without a stored toggle', async () => {
   const { result } = await renderMovementSafety();
   await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalled());
   const onPosition = mockWatchPositionAsync.mock.calls[0]![1] as (position: unknown) => void;
@@ -100,7 +103,6 @@ test('confirms moving after sustained above-threshold speed and locks distractin
   });
 
   await waitFor(() => expect(result.current.movementState).toBe('moving'));
-  expect(result.current.lockedForSafety).toBe(true);
 });
 
 test('surfaces a specific message and stays unavailable when starting tracking throws', async () => {
@@ -211,4 +213,82 @@ test('re-checks freshness on a timer so a lost GPS signal is noticed', async () 
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('a location prompt resolving after backgrounding defers tracking until foreground', async () => {
+  mockGetForegroundPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: true });
+  let grant!: (permission: { granted: boolean; canAskAgain: boolean }) => void;
+  mockRequestForegroundPermissionsAsync.mockImplementationOnce(
+    () => new Promise((resolve) => { grant = resolve; }),
+  );
+  const { result } = await renderMovementSafety();
+  await waitFor(() => expect(result.current.locationAccess).toBe('promptable'));
+
+  let pending!: Promise<void>;
+  await act(async () => { pending = result.current.requestLocationAccess(); });
+  const appStateCalls = (AppState.addEventListener as jest.Mock).mock.calls;
+  const listener = appStateCalls[appStateCalls.length - 1]![1] as (state: string) => void;
+  await act(async () => { listener('background'); });
+  mockGetForegroundPermissionsAsync.mockResolvedValue({ granted: true, canAskAgain: true });
+  await act(async () => { grant({ granted: true, canAskAgain: true }); await pending; });
+
+  expect(mockWatchPositionAsync).not.toHaveBeenCalled();
+  expect(result.current.movementState).toBe('unknown');
+  await act(async () => { listener('active'); });
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalledTimes(1));
+  expect(result.current.locationAccess).toBe('granted');
+});
+
+test('a manual tracking refresh does not restart a stopped watch while backgrounded', async () => {
+  const remove = jest.fn();
+  mockWatchPositionAsync.mockResolvedValue({ remove });
+  const { result } = await renderMovementSafety();
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalledTimes(1));
+  const appStateCalls = (AppState.addEventListener as jest.Mock).mock.calls;
+  const listener = appStateCalls[appStateCalls.length - 1]![1] as (state: string) => void;
+
+  await act(async () => { listener('background'); await result.current.refreshTracking(); });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(mockWatchPositionAsync).toHaveBeenCalledTimes(1);
+  await act(async () => { listener('active'); });
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalledTimes(2));
+});
+
+test('speed changes do not rerender movement-state consumers or replace their actions', async () => {
+  const seen = jest.fn();
+  function LockReader() {
+    const safety = useMovementSafety();
+    const { setNearbyMotionTracking } = safety;
+    React.useEffect(() => { setNearbyMotionTracking(true); }, [setNearbyMotionTracking]);
+    seen(safety);
+    return <Text>{safety.movementState}</Text>;
+  }
+  await render(<MovementSafetyProvider><LockReader /></MovementSafetyProvider>);
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalled());
+  const onPosition = mockWatchPositionAsync.mock.calls[0]![1] as (position: unknown) => void;
+  await act(async () => { onPosition(fix(51.5, -0.1, 1_000, 9)); });
+  await act(async () => { onPosition(fix(51.5, -0.1, 3_500, 10)); });
+  const lockedState = seen.mock.lastCall![0];
+  const calls = seen.mock.calls.length;
+  await act(async () => { onPosition(fix(51.5, -0.1, 4_500, 12)); });
+  expect(seen).toHaveBeenCalledTimes(calls);
+  expect(mockWatchPositionAsync).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    onPosition(fix(51.5, -0.1, 6_000, 0));
+    onPosition(fix(51.5, -0.1, 10_000, 0));
+    onPosition(fix(51.5, -0.1, 12_500, 0));
+  });
+  const stoppedState = seen.mock.lastCall![0];
+  expect(stoppedState.refreshTracking).toBe(lockedState.refreshTracking);
+  expect(stoppedState.requestLocationAccess).toBe(lockedState.requestLocationAccess);
+});
+
+
+
+test('iPhone can check location access without starting a separate motion watch', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result } = await renderMovementSafety(false);
+  await waitFor(() => expect(result.current.locationAccess).toBe('granted'));
+  expect(mockWatchPositionAsync).not.toHaveBeenCalled();
+  expect(result.current.movementState).toBe('unknown');
 });

@@ -11,6 +11,7 @@ import {
   purchaseErrorListener,
   purchaseUpdatedListener,
   requestPurchase,
+  syncIOS,
 } from 'expo-iap';
 import type { Purchase, ProductSubscription } from 'expo-iap';
 import type { StoreAdapter, StoreProduct, StorePurchase } from './subscriptionFlow';
@@ -40,10 +41,12 @@ async function appleTerms(
   product: ProductSubscription,
   eligibility: Map<string, Promise<boolean>>,
 ): Promise<StoreProduct['appleTerms']> {
-  if (product.platform !== 'ios' || product.subscriptionPeriodUnitIOS !== 'month'
+  if (product.platform !== 'ios' || (product.subscriptionPeriodUnitIOS !== 'month' && product.subscriptionPeriodUnitIOS !== 'year')
       || product.subscriptionPeriodNumberIOS !== '1' || !product.displayPrice.trim()) return undefined;
 
   const groupId = product.subscriptionGroupIdIOS?.trim();
+  const unit = product.subscriptionPeriodUnitIOS;
+  const confirmed: StoreProduct['appleTerms'] = unit === 'year' ? { period: unit, groupId } : groupId ? { groupId } : {};
   const trial = product.subscriptionOffers?.find((offer) => {
     const period = offer.period;
     const count = offer.periodCount ?? offer.numberOfPeriodsIOS ?? 0;
@@ -51,14 +54,14 @@ async function appleTerms(
         || !period || count !== 1) return false;
     return (period.unit === 'week' && period.value === 2) || (period.unit === 'day' && period.value === 14);
   });
-  if (!groupId || !trial) return {};
+  if (!groupId || !trial || unit === 'year') return confirmed;
 
   let result = eligibility.get(groupId);
   if (!result) {
     result = isEligibleForIntroOfferIOS(groupId).catch(() => false);
     eligibility.set(groupId, result);
   }
-  return await result === true ? { trialDays: 14 } : {};
+  return await result === true ? { ...confirmed, trialDays: 14 } : confirmed;
 }
 
 /** App Store / Google Play through expo-iap. Null on platforms without a store. */
@@ -111,6 +114,17 @@ export function createStoreAdapter(): StoreAdapter {
         },
       });
     },
+    ...(platform === 'apple' && {
+      async syncForRestore() {
+        try {
+          if (!await syncIOS()) throw new Error('Purchase sync did not complete');
+          return 'synced' as const;
+        } catch (error) {
+          if (isUserCancelledError(error)) return 'cancelled' as const;
+          throw error;
+        }
+      },
+    }),
     async availablePurchases() {
       const purchases = await getAvailablePurchases({ onlyIncludeActiveItemsIOS: true });
       return (purchases ?? []).map(toStorePurchase);

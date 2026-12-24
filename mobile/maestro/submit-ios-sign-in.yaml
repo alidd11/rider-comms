@@ -1,0 +1,20 @@
+appId: com.ridercomms.app
+---
+# Remember which action was selected: tapping Go can dismiss the keyboard
+# before the app leaves sign-in. Never tap the form again in that interval.
+- evalScript: ${output.iosSignInUsedGo = false}
+- runFlow:
+    when:
+      visible: '^Go$'
+    commands:
+      - evalScript: ${output.iosSignInUsedGo = true}
+      - tapOn:
+          text: '^Go$'
+          retryTapIfNoChange: false
+- runFlow:
+    when:
+      "true": ${output.iosSignInUsedGo == false}
+    commands:
+      - tapOn:
+          id: '^auth-submit$'
+          retryTapIfNoChange: false

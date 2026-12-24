@@ -57,7 +57,8 @@ export const ZONE_EXIT_HYSTERESIS = 1.15;
  * discarding most of them was the server's main CPU cost under load.
  *
  * `currentPartnerIds` are riders this rider is already paired with; they
- * keep the pair up to ZONE_EXIT_HYSTERESIS times the radius. The rule
+ * keep the pair up to ZONE_EXIT_HYSTERESIS times the default radius, unless
+ * either rider has set a hard cap. The rule
  * stays symmetric, since both riders' updates see the same existing pair.
  */
 export function computeZonePairsFor(
@@ -70,7 +71,8 @@ export function computeZonePairsFor(
     if (other.id === rider.id) continue;
     const distanceMiles = haversineMiles(rider.location, other.location);
     const radius = Math.min(rider.radiusMiles, other.radiusMiles);
-    const allowed = currentPartnerIds.has(other.id) ? radius * ZONE_EXIT_HYSTERESIS : radius;
+    const retainEdge = !rider.radiusIsExplicit && !other.radiusIsExplicit && currentPartnerIds.has(other.id);
+    const allowed = retainEdge ? radius * ZONE_EXIT_HYSTERESIS : radius;
     if (distanceMiles <= allowed) {
       pairs.push({ a: rider.id, b: other.id, distanceMiles });
     }

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Text } from 'react-native';
+import { Platform, Text } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { AppErrorBoundary } from '../../src/errors/AppErrorBoundary';
 import { installGlobalErrorHandler, installUnhandledRejectionReporter, reportClientError, resetErrorReportingForTests } from '../../src/errors/errorReporting';
@@ -12,8 +12,30 @@ function sentBody(fetchMock: jest.Mock, call = 0): Record<string, unknown> {
   return JSON.parse(String((fetchMock.mock.calls[call]![1] as RequestInit).body));
 }
 
+const originalPlatform = Platform.OS;
 beforeEach(() => {
+  Platform.OS = 'android';
   resetErrorReportingForTests();
+});
+afterEach(() => {
+  Platform.OS = originalPlatform;
+});
+
+test('iOS sends only diagnostic categories, never raw error text, stack or unknown context', () => {
+  Platform.OS = 'ios';
+  const fetchMock = okFetch();
+  const error = new TypeError('Private fixture: rider@example.invalid');
+  error.stack = 'Private fixture: token=private-fixture';
+  const fetchImpl = fetchMock as unknown as typeof fetch;
+  reportClientError({ error, fatal: true, context: 'render:settings' }, fetchImpl, 1_000);
+  reportClientError({ error: 'Second private fixture', context: 'rider/example' }, fetchImpl, 2_000);
+  expect(sentBody(fetchMock)).toEqual(expect.objectContaining({
+    platform: 'ios', message: 'TypeError', stack: '', fatal: true, context: 'render:settings',
+  }));
+  expect(sentBody(fetchMock, 1)).toEqual(expect.objectContaining({
+    platform: 'ios', message: 'Unclassified iOS error', stack: '', fatal: false, context: 'other',
+  }));
+  expect(JSON.stringify(fetchMock.mock.calls)).not.toMatch(/private.fixture|example/i);
 });
 
 test('posts a bounded report to the backend crash endpoint', () => {

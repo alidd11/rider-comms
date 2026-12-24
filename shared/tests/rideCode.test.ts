@@ -214,3 +214,17 @@ describe('recent ride rows', () => {
     expect(rideHistoryLine(entry(new Date(2026, 10, 7, 12).getTime()), 'mi', now)).toBe('Sat 7 Nov · 1 h 42 min · 4 riders · 38.2 mi');
   });
 });
+
+
+describe('guided ride recaps', () => {
+  it('keeps the guided kind but no extra data, and does not duplicate a retry', () => {
+    const endedAt = new Date(2026, 10, 14, 18, 0).getTime();
+    const ride = { endedAt, durationMs: 120_000, riders: 1, distanceMeters: 1609.344, kind: 'guided' as const };
+    const earlier = { ...ride, endedAt: endedAt - 1000, kind: 'guided_nearby' as const };
+    const entry = parseRideHistory(JSON.stringify([{ ...ride, peers: ['x'], trace: [1] }, earlier]));
+    expect(entry).toEqual([ride, earlier]);
+    expect(withRideHistoryEntry(entry, earlier)).toEqual([ride, earlier]);
+    expect(rideHistoryLine(ride, 'mi', endedAt)).toBe('Today · 2 min · Guided ride · 1.0 mi');
+    expect(rideHistoryLine(earlier, 'mi', endedAt)).toBe('Today · 2 min · Guided ride with Nearby Voice · 1.0 mi');
+  });
+});

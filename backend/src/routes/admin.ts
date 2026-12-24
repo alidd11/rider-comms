@@ -1,7 +1,9 @@
+import { moderationDecisionForm } from '../decisionNoticeStore.ts';
 import { providerHealthSnapshot } from '../providerHealth.ts';
 import { buildActionInbox, INBOX_FILTERS, INBOX_SAMPLE_SIZE, MAX_INBOX_PAGE_SIZE } from '../actionInbox.ts';
 import type { InboxFilter } from '../actionInbox.ts';
 import { exportRiderData } from '../accountExport.ts';
+import { accessReviewItems, applyAccessDecisions, parseAccessDecisions, recordAccessDecisions } from '../accessRequest.ts';
 import { MAX_RIDER_OFFSET, MAX_RIDER_SEARCH_RESULTS, RIDER_FILTERS } from '../adminStatsStore.ts';
 import type { RiderFilter } from '../adminStatsStore.ts';
 import { getPool } from '../db.ts';
@@ -10,26 +12,97 @@ import { MAX_MODERATION_NOTE_LENGTH } from '../moderationStore.ts';
 import { bearerToken, consumeRateLimit, rateLimitSubject, readJsonBody, sendJson } from '../serverHttp.ts';
 import { GRANTABLE_STAFF_ROLES, isGrantableStaffRole, permissionsFor, roleCan } from '../staffRoles.ts';
 import type { StaffPermission } from '../staffRoles.ts';
-import { NOT_HANDLED, refuseWithoutRecentReauth, refuseWithoutStaffCode } from './context.ts';
+import { ejectFromVoice, NOT_HANDLED, refuseWithoutRecentReauth, refuseWithoutStaffCode, voiceMembershipsOf } from './context.ts';
+import type { PoolClient } from 'pg';
 import { RETENTION_GRACE_MS, RETENTION_SWEEP_LATE_MS, retentionReport } from '../retentionPolicy.ts';
 import { RetentionStore } from '../retentionStore.ts';
+import { MAX_RIDER_NOTE_LENGTH, riderNotes } from '../riderNotes.ts';
+import { safetyPerformance } from '../safetyPerformance.ts';
+import { revenueStats } from '../revenueStats.ts';
+import { monthBounds, safetyRecords } from '../safetyRecords.ts';
+import { reportPeriod, safetyReport } from '../safetyReport.ts';
+import { decisionReviews, MAX_REVIEW_NOTE_LENGTH } from '../decisionReviews.ts';
 import { staffMfa } from '../staffMfa.ts';
+import { staffPasskeys, staffPasskeysAvailable } from '../staffPasskeys.ts';
 import { getStaffAlertPrefs, setStaffAlertPrefs } from '../staffAlerts.ts';
 import { BROADCAST_COOLDOWN_MS, broadcastStore, parseBroadcast } from '../staffBroadcasts.ts';
 import { CONTENT_KINDS, ROUTE_DESCRIPTION_MAX, ROUTE_NAME_MAX, staffContentStore } from '../staffContentStore.ts';
 import { appSwitches, isAppSwitch } from '../appSwitches.ts';
 import { announcementStore, parseAnnouncement } from '../announcements.ts';
+import { handleStaffMemberInbox } from './memberInbox.ts';
 import { appSettings, isAppSettingKey, parseAppSetting } from '../appSettings.ts';
 import type { ContentKind } from '../staffContentStore.ts';
-import { handleCompanyCaseRoutes } from './adminCases.ts';
+import type { PrivateSupportWorkflow } from '../privateSupportWorkflow.ts';
+import { handleCompanyCaseRoutes, type FixtureStaffReadFollowUps } from './adminCases.ts';
 import { handlePartnerRoutes } from './adminPartners.ts';
 import { handleBrandAdminRoutes } from './socialBrand.ts';
 import { parseOperationsWindow, socialSafetyActivityReport } from '../operationsReports.ts';
 import { CLIENT_ERROR_WINDOWS, clientErrorStore, parseClientErrorWindow } from '../clientErrorStore.ts';
 import type { RouteContext } from './context.ts';
+import { approvalsStore, SOLO_ADMIN_FLAG } from '../approvalsStore.ts';
+import type { Approval } from '../approvalsStore.ts';
+
+type BroadcastRequest = Exclude<ReturnType<typeof parseBroadcast>, { error: string }>;
+type ActionResult = { ok: true; status: number; body: Record<string, unknown> } | { ok: false; status: number; error: string; extra?: Record<string, unknown> };
+
+/** Deletes a rider's account and logs it, re-checking the rider at the moment it runs. */
+async function carryOutDeletion(ctx: RouteContext, staffId: string, riderId: string, note: string): Promise<ActionResult> {
+  const rider = await ctx.adminStatsStore.riderSummary(riderId);
+  if (!rider) return { ok: false, status: 404, error: 'not_found' };
+  if (riderId === staffId || rider.staffRole) return { ok: false, status: 409, error: 'is_staff' };
+  const memberships = await voiceMembershipsOf(ctx, riderId);
+  await ctx.accountDeletionStore.deleteRider(riderId,
+    (client) => ctx.moderationStore.recordAccountDeletion(client as PoolClient, staffId, riderId, note).then(() => undefined));
+  await ejectFromVoice(ctx, riderId, memberships);
+  ctx.authStore.forgetRider(riderId);
+  return { ok: true, status: 200, body: { ok: true } };
+}
+
+/** Pushes a notification to every rider and logs it, honouring the cooldown at the moment it runs. */
+async function carryOutBroadcast(ctx: RouteContext, staffId: string, input: BroadcastRequest, note: string): Promise<ActionResult> {
+  const last = await broadcastStore.lastFullSendAt();
+  if (last !== null && Date.now() - last < BROADCAST_COOLDOWN_MS) {
+    return { ok: false, status: 429, error: 'broadcast_cooldown', extra: { retryAfterMs: BROADCAST_COOLDOWN_MS - (Date.now() - last) } };
+  }
+  const broadcaster = ctx.pushNotifier.broadcast;
+  if (!broadcaster) return { ok: false, status: 503, error: 'push_unavailable' };
+  const record = await broadcastStore.start(input, staffId, note, false);
+  await ctx.moderationStore.recordPushBroadcast(staffId, note);
+  // Sending can take a while for many devices; the page polls the list.
+  void broadcaster.call(ctx.pushNotifier, { ...input, tag: 'broadcast:' + record.id }, undefined)
+    .then((result) => broadcastStore.finish(record.id, result), () => broadcastStore.finish(record.id, null));
+  return { ok: true, status: 202, body: { broadcast: record } };
+}
+
+const APPROVAL_PERMISSION: Record<Approval['kind'], StaffPermission> = { account_delete: 'manage_staff', push_broadcast: 'send_notifications' };
+
+/**
+ * An action that needs a second admin: queued for approval when another
+ * admin could approve it, otherwise run now and flagged in the audit log.
+ */
+async function needsSecondAdmin(ctx: RouteContext, request: { kind: Approval['kind']; payload: Record<string, unknown>; summary: string;
+  targetRiderId?: string; note: string }, runNow: (note: string) => Promise<ActionResult>): Promise<unknown> {
+  const { res, actorId } = ctx;
+  if (await approvalsStore.otherAdminExists(actorId)) {
+    const queued = await approvalsStore.request({ ...request, requestedBy: actorId });
+    if (!queued.ok) return sendJson(res, 409, { error: queued.error });
+    return sendJson(res, 202, { approval: queued.approval });
+  }
+  const result = await runNow(`${SOLO_ADMIN_FLAG} ${request.note}`);
+  return result.ok ? sendJson(res, result.status, { ...result.body, secondAdmin: false })
+    : sendJson(res, result.status, { error: result.error, ...result.extra });
+}
+
+/** Runs an approved request as the admin who asked, naming who approved it in the log. */
+async function carryOutApproval(ctx: RouteContext, approval: Approval, deciderId: string, decisionNote: string): Promise<ActionResult> {
+  const note = `${approval.requestNote} · Approved by ${deciderId}: ${decisionNote}`.slice(0, MAX_MODERATION_NOTE_LENGTH);
+  if (approval.kind === 'account_delete') return carryOutDeletion(ctx, approval.requestedBy, String(approval.payload.riderId), note);
+  return carryOutBroadcast(ctx, approval.requestedBy, approval.payload.input as BroadcastRequest, note);
+}
+
 
 /** Staff dashboard. The caller's role is re-read from Postgres on every request. */
-export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
+export async function handleAdminRoutes(ctx: RouteContext, fixtureStaffReadFollowUps?: FixtureStaffReadFollowUps, privateSupport?: PrivateSupportWorkflow): Promise<unknown> {
   const { req, res, url, actorId, s, authStore, adminStatsStore, moderationStore, profileStore } = ctx;
   if (s[0] !== 'admin') return NOT_HANDLED;
   const role = await authStore.staffRole(actorId);
@@ -72,13 +145,44 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     return sendJson(res, 404, { error: 'not_found' });
   }
   if (await refuseWithoutStaffCode(ctx)) return;
+  if (s[1] === 'passkeys') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!staffPasskeysAvailable(req.headers.origin)) return sendJson(res, 404, { error: 'not_found' });
+    if (!(await staffMfa.status(actorId)).enabled) return sendJson(res, 403, { error: 'mfa_setup_required' });
+    if (req.method === 'GET' && s.length === 2) return sendJson(res, 200, { passkeys: await staffPasskeys.list(actorId) });
+    if (req.method !== 'POST' || s.length !== 3) return sendJson(res, 404, { error: 'not_found' });
+    if (await refuseWithoutRecentReauth(ctx)) return;
+    if (!(await consumeRateLimit(res, ctx.rateLimitStore, rateLimitSubject('rider', actorId), 'auth'))) return;
+    const token = bearerToken(req);
+    if (s[2] === 'begin') {
+      const options = await staffPasskeys.beginEnrolment(actorId, token);
+      return options ? sendJson(res, 200, { options }) : sendJson(res, 409, { error: 'passkey_unavailable' });
+    }
+    const body = await readJsonBody(req);
+    if (s[2] === 'verify') {
+      return await staffPasskeys.completeEnrolment(actorId, token, body.credential)
+        ? sendJson(res, 201, { registered: true }) : sendJson(res, 400, { error: 'invalid_passkey' });
+    }
+    if (s[2] === 'remove' && typeof body.id === 'string' && /^[A-Za-z0-9_-]{1,1400}$/.test(body.id)) {
+      return await staffPasskeys.remove(actorId, body.id)
+        ? sendJson(res, 200, { removed: true }) : sendJson(res, 404, { error: 'not_found' });
+    }
+    return sendJson(res, 404, { error: 'not_found' });
+  }
 
-  if (s[1] === 'cases') return handleCompanyCaseRoutes(ctx, role);
+
+  if (s[1] === 'member-inbox') {
+    if (lacks('send_notifications')) return refuse('send_notifications');
+    return handleStaffMemberInbox(ctx);
+  }
+
+  if (s[1] === 'cases') return handleCompanyCaseRoutes(ctx, role, fixtureStaffReadFollowUps, privateSupport);
   if (s[1] === 'partners') return handlePartnerRoutes(ctx, role);
   if (s[1] === 'social' && s[2] === 'brand') return handleBrandAdminRoutes(ctx, role);
 
   if (req.method === 'GET' && url.pathname === '/admin/me') {
-    return sendJson(res, 200, { riderId: actorId, role, permissions: permissionsFor(role) });
+    const decisionForm = roleCan(role, 'moderate') ? moderationDecisionForm() : null;
+    return sendJson(res, 200, { riderId: actorId, role, permissions: permissionsFor(role), ...(decisionForm ? { decisionForm } : {}) });
   }
   // Map content riders post for everyone (hazards, scenic routes). Moderators
   // can list it and remove an item with a note, recorded in the audit log.
@@ -182,6 +286,38 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     return sendJson(res, 201, { announcement: await announcementStore.publish(input, actorId, note) });
   }
 
+  // Requests waiting for a second admin, and the record of past decisions.
+  if (s[1] === 'approvals') {
+    if (lacks('manage_staff')) return refuse('manage_staff');
+    if (req.method === 'GET' && s.length === 2) return sendJson(res, 200, { items: await approvalsStore.list() });
+    if (req.method !== 'POST' || s.length !== 4 || !['approve', 'reject', 'cancel'].includes(s[3])) return sendJson(res, 404, { error: 'not_found' });
+    const id = decodeURIComponent(s[2]);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return sendJson(res, 404, { error: 'not_found' });
+    if (s[3] === 'cancel') {
+      const cancelled = await approvalsStore.cancel(id, actorId);
+      return cancelled.ok ? sendJson(res, 200, { approval: cancelled.approval }) : sendJson(res, cancelled.error === 'not_found' ? 404 : 409, { error: cancelled.error });
+    }
+    const body = await readJsonBody(req);
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (!note || note.length > MAX_MODERATION_NOTE_LENGTH) {
+      return sendJson(res, 400, { error: `a note of 1-${MAX_MODERATION_NOTE_LENGTH} characters is required` });
+    }
+    if (await refuseWithoutRecentReauth(ctx)) return;
+    if (s[3] === 'approve') {
+      const pending = (await approvalsStore.list()).find((item) => item.id === id);
+      if (pending && lacks(APPROVAL_PERMISSION[pending.kind])) return refuse(APPROVAL_PERMISSION[pending.kind]);
+    }
+    const decided = await approvalsStore.decide(id, actorId, s[3] === 'approve' ? 'approved' : 'rejected', note);
+    if (!decided.ok) return sendJson(res, decided.error === 'not_found' ? 404 : 409, { error: decided.error });
+    if (s[3] === 'reject') return sendJson(res, 200, { approval: decided.approval });
+    const result = await carryOutApproval(ctx, decided.approval, actorId, note);
+    if (!result.ok) {
+      await approvalsStore.markFailed(id, result.error);
+      return sendJson(res, result.status, { error: result.error, ...result.extra });
+    }
+    return sendJson(res, 200, { approval: decided.approval, result: result.body });
+  }
+
   // Push notifications to riders (admins only). A test goes to the sender's
   // own devices; a send to everyone needs a note, a recent password check and
   // waits out a cooldown, and is recorded in the audit log.
@@ -200,19 +336,16 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     if (!test && (!note || note.length > MAX_MODERATION_NOTE_LENGTH)) {
       return sendJson(res, 400, { error: `a note of 1-${MAX_MODERATION_NOTE_LENGTH} characters is required` });
     }
-    if (!test && (await refuseWithoutRecentReauth(ctx))) return;
     if (!test) {
-      const last = await broadcastStore.lastFullSendAt();
-      if (last !== null && Date.now() - last < BROADCAST_COOLDOWN_MS) {
-        return sendJson(res, 429, { error: 'broadcast_cooldown', retryAfterMs: BROADCAST_COOLDOWN_MS - (Date.now() - last) });
-      }
+      if (await refuseWithoutRecentReauth(ctx)) return;
+      // Reaching every rider needs a second admin's approval.
+      return needsSecondAdmin(ctx, { kind: 'push_broadcast', payload: { input }, summary: `Push to every rider: “${input.title}”`, note },
+        (logged) => carryOutBroadcast(ctx, actorId, input, logged));
     }
     const broadcaster = ctx.pushNotifier.broadcast;
     if (!broadcaster) return sendJson(res, 503, { error: 'push_unavailable' });
-    const record = await broadcastStore.start(input, actorId, test ? 'Test send' : note, test);
-    if (!test) await moderationStore.recordPushBroadcast(actorId, note);
-    // Sending can take a while for many devices; the page polls the list.
-    void broadcaster.call(ctx.pushNotifier, { ...input, tag: 'broadcast:' + record.id }, test ? actorId : undefined)
+    const record = await broadcastStore.start(input, actorId, 'Test send', true);
+    void broadcaster.call(ctx.pushNotifier, { ...input, tag: 'broadcast:' + record.id }, actorId)
       .then((result) => broadcastStore.finish(record.id, result), () => broadcastStore.finish(record.id, null));
     return sendJson(res, 202, { broadcast: record });
   }
@@ -333,11 +466,12 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     const riderId = decodeURIComponent(s[2]);
     const rider = await adminStatsStore.riderSummary(riderId);
     if (!rider) return sendJson(res, 404, { error: 'not_found' });
-    const [reports, actions, devices, securityEvents] = await Promise.all([
+    const [reports, actions, devices, securityEvents, notes] = await Promise.all([
       roleCan(role, 'moderate') ? moderationStore.reportsForRider(riderId) : null,
       roleCan(role, 'view_audit') ? moderationStore.listActions(riderId, 50) : null,
       roleCan(role, 'account_help') ? authStore.listSessions(riderId, '') : null,
       roleCan(role, 'account_help') ? authStore.listSecurityEvents({ riderId, limit: 50 }) : null,
+      riderNotes.list(riderId),
     ]);
     return sendJson(res, 200, {
       rider,
@@ -346,7 +480,71 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
       actions,
       devices: devices?.map(({ current: _current, ...device }) => device) ?? null,
       securityEvents,
+      notes,
+      canAddNote: roleCan(role, 'account_help') || roleCan(role, 'moderate'),
     });
+  }
+  // Internal notes: support and moderators leave context for whoever helps
+  // this rider next. Append-only; released only in a formal access request.
+  if (req.method === 'POST' && s[1] === 'riders' && s[2] && s[3] === 'notes' && s.length === 4) {
+    if (lacks('account_help') && lacks('moderate')) return refuse('account_help');
+    const body = await readJsonBody(req);
+    const text = typeof body.body === 'string' ? body.body.trim() : '';
+    if (!text || text.length > MAX_RIDER_NOTE_LENGTH) {
+      return sendJson(res, 400, { error: `a note of 1-${MAX_RIDER_NOTE_LENGTH} characters is required` });
+    }
+    const riderId = decodeURIComponent(s[2]);
+    if (!(await adminStatsStore.riderSummary(riderId))) return sendJson(res, 404, { error: 'not_found' });
+    return sendJson(res, 201, { note: await riderNotes.add(riderId, actorId, text) });
+  }
+  // Second review of decisions (admins): a random sample of other staff's
+  // recent decisions to agree or disagree with, and the agreement rate.
+  if (url.pathname === '/admin/decision-reviews') {
+    if (lacks('manage_staff')) return refuse('manage_staff');
+    if (req.method === 'GET') {
+      const [sample, summary] = await Promise.all([decisionReviews.sample(actorId), decisionReviews.summary()]);
+      return sendJson(res, 200, { sample, ...summary });
+    }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+    const body = await readJsonBody(req);
+    const verdict = body.verdict === 'agree' || body.verdict === 'disagree' ? body.verdict : null;
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    const actionId = typeof body.actionId === 'string' ? body.actionId : '';
+    if (!actionId || !verdict) return sendJson(res, 400, { error: 'actionId and a verdict of agree or disagree are required' });
+    if (note.length > MAX_REVIEW_NOTE_LENGTH || (verdict === 'disagree' && !note)) {
+      return sendJson(res, 400, { error: `a disagreement needs a note of 1-${MAX_REVIEW_NOTE_LENGTH} characters` });
+    }
+    const result = await decisionReviews.record(actionId, actorId, verdict, note);
+    if (!result.ok) return sendJson(res, result.error === 'not_found' ? 404 : 409, { error: result.error });
+    return sendJson(res, 201, { ok: true });
+  }
+  // The month's safety record (counts only), for record keeping and review.
+  if (req.method === 'GET' && url.pathname === '/admin/safety/records') {
+    if (lacks('view_audit')) return refuse('view_audit');
+    const month = url.searchParams.get('month') ?? '';
+    const bounds = monthBounds(month);
+    if (!bounds) return sendJson(res, 400, { error: 'month must be YYYY-MM, this month or within the last two years' });
+    return sendJson(res, 200, { month, generatedAt: Date.now(), rows: await safetyRecords(getPool(), bounds.start, bounds.end) });
+  }
+  // The trust and safety report for a half-year or a month, laid out like
+  // the DSA's harmonised transparency template (counts only).
+  if (req.method === 'GET' && url.pathname === '/admin/safety/report') {
+    if (lacks('view_audit')) return refuse('view_audit');
+    const period = url.searchParams.get('period') ?? '';
+    const bounds = reportPeriod(period);
+    if (!bounds) return sendJson(res, 400, { error: 'period must be YYYY-H1, YYYY-H2 or YYYY-MM, started and within the last two years' });
+    return sendJson(res, 200, { period, start: bounds.start, end: bounds.end, generatedAt: Date.now(), rows: await safetyReport(getPool(), bounds.start, bounds.end) });
+  }
+  // Subscriptions and estimated revenue (admins only).
+  if (req.method === 'GET' && url.pathname === '/admin/revenue') {
+    if (lacks('view_finance')) return refuse('view_finance');
+    const days = url.searchParams.get('days') === '30' ? 30 : 7;
+    return sendJson(res, 200, await revenueStats(getPool(), days));
+  }
+  if (req.method === 'GET' && url.pathname === '/admin/safety/performance') {
+    if (lacks('view_overview')) return refuse('view_overview');
+    const days = url.searchParams.get('days') === '30' ? 30 : 7;
+    return sendJson(res, 200, await safetyPerformance(getPool(), days, { withStaff: roleCan(role, 'view_audit') }));
   }
   // A data access request answered by staff: needs a reason and is recorded.
   if (req.method === 'POST' && s[1] === 'riders' && s[2] && s[3] === 'export' && s.length === 4) {
@@ -357,11 +555,45 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<unknown> {
     if (!note || note.length > MAX_MODERATION_NOTE_LENGTH) {
       return sendJson(res, 400, { error: `a note of 1-${MAX_MODERATION_NOTE_LENGTH} characters is required` });
     }
+    const parsed = parseAccessDecisions(body.decisions);
+    if ('error' in parsed) return sendJson(res, 400, { error: parsed.error });
     const riderId = decodeURIComponent(s[2]);
     const data = await exportRiderData(riderId);
     if (!data) return sendJson(res, 404, { error: 'not_found' });
-    await moderationStore.recordDataExport(riderId, actorId, note);
-    return sendJson(res, 200, data);
+    // Staff-written records go out with their wording, as reviewed.
+    const applied = applyAccessDecisions(await accessReviewItems(riderId), parsed.decisions);
+    if ('error' in applied) return sendJson(res, 409, { error: applied.error });
+    await moderationStore.recordDataExport(riderId, actorId, note, Date.now(),
+      (client, actionId) => recordAccessDecisions(client, actionId, applied.recorded));
+    return sendJson(res, 200, { ...data, formalAccessRequest: { answeredAt: Date.now(), ...applied.section } });
+  }
+  // Right to erasure for a rider who can't delete their own account (for
+  // example while suspended). The same deletion as Settings, recorded in the
+  // audit log on the same transaction. Staff accounts lose their role first.
+  if (req.method === 'POST' && s[1] === 'riders' && s[2] && s[3] === 'delete' && s.length === 4) {
+    if (lacks('manage_staff')) return refuse('manage_staff');
+    if (await refuseWithoutRecentReauth(ctx)) return;
+    const body = await readJsonBody(req);
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (!note || note.length > MAX_MODERATION_NOTE_LENGTH) {
+      return sendJson(res, 400, { error: `a note of 1-${MAX_MODERATION_NOTE_LENGTH} characters is required` });
+    }
+    const riderId = decodeURIComponent(s[2]);
+    const rider = await adminStatsStore.riderSummary(riderId);
+    if (!rider) return sendJson(res, 404, { error: 'not_found' });
+    if (body.confirmUsername !== rider.username) return sendJson(res, 400, { error: 'confirm_username' });
+    if (riderId === actorId || rider.staffRole) return sendJson(res, 409, { error: 'is_staff' });
+    // Deletion can't be undone, so a second admin approves it.
+    return needsSecondAdmin(ctx, { kind: 'account_delete', payload: { riderId, username: rider.username },
+      summary: `Delete @${rider.username}’s account`, targetRiderId: riderId, note },
+    (logged) => carryOutDeletion(ctx, actorId, riderId, logged));
+  }
+  // The staff-written records about a rider, for review before a formal export.
+  if (req.method === 'GET' && s[1] === 'riders' && s[2] && s[3] === 'export-review' && s.length === 4) {
+    if (lacks('manage_staff')) return refuse('manage_staff');
+    const riderId = decodeURIComponent(s[2]);
+    if (!(await adminStatsStore.riderSummary(riderId))) return sendJson(res, 404, { error: 'not_found' });
+    return sendJson(res, 200, { items: await accessReviewItems(riderId) });
   }
   if (s[1] === 'staff') {
     if (lacks('manage_staff')) return refuse('manage_staff');

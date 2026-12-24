@@ -1,8 +1,7 @@
 // Is it dark where the rider is? Used to switch the map to its dark style
 // from sunset to sunrise, even when the phone itself is in light mode.
 // NOAA's low-precision solar position (accurate to a few minutes), which is
-// plenty for picking a map style. The PWA has the same function in
-// docs/app/01-bootstrap.js (isDarkOutside); keep them in step.
+// plenty for picking a map style.
 
 const DEG = Math.PI / 180;
 /** The sun's centre at sunset, allowing for refraction and its radius. */

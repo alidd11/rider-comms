@@ -1,15 +1,19 @@
+import { typographyForPalette } from '../navigationTone';
+import type { ThemeColors } from '../theme';
+import { ROAD_REPORT_BG } from '../components/RoadHazardIcon';
 import { StyleSheet } from 'react-native';
-import { colors, lightColors, spacing, type, elevation, MIN_TOUCH_TARGET, radii } from '../theme';
+import { colors, darkColors, lightColors, spacing, elevation, MIN_TOUCH_TARGET, radii } from '../theme';
 
 export const NAVIGATION_SUMMARY_BASE_HEIGHT = 104;
 // Map screen controls (PWA: .map-bottom-bar, .map-action-small, .hud-button).
 // The map's controls share one compact size (above the 48pt touch minimum)
 // so they don't take over the map.
 export const BOTTOM_BAR_HEIGHT = 52;
-export const HUD_ACTION_HEIGHT = 76;
 export const MAP_ACTION_SIZE = 52;
+export const NAVIGATION_ACTION_SIZE = 54;
+export const NAVIGATION_SPEED_SIZE = 64;
 
-export const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   mapFill: { flex: 1 },
   map: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
@@ -20,6 +24,7 @@ export const styles = StyleSheet.create({
     right: spacing.md,
     zIndex: 9,
   },
+  mapHeaderAboveNotice: { zIndex: 15 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   // The rider's avatar in a thin light ring with a soft shadow; a small menu
   // badge on its corner says it opens the menu (PWA: #mapAvatarButton).
@@ -49,6 +54,7 @@ export const styles = StyleSheet.create({
     position: 'absolute',
     right: spacing.md,
     zIndex: 10,
+    alignItems: 'flex-end',
     gap: spacing.sm,
   },
   // Rounded squares, like the hazard and Go live buttons, so the map's
@@ -69,10 +75,6 @@ export const styles = StyleSheet.create({
     elevation: 8,
   },
   mapActionButtonPressed: { transform: [{ scale: 0.96 }], opacity: 0.86 },
-  mapActionButtonActive: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accent,
-  },
   // Report on the left, Go live on the right: the middle stays map.
   mapBottomBar: {
     position: 'absolute',
@@ -89,7 +91,7 @@ export const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F5A524',
+    backgroundColor: ROAD_REPORT_BG,
     shadowColor: '#000',
     shadowOpacity: 0.25,
     shadowRadius: 12,
@@ -97,7 +99,6 @@ export const styles = StyleSheet.create({
     elevation: 8,
   },
   mapLiveButton: {
-    // An icon only: its colour says whether you're live.
     width: BOTTOM_BAR_HEIGHT,
     height: BOTTOM_BAR_HEIGHT,
     borderRadius: 14,
@@ -113,55 +114,6 @@ export const styles = StyleSheet.create({
     elevation: 8,
   },
   mapLiveButtonActive: { backgroundColor: '#35E68A' },
-  // Riding HUD: shown while Ride Safe has locked the map (moving, not navigating).
-  hudChips: { position: 'absolute', left: spacing.md, right: spacing.md, zIndex: 10, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  hudChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    elevation: 4,
-  },
-  hudChipText: { fontSize: 14, fontWeight: '800', color: colors.textPrimary },
-  hudSpeed: {
-    position: 'absolute',
-    left: spacing.md,
-    zIndex: 10,
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    elevation: 6,
-  },
-  hudSpeedValue: { fontSize: 28, fontWeight: '900', color: colors.textPrimary, lineHeight: 30 },
-  hudSpeedUnit: { fontSize: 12, fontWeight: '700', color: colors.textSecondary },
-  hudActions: { position: 'absolute', left: spacing.md, right: spacing.md, zIndex: 10, flexDirection: 'row', gap: 10 },
-  hudButton: {
-    flex: 1,
-    minHeight: HUD_ACTION_HEIGHT,
-    borderRadius: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    elevation: 8,
-  },
-  hudButtonActive: { borderColor: colors.danger, borderWidth: 2 },
-  hudButtonText: { fontSize: 20, fontWeight: '800', color: colors.textPrimary },
-  hudHazardButton: { backgroundColor: '#F5A524', borderColor: '#F5A524' },
-  hudHazardText: { color: '#1F1300' },
   // Under the Nearby Voice controls (rendered inside ProximityVoice's stack).
   nearbyCount: {
     alignSelf: 'center',
@@ -211,10 +163,10 @@ export const styles = StyleSheet.create({
     right: spacing.md,
     gap: spacing.sm,
     padding: spacing.md,
-    borderRadius: 16,
+    borderRadius: radii.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
     ...elevation.raised,
   },
   destinationCardHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
@@ -232,9 +184,9 @@ export const styles = StyleSheet.create({
   destinationCardTitle: { ...type.subheading, color: colors.textPrimary, fontWeight: '800' },
   destinationCardCoords: { ...type.caption, color: colors.textMuted, marginTop: 2 },
   destinationCardDismiss: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
+    borderRadius: MIN_TOUCH_TARGET / 2,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surfaceRaised,
@@ -250,7 +202,7 @@ export const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
-  destinationCardEtaText: { ...type.caption, color: colors.textSecondary, fontWeight: '700' },
+  destinationCardEtaText: { ...type.caption, flexShrink: 1, color: colors.textSecondary, fontWeight: '700' },
   destinationPrimaryAction: {
     minHeight: 54,
     flexDirection: 'row',
@@ -305,7 +257,9 @@ export const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
-  routePreviewTools: { gap: 6 },
+  routePreviewTools: { gap: 6, alignItems: 'center' },
+  routePreviewAddStopButton: { width: 58 },
+  addStopControlLabel: { fontSize: 10, fontWeight: '700', color: colors.textPrimary },
   routePreviewAvoidButtonOpen: { borderColor: colors.accent, borderWidth: 1.5 },
   routePreviewAvoidCount: {
     position: 'absolute',
@@ -502,7 +456,6 @@ export const styles = StyleSheet.create({
   routePreviewTime: { ...type.heading, color: colors.textPrimary, fontVariant: ['tabular-nums'] },
   routePreviewTag: { ...type.caption, flexShrink: 1, color: colors.accentInk, fontWeight: '800', textAlign: 'right' },
   routePreviewMeta: { ...type.caption, color: colors.textSecondary, marginTop: 2 },
-  routePreviewListBusy: { opacity: 0.5 },
   routePreviewChip: {
     minHeight: 36,
     paddingHorizontal: spacing.md,
@@ -515,7 +468,6 @@ export const styles = StyleSheet.create({
   routePreviewChipOn: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
   routePreviewChipText: { ...type.caption, color: colors.textPrimary, fontWeight: '700' },
   routePreviewChipTextOn: { color: colors.accentInk },
-  routePreviewStartBusy: { opacity: 0.6 },
   // The time on each way there, on the map (PWA: routeBubbleIcon).
   routePreviewBubble: {
     paddingHorizontal: 10,
@@ -546,18 +498,23 @@ export const styles = StyleSheet.create({
   },
   destinationSecondaryTitle: { ...type.button, color: colors.textPrimary },
   destinationActionError: { ...type.caption, color: colors.danger, marginTop: spacing.xs, textAlign: 'center' },
+  navigationMusicDock: { position: 'absolute', zIndex: 14 },
+  navigationHazardLeft: { position: 'absolute', left: spacing.md, zIndex: 14 },
+  navigationNearbySwitch: { position: 'absolute', left: spacing.md, zIndex: 14 },
+  navigationNearbyUnavailable: { opacity: 0.6 },
   navigationActions: {
     position: 'absolute',
     right: spacing.md,
     zIndex: 12,
     flexDirection: 'column',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: spacing.sm,
   },
+  navigationActionHazard: { backgroundColor: ROAD_REPORT_BG, borderColor: ROAD_REPORT_BG },
   navigationActionButton: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: NAVIGATION_ACTION_SIZE,
+    height: NAVIGATION_ACTION_SIZE,
+    borderRadius: NAVIGATION_ACTION_SIZE / 2,
     backgroundColor: colors.surfaceRaised,
     alignItems: 'center',
     justifyContent: 'center',
@@ -597,6 +554,7 @@ export const styles = StyleSheet.create({
     borderColor: colors.border,
     ...elevation.raised,
   },
+  navigationBannerFused: { top: 0, left: 0, right: 0, borderWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
   navigationBannerMain: {
     minHeight: 116,
     flexDirection: 'row',
@@ -605,15 +563,19 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
+  navigationBannerMainCompact: { minHeight: 0, paddingHorizontal: 18, paddingBottom: spacing.sm, gap: spacing.sm },
   navigationManeuver: {
     width: 70,
     height: 78,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  navigationManeuverCompact: { width: 54, height: 56 },
   navigationBannerCopy: { flex: 1, minWidth: 0 },
   navigationDistance: { color: colors.accentInk, fontSize: 39, lineHeight: 42, fontWeight: '800', letterSpacing: -0.9 },
+  navigationDistanceCompact: { fontSize: 34, lineHeight: 38 },
   navigationInstruction: { ...type.body, color: colors.textPrimary, marginTop: 1, fontSize: 18, lineHeight: 21, fontWeight: '800' },
+  navigationTextOnlyInstruction: { fontSize: 20, lineHeight: 24 },
   // The road the turn leads onto: the banner's second-largest line.
   navigationRoad: { fontSize: 24, lineHeight: 28, letterSpacing: -0.3 },
   navigationProviderInstruction: { ...type.caption, minWidth: 0, color: colors.textSecondary, marginTop: 4, fontSize: 13, lineHeight: 17, fontWeight: '600' },
@@ -627,6 +589,10 @@ export const styles = StyleSheet.create({
     borderTopColor: colors.border,
     backgroundColor: colors.background,
   },
+  navigationNextPreviewCompact: { minHeight: 36, paddingHorizontal: 18, paddingVertical: 2 },
+  navigationNextTextOnly: { alignItems: 'flex-start', paddingVertical: 5 },
+  navigationNextTextOnlyLabel: { marginTop: 1 },
+  navigationNextTextOnlyCopy: { fontSize: 14, lineHeight: 19 },
   navigationNextGlyph: {
     width: 32,
     height: 32,
@@ -647,6 +613,7 @@ export const styles = StyleSheet.create({
   },
   navigationNoticeRowInfo: { backgroundColor: colors.surfaceRaised },
   navigationNotice: { ...type.caption, color: colors.textSecondary, flex: 1 },
+  navigationNoticeRetry: { alignItems: 'center', justifyContent: 'center' },
   navigationEndButton: {
     width: MIN_TOUCH_TARGET,
     height: MIN_TOUCH_TARGET,
@@ -655,13 +622,14 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.surfaceRaised,
   },
+  navigationSpeedBadgeTop: { left: 'auto', right: spacing.md },
   navigationSpeedBadge: {
     position: 'absolute',
     left: spacing.md,
     zIndex: 13,
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: NAVIGATION_SPEED_SIZE,
+    height: NAVIGATION_SPEED_SIZE,
+    borderRadius: NAVIGATION_SPEED_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
     // Follows the theme like the banner: a fixed dark disc put the
@@ -717,6 +685,12 @@ export const styles = StyleSheet.create({
     borderColor: colors.border,
     ...elevation.raised,
   },
+  navigationSummaryFused: { paddingTop: 4 },
+  // The active iPhone dock grows with its labels instead of reserving an
+  // empty band below them. The safe-area space is added as content padding.
+  navigationSummaryDocked: { minHeight: 0 },
+  navigationSummaryDockedToggle: { gap: spacing.xs, paddingBottom: spacing.xs },
+  navigationSummaryDockedDetailsContent: { paddingBottom: spacing.xs },
   navigationSummaryHandle: {
     width: 46,
     height: 5,
@@ -727,6 +701,8 @@ export const styles = StyleSheet.create({
     opacity: 0.55,
   },
   navigationSummaryHandleButton: { alignSelf: 'center', paddingHorizontal: spacing.lg, minHeight: 20, justifyContent: 'flex-start' },
+  navigationSummaryDetailsButton: { alignSelf: 'stretch', alignItems: 'center', gap: spacing.sm, minHeight: MIN_TOUCH_TARGET, paddingHorizontal: 0, paddingTop: spacing.xs, paddingBottom: spacing.sm },
+  navigationSummaryGrabber: { marginBottom: 0 },
   navigationTripDetails: { paddingBottom: spacing.md },
   navigationTripActions: { flexDirection: 'row', gap: spacing.sm },
   navigationTripAction: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16, backgroundColor: colors.surfaceRaised },
@@ -745,6 +721,9 @@ export const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   navigationSummaryPrimary: { flex: 1.08, minWidth: 78 },
+  navigationTripGlance: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  navigationTripTime: { flex: 1.2, minWidth: 0, alignItems: 'center' },
+  navigationSummaryTimeLeft: { ...type.heading, fontSize: 25, lineHeight: 30, color: colors.textPrimary, textAlign: 'center' },
   navigationTraffic: { ...type.caption, color: colors.warning, fontWeight: '800', marginTop: 2, textAlign: 'center' },
   navigationSummaryStat: { flex: 1, minWidth: 0, alignItems: 'center' },
   navigationSummaryDivider: { width: StyleSheet.hairlineWidth, height: 46, backgroundColor: colors.border },
@@ -758,3 +737,6 @@ export const styles = StyleSheet.create({
   rideBarSlotFloating: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   rideBarHidden: { opacity: 0 },
 });
+
+export const styles = makeStyles(colors);
+export const nightStyles = makeStyles(darkColors);

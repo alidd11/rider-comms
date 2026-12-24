@@ -1,20 +1,24 @@
 # Launch checklist
 
-Everything left before Rider Comms goes public, in order. The code side is
-done. Each step needs an account, a legal entity, a decision or a physical
-device, so it needs the owner. The detailed guides are linked.
+Release checklist for Rider Comms. Verify each item against the exact
+signed candidate and deployed services. This is not a claim that every
+feature is complete. Maintain one current release record; do not repeat
+checks already evidenced for the same build.
 
 ## Already done
 
-- Two-rider voice over helmet intercoms tested on real devices.
-- Installed-iPhone PWA chat composer confirmed on device (#386).
-- Privacy Policy, Terms, Community Guidelines and Support pages published
-  with placeholders for the owner details below.
+- Historical two-rider helmet voice tests passed on older builds; repeat
+  the acceptance on the next signed candidate.
+- Privacy, Terms and Support are served on the branded BTS Labs website;
+  verify current text and support/moderation ownership before submission.
 - Store answers drafted: App Store listing, privacy labels, age rating,
   review notes, and Google Play Data safety (`APP_REVIEW.md`).
-- Production monitoring: the backend checks the web app every 5 minutes, GitHub checks everything every few hours, crash and error
-  alert emails, request tracing, and a database-aware deploy health check.
-- Railway volume backups of the production database (daily and weekly).
+- Production monitoring: the backend checks branded product and privacy
+  pages every five minutes. GitHub uptime checks are scheduled every ten
+  minutes. Error alerts, request tracing and database-aware readiness are
+  separate checks.
+- Verify current Railway snapshot settings; do not assume a historical
+  schedule proves that snapshots exist.
 - A daily encrypted database backup (Railway `db-backup` service, 02:41
   UTC). Each copy is verified by a test restore before upload and kept for
   30 days. The owner holds the decryption key, `rider-comms-backup.agekey`.
@@ -27,11 +31,11 @@ device, so it needs the owner. The detailed guides are linked.
   privacy manifest. The Android APK targets API 36, supports 16 KB memory
   pages, and requests only the permissions the store answers describe.
 
-## 0. Google Cloud API key (5 minutes, do this first)
+## 0. Google Cloud API key (verify current evidence first)
 
 Two live features are waiting on this: **place search** in both apps, and
 **photo and Reel posting in Rider Social**. The backend has one Google key,
-stored on Railway as `GOOGLE_DIRECTIONS_API_KEY`. Google refuses it today:
+stored on Railway as `GOOGLE_DIRECTIONS_API_KEY`. Historical provider failures included:
 search gets `PERMISSION_DENIED`, and on 2026-11-19 the Rider Social content
 check got "Requests to this API vision.googleapis.com … are blocked". Every
 upload is refused until the check can run, so nothing is posted unchecked.
@@ -40,38 +44,29 @@ upload is refused until the check can run, so nothing is posted unchecked.
    **Places API (New)**, **Routes API** and **Cloud Vision API** are all
    enabled for the project. Cloud Vision is already on.
 2. Go to **APIs & Services → Credentials** and open the backend's key.
-3. **API restrictions:** choose *Don't restrict key*, or keep *Restrict key*
-   and tick **Places API (New)**, **Routes API** and **Cloud Vision API**.
+3. **API restrictions:** keep the key restricted to the required APIs:
+   **Places API (New)**, **Routes API** and **Cloud Vision API** as applicable.
 4. **Application restrictions:** **None**. The key is used only by the
    server, so website or app restrictions block it.
-5. Save, wait about five minutes, then search for a place and post a photo in
-   Rider Social. If either still fails, the backend logs say why
+5. After an authorised configuration change, verify place search and use
+   an approved isolated Social. moderation fixture. If either fails, the backend logs say why
    (`places_provider_refused`, `media_scan_refused`).
 
-Cost: Cloud Vision SafeSearch is about $1.50 per 1,000 images after the
-first 1,000 each month. A Reel counts as four images (its cover and three
-frames).
+Verify the current Cloud Vision pricing and budget before enabling any
+paid scanning. Do not enable public posting just to test the provider.
 
-## 0b. Two Railway settings (5 minutes)
+## 0b. Railway infrastructure
 
-Claude's session isn't allowed to make these, so they need you in the
-Railway dashboard (project `rider-comms-backend`, production):
-
-1. **Move Rider Social photos next to the server.** The `social-private-media`
-   bucket is in Amsterdam (`ams`) and the backend runs in California, so
-   every photo crosses the Atlantic. Choose **+ New → Bucket**, region
-   **US West (sjc)**, name it `social-media-us`, then tell Claude: it points
-   the five `SOCIAL_MEDIA_S3_*` variables at it. The old bucket is empty
-   (no upload has been stored yet), so nothing needs copying; delete it
-   afterwards.
-2. **Point-in-time recovery for the database.** Open the **Postgres** service,
-   then **Settings → Backups → Point-in-Time Recovery → Enable**, and click
-   **Deploy** on the staged change. The database can then be restored to
-   any minute, not only to the last daily backup.
+Verify current database recovery settings and Social. media storage region,
+privacy and moderation gates against the deployed configuration. Social.
+remains invite-only. Any live storage migration or backup setting change
+requires a separate approved plan, including cost, residency, retention,
+rollback and recovery evidence. Do not delete or migrate an existing bucket
+from historical assumptions.
 
 ## 1. Legal and support (about a day, plus lawyer time)
 
-**Do this first: new riders aren't getting their verification email.**
+**Verify current email delivery using a disposable account when needed.**
 On 2026-10-05, Resend refused a new rider's verification email (HTTP 403),
 twice. Your own alert emails still arrive. That pattern almost always means
 the sending domain isn't verified in Resend, so it only delivers to the
@@ -80,8 +75,8 @@ voice, message, send friend requests or report hazards.
 
 1. In Resend (resend.com → Domains), add a domain you own, for example
    `ridercomms.app`, and add the DNS records it shows at your domain
-   registrar. A `github.io` address can't be verified.
-2. Once Resend shows the domain as verified, set `RESEND_FROM_EMAIL` on the
+   registrar. Use only the current branded domain.
+2. If a sender change is needed and authorized, set `RESEND_FROM_EMAIL` on the
    Railway backend to an address on it, for example
    `Rider Comms <noreply@ridercomms.app>`.
 3. Sign up with a fresh email and check the verification email arrives. If
@@ -104,8 +99,9 @@ voice, message, send friend requests or report hazards.
    session) in your password manager and one other safe place. Without it
    the daily backups can't be restored.
 
-Optional: a copy outside Railway. The daily backup and the snapshots all
-sit with Railway. The GitHub workflow can keep a copy elsewhere once it has:
+The Railway job reports offsite encrypted upload and readback. That is
+not independent decryption and restore proof. The separate GitHub backup
+workflow requires:
 
 1. The same age public key, or a new key pair.
 2. A read-only database role, a TCP proxy on the Postgres service, and TLS
@@ -114,8 +110,8 @@ sit with Railway. The GitHub workflow can keep a copy elsewhere once it has:
    secrets.
 4. One manual run of the Database backup workflow, then a restore drill.
 
-Steps and commands are in `BACKUP_RESTORE.md`. Until the secrets exist, the
-nightly GitHub job passes with a warning and takes no copy.
+Steps and commands are in `BACKUP_RESTORE.md`. Missing configuration fails the GitHub job; it does not produce a copy.
+Do not dispatch against production or transfer secrets without authorization.
 
 ## 3. Apple (a few days, mostly Apple's review time)
 
@@ -134,13 +130,17 @@ nightly GitHub job passes with a warning and takes no copy.
    token) and the repository variable `EAS_PROJECT_ID` (from step 4's
    `eas init`), and says which is missing if either isn't set. The
    `preview` profile gives an install link for testing instead.
-4. Push notifications (friend requests and messages). The web app needs
-   nothing: the server makes and keeps its own Web Push keys. For the
+4. Push notifications (friend requests and messages) for the native
    iOS and Android apps:
    - Link the app to an Expo project: `cd mobile && npx eas-cli init`,
      then set its project id as the EAS environment variable
      `EAS_PROJECT_ID` (or leave the `extra.eas.projectId` that `eas init`
-     writes into `app.json`).
+     writes into `app.json`). On the iOS production builder, the app can use
+     Expo's own `EAS_BUILD_PROJECT_ID` when neither is set, and rejects a
+     missing, invalid or conflicting ID instead of producing a build that
+     cannot register reliably. It sets the production APNs mode; verify
+     `aps-environment=production` in the exact signed app as well. Neither
+     check verifies the APNs credentials or proves delivery.
    - iOS: `npx eas-cli credentials`, choose iOS, and let it create a push
      key (APNs). Build again so the app has the push entitlement.
    - Android: create a Firebase project for `com.ridercomms.app`, upload its
@@ -149,17 +149,28 @@ nightly GitHub job passes with a warning and takes no copy.
      `google-services.json` to the app config.
    - Optional: if you turn on "enhanced push security" in Expo, set
      `EXPO_ACCESS_TOKEN` on the server (Railway).
-   - Test on a real phone: Settings → Notifications → turn it on, then
-     send yourself a friend request and a message from another account.
+   - Test on a real phone: Settings → Notifications → turn it on. Use
+     Staff Hub’s **Send test to my devices** for a private check, and verify
+     friend request and message pushes separately in the foreground and
+     background. Check that tapping opens the intended destination.
+   - Staff Hub counts accepted push tickets, not delivery. For an existing
+     self-test, use **Copy test reference** in Send history to find its `push_staff_test_receipts`
+     event in the authorised logs. After 15 minutes, submit only those
+     receipt IDs to `node --experimental-strip-types scripts/check-expo-push-receipts.mjs`
+     on stdin in the authorised environment. Do not paste provider IDs or
+     credentials into chat, issues or command arguments. The tool only reads
+     receipts and prints counts. Handoff to Apple or Google is still not
+     proof that the phone received or showed it. [Expo push receipt guide](https://docs.expo.dev/push-notifications/sending-notifications/#check-push-receipts-for-errors).
 5. Create two demo accounts with verified email that are friends with each
    other, for App Review.
-6. Take screenshots from the TestFlight build (6.9" and 6.5" iPhone).
+6. Capture screenshots from the exact signed release candidate for the
+   currently required App Store Connect screenshot slots.
 7. Fill in App Store Connect from `APP_REVIEW.md`: listing copy, privacy
    label, age rating, and review notes with the demo accounts.
 8. Optional: to make shared links open the app, add the Apple Team ID and
    the association file (README, "Native app links and maps handoff").
 
-## 4. Google Play (optional for launch)
+## 4. Google Play (paused; separate future release scope)
 
 1. Create a Play Console account and app.
 2. Create the Android map key. Without it the Android map can't load, and
@@ -189,8 +200,7 @@ On a real iPhone, with location and microphone allowed:
   check the next turn is spoken, with and without voice chat and music
   playing. iPhone shows the blue location pill; Android shows a "Rider Comms
   navigation" notification. Both disappear when navigation ends.
-- Ride Safe: controls lock above 8 mph and unlock after stopping. Check for
-  false locks as a passenger.
+- On both platforms, verify the retired automatic screen lock is absent and location permissions and navigation still work.
 - VoiceOver on sign-in, map, ride and chat, and the largest Dynamic Type
   size (`ACCESSIBILITY.md`).
 - Account deletion from Settings.

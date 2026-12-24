@@ -15,8 +15,6 @@
  *     previous fix matched, so the puck cannot jump to a parallel road or
  *     the other side of a hairpin.
  *
- * The PWA has a browser port in docs/navigation-puck.js;
- * scripts/check-navigation-puck.mjs runs shared fixtures against both.
  */
 
 export interface PuckCoordinate {

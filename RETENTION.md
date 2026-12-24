@@ -49,7 +49,14 @@ Deletion happens in three ways:
 | Message read markers | While their conversation has messages; markers for emptied conversations go after 12 months | 15-minute retention sweep; account deletion | `retentionStore.ts` |
 | Sign-in and security history (device name, sign-in times, events) | 90 days | 15-minute retention sweep; account deletion | `SECURITY_EVENT_RETENTION_MS`, `retentionStore.ts` |
 | Push notification addresses | Until the rider turns notifications off or signs out on that device, or 60 days without the app re-registering it (the apps do at every launch) | User action; sign-in clean-up; 15-minute retention sweep; account deletion | `PUSH_SUBSCRIPTION_IDLE_MS`, `retentionStore.ts` |
+| Rider decision notices and appeal linkage | At most as long as their underlying moderation decision; rider inbox copies are deleted when the rider account is deleted | Foreign-key cascade | `decisionNoticeStore.ts`, `retentionStore.ts` |
+| Suspended rider appeal credential (hash only) | Valid for 15 minutes; removed at the next retention sweep or when its notice is removed | 15-minute retention sweep / foreign-key cascade | `decisionNoticeStore.ts`, `retentionStore.ts` |
+| Second reviews of moderation decisions (agree or disagree, with a note) | As long as the decision they review: 2 years | Deleted with the decision (foreign key), by the 15-minute retention sweep | `decisionReviews.ts`, `retentionStore.ts` |
+| Support, appeal, privacy and incident cases, with their notes | While open, then 2 years after closing (last update); kept after account deletion, with the rider link removed | 15-minute retention sweep (history by foreign key) | `retentionStore.ts` |
+| Internal staff notes about a rider (in a formal access-request copy) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
+| What was removed from a data access request copy, and the exemption used | As long as the export's audit-log entry: 2 years | Deleted with the audit-log entry (foreign key), by the 15-minute retention sweep | `accessRequest.ts`, `retentionStore.ts` |
 | Subscription records (plan, store purchase reference, renewal date) | Until account deletion | Account deletion | `accountDeletionStore.ts` |
+| Capped group-ride hosting allowance (month and count only) | The latest recorded hosting month and count remain on the profile until replaced by the next successful host on a capped plan in a later month, or account deletion. An older month is not counted toward the current allowance. | Replaced on first successful host on a capped plan in a new month; removed with the profile on account deletion | `free_ride_host_month`, `free_ride_hosts_used`, `rideStore.ts`, `accountDeletionStore.ts` |
 | Apple sign-in link (Apple user ID, refresh token) | Until account deletion; the token is then revoked with Apple | Account deletion; Apple revocation worker | `apple*` stores |
 | Hideouts | Until deleted by their creator or account deletion | User action / account deletion | `hideoutStore.ts` |
 | Social realtime events | 7 days | Hourly social sweep | `SOCIAL_EVENT_RETENTION_MS` |
@@ -90,3 +97,13 @@ Still open:
   until those backups expire.
 - **Hosting logs** include request paths and client addresses. Confirm the
   provider's log retention and state it in the privacy policy.
+
+### BTS Labs website contact form
+
+When enabled, the form creates an unassigned support case with the visitor's
+message and **unverified** reply address. It does not link to a Rider Comms
+account, send email, or accept attachments. Only support staff and admins can
+access the case. The support queue owner must review and close completed/spam
+cases promptly; the existing closed support-case retention then applies. Review
+the existing retention policy and website privacy notice with the data owner
+before enabling public intake.

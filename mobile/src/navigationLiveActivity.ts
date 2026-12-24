@@ -8,7 +8,8 @@
  */
 
 export interface NavigationLiveActivityInput {
-  maneuver: string;
+  /** Only trusted provider metadata; an existing text-only step has no glyph. */
+  maneuver?: string;
   instruction: string;
   /** "420 ft", already in the rider's units. */
   distanceLabel: string;
@@ -35,19 +36,33 @@ export interface LiveActivityApi {
   stopActivity(id: string, state: NavigationLiveActivityContent): void;
 }
 
-/** The arrow image (mobile/assets/liveActivity) for a Google maneuver. */
-export function liveActivityImageForManeuver(maneuver: string): string {
-  if (maneuver === 'arrive') return 'nav_arrive';
-  if (maneuver.includes('roundabout')) return 'nav_roundabout';
-  if (maneuver.includes('uturn')) return 'nav_uturn';
-  const left = maneuver.endsWith('left');
-  const right = maneuver.endsWith('right');
-  if (maneuver === 'turn-left' || maneuver === 'turn-sharp-left') return 'nav_left';
-  if (maneuver === 'turn-right' || maneuver === 'turn-sharp-right') return 'nav_right';
-  // Slight turns, forks, ramps and merges all read as "bear".
-  if (left) return 'nav_slight_left';
-  if (right) return 'nav_slight_right';
-  return 'nav_straight';
+const LIVE_ACTIVITY_MANEUVER_IMAGES: Readonly<Record<string, string>> = Object.freeze({
+  arrive: 'nav_arrive',
+  straight: 'nav_straight',
+  'turn-left': 'nav_left',
+  'turn-sharp-left': 'nav_left',
+  'turn-right': 'nav_right',
+  'turn-sharp-right': 'nav_right',
+  'turn-slight-left': 'nav_slight_left',
+  'turn-slight-right': 'nav_slight_right',
+  'fork-left': 'nav_slight_left',
+  'fork-right': 'nav_slight_right',
+  'ramp-left': 'nav_slight_left',
+  'ramp-right': 'nav_slight_right',
+  'roundabout-left': 'nav_roundabout',
+  'roundabout-right': 'nav_roundabout',
+  'uturn-left': 'nav_uturn',
+  'uturn-right': 'nav_uturn',
+});
+
+/** No inference from prose: an unknown maneuver must never look like straight/arrival. */
+export function liveActivityImageForManeuver(maneuver?: string): string | undefined {
+  return maneuver && Object.hasOwn(LIVE_ACTIVITY_MANEUVER_IMAGES, maneuver) ? LIVE_ACTIVITY_MANEUVER_IMAGES[maneuver] : undefined;
+}
+
+export function hasStructuredNavigationManeuver(maneuver?: string): boolean {
+  return liveActivityImageForManeuver(maneuver) !== undefined
+    || maneuver === 'merge' || maneuver === 'ferry' || maneuver === 'ferry-train';
 }
 
 export function navigationLiveActivityContent(input: NavigationLiveActivityInput): NavigationLiveActivityContent {
@@ -56,15 +71,14 @@ export function navigationLiveActivityContent(input: NavigationLiveActivityInput
     return { title: 'GPS unavailable', subtitle: 'Open Rider Comms to check navigation' };
   }
 
-  const image = liveActivityImageForManeuver(input.maneuver || 'straight');
+  const image = liveActivityImageForManeuver(input.maneuver);
   const progress = Number.isFinite(input.progress) ? Math.max(0, Math.min(1, input.progress)) : 0;
   return {
     title: `${input.distanceLabel} · ${input.instruction}`.trim(),
     subtitle: input.arrivalLabel ? `Arrive ${input.arrivalLabel}` : '',
     // Whole percent steps, so riding along doesn't push an update every fix.
     progressBar: { progress: Math.round(progress * 100) / 100 },
-    imageName: image,
-    dynamicIslandImageName: image,
+    ...(image ? { imageName: image, dynamicIslandImageName: image } : {}),
   };
 }
 

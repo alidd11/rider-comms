@@ -192,6 +192,15 @@
       "bytes": 37293,
       "sha256": "59f372da3a37df6539bbefd0eaec15592761831951db0d52ee14f4971af338a0",
       "modification": "Resized to a maximum of 640px wide and JPEG recompressed at quality 78 for Rider Comms route-card display; embedded metadata preserved."
+    },
+    "a7-selkirk-hawick": {
+      "file": "a7-selkirk-hawick.jpg",
+      "sourceUri": "https://upload.wikimedia.org/wikipedia/commons/d/d4/A7_north_of_Hawick_-_geograph.org.uk_-_7486209.jpg",
+      "fetchedUri": "https://upload.wikimedia.org/wikipedia/commons/d/d4/A7_north_of_Hawick_-_geograph.org.uk_-_7486209.jpg",
+      "fetchedBytes": 2579085,
+      "bytes": 48402,
+      "sha256": "6c37b627e7da4f583c168061a26a6601037f1ded267fc6bd77b939a5582a680e",
+      "modification": "Resized to a maximum of 640px wide and JPEG recompressed at quality 78 for Rider Comms route-card display; embedded metadata preserved."
     }
   }
 }

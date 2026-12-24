@@ -11,7 +11,7 @@ export type ApplePublicPurpose = 'login' | 'signup';
 export type ApplePublicChallenge = { challengeId: string; nonce: string };
 export type AppleNativeProof = { state: string | null; identityToken: string | null; authorizationCode: string | null };
 
-interface AppleAuthorizationDependencies<Session, Purpose extends ApplePublicPurpose | 'step_up'> {
+interface AppleAuthorizationDependencies<Session, Purpose extends ApplePublicPurpose | 'step_up' | 'link'> {
   available: () => Promise<boolean>;
   issue: (purpose: Purpose, signal: AbortSignal) => Promise<ApplePublicChallenge>;
   authorize: (options: { nonce: string; state: string; requestEmail: boolean }) => Promise<AppleNativeProof>;
@@ -30,7 +30,7 @@ function validProof(value: string | null, maxLength: number): value is string {
   return typeof value === 'string' && value.length >= 1 && value.length <= maxLength && !/\s/.test(value);
 }
 
-export function createAppleAuthorizationFlow<Session, Purpose extends ApplePublicPurpose | 'step_up' = ApplePublicPurpose>(dependencies: AppleAuthorizationDependencies<Session, Purpose>) {
+export function createAppleAuthorizationFlow<Session, Purpose extends ApplePublicPurpose | 'step_up' | 'link' = ApplePublicPurpose>(dependencies: AppleAuthorizationDependencies<Session, Purpose>) {
   let current: AbortController | null = null;
   return {
     // Call when leaving the auth screen or switching auth mode. iOS owns the

@@ -173,7 +173,7 @@ describe('staff MFA migration CLI', { skip: !process.env.DATABASE_URL && 'DATABA
     return url.toString();
   }
 
-  function runCli(args: string[]): { exit: Promise<number | null>; stdout: () => string; stderr: () => string } {
+  function runCli(args: string[]): { exit: Promise<number | null>; kill: () => boolean; stdout: () => string; stderr: () => string } {
     const child = spawn(process.execPath, ['--experimental-strip-types', script, ...args], {
       env: { ...process.env, DATABASE_URL: cliUrl(), STAFF_MFA_ENCRYPTION_KEY: key },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -182,7 +182,7 @@ describe('staff MFA migration CLI', { skip: !process.env.DATABASE_URL && 'DATABA
     let err = '';
     child.stdout.on('data', (chunk) => { out += chunk; });
     child.stderr.on('data', (chunk) => { err += chunk; });
-    return { exit: once(child, 'exit').then(([code]) => code as number | null), stdout: () => out, stderr: () => err };
+    return { exit: once(child, 'exit').then(([code]) => code as number | null), kill: () => child.kill('SIGKILL'), stdout: () => out, stderr: () => err };
   }
 
   const secrets = async () => (await pool().query<{ secret: string }>(`SELECT secret FROM ${schema}.staff_mfa ORDER BY rider_id`)).rows.map((r) => r.secret);
@@ -214,6 +214,60 @@ describe('staff MFA migration CLI', { skip: !process.env.DATABASE_URL && 'DATABA
       { mode: 'check', total: 2, legacy: 2, encrypted: 0, migrated: 0, remainingLegacy: 2, previousKey: 0, remainingPreviousKey: 0 });
     assert.equal(cli.stderr(), '');
     assert.deepEqual(await secrets(), [legacy, legacy]);
+  });
+
+  it('rolls back every conversion if the operator process is killed after the first write', async () => {
+    // In this throwaway schema only, pause the second ordered update on an
+    // advisory lock. Reaching that trigger proves the first update ran.
+    const beforeRows = (await pool().query(`SELECT * FROM ${schema}.staff_mfa ORDER BY rider_id`)).rows;
+    const blocker = await pool().connect();
+    let cli: ReturnType<typeof runCli> | undefined;
+    const lockKind = 655;
+    try {
+      await blocker.query('SELECT pg_advisory_lock($1, $2)', [process.pid, lockKind]);
+      await blocker.query(`CREATE FUNCTION ${schema}.pause_second_mfa_write() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(${process.pid}, ${lockKind}); RETURN NEW; END
+      $$`);
+      await blocker.query(`CREATE TRIGGER pause_second_mfa_write BEFORE UPDATE ON ${schema}.staff_mfa
+        FOR EACH ROW WHEN (OLD.rider_id = 'synthetic-b') EXECUTE FUNCTION ${schema}.pause_second_mfa_write()`);
+      cli = runCli(['--apply', '--confirm-staff-mfa-migration']);
+      let blockedAfterFirst = false;
+      for (let attempt = 0; attempt < 100 && !blockedAfterFirst; attempt += 1) {
+        const { rows } = await pool().query<{ blocked: boolean }>(
+          `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event = 'advisory') AS blocked`, [appName],
+        );
+        blockedAfterFirst = rows[0]?.blocked === true;
+        if (!blockedAfterFirst) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(blockedAfterFirst, true, 'the CLI did not reach the second write');
+      assert.equal(cli.kill(), true);
+      assert.equal(await cli.exit, null, 'SIGKILL is not a successful migration');
+      assert.equal(cli.stdout(), '');
+      await blocker.query('SELECT pg_advisory_unlock($1, $2)', [process.pid, lockKind]);
+      // When its client disappears PostgreSQL must roll back the transaction.
+      // Acquiring this lock proves the interrupted write transaction ended.
+      await blocker.query('BEGIN');
+      await blocker.query("SET LOCAL lock_timeout = '3s'");
+      await blocker.query(`LOCK TABLE ${schema}.staff_mfa IN ACCESS EXCLUSIVE MODE`);
+      assert.deepEqual((await blocker.query(`SELECT * FROM ${schema}.staff_mfa ORDER BY rider_id`)).rows, beforeRows);
+      await blocker.query('COMMIT');
+      await blocker.query(`DROP TRIGGER pause_second_mfa_write ON ${schema}.staff_mfa`);
+      await blocker.query(`DROP FUNCTION ${schema}.pause_second_mfa_write()`);
+      const retry = runCli(['--apply', '--confirm-staff-mfa-migration']);
+      assert.equal(await retry.exit, 0);
+      assert.equal(JSON.parse(retry.stdout()).remainingLegacy, 0);
+      assert.ok((await secrets()).every((secret) => secret.startsWith('v1:')));
+      const check = runCli(['--check']);
+      assert.equal(await check.exit, 0);
+      assert.deepEqual(JSON.parse(check.stdout()), { mode: 'check', total: 2, legacy: 0, encrypted: 2, migrated: 0, remainingLegacy: 0, previousKey: 0, remainingPreviousKey: 0 });
+    } finally {
+      cli?.kill();
+      await blocker.query('ROLLBACK').catch(() => undefined);
+      await blocker.query('SELECT pg_advisory_unlock($1, $2)', [process.pid, lockKind]).catch(() => undefined);
+      await blocker.query(`DROP TRIGGER IF EXISTS pause_second_mfa_write ON ${schema}.staff_mfa`).catch(() => undefined);
+      await blocker.query(`DROP FUNCTION IF EXISTS ${schema}.pause_second_mfa_write()`).catch(() => undefined);
+      blocker.release();
+    }
   });
 
   it('reports a dropped database connection with the safe message only, exits nonzero and changes nothing', async () => {

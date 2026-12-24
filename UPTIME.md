@@ -8,7 +8,8 @@ The backend therefore also checks the web app and privacy page itself every 5 mi
 | --- | --- | --- |
 | API | `https://backend-production-7fa0.up.railway.app/health` | The backend process isn't serving requests. |
 | Database | `https://backend-production-7fa0.up.railway.app/ready` | Postgres is unreachable or migrations haven't applied. |
-| Web app | `https://alidd11.github.io/rider-comms/` | GitHub Pages isn't serving the PWA. |
+| Rider Comms product | `https://btslabs.co.uk/apps/rider-comms/` | The public product page is unavailable. |
+| Privacy policy | `https://btslabs.co.uk/privacy/` | The published privacy page is unavailable. |
 
 A check counts as down only after three failed attempts 20 seconds apart, so a deploy restart or one dropped request doesn't raise an alarm.
 
@@ -19,7 +20,7 @@ A check counts as down only after three failed attempts 20 seconds apart, so a d
 Then:
 1. Open the run linked in the issue to see which check failed.
 2. **API or Database:** in Railway, open the `rider-comms-backend` project and check the latest `backend` deployment and its logs, then the `Postgres` service. Roll back to the previous deployment if a deploy caused it.
-3. **Web app:** check the latest "Deploy PWA" run on GitHub Actions and https://www.githubstatus.com.
+3. **Staff and public Pages:** check the latest "Deploy staff and public Pages" run on GitHub Actions and https://www.githubstatus.com.
 
 You can run the check by hand at any time: Actions, then **Uptime**, then **Run workflow**.
 

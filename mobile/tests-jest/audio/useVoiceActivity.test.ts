@@ -1,14 +1,21 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { createVoiceTransmitController, useVoiceActivity } from '../../src/audio/useVoiceActivity';
 import type { LocalAudioTrack } from 'livekit-client';
+import { Platform } from 'react-native';
+import { audioEngine } from '../../src/audio/audioEngine';
+import { reportPrivateDiagnostic } from '../../src/errors/privateDiagnostics';
 
 const mockUseConnectionState = jest.fn();
 const mockUseLocalParticipant = jest.fn();
 const mockUseTrackVolume = jest.fn();
+const mockUseRemoteParticipants = jest.fn();
+
+jest.mock('../../src/errors/privateDiagnostics', () => ({ reportPrivateDiagnostic: jest.fn() }));
 
 jest.mock('@livekit/react-native', () => ({
   useConnectionState: () => mockUseConnectionState(),
   useLocalParticipant: () => mockUseLocalParticipant(),
+  useRemoteParticipants: () => mockUseRemoteParticipants(),
   useTrackVolume: (...args: unknown[]) => mockUseTrackVolume(...args),
 }));
 
@@ -53,6 +60,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   mockUseConnectionState.mockReturnValue(CONNECTED);
   mockUseTrackVolume.mockReturnValue(0);
+  mockUseRemoteParticipants.mockReturnValue([]);
   mockCreateLocalAudioTrack.mockReset();
   setParticipant(undefined);
 });
@@ -132,6 +140,20 @@ test('opens the mic once speech holds above the learnt noise floor', async () =>
   expect(track.unmute).toHaveBeenCalled();
 });
 
+test('reports speaking only after the actual transmit operation resolves', async () => {
+  let confirm!: () => void;
+  const track = fakeTrack({ unmute: jest.fn(() => new Promise<void>(resolve => { confirm = resolve; })) });
+  setParticipant({ track });
+  const { result, rerender } = await renderVoiceActivity({ enabled: true });
+  await openMic(rerender);
+  expect(track.unmute).toHaveBeenCalledTimes(1);
+  expect(result.current).toBe(false);
+  await act(async () => { confirm(); });
+  expect(result.current).toBe(true);
+  await rerender({ enabled: false });
+  expect(result.current).toBe(false);
+});
+
 test('doesn’t open the mic for a bump shorter than the attack hold', async () => {
   const track = fakeTrack();
   setParticipant({ track });
@@ -163,6 +185,34 @@ test('stays closed through steady wind or engine noise', async () => {
 
   expect(result.current).toBe(false);
   expect(track.unmute).not.toHaveBeenCalled();
+});
+
+test('rejects fluctuating background and a single loud sample while retaining quiet speech and explicit mute', async () => {
+  const track = fakeTrack();
+  setParticipant({ track });
+  mockUseTrackVolume.mockReturnValue(0.048);
+  const { result, rerender } = await renderVoiceActivity({ enabled: true });
+  const sample = async (level: number, ms = 40, enabled = true) => {
+    mockUseTrackVolume.mockReturnValue(level);
+    await rerender({ enabled });
+    await act(async () => { jest.advanceTimersByTime(ms); });
+  };
+
+  await warmUp();
+  for (const level of [0.051, 0.042, 0.06, 0.24, 0.047, 0.055, 0.049]) await sample(level);
+  expect(track.unmute).not.toHaveBeenCalled();
+  expect(result.current).toBe(false);
+
+  await sample(0.003, 1_350);
+  await sample(0.004, 600);
+  await sample(0.04, 40);
+  await sample(0.041, 80);
+  expect(result.current).toBe(true);
+  expect(track.unmute).toHaveBeenCalledTimes(1);
+
+  await sample(0.24, 120, false);
+  expect(result.current).toBe(false);
+  expect(track.unmute).toHaveBeenCalledTimes(1);
 });
 
 test('keeps the mic open through the release hangtime, then closes it once volume stays low', async () => {
@@ -399,4 +449,60 @@ test('does not replace a muted microphone that finished publishing across reconn
   expect(mockCreateLocalAudioTrack).toHaveBeenCalledTimes(1);
   expect(publishTrack).toHaveBeenCalledTimes(1);
   expect(track.unmute).not.toHaveBeenCalled();
+});
+
+test('iPhone diagnostics distinguish a missing mic publication from disabled subscribed playback and cap repeat reports', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const gain = jest.spyOn(audioEngine, 'getIncomingChatPlaybackGain').mockReturnValue(0);
+  const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+  const report = jest.mocked(reportPrivateDiagnostic);
+  report.mockClear();
+  mockUseRemoteParticipants.mockReturnValue([
+    { audioTrackPublications: new Map([['synthetic', { isSubscribed: true }]]) },
+  ]);
+  mockCreateLocalAudioTrack.mockImplementation(() => new Promise(() => {}));
+  try {
+    const { result, unmount } = await renderHook(() => useVoiceActivity(true, undefined, 'group'));
+    await act(async () => { jest.advanceTimersByTime(8_000); });
+    expect(report.mock.calls).toEqual([
+      ['voice-microphone-unpublished', 'group'],
+      ['voice-playback-disabled', 'group'],
+    ]);
+    await act(async () => { jest.advanceTimersByTime(4 * 35_000); });
+    expect(report).toHaveBeenCalledTimes(8);
+    expect(result.current).toBe(false);
+    await unmount();
+    await act(async () => { jest.advanceTimersByTime(35_000); });
+    expect(report).toHaveBeenCalledTimes(8);
+  } finally {
+    info.mockRestore();
+    gain.mockRestore();
+    platform.restore();
+  }
+});
+
+test('iPhone reports a silent published mic only while listening for speech', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+  const report = jest.mocked(reportPrivateDiagnostic);
+  report.mockClear();
+  const track = fakeTrack();
+  setParticipant({ track });
+  try {
+    const { rerender } = await renderHook((enabled: boolean) => useVoiceActivity(enabled, undefined, 'nearby'), {
+      initialProps: false,
+    });
+    await act(async () => { jest.advanceTimersByTime(8_000); });
+    expect(report).not.toHaveBeenCalled();
+    await rerender(true);
+    // The earlier muted health sample suppresses another sample within 25 seconds.
+    await act(async () => { jest.advanceTimersByTime(8_000); });
+    expect(report).not.toHaveBeenCalled();
+    await act(async () => { jest.advanceTimersByTime(27_000); });
+    expect(report.mock.calls).toEqual([['voice-input-unavailable', 'nearby']]);
+    expect(track.unmute).not.toHaveBeenCalled();
+  } finally {
+    info.mockRestore();
+    platform.restore();
+  }
 });

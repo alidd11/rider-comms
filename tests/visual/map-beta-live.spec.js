@@ -1,6 +1,7 @@
 // Opt-in external service smoke: validates real MapLibre/OpenFreeMap rendering.
 // Normal CI must not depend on the availability of community CDN/tile hosts.
 import { expect, test } from '@playwright/test';
+import { serveMapLab } from './map-lab-fixture.js';
 
 test.skip(process.env.RIDER_MAPS_LIVE_TILE_QA !== '1',
   'Research-only live tile smoke requires explicit opt-in and external network');
@@ -15,11 +16,10 @@ test('Rider Comms Maps beta renders real tiles and captures day/night screenshot
       tileResponses.push(response.url());
     }
   });
-  await page.goto('/map-beta/');
-  await expect(page.locator('#mapBetaSandbox')).toHaveAttribute('sandbox', 'allow-scripts');
-  await expect(page.locator('script[src]')).toHaveCount(0);
+  await serveMapLab(page);
+  await page.goto('/__test-map-lab/index.html');
 
-  const map = page.frameLocator('#mapBetaSandbox');
+  const map = page;
   const status = map.locator('#status');
   const canvas = map.locator('.maplibregl-canvas');
 

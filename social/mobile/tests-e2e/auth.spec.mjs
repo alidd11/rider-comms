@@ -525,7 +525,7 @@ test('policy links show a selectable URL when the external browser rejects them'
   await expect(page.getByTestId('policy-link-fallback')).toBeVisible();
   await expect(page.getByText(/Couldn't open Privacy policy/)).toBeVisible();
   await expect(page.getByLabel('Policy website address')).toHaveText(
-    'https://alidd11.github.io/rider-comms/privacy.html');
+    'https://btslabs.co.uk/privacy/');
   await page.getByRole('button', { name: 'Dismiss policy link error' }).click();
   await expect(page.getByTestId('policy-link-fallback')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Terms of service' })).toBeVisible();

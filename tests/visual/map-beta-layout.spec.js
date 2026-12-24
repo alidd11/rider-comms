@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test';
+import { serveMapLab } from './map-lab-fixture.js';
 
 test('standalone map research controls fit small and landscape viewports without live tiles', async ({ page }) => {
+  await serveMapLab(page);
   await page.route('https://unpkg.com/**', route => route.abort());
   for (const viewport of [{width:320,height:568},{width:390,height:844},{width:667,height:375}]) {
     await page.setViewportSize(viewport);
-    await page.goto('/map-beta/');
-    const map=page.frameLocator('#mapBetaSandbox');
+    await page.goto('/__test-map-lab/index.html');
+    const map = page;
     await expect(map.locator('#status')).toHaveAttribute('data-load-state','error',{timeout:15000});
     const layout=await map.locator('body').evaluate(() => {
       const rect=id=>document.querySelector(id).getBoundingClientRect();

@@ -1,11 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { getPool, withTransaction } from './db.ts';
+import { supportReplyRecipient } from './supportReplyPolicy.ts';
+import { validateSupportReplyReview } from './supportReplyPreparation.ts';
 import { roleCan } from './staffRoles.ts';
 import type { StaffRole } from './staffRoles.ts';
 
 /** Manually created internal work items. No customer messages, finance
- * accounting, legal deadline calculations or automatic rider contact. */
+ * accounting or automatic rider contact. Privacy cases start with the
+ * statutory one-month target; staff can change it (an extension, say). */
+/**
+ * The UK GDPR deadline for answering a rider's rights request: one calendar
+ * month from the day it arrives, to the same date next month, or the month's
+ * last day when it has no such date (31 January is due 28 or 29 February).
+ * Due by the end of that day (UTC).
+ */
+export function privacyRequestDueAt(receivedAt: number): number {
+  const received = new Date(receivedAt);
+  const year = received.getUTCFullYear(), month = received.getUTCMonth() + 1;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Date.UTC(year, month, Math.min(received.getUTCDate(), lastDay), 23, 59, 59, 999);
+}
+
 export const CASE_KINDS = ['support', 'appeal', 'privacy', 'incident'] as const;
 export type CaseKind = (typeof CASE_KINDS)[number];
 export const CASE_STATUSES = ['open', 'in_progress', 'waiting', 'resolved', 'closed'] as const;
@@ -145,6 +161,63 @@ export class CompanyCaseStore {
     return { item: toCase(rows[0]), events: history.rows.reverse().map(toEvent) };
   }
 
+  /** One read-only snapshot. Select no notes, contact-form address, or unrelated case data. */
+  async supportReplyContext(id: string) {
+    const { rows } = await getPool().query<{
+      kind: CaseKind; status: CaseStatus; assigned_to: string | null; version: number;
+      subject_rider_id: string | null; rider_id: string | null; email: string | null; email_verified: boolean;
+    }>(`SELECT c.kind, c.status, c.assigned_to, c.version, c.subject_rider_id,
+        u.id AS rider_id, u.email, (u.email_verified_at IS NOT NULL) AS email_verified
+        FROM company_cases c LEFT JOIN users u ON u.id = c.subject_rider_id
+        WHERE c.id = $1 AND c.kind = 'support'`, [id]);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      item: { kind: row.kind, status: row.status, assignedTo: row.assigned_to, subjectRiderId: row.subject_rider_id },
+      version: row.version,
+      rider: row.rider_id ? { riderId: row.rider_id, email: row.email, emailVerified: row.email_verified } : null,
+    };
+  }
+
+  /** Atomically authorise and stage an exact reviewed reply. This only
+   * writes an attributable preparation record; no send/provider is wired. */
+  async prepareSupportReply(input: { id: string; version: number; actorId: string; role: StaffRole;
+    key: Buffer; message: string; reviewToken: unknown; now: number }) {
+    return withTransaction(async (client) => {
+      if (input.role !== 'admin' && input.role !== 'support') return { error: 'not_found' } as const;
+      const { rows: cases } = await client.query<{
+        kind: CaseKind; status: CaseStatus; assigned_to: string | null; version: number; subject_rider_id: string | null;
+      }>(`SELECT kind, status, assigned_to, version, subject_rider_id
+        FROM company_cases WHERE id = $1 AND kind = 'support' FOR UPDATE`, [input.id]);
+      const row = cases[0];
+      if (!row) return { error: 'not_found' } as const;
+      if (row.version !== input.version) return { error: 'stale_case' } as const;
+      if (!row.subject_rider_id) return { error: 'reply_preview_unavailable' } as const;
+      const { rows: riders } = await client.query<{ id: string; email: string | null; email_verified: boolean }>(
+        'SELECT id, email, (email_verified_at IS NOT NULL) AS email_verified FROM users WHERE id = $1 FOR SHARE',
+        [row.subject_rider_id]);
+      const rider = riders[0];
+      const email = supportReplyRecipient(
+        { kind: row.kind, status: row.status, assignedTo: row.assigned_to, subjectRiderId: row.subject_rider_id },
+        { id: input.actorId, role: input.role },
+        rider ? { riderId: rider.id, email: rider.email, emailVerified: rider.email_verified } : null,
+      );
+      if (!email || !rider) return { error: 'reply_preview_unavailable' } as const;
+      const review = { caseId: input.id, version: input.version, actorId: input.actorId,
+        riderId: rider.id, email, message: input.message };
+      const fingerprint = validateSupportReplyReview(input.key, review, input.reviewToken, input.now);
+      if (!fingerprint) return { error: 'reply_review_required' } as const;
+      const { rows: prepared } = await client.query<{ id: string }>(
+        'SELECT id FROM support_reply_preparations WHERE review_fingerprint = $1', [fingerprint]);
+      if (prepared[0]) return { id: prepared[0].id };
+      const id = randomUUID();
+      await client.query(`INSERT INTO support_reply_preparations
+        (id, case_id, case_version, actor_id, rider_id, review_fingerprint, prepared_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)`, [id, input.id, input.version, input.actorId, rider.id, fingerprint, input.now]);
+      return { id };
+    });
+  }
+
   async create(input: { kind: CaseKind; title: string; description: string;
     priority: CasePriority; subjectRiderId: string | null; actorId: string }): Promise<CompanyCase | null> {
     return withTransaction(async (client) => {
@@ -153,12 +226,14 @@ export class CompanyCaseStore {
         if (!rider.rowCount) return null;
       }
       const now = Date.now(), id = randomUUID();
+      // Privacy requests (access, deletion, correction) have a legal deadline.
+      const dueAt = input.kind === 'privacy' ? privacyRequestDueAt(now) : null;
       const { rows } = await client.query<CaseRow>(
         `INSERT INTO company_cases (id, kind, title, description, priority,
-         subject_rider_id, created_by, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING *`,
+         subject_rider_id, created_by, created_at, updated_at, due_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9) RETURNING *`,
         [id, input.kind, input.title, input.description, input.priority,
-          input.subjectRiderId, input.actorId, now],
+          input.subjectRiderId, input.actorId, now, dueAt],
       );
       await appendEvent(client, id, input.actorId, 'created', 'Internal case created', null, 'open', now);
       return toCase(rows[0]!);
@@ -188,6 +263,11 @@ export class CompanyCaseStore {
       let event: string;
       if (input.action === 'status') {
         const value = input.value;
+        if (row.kind === 'appeal' && (value === 'resolved' || value === 'closed' ||
+          row.status === 'resolved' || row.status === 'closed')) {
+          const linked = await client.query('SELECT 1 FROM decision_appeals WHERE case_id = $1', [input.id]);
+          if (linked.rowCount) return { ok: false, error: 'invalid_transition' };
+        }
         if (!isCaseStatus(value)) return { ok: false, error: 'invalid_transition' };
         const nextByStatus: Record<CaseStatus, readonly CaseStatus[]> = {
           open: ['in_progress', 'waiting', 'resolved'],

@@ -1,21 +1,22 @@
 import * as React from 'react';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { ProfileUpdate, RiderProfile, SocialVisibility } from '@rider-comms/shared';
+import type { ProfileUpdate, RiderProfile, SocialVisibility, VehicleCategory } from '@rider-comms/shared';
 import { DEFAULT_AVATAR_ID } from './avatars';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/client';
 import {
-  DEFAULT_NAVIGATION_PROVIDER,
   navigationProviderStorageKey,
-  parseNavigationProvider,
+  navigationProviderForPlatform,
   type NavigationProvider,
 } from '../navigationPreference';
-import { DEFAULT_RIDE_SAFE_ENABLED, parseRideSafeEnabled, rideSafeStorageKey } from '../rideSafePreference';
 import {
   DEFAULT_RIDER_VEHICLE,
   DEFAULT_SPOKEN_DIRECTIONS,
   parseRiderVehicle,
   parseSpokenDirections,
+  riderVehicleIdentity,
+  riderVehicleRouteEligibility,
   riderVehicleStorageKey,
   spokenDirectionsStorageKey,
   type RiderVehicle,
@@ -43,10 +44,9 @@ interface SettingsContextValue extends ProfileState {
   tollExemptions: TollExemptionId[];
   tollExemptionsLoaded: boolean;
   setTollExemptions: (value: TollExemptionId[]) => void;
-  rideSafeEnabled: boolean;
-  rideSafeLoaded: boolean;
   spokenDirections: boolean;
   riderVehicle: RiderVehicle;
+  riderVehicleEligibility: VehicleCategory | null;
   setSpokenDirections: (v: boolean) => void;
   setRiderVehicle: (v: RiderVehicle) => void;
   loaded: boolean;
@@ -59,38 +59,65 @@ interface SettingsContextValue extends ProfileState {
   setTiktokUsername: (v: string) => void; setTiktokVisibility: (v: SocialVisibility) => void;
   setBio: (v: string) => void;
   setNotifyInvites: (v: boolean) => void; setNotifyChat: (v: boolean) => void; setNotifyUpdates: (v: boolean) => void;
-  setNavigationProvider: (v: NavigationProvider) => void; setRouteAvoidance: (v: RouteAvoidance) => void; setRideSafeEnabled: (v: boolean) => void; resetAll: () => void;
+  setNavigationProvider: (v: NavigationProvider) => void; setRouteAvoidance: (v: RouteAvoidance) => void; resetAll: () => void;
   refreshProfile: () => Promise<void>;
 }
 const SettingsContext = React.createContext<SettingsContextValue | null>(null);
+const retiredAutomaticLockKey = (riderId: string) => ['@rider-comms/settings', 'ride-safe', riderId].join('/');
 function validCached(raw: string | null): Partial<ProfileState> { try { return raw ? JSON.parse(raw) as Partial<ProfileState> : {}; } catch { return {}; } }
 
 export function SettingsProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { riderId, client } = useAuth();
   const [state, setState] = React.useState<ProfileState>(DEFAULTS); const [loaded, setLoaded] = React.useState(false);
-  const [navigationProvider, setNavigationProviderState] = React.useState<NavigationProvider>(DEFAULT_NAVIGATION_PROVIDER);
+  const [navigationProvider, setNavigationProviderState] = React.useState<NavigationProvider>(navigationProviderForPlatform(null, Platform.OS));
   const [routeAvoidance, setRouteAvoidanceState] = React.useState<RouteAvoidance>(DEFAULT_ROUTE_AVOIDANCE);
   const [tollExemptions, setTollExemptionsState] = React.useState<TollExemptionId[]>([]);
   const [tollExemptionsLoaded, setTollExemptionsLoaded] = React.useState(false);
   const tollExemptionsReady = React.useRef(false);
   const tollExemptionsStorage = React.useRef(new TollExemptionsStorageGuard());
-  const [rideSafeEnabled, setRideSafeEnabledState] = React.useState(DEFAULT_RIDE_SAFE_ENABLED);
-  const [rideSafeLoaded, setRideSafeLoaded] = React.useState(false);
   const [spokenDirections, setSpokenDirectionsState] = React.useState(DEFAULT_SPOKEN_DIRECTIONS);
-  const [riderVehicle, setRiderVehicleState] = React.useState<RiderVehicle>(DEFAULT_RIDER_VEHICLE);
+  const [storedRiderVehicle, setRiderVehicleState] = React.useState<RiderVehicle>(DEFAULT_RIDER_VEHICLE);
+  const riderVehicle = riderVehicleIdentity(storedRiderVehicle, Platform.OS);
+  const riderVehicleEligibility = riderVehicleRouteEligibility(storedRiderVehicle);
+  const vehicleEditRevision = React.useRef(0);
   const [saving, setSaving] = React.useState(false);
   const [profileError, setProfileError] = React.useState<string | null>(null);
   const saveQueue = React.useRef<Promise<void>>(Promise.resolve());
   const pendingSaves = React.useRef(0);
   const stateRef = React.useRef<ProfileState>(DEFAULTS);
   React.useEffect(() => { stateRef.current = state; }, [state]);
-  React.useEffect(() => { const key = cacheKey(riderId); let cancelled = false; setLoaded(false); void AsyncStorage.removeItem(LEGACY_CACHE_KEY); AsyncStorage.getItem(key).then((raw) => { if (!cancelled) { setState({ ...DEFAULTS, ...validCached(raw) }); setLoaded(true); } }).catch(() => setLoaded(true)); client.getProfile(riderId).then((profile) => { if (!cancelled) { const { riderId: _id, updatedAt: _at, ...value } = profile; setState(value); void AsyncStorage.setItem(key, JSON.stringify(value)); setLoaded(true); } }).catch(() => {}); return () => { cancelled = true; }; }, [client, riderId]);
+  React.useEffect(() => {
+    const key = cacheKey(riderId);
+    let cancelled = false;
+    let serverLoaded = false;
+    setLoaded(false);
+    void AsyncStorage.removeItem(LEGACY_CACHE_KEY);
+    // Clear only this rider’s retired preference; never read or restore it.
+    void AsyncStorage.removeItem(retiredAutomaticLockKey(riderId)).catch(() => undefined);
+    AsyncStorage.getItem(key).then((raw) => {
+      if (cancelled || serverLoaded) return;
+      const value = { ...DEFAULTS, ...validCached(raw) };
+      stateRef.current = value;
+      setState(value);
+      setLoaded(true);
+    }).catch(() => { if (!cancelled && !serverLoaded) setLoaded(true); });
+    client.getProfile(riderId).then((profile) => {
+      if (cancelled) return;
+      serverLoaded = true;
+      const { riderId: _id, updatedAt: _at, ...value } = profile;
+      stateRef.current = value;
+      setState(value);
+      void AsyncStorage.setItem(key, JSON.stringify(value));
+      setLoaded(true);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [client, riderId]);
   React.useEffect(() => {
     let cancelled = false;
-    setNavigationProviderState(DEFAULT_NAVIGATION_PROVIDER);
+    setNavigationProviderState(navigationProviderForPlatform(null, Platform.OS));
     AsyncStorage.getItem(navigationProviderStorageKey(riderId))
-      .then((value) => { if (!cancelled) setNavigationProviderState(parseNavigationProvider(value)); })
-      .catch(() => { if (!cancelled) setNavigationProviderState(DEFAULT_NAVIGATION_PROVIDER); });
+      .then((value) => { if (!cancelled) setNavigationProviderState(navigationProviderForPlatform(value, Platform.OS)); })
+      .catch(() => { if (!cancelled) setNavigationProviderState(navigationProviderForPlatform(null, Platform.OS)); });
     return () => { cancelled = true; };
   }, [riderId]);
   React.useEffect(() => {
@@ -120,22 +147,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
   }, [riderId]);
   React.useEffect(() => {
     let cancelled = false;
-    setRideSafeLoaded(false);
-    setRideSafeEnabledState(DEFAULT_RIDE_SAFE_ENABLED);
-    AsyncStorage.getItem(rideSafeStorageKey(riderId))
-      .then((value) => { if (!cancelled) { setRideSafeEnabledState(parseRideSafeEnabled(value)); setRideSafeLoaded(true); } })
-      .catch(() => { if (!cancelled) { setRideSafeEnabledState(DEFAULT_RIDE_SAFE_ENABLED); setRideSafeLoaded(true); } });
-    return () => { cancelled = true; };
-  }, [riderId]);
-  React.useEffect(() => {
-    let cancelled = false;
     setSpokenDirectionsState(DEFAULT_SPOKEN_DIRECTIONS);
     setRiderVehicleState(DEFAULT_RIDER_VEHICLE);
+    const vehicleLoadRevision = vehicleEditRevision.current;
     AsyncStorage.getItem(spokenDirectionsStorageKey(riderId))
       .then((value) => { if (!cancelled) setSpokenDirectionsState(parseSpokenDirections(value)); })
       .catch(() => undefined);
     AsyncStorage.getItem(riderVehicleStorageKey(riderId))
-      .then((value) => { if (!cancelled) setRiderVehicleState(parseRiderVehicle(value)); })
+      .then((value) => {
+        if (!cancelled && vehicleLoadRevision === vehicleEditRevision.current) setRiderVehicleState(parseRiderVehicle(value, Platform.OS));
+      })
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, [riderId]);
@@ -171,13 +192,27 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     setSaving(true);
     saveQueue.current = saveQueue.current
       .then(async () => {
-        await client.updateProfile(riderId, { [key]: value } as ProfileUpdate);
+        const saved = await client.updateProfile(riderId, { [key]: value } as ProfileUpdate);
+        if (key === 'handle' && typeof saved?.handleChangeAvailableAt === 'number') {
+          const handleChangeAvailableAt = saved.handleChangeAvailableAt;
+          setState((current) => {
+            const next = { ...current, handleChangeAvailableAt };
+            stateRef.current = next;
+            void AsyncStorage.setItem(cacheKey(riderId), JSON.stringify(next));
+            return next;
+          });
+        }
       })
       .catch((error: unknown) => {
         const code = error instanceof ApiError && typeof error.body === 'object' && error.body && 'error' in (error.body as Record<string, unknown>)
           ? String((error.body as Record<string, unknown>).error)
           : '';
-        setProfileError(code === 'handle_taken'
+        const cooldownUntil = error instanceof ApiError && error.body && typeof error.body === 'object'
+          && 'handleChangeAvailableAt' in error.body && typeof error.body.handleChangeAvailableAt === 'number'
+          ? error.body.handleChangeAvailableAt : undefined;
+        setProfileError(code === 'handle_change_cooldown'
+          ? 'Your rider handle can only change once every 30 days.'
+          : code === 'handle_taken'
           ? 'That handle is already in use. Choose another one.'
           : code.startsWith('handle ')
             ? 'Use a handle that starts with @ and contains only letters, numbers, or underscores.'
@@ -186,7 +221,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
           // Only roll this field back when the rider has not typed a newer
           // value while the failed request was queued.
           if (current[key] !== value) return current;
-          const reverted = { ...current, [key]: previousValue };
+          const reverted = { ...current, [key]: previousValue, ...(code === 'handle_change_cooldown' && cooldownUntil ? { handleChangeAvailableAt: cooldownUntil } : {}) };
           stateRef.current = reverted;
           void AsyncStorage.setItem(cacheKey(riderId), JSON.stringify(reverted));
           return reverted;
@@ -210,7 +245,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     setNotifyUpdates: (v: boolean) => update('notifyUpdates', v),
   }), [update]);
   const setNavigationProvider = React.useCallback((value: NavigationProvider) => {
-    const next = parseNavigationProvider(value);
+    const next = navigationProviderForPlatform(value, Platform.OS);
     setNavigationProviderState(next);
     void AsyncStorage.setItem(navigationProviderStorageKey(riderId), next);
   }, [riderId]);
@@ -226,42 +261,45 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): R
     setTollExemptionsState(next);
     tollExemptionsStorage.current.enqueue(() => AsyncStorage.setItem(tollExemptionsStorageKey(riderId), JSON.stringify(next)));
   }, [riderId]);
-  const setRideSafeEnabled = React.useCallback((value: boolean) => {
-    setRideSafeEnabledState(value);
-    void AsyncStorage.setItem(rideSafeStorageKey(riderId), String(value));
-  }, [riderId]);
   const setSpokenDirections = React.useCallback((value: boolean) => {
     setSpokenDirectionsState(value);
     void AsyncStorage.setItem(spokenDirectionsStorageKey(riderId), String(value));
   }, [riderId]);
   const setRiderVehicle = React.useCallback((value: RiderVehicle) => {
-    const next = parseRiderVehicle(value);
+    const next = parseRiderVehicle(value, Platform.OS);
+    // The displayed Motorcycle choice represents both old classes. Selecting
+    // it again must not erase an existing 125 cc eligibility preference.
+    if (Platform.OS === 'ios' && riderVehicleIdentity(next, Platform.OS) === riderVehicle) return;
+    vehicleEditRevision.current += 1;
     setRiderVehicleState(next);
     void AsyncStorage.setItem(riderVehicleStorageKey(riderId), next);
-  }, [riderId]);
+  }, [riderId, riderVehicle]);
   const resetAll = React.useCallback(() => {
-    stateRef.current = DEFAULTS;
-    setState(DEFAULTS);
-    setNavigationProviderState(DEFAULT_NAVIGATION_PROVIDER);
+    const { handle: _defaultHandle, zoneTier: _defaultTier, handleChangeAvailableAt: _defaultCooldown, ...resettable } = DEFAULTS;
+    const previous = stateRef.current;
+    const reset = { ...resettable, handle: previous.handle, zoneTier: previous.zoneTier, handleChangeAvailableAt: previous.handleChangeAvailableAt };
+    stateRef.current = reset;
+    setState(reset);
+    setNavigationProviderState(navigationProviderForPlatform(null, Platform.OS));
     setRouteAvoidanceState(DEFAULT_ROUTE_AVOIDANCE);
     tollExemptionsStorage.current.invalidate();
     tollExemptionsReady.current = true;
     setTollExemptionsLoaded(true);
     setTollExemptionsState([]);
-    setRideSafeEnabledState(DEFAULT_RIDE_SAFE_ENABLED);
     setSpokenDirectionsState(DEFAULT_SPOKEN_DIRECTIONS);
+    vehicleEditRevision.current += 1;
     setRiderVehicleState(DEFAULT_RIDER_VEHICLE);
     void AsyncStorage.removeItem(spokenDirectionsStorageKey(riderId));
     void AsyncStorage.removeItem(riderVehicleStorageKey(riderId));
     void AsyncStorage.removeItem(cacheKey(riderId));
+    void AsyncStorage.removeItem(retiredAutomaticLockKey(riderId)).catch(() => undefined);
     void AsyncStorage.removeItem(navigationProviderStorageKey(riderId));
     void AsyncStorage.removeItem(routeAvoidanceStorageKey(riderId));
     tollExemptionsStorage.current.enqueue(() => AsyncStorage.removeItem(tollExemptionsStorageKey(riderId)));
-    void AsyncStorage.removeItem(rideSafeStorageKey(riderId));
-    void client.updateProfile(riderId, DEFAULTS).catch(() => setProfileError('Couldn’t reset your settings. Check your connection and try again.'));
+    void client.updateProfile(riderId, resettable).catch(() => setProfileError('Couldn’t reset your settings. Check your connection and try again.'));
   }, [client, riderId]);
   const clearProfileError = React.useCallback(() => setProfileError(null), []);
-  const value = React.useMemo(() => ({ ...state, ...setters, navigationProvider, setNavigationProvider, routeAvoidance, setRouteAvoidance, tollExemptions, tollExemptionsLoaded, setTollExemptions, rideSafeEnabled, rideSafeLoaded, setRideSafeEnabled, spokenDirections, setSpokenDirections, riderVehicle, setRiderVehicle, loaded, saving, profileError, clearProfileError, resetAll, refreshProfile }), [state, setters, navigationProvider, setNavigationProvider, routeAvoidance, setRouteAvoidance, tollExemptions, tollExemptionsLoaded, setTollExemptions, rideSafeEnabled, rideSafeLoaded, setRideSafeEnabled, spokenDirections, setSpokenDirections, riderVehicle, setRiderVehicle, loaded, saving, profileError, clearProfileError, resetAll, refreshProfile]);
+  const value = React.useMemo(() => ({ ...state, ...setters, navigationProvider, setNavigationProvider, routeAvoidance, setRouteAvoidance, tollExemptions, tollExemptionsLoaded, setTollExemptions, spokenDirections, setSpokenDirections, riderVehicle, riderVehicleEligibility, setRiderVehicle, loaded, saving, profileError, clearProfileError, resetAll, refreshProfile }), [state, setters, navigationProvider, setNavigationProvider, routeAvoidance, setRouteAvoidance, tollExemptions, tollExemptionsLoaded, setTollExemptions, spokenDirections, setSpokenDirections, riderVehicle, riderVehicleEligibility, setRiderVehicle, loaded, saving, profileError, clearProfileError, resetAll, refreshProfile]);
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }
 export function useSettings(): SettingsContextValue { const value = React.useContext(SettingsContext); if (!value) throw new Error('useSettings() must be called within SettingsProvider'); return value; }

@@ -12,8 +12,10 @@ test('shows the report, its age and votes, and the rider\'s own confirmation', a
   const onVote = jest.fn();
   const onDismiss = jest.fn();
   const view = await render(<HazardDetailCard hazard={hazard} bottomInset={0} onDismiss={onDismiss} onVote={onVote} notice="Accident reported." />);
-  expect(view.getByText('Accident')).toBeTruthy();
+  expect(view.getByRole('header', { name: 'Accident' })).toBeTruthy();
   expect(view.getByText('Reported 5m ago')).toBeTruthy();
+  expect(view.getByText('Can you confirm this report?')).toBeTruthy();
+  expect(view.queryByText(/ahead|51\.5|r1/)).toBeNull();
   expect(view.getByText('Accident reported.')).toBeTruthy();
   await fireEvent.press(view.getByLabelText('Still there, 2 confirmations'));
   await fireEvent.press(view.getByLabelText('Gone, 1 reports'));

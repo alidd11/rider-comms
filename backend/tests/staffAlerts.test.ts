@@ -88,7 +88,7 @@ describe('staff email alerts', { skip: !hasDatabase && 'DATABASE_URL not set' },
     assert.deepEqual(recipients, ['aadmin@example.org', 'apartner@example.org']);
     const partnerMail = sent.find((mail) => mail.to === 'apartner@example.org')!;
     assert.doesNotMatch(partnerMail.text, /report|case/);
-    for (const mail of sent) assert.match(mail.text, /admin\.html/);
+    for (const mail of sent) assert.match(mail.text, /https:\/\/staff\.btslabs\.co\.uk\/staff\//);
     const count = sent.length;
     await runStaffAlerts(at('2026-11-23T12:00:00Z'), send);
     assert.equal(sent.length, count, 'no second summary the same day');

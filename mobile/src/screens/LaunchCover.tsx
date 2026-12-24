@@ -22,23 +22,37 @@ export function resetLaunchCoverForTests(): void {
  */
 export function LaunchCover({ mapReady, hasFix }: { mapReady: boolean; hasFix: boolean }): React.JSX.Element | null {
   const [visible, setVisible] = React.useState(() => !shownThisLaunch);
-  const opacity = React.useRef(new Animated.Value(1)).current;
+  const [opacity] = React.useState(() => new Animated.Value(1));
   const leaving = React.useRef(false);
+
+  const mounted = React.useRef(true);
+  const dismissed = React.useRef(false);
+  const dismiss = React.useCallback(() => {
+    dismissed.current = true;
+    setVisible(false);
+  }, []);
 
   const leave = React.useCallback(() => {
     if (leaving.current) return;
     leaving.current = true;
     void AccessibilityInfo.isReduceMotionEnabled().catch(() => true).then((reduce) => {
-      if (reduce) return setVisible(false);
-      Animated.timing(opacity, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => setVisible(false));
+      if (!mounted.current || dismissed.current) return;
+      if (reduce) return dismiss();
+      Animated.timing(opacity, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => { if (mounted.current) dismiss(); });
     });
-  }, [opacity]);
+  }, [dismiss, opacity]);
 
   React.useEffect(() => {
+    mounted.current = true;
     shownThisLaunch = true;
     if (!visible) return;
-    const timer = setTimeout(leave, LAUNCH_COVER_MAX_MS);
-    return () => clearTimeout(timer);
+    // The hard deadline must not depend on a native accessibility response
+    // or the completion callback of a native animation.
+    const timer = setTimeout(dismiss, LAUNCH_COVER_MAX_MS);
+    return () => {
+      mounted.current = false;
+      clearTimeout(timer);
+    };
     // Only on mount: the cover is a one-off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -59,7 +73,7 @@ export function LaunchCover({ mapReady, hasFix }: { mapReady: boolean; hasFix: b
       importantForAccessibility="no-hide-descendants"
       testID="launch-cover"
     >
-      <AuthSplash />
+      <AuthSplash testID="startup-map-splash" />
     </Animated.View>
   );
 }

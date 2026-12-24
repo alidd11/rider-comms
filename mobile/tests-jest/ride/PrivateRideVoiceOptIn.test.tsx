@@ -1,14 +1,15 @@
 import * as React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Alert, AppState, Share, type AppStateStatus } from 'react-native';
+import { Alert, AppState, Platform, Share, StyleSheet, type AppStateStatus } from 'react-native';
 import { ApiError } from '../../src/api/client';
 import { parseRideInviteLink } from '../../src/ride/rideInvite';
 import { HostPanel } from '../../src/ride/HostPanel';
 import { RideBar } from '../../src/ride/RideBar';
+import { NavigationNightContext } from '../../src/navigationTone';
+import { colors, darkColors } from '../../src/theme';
 import type { ActiveRide } from '../../src/ride/RideContext';
 
 let mockRide: ActiveRide | null;
-let mockLocked: boolean;
 let mockMuted = false;
 let mockSharing = false;
 let mockOffline = false;
@@ -18,7 +19,14 @@ const mockClipboard = jest.fn(async () => undefined);
 const mockLeave = jest.fn<Promise<boolean>, []>();
 const mockSetSharing = jest.fn(async () => false);
 const mockSpeakers = jest.fn();
+let mockTransportState = 'connected';
 const mockRoom = jest.fn();
+type RoomProps = {
+  children: React.ReactNode; token?: string; connect: boolean;
+  onConnected: () => void; onDisconnected: () => void; onError: (error: Error) => void; onMediaDeviceFailure: () => void;
+};
+const mockConnectionSetup = jest.fn();
+const mockListenerSetup = jest.fn();
 const mockRoute = React.createContext({ name: 'Map', focused: true });
 const mockUseContext = React.useContext;
 let mockOptIn: boolean;
@@ -43,7 +51,6 @@ jest.mock('../../src/ride/RideContext', () => ({
 }));
 jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ client: mockClient, riderId: 'local-rider' }) }));
 jest.mock('../../src/ride/RecentRides', () => ({ RecentRides: () => null }));
-jest.mock('../../src/safety/MovementSafetyContext', () => ({ useMovementSafety: () => ({ lockedForSafety: mockLocked }) }));
 jest.mock('../../src/audio/microphone', () => ({
   preflightVoiceMicrophone: () => mockPreflight(),
   microphoneErrorMessage: () => 'Microphone access is blocked.',
@@ -59,7 +66,20 @@ jest.mock('../../src/audio/audioEngine', () => ({
 jest.mock('../../src/voice/VoiceMuteContext', () => ({
   useVoiceMute: () => ({ muted: mockMuted, setMuted: mockSetMuted, reportConnected: mockReportConnected }),
 }));
-jest.mock('@livekit/react-native', () => ({ LiveKitRoom: (props: { children: React.ReactNode }) => { mockRoom(props); return props.children; } }));
+jest.mock('@livekit/react-native', () => ({
+  useConnectionState: () => mockTransportState,
+  LiveKitRoom: (props: RoomProps) => {
+    mockRoom(props);
+    const { connect, token, onError, onConnected, onDisconnected, onMediaDeviceFailure } = props;
+    jest.requireActual<typeof React>('react').useEffect(() => {
+      if (connect) mockConnectionSetup(token);
+    }, [connect, token, onError]);
+    jest.requireActual<typeof React>('react').useEffect(() => {
+      if (token) mockListenerSetup(token);
+    }, [token, onError, onConnected, onDisconnected, onMediaDeviceFailure]);
+    return props.children;
+  },
+}));
 jest.mock('expo-clipboard', () => ({ setStringAsync: () => mockClipboard() }));
 jest.mock('../../src/haptics', () => ({ haptics: { success: jest.fn() } }));
 jest.mock('../../src/audio/LiveKitAudioPriorityBridge', () => ({ LiveKitAudioPriorityBridge: () => null }));
@@ -69,7 +89,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   (AppState.addEventListener as jest.Mock).mockImplementation(() => ({ remove: () => {} }));
   mockRide = null;
-  mockLocked = false;
+  mockTransportState = 'connected';
   mockMuted = false;
   mockSharing = false;
   mockOffline = false;
@@ -77,6 +97,30 @@ beforeEach(() => {
   mockOptIn = false;
   mockPreflight.mockResolvedValue(undefined);
   mockLeave.mockReset().mockResolvedValue(true);
+});
+
+test('Group Ride reuses its transport and its listeners across unrelated displays, then connects the next ride', async () => {
+  mockRide = { rideId: 'ride-one', isHost: true };
+  const app = await render(<RideBar />);
+  await waitFor(() => expect(mockConnectionSetup.mock.calls).toEqual([['local-test-token']]));
+  expect(mockListenerSetup.mock.calls).toEqual([['local-test-token']]);
+  const original = mockRoom.mock.lastCall![0] as RoomProps;
+  await act(async () => original.onConnected());
+  await app.rerender(<RideBar controlsVisible={false} />);
+  mockMuted = true;
+  await app.rerender(<RideBar />);
+  expect(mockConnectionSetup.mock.calls).toEqual([['local-test-token']]);
+  expect(mockListenerSetup.mock.calls).toEqual([['local-test-token']]);
+
+  mockClient.getRideVoiceToken.mockResolvedValueOnce({ token: 'next-test-token', url: 'wss://local.invalid' });
+  mockRide = { rideId: 'ride-two', isHost: true };
+  await app.rerender(<RideBar />);
+  await waitFor(() => expect(mockConnectionSetup.mock.calls).toEqual([['local-test-token'], ['next-test-token']]));
+  expect(mockListenerSetup.mock.calls).toEqual([['local-test-token'], ['next-test-token']]);
+  const current = mockRoom.mock.lastCall![0] as RoomProps;
+  expect(current.onError).not.toBe(original.onError);
+  await act(async () => original.onError(new Error('stale transport')));
+  expect(mockRoom.mock.lastCall![0]).toMatchObject({ token: 'next-test-token', connect: true });
 });
 
 test('joining with a valid invite leaves mic, voice credentials and routing untouched', async () => {
@@ -120,15 +164,14 @@ test('denial preserves the ride; explicit retry enables voice only for that ride
   expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(1);
 });
 
-test('a pending permission cannot start voice after Ride Safe locks the controls', async () => {
+test('a pending permission cannot start voice after ride controls are hidden', async () => {
   let grant!: () => void;
   mockPreflight.mockImplementationOnce(() => new Promise<void>((resolve) => { grant = resolve; }));
   mockRide = { rideId: 'ride-one', isHost: false };
   const app = await render(<RideBar />);
   await fireEvent.press(screen.getByLabelText('Open ride controls'));
   await fireEvent.press(screen.getByLabelText('Turn on ride voice'));
-  mockLocked = true;
-  await app.rerender(<RideBar />);
+  await app.rerender(<RideBar controlsVisible={false} />);
   await act(async () => grant());
   expect(screen.queryByLabelText('Turn on ride voice')).toBeNull();
   expect(mockClient.getRideVoiceToken).not.toHaveBeenCalled();
@@ -200,7 +243,7 @@ test.each([
   expect(mockClient.joinRide).toHaveBeenCalledTimes(1);
 });
 
-test('the active ticket keeps location consent independent of voice and copy/share respects movement', async () => {
+test('the active ticket keeps location consent independent of voice and copy/share', async () => {
   const share = jest.spyOn(Share, 'share').mockRejectedValue(new Error('cancelled'));
   const back = jest.fn();
   try {
@@ -217,9 +260,8 @@ test('the active ticket keeps location consent independent of voice and copy/sha
     expect(mockSetSharing).toHaveBeenCalledWith(true);
     expect(screen.getByText('Couldn’t change location sharing. Try again.')).toBeTruthy();
     mockSharing = true;
-    mockLocked = true;
     await app.rerender(<HostPanel />);
-    expect(screen.getByLabelText('Share invite').props.accessibilityState.disabled).toBe(true);
+    expect(screen.getByLabelText('Share invite').props.accessibilityState.disabled).toBe(false);
     expect(screen.getByText(/Riders in this ride can see where you are/)).toBeTruthy();
     expect(mockPreflight).not.toHaveBeenCalled();
     await app.unmount();
@@ -254,11 +296,8 @@ test('connected ride announces remote speakers and preserves existing mute and m
   await app.rerender(<RideBar />);
   expect(screen.getByText('Offline')).toBeTruthy();
   await fireEvent.press(screen.getByLabelText('Open ride controls'));
-  await fireEvent.press(screen.getByLabelText('Unmute hands-free voice'));
+  await fireEvent.press(screen.getByLabelText('Unmute your microphone'));
   expect(mockSetMuted).toHaveBeenCalledWith(expect.any(Function));
-  await fireEvent.press(screen.getByLabelText('Share my live location with this ride'));
-  expect(mockSetSharing).toHaveBeenCalledWith(false);
-  expect(screen.getByText(/Couldn’t update ride location sharing/)).toBeTruthy();
   const share = jest.spyOn(Share, 'share').mockRejectedValue(new Error('dismissed'));
   try {
     await fireEvent.press(screen.getByLabelText('Copy ride code'));
@@ -268,9 +307,9 @@ test('connected ride announces remote speakers and preserves existing mute and m
     expect(screen.getByText('Copied to clipboard')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Collapse ride controls'));
     expect(screen.queryByLabelText('Collapse ride controls')).toBeNull();
-    mockLocked = true;
     await app.rerender(<RideBar />);
-    expect(screen.getByText(/positions out of date/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Open ride controls'));
+    expect(screen.getByLabelText(/group positions are out of date/i)).toBeTruthy();
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     try {
       await fireEvent.press(screen.getByLabelText('Leave ride'));
@@ -380,6 +419,9 @@ test('read-only ride voice status distinguishes connection, failure and mute wit
   await fireEvent.press(screen.getByLabelText('Collapse ride controls'));
   await roomEvent('onConnected');
   expect(status()).toBe('Voice connected');
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  expect(screen.getByRole('button', { name: 'Mute your microphone' })).toHaveTextContent(/Mute microphone$/);
+  await fireEvent.press(screen.getByLabelText('Collapse ride controls'));
   const emitSpeakers = (ids: string[]) => act(async () => mockSpeakers.mock.lastCall?.[0].onSpeakerIdsChange(ids));
   await emitSpeakers(['remote-rider']);
   expect(screen.getByText('Rider speaking')).toBeTruthy();
@@ -397,12 +439,10 @@ test('read-only ride voice status distinguishes connection, failure and mute wit
     expect(mockSetMuted).not.toHaveBeenCalled();
     expect(mockPreflight).not.toHaveBeenCalled();
 
-    mockLocked = true;
     await app.rerender(<RideBar />);
     expect(screen.getByText('Mic muted').props.numberOfLines).toBe(1);
-    expect(screen.getByLabelText('Leave ride')).toBeTruthy();
-    expect(screen.queryByLabelText('Open ride controls')).toBeNull();
-    expect(screen.queryByLabelText('Unmute hands-free voice')).toBeNull();
+    expect(screen.getByLabelText('Open ride controls')).toBeTruthy();
+    expect(screen.queryByLabelText('Unmute your microphone')).toBeNull();
 
     await roomEvent('onDisconnected');
     expect(screen.getByText('Voice disconnected')).toBeTruthy();
@@ -469,6 +509,139 @@ test('retry voice never cancels an explicit local mute', async () => {
   await fireEvent.press(screen.getByLabelText('Retry voice connection'));
   expect(mockSetMuted).not.toHaveBeenCalledWith(false);
   await roomEvent('onConnected');
-  expect(screen.getByLabelText('Unmute hands-free voice')).toBeTruthy();
+  expect(screen.getByLabelText('Unmute your microphone')).toBeTruthy();
   expect(mockVox).not.toHaveBeenCalledWith(true);
+});
+
+test('late events from an old room cannot break a replacement group voice connection', async () => {
+  mockRide = { rideId: 'ride-one', isHost: false };
+  mockOptIn = true;
+  const view = await render(<RideBar />);
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  const previous = mockRoom.mock.lastCall?.[0];
+  await roomEvent('onConnected');
+  await roomEvent('onError', new Error('network dropped'));
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  await fireEvent.press(screen.getByLabelText('Retry voice connection'));
+  await waitFor(() => expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  await roomEvent('onConnected');
+  await act(async () => {
+    previous.onDisconnected();
+    previous.onError(new Error('old room'));
+    previous.onMediaDeviceFailure();
+  });
+  expect(screen.getAllByText('Voice connected').length).toBeGreaterThan(0);
+  expect(screen.queryByText('Voice unavailable')).toBeNull();
+  expect(mockSetMuted).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
+test('the Host panel retains the sole invite and consent surface beside a compact voice mixer', async () => {
+  mockRide = { rideId: 'ride-one', isHost: false, code: 'ABC234' };
+  await render(<><HostPanel /><RideBar rideDetailsVisible /></>);
+  await fireEvent.press(screen.getByLabelText('Open ride voice controls'));
+  expect(screen.getByTestId('compact-ride-voice-sheet')).toHaveStyle({ maxHeight: '85%' });
+  expect(screen.getAllByLabelText('Copy ride code')).toHaveLength(1);
+  expect(screen.getByLabelText('Share invite')).toBeTruthy();
+  expect(screen.queryByLabelText('Share ride code')).toBeNull();
+  expect(screen.getByLabelText('Share my location with this ride')).toBeTruthy();
+  expect(screen.queryByLabelText('Share my live location with this ride')).toBeNull();
+  expect(screen.getByText('Directions play over voice chat')).toBeTruthy();
+  expect(screen.getByLabelText('Turn on ride voice')).toBeTruthy();
+  expect(screen.getByLabelText('Leave ride')).toBeTruthy();
+});
+
+test.each(['ios', 'android'] as const)('the %s standalone map drawer retains the invite', async (os) => {
+  const platform = jest.replaceProperty(Platform, 'OS', os);
+  try {
+    mockRide = { rideId: 'ride-one', isHost: false, code: 'ABC234' };
+    mockSharing = true;
+    await render(<RideBar rideDetailsVisible={false} />);
+    await fireEvent.press(screen.getByLabelText('Open ride controls'));
+    expect(screen.getByTestId('full-ride-controls-sheet')).toBeTruthy();
+    expect(screen.getByLabelText('Copy ride code')).toBeTruthy();
+    expect(screen.getByLabelText('Share ride code')).toBeTruthy();
+    if (os === 'ios') {
+      expect(screen.queryByLabelText('Share my live location with this ride')).toBeNull();
+    } else {
+      await fireEvent.press(screen.getByLabelText('Share my live location with this ride'));
+      expect(mockSetSharing).toHaveBeenCalledWith(false);
+      expect(screen.getByText(/Couldn’t update ride location sharing/)).toBeTruthy();
+    }
+  } finally {
+    platform.restore();
+  }
+});
+
+
+
+test('uses map night colours only while the ride controls are over the night map', async () => {
+  mockRide = { rideId: 'ride-one', isHost: false };
+  const app = await render(<NavigationNightContext.Provider value><RideBar /></NavigationNightContext.Provider>);
+  expect(StyleSheet.flatten(screen.getByLabelText('Open ride controls').props.style).backgroundColor)
+    .toBe(darkColors.surfaceRaised);
+  await app.rerender(<NavigationNightContext.Provider value={false}><RideBar /></NavigationNightContext.Provider>);
+  expect(StyleSheet.flatten(screen.getByLabelText('Open ride controls').props.style).backgroundColor)
+    .toBe(colors.surfaceRaised);
+});
+
+test('iPhone map group tile opens existing private controls without opting in the guest', async () => {
+  mockRide = { rideId: 'ride-one', isHost: false };
+  const tile = { position: 'absolute', left: 8, bottom: 80 } as const;
+  const app = await render(<RideBar controlsVisible={false} mapVoiceTile={tile} />);
+  const control = () => screen.getByRole('button', { name: 'Group ride microphone' });
+  expect(control().props.accessibilityValue.text).toBe('Voice off');
+  expect(screen.queryByLabelText('Open ride controls')).toBeNull();
+  await fireEvent.press(control());
+  expect(screen.getByTestId('full-ride-controls-sheet')).toBeTruthy();
+  expect(mockPreflight).not.toHaveBeenCalled();
+  expect(mockEnable).not.toHaveBeenCalled();
+  expect(mockClient.getRideVoiceToken).not.toHaveBeenCalled();
+
+  await app.rerender(<RideBar controlsVisible={false} mapVoiceTile={tile} />);
+  expect(control().props.accessibilityState.disabled).toBe(false);
+  expect(screen.getByTestId('full-ride-controls-sheet')).toBeTruthy();
+});
+
+test('iPhone Group Ride reports SDK reconnecting without replacing the room or changing mute intent', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    mockRide = { rideId: 'ride-one', isHost: true };
+    mockMuted = true;
+    const view = await render(<RideBar />);
+    await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+    await roomEvent('onConnected');
+    const roomCount = mockConnectionSetup.mock.calls.length;
+    mockTransportState = 'reconnecting';
+    await view.rerender(<RideBar />);
+    expect(screen.getByText('Reconnecting voice · Mic muted')).toBeTruthy();
+    expect(mockConnectionSetup).toHaveBeenCalledTimes(roomCount);
+    expect(mockSetMuted).not.toHaveBeenCalled();
+    expect(mockRelease).not.toHaveBeenCalled();
+    mockTransportState = 'connected';
+    await view.rerender(<RideBar />);
+    expect(screen.getByText('Mic muted')).toBeTruthy();
+    expect(mockConnectionSetup).toHaveBeenCalledTimes(roomCount);
+  } finally { platform.restore(); }
+});
+
+
+test('iPhone view-only riders see stale group positions and recovery without a Live sharing badge', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    mockRide = { rideId: 'ride-one', isHost: false };
+    mockOffline = true;
+    const app = await render(<><HostPanel /><RideBar rideDetailsVisible /></>);
+    expect(screen.getByLabelText('Can’t reach Rider Comms. Group positions are out of date.')).toBeTruthy();
+    expect(screen.getByText('Can’t reach Rider Comms. Group positions are out of date.')).toBeTruthy();
+    expect(screen.queryByText('Live')).toBeNull();
+    mockOffline = false;
+    await app.rerender(<><HostPanel /><RideBar rideDetailsVisible /></>);
+    expect(screen.queryByText('Offline')).toBeNull();
+    expect(screen.queryByText('Can’t reach Rider Comms. Group positions are out of date.')).toBeNull();
+    expect(screen.queryByText('Live')).toBeNull();
+  } finally {
+    platform.restore();
+  }
 });

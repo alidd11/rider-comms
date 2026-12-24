@@ -2,7 +2,7 @@
 
 ## Main Rider Comms app boundaries
 
-- Treat native and the installed web app as one rider product. Audit entire
+- The public rider app is iOS/Android only; the legacy rider web shell is an internal test fixture, not an installable product. Audit entire
   journeys, not just screens: permissions, loading, errors, offline recovery,
   accessibility, safe areas and parked versus moving behavior. Label evidence
   as source review, fixture or simulator observation, or physical-device
@@ -20,6 +20,25 @@
   implementation approval as permission to merge, deploy or change live
   settings. Do not put credentials, private notes, or operational approvals
   in this public repository.
+
+## Release re-review and code cleanup
+
+- Green CI is not release sign-off. Recheck the exact candidate commit against
+  the release workboard, review its diff for missed fixes or regressions, read
+  the actual native smoke evidence and run the signed iPhone acceptance checks.
+  Fix genuine blockers and repeat the applicable checks before promotion.
+- Once the signed build is verified, clean up dead paths, unused assets and
+  duplicated components in small separate changes. Verify callers, deep links,
+  build scripts and both platform adapters before deleting or moving anything.
+  Do not turn cosmetic cleanup into a new release blocker.
+- Do not introduce competitor brands into first-party code names, comments,
+  example data, mock assets, marketing or app copy. Remove unnecessary legacy
+  comparisons and references on sight during the cleanup. The only exceptions
+  are exact names required for an intentionally supported external integration,
+  dependency/API identifiers, mandated map attribution and licence notices.
+  Keep such references in their own adapters, provider choices or attribution
+  surfaces rather than spreading them through shared UI. Do not break an
+  integration or remove required attribution in the name of cleanup.
 
 ## Keep GitHub Actions runtime low
 
@@ -41,9 +60,7 @@ every PR push and again on `main` after each merge. Lessons from earlier PRs:
   - `npm run test:coverage` (with `DATABASE_URL` set) when you add code: CI
     fails any package under 99% line coverage, and a new component without
     tests for its gestures or error paths drops the native Jest figure below it
-  - after web changes: `npm run build:pwa-app && npm run build:web:test` (the
-    test build keeps the rider web app, which production now redirects), then
-    `npx playwright test` for the affected spec files and a couple of projects
+  - after Staff or public Pages changes: run `npm run build:web` and the affected Playwright specs in `tests/visual`.
 - **Keep native and web work apart when it's cheap to.** A PR that touches
   only `docs/`, `backend/` or `tests/` skips the 35-minute native run.
 - **Don't push to a PR while its native run is still going** unless the push
@@ -119,6 +136,4 @@ not a root workspace) on the same Rider Comms accounts. Its backend is
 
 Colours live in `shared/src/brandPalette.json`; the logo, radii and sign-in
 words in `shared/src/brand.ts`. Native reads them directly, Social's
-`styles.ts` derives its colours from them, and `npm run build:pwa-app`
-writes the web's colour block at the top of `docs/app.css` (lint fails if
-it's stale). Change the look there, not in each app.
+`styles.ts` derives its colours from them. Use `node scripts/sync-staff-brand-colours.mjs` for Staff Hub colours.

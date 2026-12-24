@@ -5,6 +5,7 @@ import {
   NAV_GPS_STALE_AFTER_MS,
   NAV_GPS_STALE_NOTICE,
   NAV_GPS_UNAVAILABLE_NOTICE,
+  NAV_GPS_WEAK_NOTICE,
   NavigationGpsTracker,
   isNavigationGpsNotice,
   navigationGpsNotice,
@@ -37,7 +38,19 @@ describe('navigation GPS health', () => {
     assert.equal(navigationGpsNotice(tracker.stateAt()), NAV_GPS_PERMISSION_NOTICE);
   });
 
+  it('keeps weak fixes distinct until they go stale or an accurate fix returns', () => {
+    const tracker = new NavigationGpsTracker();
+    tracker.begin(1_000);
+    assert.equal(tracker.markWeakSignal(2_000), 'weak');
+    assert.equal(navigationGpsNotice(tracker.stateAt(3_000)), NAV_GPS_WEAK_NOTICE);
+    assert.equal(tracker.stateAt(2_000 + NAV_GPS_STALE_AFTER_MS + 1), 'stale');
+    assert.equal(tracker.markWeakSignal(20_000), 'weak');
+    assert.equal(tracker.recordFix(21_000), true);
+    assert.equal(tracker.stateAt(21_001), 'healthy');
+  });
+
   it('recognises only GPS notices so unrelated navigation messages are preserved', () => {
+    assert.equal(isNavigationGpsNotice(NAV_GPS_WEAK_NOTICE), true);
     assert.equal(isNavigationGpsNotice(NAV_GPS_STALE_NOTICE), true);
     assert.equal(isNavigationGpsNotice(NAV_GPS_UNAVAILABLE_NOTICE), true);
     assert.equal(isNavigationGpsNotice(NAV_GPS_PERMISSION_NOTICE), true);

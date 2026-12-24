@@ -4,7 +4,11 @@ import type { BillingStatus } from '@rider-comms/shared';
 import { PLAN_INFO, isPaidTier, planOptions, renewalLabel } from '../src/settings/plans.ts';
 import {
   linkedElsewhereMessage,
+  canStartStorePurchase,
+  confirmedAnnualProduct,
+  createPurchaseVerifier,
   PRODUCT_IDS,
+  productIdsFor,
   purchaseToReplace,
   restoreMessage,
   restorePurchases,
@@ -75,9 +79,9 @@ describe('plan options', () => {
     assert.equal(PLAN_INFO.premium_plus.features[0], '20 mi Nearby range');
   });
 
-  it('offers upgrades, downgrades and cancelling back to Free from a paid plan', () => {
-    assert.deepEqual(planOptions('premium', {}).map((option) => option.action), ['manage', 'current', 'upgrade']);
-    assert.deepEqual(planOptions('premium_plus', {}).map((option) => option.action), ['manage', 'downgrade', 'current']);
+  it('offers paid upgrades and downgrades while keeping the Free option informational', () => {
+    assert.deepEqual(planOptions('premium', {}).map((option) => option.action), ['informational', 'current', 'upgrade']);
+    assert.deepEqual(planOptions('premium_plus', {}).map((option) => option.action), ['informational', 'downgrade', 'current']);
     assert.equal(isPaidTier('free'), false);
     assert.equal(isPaidTier('premium_plus'), true);
   });
@@ -116,7 +120,10 @@ describe('purchase verification', () => {
     assert.equal(offline.kind, 'failed');
     const unavailable = await verifyAndFinish(store, fakeApi(() => apiError(503, 'billing_unavailable')), purchase());
     assert.equal(unavailable.kind, 'failed');
-    assert.match(unavailable.kind === 'failed' ? unavailable.message : '', /haven’t been charged/);
+    assert.match(unavailable.kind === 'failed' ? unavailable.message : '', /couldn’t verify your purchase yet.*Restore purchases/);
+    const upstream = await verifyAndFinish(store, fakeApi(() => apiError(502, 'store_unavailable')), purchase());
+    assert.equal(upstream.kind, 'failed');
+    assert.match(upstream.kind === 'failed' ? upstream.message : '', /Restore purchases.*without buying again/);
     assert.equal(store.finished.length, 0);
     assert.equal((await verifyAndFinish(store, fakeApi(() => PREMIUM), purchase({ transactionId: null }))).kind, 'failed');
   });
@@ -138,6 +145,19 @@ describe('purchase verification', () => {
 });
 
 describe('restore purchases', () => {
+  it('restores iOS annual subscriptions without treating them as Google Play products', async () => {
+    const annual = purchase({ productId: 'premium_annual' });
+    const invalid = purchase({ platform: 'google', productId: 'premium_annual', purchaseToken: 'token' });
+    const store = fakeStore([annual, invalid]);
+    const api = fakeApi(() => PREMIUM);
+    const result = await restorePurchases(store, api);
+    assert.equal(result.restored, 1);
+    assert.deepEqual(store.finished, [annual]);
+    assert.deepEqual(api.requests, [{ platform: 'apple', transactionId: '1000' }]);
+    assert.deepEqual(productIdsFor('google'), PRODUCT_IDS);
+    assert.deepEqual(productIdsFor('apple'), [...PRODUCT_IDS, 'premium_annual', 'premium_plus_annual']);
+  });
+
   it('re-links every subscription the store account owns', async () => {
     const store = fakeStore([purchase(), purchase({ productId: 'coins' })]);
     const api = fakeApi(() => PREMIUM);
@@ -147,16 +167,74 @@ describe('restore purchases', () => {
     assert.equal(restoreMessage(result), 'Your subscription is restored.');
   });
 
+  it('does not claim restoration when the verified receipt leaves the account on Free', async () => {
+    const store = fakeStore([purchase()]);
+    const result = await restorePurchases(store, fakeApi(() => FREE));
+    assert.equal(result.status?.tier, 'free');
+    assert.equal(store.finished.length, 1);
+    assert.match(restoreMessage(result) ?? '', /no active subscription to restore/);
+  });
+
+  it('only prompts the store to sync when there is no eligible current receipt', async () => {
+    const actions: string[] = [];
+    const store = fakeStore();
+    const api = fakeApi(() => PREMIUM);
+    const base: StoreAdapter = {
+      ...store,
+      availablePurchases: async () => {
+        actions.push('lookup');
+        return actions.includes('sync') ? [purchase()] : [purchase({ productId: 'coins' })];
+      },
+    };
+    const ok = await restorePurchases({ ...base, syncForRestore: async () => { actions.push('sync'); return 'synced'; } }, api);
+    assert.deepEqual(actions, ['lookup', 'sync', 'lookup']);
+    assert.equal(ok.restored, 1);
+    actions.length = 0;
+    const cancelled = await restorePurchases({ ...base, syncForRestore: async () => { actions.push('cancel'); return 'cancelled'; } }, api);
+    assert.equal(restoreMessage(cancelled), null);
+    assert.deepEqual(actions, ['lookup', 'cancel']);
+  });
+
+  it('verifies an available Apple receipt without asking StoreKit to sync', async () => {
+    let synced = false;
+    const store = fakeStore([purchase()]);
+    const result = await restorePurchases({
+      ...store,
+      syncForRestore: async () => { synced = true; throw new Error('sync unavailable'); },
+    }, fakeApi(() => PREMIUM));
+    assert.equal(synced, false);
+    assert.equal(result.restored, 1);
+    assert.equal(store.finished.length, 1);
+  });
+
+  it('distinguishes store lookup from Rider Comms account refresh failure', async () => {
+    const api = { ...fakeApi(() => PREMIUM), getBilling: async () => { throw new Error('offline'); } };
+    const store = fakeStore();
+    const unavailable = await restorePurchases({ ...store, availablePurchases: async () => { throw new Error('store unreachable'); } }, api);
+    assert.match(restoreMessage(unavailable) ?? '', /couldn’t reach the store/);
+    const account = await restorePurchases(store, api);
+    assert.match(restoreMessage(account) ?? '', /couldn’t refresh your Rider Comms plan/);
+  });
+
+  it('does not imply an active plan is missing when this store account has no receipt', async () => {
+    const api = { ...fakeApi(() => PREMIUM), getBilling: async () => PREMIUM };
+    const result = await restorePurchases(fakeStore(), api);
+    assert.equal(result.status, PREMIUM);
+    assert.equal(result.restored, 0);
+    assert.deepEqual(api.requests, []);
+    assert.match(restoreMessage(result) ?? '', /already active.*No additional subscription/);
+  });
+
   it('explains when nothing was restored', async () => {
     const none = await restorePurchases(fakeStore(), fakeApi(() => PREMIUM));
     assert.deepEqual(none, { status: FREE, restored: 0, linkedElsewhere: 0, failed: 0 });
-    assert.match(restoreMessage(none), /No subscription was found/);
+    assert.equal(restoreMessage(none), 'No subscription was found for this store account.');
     const elsewhere = await restorePurchases(fakeStore([purchase()]), fakeApi(() => apiError(409, 'subscription_linked_to_another_account')));
     assert.equal(elsewhere.linkedElsewhere, 1);
-    assert.match(restoreMessage(elsewhere), /belongs to another Rider Comms account/);
+    assert.match(restoreMessage(elsewhere) ?? '', /belongs to another Rider Comms account/);
     const failed = await restorePurchases(fakeStore([purchase()]), fakeApi(() => new Error('offline')));
     assert.equal(failed.failed, 1);
-    assert.match(restoreMessage(failed), /couldn’t reach the store/);
+    assert.match(restoreMessage(failed) ?? '', /found a purchase.*Couldn’t verify/);
   });
 });
 
@@ -168,4 +246,38 @@ describe('changing plan on Google Play', () => {
     assert.equal(purchaseToReplace([purchase()], 'premium_plus'), null);
     assert.equal(purchaseToReplace([], 'premium'), null);
   });
+});
+
+
+it('never starts native billing without an enabled store and a non-empty account token', () => {
+  const enabled = { ...FREE, purchasesEnabledByPlatform: { apple: true, google: false } };
+  assert.equal(canStartStorePurchase(enabled, 'apple'), true);
+  assert.equal(canStartStorePurchase(enabled, 'google'), false);
+  assert.equal(canStartStorePurchase(enabled, null), false);
+  assert.equal(canStartStorePurchase(null, 'apple'), false);
+  assert.equal(canStartStorePurchase({ ...enabled, appAccountToken: ' ' }, 'apple'), false);
+});
+
+it('only surfaces an annual plan once StoreKit proves the expected pricing, duration and group', () => {
+  const annual = 'premium_annual';
+  const price = { [annual]: '£29.99' };
+  const terms = {
+    premium_monthly: { period: 'month', groupId: 'test-group' },
+    premium_plus_monthly: { period: 'month', groupId: 'test-group' },
+    [annual]: { period: 'year', groupId: 'test-group' },
+  } as const;
+  assert.equal(confirmedAnnualProduct(annual, price, terms), true);
+  assert.equal(confirmedAnnualProduct(annual, {}, terms), false);
+  assert.equal(confirmedAnnualProduct('unknown_annual', price, terms), false);
+  assert.equal(confirmedAnnualProduct(annual, price, { ...terms, premium_plus_monthly: { period: 'month', groupId: 'other' } }), false);
+  assert.equal(confirmedAnnualProduct(annual, price, { ...terms, [annual]: { period: 'month', groupId: 'test-group' } }), false);
+});
+
+it('keeps unsupported transactions out of the shared server-verification queue', async () => {
+  const store = fakeStore();
+  const api = fakeApi(() => PREMIUM);
+  const verify = createPurchaseVerifier(store, api);
+  assert.equal((await verify(purchase({ productId: 'unrelated_item' }))).kind, 'ignored');
+  assert.deepEqual(api.requests, []);
+  assert.deepEqual(store.finished, []);
 });

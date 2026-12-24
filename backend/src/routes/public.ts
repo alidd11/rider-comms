@@ -1,3 +1,4 @@
+import { suspendedNoticeForProof } from '../decisionNoticeStore.ts';
 import { appSwitches } from '../appSwitches.ts';
 import { appSettings, defaultAppSettings } from '../appSettings.ts';
 import { reportOperationalError } from '../errorAlerts.ts';
@@ -10,6 +11,7 @@ import type { PublicRouteContext } from './context.ts';
 import { parsePartnerApplication } from '../partnerStore.ts';
 import { partnerStore } from './adminPartners.ts';
 import { staffMfa } from '../staffMfa.ts';
+import { staffPasskeys, staffPasskeysAvailable } from '../staffPasskeys.ts';
 
 export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unknown> {
   const { req, res, url, address, profileStore, authStore, rateLimitStore, socialActivityStore, readinessCheck, adminStatsStore } = ctx;
@@ -74,6 +76,11 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
       if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('account', body.username.trim().toLowerCase()), 'auth_account'))) return;
     }
     const result = await authStore.logIn(body.username, body.password, body.deviceName);
+    if ('error' in result && result.error === 'account_suspended' && result.provenRiderId) {
+      res.setHeader('Cache-Control', 'no-store');
+      const proof = await suspendedNoticeForProof(result.provenRiderId, Date.now());
+      return sendJson(res, 403, { error: result.error, ...proof });
+    }
     if ('error' in result) return sendJson(res, result.error === 'account_suspended' ? 403 : 401, { error: result.error });
     await profileStore.getOrCreate(result.riderId);
     await socialActivityStore.touch(result.riderId);
@@ -90,34 +97,42 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
     }
     const result = await authStore.logIn(body.username, body.password, body.deviceName);
     if ('error' in result) return sendJson(res, result.error === 'account_suspended' ? 403 : 401, { error: result.error });
+    // All unsuccessful staff-login paths must dispose of the provisional
+    // password-authenticated session, including configuration failures.
+    let keepSession = false;
     try {
       const staffRole = await authStore.staffRole(result.riderId);
-      if (!staffRole) {
-        await authStore.revokeToken(result.token);
-        return sendJson(res, 403, { error: 'staff_only' });
-      }
-      // Two-step sign-in: without a valid code the new session is revoked at
-      // once, so a stolen password alone never yields a staff session.
-      if ((await staffMfa.status(result.riderId)).enabled) {
+      if (!staffRole) return sendJson(res, 403, { error: 'staff_only' });
+      const canUsePasskeys = staffPasskeysAvailable(req.headers.origin);
+      if (body.passkey !== undefined) {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!canUsePasskeys) return sendJson(res, 404, { error: 'not_found' });
+        if (body.passkey === 'begin') {
+          const options = await staffPasskeys.beginSignIn(result.riderId);
+          return options ? sendJson(res, 200, { options }) : sendJson(res, 401, { error: 'passkey_unavailable' });
+        }
+        if (body.passkey !== 'verify' || !await staffPasskeys.completeSignIn(result.riderId, result.token, body.credential)) {
+          return sendJson(res, 401, { error: 'invalid_passkey' });
+        }
+        // Account holds or role changes after the password check fail closed.
+        if (!(await authStore.staffRole(result.riderId)) || !(await staffMfa.status(result.riderId)).enabled) {
+          return sendJson(res, 403, { error: 'staff_only' });
+        }
+      } else if ((await staffMfa.status(result.riderId)).enabled) {
         if (body.code === undefined || body.code === '') {
-          await authStore.revokeToken(result.token);
-          return sendJson(res, 401, { error: 'mfa_required' });
+          return sendJson(res, 401, { error: 'mfa_required', ...(canUsePasskeys ? { passkeyAvailable: (await staffPasskeys.list(result.riderId)).length > 0 } : {}) });
         }
         if (!(await staffMfa.verify(result.riderId, body.code))) {
-          await authStore.revokeToken(result.token);
           return sendJson(res, 401, { error: 'invalid_code' });
         }
         await staffMfa.markSessionVerified(result.token);
       }
-    } catch (error) {
-      // Verification/configuration/database failures must not retain a
-      // provisional session. The original error is safe to propagate only
-      // after revocation; never return its token to the client.
-      await authStore.revokeToken(result.token);
-      throw error;
+      // /admin/me still rechecks current role on every dashboard launch.
+      keepSession = true;
+      return sendJson(res, 200, result);
+    } finally {
+      if (!keepSession) await authStore.revokeToken(result.token);
     }
-    // /admin/me still rechecks current role on every dashboard launch.
-    return sendJson(res, 200, result);
   }
   if (req.method === 'POST' && url.pathname === '/auth/verify-email') {
     if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('ip', address), 'auth'))) return;
@@ -151,14 +166,8 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
     if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('ip', address), 'client_error'))) return;
     const report = parseClientErrorReport(await readJsonBody(req));
     if (!report) return sendJson(res, 400, { error: 'platform and message are required' });
-    // A bare "Script error." is a cross-origin script (Google Maps, a browser
-    // extension) whose details the browser hides. Logged as a warning, but
-    // nothing in it can be acted on, so it doesn't email staff. Checked here
-    // too, because cached copies of the old PWA still send it as fatal.
-    // Google Maps loads parts of itself ("webgl", "marker"…) on demand; on a
-    // network blip or when iOS suspends the page one of those fetches fails
-    // with this message. The map keeps working and there's nothing to fix,
-    // so it's logged without emailing staff too.
+    // The parser emits only fixed legacy browser warning categories. Keep
+    // old client reports compatible without retaining arbitrary details.
     if ((report.message === 'Script error.' && !report.stack) || isGoogleMapsModuleLoadFailure(report.message)) {
       log('warn', 'client_error', { ...report, fatal: false });
       return sendJson(res, 202, { received: true });

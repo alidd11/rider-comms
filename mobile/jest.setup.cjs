@@ -8,6 +8,7 @@ jest.mock('expo-iap', () => ({
   endConnection: jest.fn(async () => undefined),
   fetchProducts: jest.fn(async () => []),
   isEligibleForIntroOfferIOS: jest.fn(async () => false),
+  syncIOS: jest.fn(async () => true),
   getAvailablePurchases: jest.fn(async () => []),
   requestPurchase: jest.fn(async () => null),
   finishTransaction: jest.fn(async () => undefined),

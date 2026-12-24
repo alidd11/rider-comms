@@ -22,6 +22,7 @@ test('native restores ride membership and consent from the server and ignores la
       values.set(index, initial);
       return [initial, (next: unknown) => values.set(index, next)];
     },
+    useLayoutEffect: (effect: () => () => void) => { effect(); },
     useEffect: (effect: () => () => void) => effects.push(effect),
     useCallback: (fn: unknown) => fn,
     useMemo: (fn: () => unknown) => fn(),
@@ -38,7 +39,7 @@ test('native restores ride membership and consent from the server and ignores la
       if (name === 'react') return react;
       if (name === 'expo-location') return {};
       if (name === 'expo-battery') return {};
-      if (name === 'react-native') return { AppState: {
+      if (name === 'react-native') return { Platform: { OS: 'ios' }, AppState: {
         currentState: 'active', addEventListener: () => ({ remove() {} }),
       } };
       if (name === '../auth/AuthContext') return { useAuth: () => ({ client, riderId: 'rider-a' }) };
@@ -55,7 +56,7 @@ test('native restores ride membership and consent from the server and ignores la
   response({ rideId: 'server-ride', code: 'ABCDEF', createdBy: 'rider-a', memberIds: ['rider-a'], shareRideLocation: true, regroup });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual({ ...(values.get(0) as Record<string, unknown>) }, {
-    rideId: 'server-ride', code: 'ABCDEF', isHost: true, shareRideLocation: true, regroup,
+    rideId: 'server-ride', code: 'ABCDEF', isHost: true, shareRideLocation: true, regroup, sharedRoute: null,
   });
   assert.deepEqual(values.get(1), ['rider-a']);
   cleanup();
@@ -92,6 +93,7 @@ test('native stops polling after an authoritative no-ride restore and retries on
       useContext: () => null,
       useRef: (value: unknown) => ({ current: value }),
       useState: (initial: unknown) => [initial, () => {}],
+      useLayoutEffect: (effect: () => () => void) => { effect(); },
       useEffect: (effect: () => () => void) => effects.push(effect),
       useCallback: (fn: unknown) => fn,
       useMemo: (fn: () => unknown) => fn(),
@@ -109,7 +111,7 @@ test('native stops polling after an authoritative no-ride restore and retries on
         if (name === 'expo-location') return {};
         if (name === 'expo-battery') return {};
       if (name === 'expo-battery') return {};
-        if (name === 'react-native') return { AppState: {
+        if (name === 'react-native') return { Platform: { OS: 'ios' }, AppState: {
           currentState: 'active', addEventListener: () => ({ remove() {} }),
         } };
         if (name === '../auth/AuthContext') return { useAuth: () => ({ client, riderId: 'rider-a' }) };

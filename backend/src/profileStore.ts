@@ -1,9 +1,11 @@
 import type { Pool } from 'pg';
 import { containsObjectionableText } from './contentFilter.ts';
-import { MAX_PROFILE_BIO_LENGTH } from '@rider-comms/shared';
+import { effectiveNearbyRange, isNearbyRangePreset, MAX_PROFILE_BIO_LENGTH, TIER_RADIUS_MILES } from '@rider-comms/shared';
 import type { ProfileUpdate, RiderProfile, UnitSystem, ZoneTier } from '@rider-comms/shared';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { appendSocialEventForRiders } from './socialEventStore.ts';
+
+export const HANDLE_CHANGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
 const UNIT_SYSTEMS: UnitSystem[] = ['mi', 'km'];
 const SOCIAL_VISIBILITIES = ['public', 'friends', 'private'];
@@ -18,7 +20,7 @@ const AVATAR_ID_SET = new Set<string>(AVATAR_IDS);
 
 export type ProfileUpdateResult =
   | { ok: true; profile: RiderProfile }
-  | { ok: false; error: string };
+  | { ok: false; error: string; handleChangeAvailableAt?: number };
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
@@ -27,7 +29,7 @@ function isNonEmptyString(value: unknown): value is string {
 const ALLOWED_UPDATE_FIELDS = new Set([
   'displayName', 'handle', 'avatarId', 'unitSystem',
   'notifyNearby', 'notifyInvites', 'notifyChat', 'notifyUpdates', 'shareLocation',
-  'instagramUsername', 'instagramVisibility', 'tiktokUsername', 'tiktokVisibility', 'bio',
+  'instagramUsername', 'instagramVisibility', 'tiktokUsername', 'tiktokVisibility', 'bio', 'nearbyRangeMiles',
 ]);
 
 const FRIEND_VISIBLE_PROFILE_FIELDS = new Set<keyof ProfileUpdate>([
@@ -79,6 +81,7 @@ export function validateProfileUpdate(body: Record<string, unknown>): string | n
   for (const key of ['displayName', 'handle', 'instagramUsername', 'tiktokUsername', 'bio'] as const) {
     if (containsObjectionableText(body[key])) return OBJECTIONABLE_CONTENT;
   }
+  if ('nearbyRangeMiles' in body && !isNearbyRangePreset(body.nearbyRangeMiles)) return 'nearby_range_invalid';
   if ('unitSystem' in body && !UNIT_SYSTEMS.includes(body.unitSystem as UnitSystem)) {
     return `unitSystem must be one of: ${UNIT_SYSTEMS.join(', ')}`;
   }
@@ -94,6 +97,7 @@ interface RiderProfileRow {
   rider_id: string;
   display_name: string;
   handle: string;
+  handle_changed_at?: string | number | null;
   avatar_id: string;
   zone_tier: string;
   zone_tier_expires_at?: string | number | null;
@@ -103,6 +107,7 @@ interface RiderProfileRow {
   notify_chat: boolean;
   notify_updates?: boolean | null;
   share_location: boolean;
+  nearby_range_miles: number | null;
   instagram_username: string;
   instagram_visibility: string;
   tiktok_username: string;
@@ -120,23 +125,26 @@ export function effectiveZoneTier(tier: string, expiresAt: string | number | nul
 }
 
 function rowToProfile(row: RiderProfileRow): RiderProfile {
+  const zoneTier = effectiveZoneTier(row.zone_tier, row.zone_tier_expires_at);
   return {
     riderId: row.rider_id,
     displayName: row.display_name,
     handle: row.handle,
     avatarId: row.avatar_id,
-    zoneTier: effectiveZoneTier(row.zone_tier, row.zone_tier_expires_at),
+    zoneTier,
     unitSystem: row.unit_system as UnitSystem,
     notifyNearby: row.notify_nearby,
     notifyInvites: row.notify_invites,
     notifyChat: row.notify_chat,
     notifyUpdates: row.notify_updates !== false,
     shareLocation: row.share_location,
+    nearbyRangeMiles: row.nearby_range_miles === null ? null : effectiveNearbyRange(zoneTier, row.nearby_range_miles),
     instagramUsername: row.instagram_username,
     instagramVisibility: row.instagram_visibility as RiderProfile['instagramVisibility'],
     tiktokUsername: row.tiktok_username,
     tiktokVisibility: row.tiktok_visibility as RiderProfile['tiktokVisibility'],
     bio: row.bio ?? '',
+    ...(row.handle_changed_at == null ? {} : { handleChangeAvailableAt: Number(row.handle_changed_at) + HANDLE_CHANGE_COOLDOWN_MS }),
     updatedAt: Number(row.updated_at),
   };
 }
@@ -161,6 +169,7 @@ export class ProfileStore {
       notifyChat: true,
       notifyUpdates: true,
       shareLocation: false,
+      nearbyRangeMiles: null,
       instagramUsername: '',
       instagramVisibility: 'friends',
       tiktokUsername: '',
@@ -170,17 +179,18 @@ export class ProfileStore {
     };
   }
 
-  private async upsert(profile: RiderProfile, database: ProfileQueryClient = getPool()): Promise<void> {
+  private async upsert(profile: RiderProfile, database: ProfileQueryClient = getPool(), insertOnly = false): Promise<void> {
     await database.query(
       `INSERT INTO rider_profiles (
          rider_id, display_name, handle, avatar_id, zone_tier, unit_system,
          notify_nearby, notify_invites, notify_chat, share_location,
-         instagram_username, instagram_visibility, tiktok_username, tiktok_visibility, updated_at, bio, notify_updates
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+         instagram_username, instagram_visibility, tiktok_username, tiktok_visibility, updated_at, bio, notify_updates, handle_changed_at, nearby_range_miles
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
        -- zone_tier is written only by BillingStore, from verified purchases.
-       ON CONFLICT (rider_id) DO UPDATE SET
+       ON CONFLICT (rider_id) ${insertOnly ? 'DO NOTHING' : `DO UPDATE SET
          display_name = EXCLUDED.display_name,
          handle = EXCLUDED.handle,
+         handle_changed_at = EXCLUDED.handle_changed_at,
          avatar_id = EXCLUDED.avatar_id,
          unit_system = EXCLUDED.unit_system,
          notify_nearby = EXCLUDED.notify_nearby,
@@ -188,12 +198,13 @@ export class ProfileStore {
          notify_chat = EXCLUDED.notify_chat,
          notify_updates = EXCLUDED.notify_updates,
          share_location = EXCLUDED.share_location,
+         nearby_range_miles = EXCLUDED.nearby_range_miles,
          instagram_username = EXCLUDED.instagram_username,
          instagram_visibility = EXCLUDED.instagram_visibility,
          tiktok_username = EXCLUDED.tiktok_username,
          tiktok_visibility = EXCLUDED.tiktok_visibility,
          bio = EXCLUDED.bio,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at`}`,
       [
         profile.riderId,
         profile.displayName,
@@ -212,6 +223,8 @@ export class ProfileStore {
         profile.updatedAt,
         profile.bio,
         profile.notifyUpdates,
+        profile.handleChangeAvailableAt === undefined ? null : profile.handleChangeAvailableAt - HANDLE_CHANGE_COOLDOWN_MS,
+        profile.nearbyRangeMiles ?? null,
       ]
     );
   }
@@ -220,8 +233,9 @@ export class ProfileStore {
     const { rows } = await database.query<RiderProfileRow>('SELECT * FROM rider_profiles WHERE rider_id = $1', [riderId]);
     if (rows[0]) return rowToProfile(rows[0]);
     const profile = this.makeDefault(riderId);
-    await this.upsert(profile, database);
-    return profile;
+    await this.upsert(profile, database, true);
+    const stored = await database.query<RiderProfileRow>('SELECT * FROM rider_profiles WHERE rider_id = $1', [riderId]);
+    return rowToProfile(stored.rows[0]!);
   }
 
   async getOrCreate(riderId: string): Promise<RiderProfile> {
@@ -242,11 +256,21 @@ export class ProfileStore {
       // transaction-scoped rider lock also covers the first-write/no-row case.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [riderId]);
       const current = await this.getOrCreateWithDatabase(riderId, client);
+      if (typeof update.nearbyRangeMiles === 'number' && update.nearbyRangeMiles > TIER_RADIUS_MILES[current.zoneTier]) {
+        return { ok: false, error: 'nearby_range_exceeds_plan' };
+      }
+      const now = Date.now();
+      const handleChanged = typeof update.handle === 'string' && update.handle !== current.handle;
+      const availableAt = current.handleChangeAvailableAt;
+      if (handleChanged && availableAt !== undefined && availableAt > now) {
+        return { ok: false, error: 'handle_change_cooldown', handleChangeAvailableAt: availableAt };
+      }
       const next: RiderProfile = {
         ...current,
         ...(update as ProfileUpdate),
         riderId,
-        updatedAt: Date.now(),
+        updatedAt: now,
+        ...(handleChanged ? { handleChangeAvailableAt: now + HANDLE_CHANGE_COOLDOWN_MS } : {}),
       };
       const changedFields = Object.keys(update).filter((key) => {
         const field = key as keyof ProfileUpdate;

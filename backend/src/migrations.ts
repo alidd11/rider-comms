@@ -1608,4 +1608,403 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    name: '0087_rider_staff_notes',
+    sql: `
+      CREATE TABLE IF NOT EXISTS rider_staff_notes (
+        id TEXT PRIMARY KEY,
+        rider_id TEXT NOT NULL,
+        author_id TEXT NOT NULL,
+        body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 2000),
+        created_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS rider_staff_notes_rider_idx ON rider_staff_notes (rider_id, created_at DESC);
+    `,
+  },
+  {
+    name: '0088_decision_reviews',
+    sql: `
+      CREATE TABLE IF NOT EXISTS decision_reviews (
+        id TEXT PRIMARY KEY,
+        action_id TEXT NOT NULL UNIQUE REFERENCES moderation_actions(id) ON DELETE CASCADE,
+        reviewer_id TEXT NOT NULL,
+        verdict TEXT NOT NULL CHECK (verdict IN ('agree', 'disagree')),
+        note TEXT NOT NULL DEFAULT '' CHECK (char_length(note) <= 1000),
+        created_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS decision_reviews_created_idx ON decision_reviews (created_at);
+      -- The review queue shows each reporter's record, so look reports up by reporter.
+      CREATE INDEX IF NOT EXISTS safety_reports_reporter_idx ON safety_reports (reporter_id);
+    `,
+  },
+  {
+    // When each subscription began, for the Revenue page's "new" count.
+    // Rows from before this point take their last check as an estimate.
+    name: '0091_subscription_started_at',
+    sql: `
+      ALTER TABLE store_subscriptions ADD COLUMN IF NOT EXISTS started_at BIGINT;
+      UPDATE store_subscriptions SET started_at = verified_at WHERE started_at IS NULL;
+      CREATE INDEX IF NOT EXISTS store_subscriptions_started_idx ON store_subscriptions (started_at) WHERE environment = 'production';
+    `,
+  },
+  {
+    // A formal data access request: each record staff removed from the copy,
+    // and the exemption relied on, kept with the export's audit-log entry.
+    name: '0089_data_access_decisions',
+    sql: `
+      CREATE TABLE IF NOT EXISTS data_access_decisions (
+        action_id TEXT NOT NULL REFERENCES moderation_actions(id) ON DELETE CASCADE,
+        item_kind TEXT NOT NULL CHECK (item_kind IN ('staff_note', 'staff_action', 'report', 'case', 'case_note', 'decision_review')),
+        item_id TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK (decision IN ('edit', 'withhold')),
+        exemption TEXT NOT NULL CHECK (exemption IN ('third_party', 'crime_prevention', 'legal_privilege', 'other')),
+        PRIMARY KEY (action_id, item_kind, item_id)
+      );
+    `,
+  },
+  {
+    // Admins delete an account for a rider who can't (right to erasure).
+    name: '0090_account_delete_action',
+    sql: `
+      ALTER TABLE moderation_actions DROP CONSTRAINT IF EXISTS moderation_actions_action_check;
+      ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_action_check
+        CHECK (action IN ('dismiss', 'suspend', 'unsuspend', 'verify_email', 'social_post_restore', 'social_post_remove',
+          'staff_grant', 'staff_revoke', 'data_export', 'sign_out_everywhere', 'password_reset_sent', 'staff_mfa_reset',
+          'push_broadcast', 'hazard_remove', 'scenic_route_remove', 'app_switch_on', 'app_switch_off',
+          'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change',
+          'account_delete'));
+    `,
+  },
+  {
+    // Four-eyes approval: deleting an account or pushing to every rider waits
+    // for a second admin. The row is the record of who asked, who decided and
+    // why; the action itself is still logged in moderation_actions when it runs.
+    name: '0093_staff_approvals',
+    sql: `
+      CREATE TABLE IF NOT EXISTS staff_approvals (
+        id UUID PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('account_delete', 'push_broadcast')),
+        payload JSONB NOT NULL,
+        summary TEXT NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 300),
+        target_rider_id TEXT,
+        requested_by TEXT NOT NULL,
+        request_note TEXT NOT NULL CHECK (char_length(request_note) BETWEEN 1 AND 2000),
+        created_at BIGINT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled', 'failed')),
+        decided_by TEXT,
+        decision_note TEXT CHECK (decision_note IS NULL OR char_length(decision_note) BETWEEN 1 AND 2000),
+        decided_at BIGINT
+      );
+      CREATE INDEX IF NOT EXISTS staff_approvals_pending_idx ON staff_approvals (created_at) WHERE status = 'pending';
+      -- One pending request per rider for a deletion, so two can't race.
+      CREATE UNIQUE INDEX IF NOT EXISTS staff_approvals_one_pending_delete
+        ON staff_approvals (target_rider_id) WHERE status = 'pending' AND kind = 'account_delete';
+    `,
+  },
+  {
+    name: '0094_profile_handle_cooldown',
+    sql: `
+      ALTER TABLE rider_profiles ADD COLUMN IF NOT EXISTS handle_changed_at BIGINT;
+    `,
+  },
+  {
+    // Private Nearby Voice preference; a missing choice keeps the plan default.
+    name: '0096_nearby_voice_range',
+    sql: `
+      ALTER TABLE rider_profiles ADD COLUMN IF NOT EXISTS nearby_range_miles DOUBLE PRECISION
+        CHECK (nearby_range_miles IS NULL OR nearby_range_miles IN (0.5, 1, 3, 6, 10, 20));
+    `,
+  },
+  {
+    name: '0097_member_inbox',
+    sql: `
+      CREATE TABLE member_inbox_items (
+        id UUID PRIMARY KEY,
+        title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 60),
+        body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 240),
+        kind TEXT NOT NULL CHECK (kind IN ('update', 'offer')),
+        starts_at BIGINT NOT NULL,
+        ends_at BIGINT NOT NULL CHECK (ends_at > starts_at),
+        created_at BIGINT NOT NULL,
+        ended_at BIGINT
+      );
+      CREATE INDEX member_inbox_active_idx ON member_inbox_items (starts_at DESC, created_at DESC, id DESC) WHERE ended_at IS NULL;
+      CREATE INDEX member_inbox_retention_idx ON member_inbox_items ((LEAST(ended_at, ends_at)));
+      CREATE TABLE member_inbox_preferences (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        offers_enabled BOOLEAN NOT NULL DEFAULT false
+      );
+      CREATE TABLE member_inbox_reads (
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        item_id UUID NOT NULL REFERENCES member_inbox_items(id) ON DELETE CASCADE,
+        read_at BIGINT NOT NULL,
+        PRIMARY KEY (rider_id, item_id)
+      );
+      CREATE INDEX member_inbox_reads_item_idx ON member_inbox_reads (item_id);
+      ALTER TABLE moderation_actions DROP CONSTRAINT IF EXISTS moderation_actions_action_check;
+      ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_action_check
+        CHECK (action IN ('dismiss', 'suspend', 'unsuspend', 'verify_email', 'social_post_restore', 'social_post_remove',
+          'staff_grant', 'staff_revoke', 'data_export', 'sign_out_everywhere', 'password_reset_sent', 'staff_mfa_reset',
+          'push_broadcast', 'hazard_remove', 'scenic_route_remove', 'app_switch_on', 'app_switch_off',
+          'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change',
+          'account_delete', 'member_inbox_publish', 'member_inbox_end'));
+    `,
+  },
+  {
+    name: '0098_moderation_decision_notices',
+    sql: `
+      ALTER TABLE moderation_actions DROP CONSTRAINT moderation_actions_action_check;
+      ALTER TABLE moderation_actions ADD CONSTRAINT moderation_actions_action_check
+        CHECK (action IN ('dismiss', 'suspend', 'unsuspend', 'verify_email', 'social_post_restore', 'social_post_remove',
+          'staff_grant', 'staff_revoke', 'data_export', 'sign_out_everywhere', 'password_reset_sent', 'staff_mfa_reset',
+          'push_broadcast', 'hazard_remove', 'scenic_route_remove', 'app_switch_on', 'app_switch_off',
+          'announcement_publish', 'announcement_end', 'scenic_route_edit', 'hazard_expire', 'app_setting_change', 'social_brand_change',
+          'account_delete', 'member_inbox_publish', 'member_inbox_end', 'appeal_decision'));
+      CREATE TABLE decision_notices (
+        id UUID PRIMARY KEY,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        moderation_action_id TEXT NOT NULL REFERENCES moderation_actions(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN
+          ('account_suspended', 'account_reinstated', 'post_removed', 'report_outcome', 'appeal_outcome')),
+        report_id TEXT,
+        post_id TEXT,
+        scope TEXT CHECK (scope IN ('account', 'post')),
+        restriction_until BIGINT,
+        category TEXT,
+        guideline_key TEXT,
+        legal_ground TEXT CHECK (char_length(legal_ground) BETWEEN 1 AND 500),
+        rider_message TEXT CHECK (char_length(rider_message) BETWEEN 1 AND 1000),
+        source TEXT CHECK (source IN ('report', 'staff')),
+        automated_detection BOOLEAN NOT NULL DEFAULT FALSE,
+        outcome TEXT CHECK (outcome IN
+          ('action_taken', 'no_action', 'upheld', 'reversed', 'partly_reversed')),
+        created_at BIGINT NOT NULL,
+        read_at BIGINT,
+        CHECK ((kind = 'report_outcome') = (report_id IS NOT NULL)),
+        CHECK (kind <> 'report_outcome' OR (outcome IS NOT NULL AND outcome IN ('action_taken', 'no_action')
+          AND scope IS NULL AND post_id IS NULL AND restriction_until IS NULL AND category IS NULL
+          AND guideline_key IS NULL AND legal_ground IS NULL AND rider_message IS NULL AND source IS NULL
+          AND NOT automated_detection))
+      );
+      CREATE INDEX decision_notices_action_idx ON decision_notices (moderation_action_id);
+      CREATE INDEX decision_notices_inbox_idx ON decision_notices (rider_id, created_at DESC, id DESC);
+      CREATE UNIQUE INDEX decision_notices_report_outcome_idx ON decision_notices (report_id) WHERE report_id IS NOT NULL;
+      ALTER TABLE users ADD COLUMN active_suspension_notice_id UUID REFERENCES decision_notices(id) ON DELETE SET NULL;
+      CREATE TABLE decision_appeal_tokens (
+        notice_id UUID PRIMARY KEY REFERENCES decision_notices(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at BIGINT NOT NULL
+      );
+      CREATE INDEX decision_appeal_tokens_expiry_idx ON decision_appeal_tokens (expires_at);
+      CREATE TABLE decision_appeals (
+        notice_id UUID PRIMARY KEY REFERENCES decision_notices(id) ON DELETE CASCADE,
+        case_id UUID NOT NULL UNIQUE REFERENCES company_cases(id) ON DELETE CASCADE,
+        created_at BIGINT NOT NULL,
+        outcome TEXT CHECK (outcome IN ('upheld', 'reversed', 'partly_reversed')),
+        decided_at BIGINT,
+        CHECK ((outcome IS NULL) = (decided_at IS NULL))
+      );
+    `,
+  },
+  {
+    name: '0100_free_group_ride_host_allowance',
+    sql: `
+      ALTER TABLE rider_profiles
+        ADD COLUMN free_ride_host_month TEXT,
+        ADD COLUMN free_ride_hosts_used SMALLINT NOT NULL DEFAULT 0
+          CHECK (free_ride_hosts_used BETWEEN 0 AND 2),
+        ADD CONSTRAINT free_ride_host_month_count_consistent
+          CHECK ((free_ride_host_month IS NULL) = (free_ride_hosts_used = 0));
+    `,
+  },
+  {
+    name: '0102_public_support_rate_limits',
+    sql: `
+      ALTER TABLE rate_limit_events DROP CONSTRAINT rate_limit_events_action_check;
+      ALTER TABLE rate_limit_events ADD CONSTRAINT rate_limit_events_action_check
+        CHECK (action IN ('auth', 'auth_account', 'signup_ip', 'api', 'ride_join_rider', 'ride_join_ip', 'hazard_create', 'directions', 'places', 'place_suggestions', 'client_error', 'presence', 'verification_resend', 'password_reset_request', 'password_reset_account', 'billing_verify', 'ride_create', 'hideout_create', 'partner_apply', 'support_contact_ip', 'support_contact_global'));
+    `,
+  },
+  {
+    name: '0103_staff_passkeys',
+    sql: `
+      CREATE TABLE staff_passkeys (
+        credential_id TEXT PRIMARY KEY,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        mfa_generation BIGINT NOT NULL,
+        public_key BYTEA NOT NULL,
+        signature_counter BIGINT NOT NULL CHECK (signature_counter BETWEEN 0 AND 4294967295),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_used_at TIMESTAMPTZ
+      );
+      CREATE INDEX staff_passkeys_owner_idx ON staff_passkeys(rider_id, mfa_generation);
+      CREATE TABLE staff_passkey_challenges (
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL CHECK (purpose IN ('enrol', 'sign-in')),
+        binding TEXT NOT NULL,
+        mfa_generation BIGINT NOT NULL,
+        challenge TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (rider_id, purpose, binding)
+      );
+      CREATE INDEX staff_passkey_challenges_expiry_idx ON staff_passkey_challenges(expires_at);
+    `,
+  },
+  {
+    name: '0107_support_reply_preparations',
+    sql: `
+      CREATE TABLE support_reply_preparations (
+        id UUID PRIMARY KEY,
+        case_id UUID NOT NULL REFERENCES company_cases(id) ON DELETE CASCADE,
+        case_version INTEGER NOT NULL CHECK (case_version >= 1),
+        actor_id TEXT NOT NULL,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        review_fingerprint TEXT NOT NULL UNIQUE CHECK (review_fingerprint ~ '^[0-9a-f]{64}$'),
+        prepared_at BIGINT NOT NULL
+      );
+      CREATE INDEX support_reply_preparations_case_idx ON support_reply_preparations (case_id);
+      CREATE INDEX support_reply_preparations_rider_idx ON support_reply_preparations (rider_id);
+    `,
+  },
+  {
+    name: '0108_rider_passkeys',
+    sql: `
+      CREATE TABLE rider_passkey_credentials (
+        id TEXT PRIMARY KEY,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        public_key BYTEA NOT NULL,
+        counter BIGINT NOT NULL CHECK (counter >= 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_used_at TIMESTAMPTZ
+      );
+      CREATE INDEX rider_passkey_credentials_owner_idx ON rider_passkey_credentials(rider_id);
+      CREATE TABLE rider_passkey_challenges (
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL CHECK (purpose = 'register'),
+        challenge TEXT NOT NULL,
+        session_hash TEXT,
+        expires_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (rider_id, purpose),
+        CHECK ((purpose = 'register') = (session_hash IS NOT NULL))
+      );
+    `,
+  },
+  {
+    name: '0109_support_reply_delivery_claims',
+    sql: `
+      CREATE TABLE support_reply_delivery_claims (
+        preparation_id UUID PRIMARY KEY REFERENCES support_reply_preparations(id) ON DELETE CASCADE,
+        attempt_id UUID NOT NULL UNIQUE,
+        state TEXT NOT NULL DEFAULT 'claimed' CHECK (state IN ('claimed', 'provider_accepted', 'provider_refused', 'unknown')),
+        claimed_at BIGINT NOT NULL,
+        finished_at BIGINT,
+        CHECK ((state = 'claimed') = (finished_at IS NULL))
+      );
+    `,
+  },
+  {
+    name: '0110_support_reply_delivery_outcomes',
+    sql: `
+      UPDATE support_reply_delivery_claims SET state = 'unknown' WHERE state = 'provider_accepted';
+      ALTER TABLE support_reply_delivery_claims
+        DROP CONSTRAINT support_reply_delivery_claims_state_check,
+        ADD CONSTRAINT support_reply_delivery_claims_state_check
+          CHECK (state IN ('claimed', 'not_attempted', 'provider_accepted', 'provider_refused', 'unknown')),
+        ADD COLUMN provider_message_id UUID,
+        ADD CONSTRAINT support_reply_delivery_claims_provider_message_check
+          CHECK ((state = 'provider_accepted') = (provider_message_id IS NOT NULL));
+      CREATE UNIQUE INDEX support_reply_delivery_provider_idx ON support_reply_delivery_claims (provider_message_id)
+        WHERE provider_message_id IS NOT NULL;
+    `,
+  },
+  {
+    name: '0111_rider_support_case_audience',
+    sql: `
+      CREATE TABLE rider_support_case_audience (
+        reference UUID PRIMARY KEY,
+        case_id UUID NOT NULL UNIQUE REFERENCES company_cases(id) ON DELETE CASCADE,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        visible_since BIGINT NOT NULL CHECK (visible_since > 0),
+        withdrawn_at BIGINT CHECK (withdrawn_at IS NULL OR withdrawn_at >= visible_since)
+      );
+      CREATE INDEX rider_support_case_audience_rider_idx ON rider_support_case_audience (rider_id);
+    `,
+  },
+  {
+    name: '0112_rider_support_published_messages',
+    sql: `
+      CREATE TABLE rider_support_published_messages (
+        preparation_id UUID PRIMARY KEY REFERENCES support_reply_preparations(id) ON DELETE CASCADE,
+        audience_reference UUID NOT NULL REFERENCES rider_support_case_audience(reference) ON DELETE CASCADE,
+        published_at BIGINT NOT NULL CHECK (published_at > 0),
+        sealed_body BYTEA NOT NULL CHECK (octet_length(sealed_body) BETWEEN 29 AND 4828)
+      );
+      CREATE INDEX rider_support_published_messages_audience_idx
+        ON rider_support_published_messages (audience_reference, published_at DESC, preparation_id);
+    `,
+  },
+  {
+    name: '0113_audit_rider_support_publication',
+    sql: `
+      ALTER TABLE rate_limit_events DROP CONSTRAINT rate_limit_events_action_check;
+      ALTER TABLE rate_limit_events ADD CONSTRAINT rate_limit_events_action_check
+        CHECK (action IN ('auth', 'auth_account', 'signup_ip', 'api', 'ride_join_rider', 'ride_join_ip', 'hazard_create', 'directions', 'places', 'place_suggestions', 'client_error', 'presence', 'verification_resend', 'password_reset_request', 'password_reset_account', 'billing_verify', 'ride_create', 'hideout_create', 'partner_apply', 'support_contact_ip', 'support_contact_global', 'staff_support_publish'));
+      ALTER TABLE company_case_events DROP CONSTRAINT company_case_events_event_check;
+      ALTER TABLE company_case_events ADD CONSTRAINT company_case_events_event_check
+        CHECK (event IN ('created', 'note', 'assigned', 'released', 'status', 'priority', 'target', 'support_reply_published'));
+    `,
+  },
+  {
+    name: '0114_support_notification_fixture_outbox',
+    sql: `
+      CREATE TABLE support_notification_fixture_outbox (
+        preparation_id UUID PRIMARY KEY REFERENCES rider_support_published_messages(preparation_id) ON DELETE CASCADE,
+        routing_fingerprint BYTEA NOT NULL CHECK (octet_length(routing_fingerprint) = 32),
+        state TEXT NOT NULL DEFAULT 'pending'
+          CHECK (state IN ('pending','claimed','suppressed','accepted','refused','unknown'))
+      );
+    `,
+  },
+  {
+    name: '0115_rider_support_fixture_follow_ups',
+    sql: `
+      CREATE TABLE rider_support_fixture_follow_ups (
+        audience_reference UUID NOT NULL REFERENCES rider_support_case_audience(reference) ON DELETE CASCADE,
+        submission_id UUID NOT NULL,
+        created_at BIGINT NOT NULL CHECK (created_at > 0),
+        sealed_body BYTEA NOT NULL CHECK (octet_length(sealed_body) BETWEEN 29 AND 4828),
+        PRIMARY KEY (audience_reference, submission_id)
+      );
+      CREATE INDEX rider_support_fixture_follow_ups_created_idx
+        ON rider_support_fixture_follow_ups (audience_reference, created_at DESC);
+    `,
+  },
+  {
+    name: '0116_rider_passkey_signin',
+    sql: `
+      CREATE TABLE rider_passkey_signin_challenges (
+        challenge TEXT PRIMARY KEY,
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX rider_passkey_signin_expiry_idx ON rider_passkey_signin_challenges(expires_at);
+      ALTER TABLE account_sessions DROP CONSTRAINT account_sessions_sign_in_method_check;
+      ALTER TABLE account_sessions ADD CONSTRAINT account_sessions_sign_in_method_check
+        CHECK (sign_in_method IN ('password', 'apple', 'passkey'));
+    `,
+  },
+  {
+    name: '0117_private_ride_route',
+    sql: 'ALTER TABLE rides ADD COLUMN IF NOT EXISTS shared_route JSONB;',
+  },
+  {
+    name: '0118_premium_group_ride_host_allowance',
+    sql: `
+      ALTER TABLE rider_profiles
+        DROP CONSTRAINT rider_profiles_free_ride_hosts_used_check,
+        ADD CONSTRAINT rider_profiles_free_ride_hosts_used_check
+          CHECK (free_ride_hosts_used BETWEEN 0 AND 10);
+    `,
+  },
 ];

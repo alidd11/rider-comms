@@ -8,21 +8,23 @@ import {
 } from '../src/navigationLinks.ts';
 
 describe('parseNavigationLink', () => {
-  it('parses the public web path and safely decodes its optional label', () => {
+  it('parses the native link and safely decodes its optional label', () => {
     assert.deepEqual(
-      parseNavigationLink('https://alidd11.github.io/rider-comms/navigate?lat=51.5074&lon=-0.1278&label=Tower%20Bridge'),
+      parseNavigationLink('ridercomms://navigate?lat=51.5074&lon=-0.1278&label=Tower%20Bridge'),
       { lat: 51.5074, lon: -0.1278, label: 'Tower Bridge' }
     );
   });
 
-  it('parses the canonical /navigate path and custom app scheme', () => {
-    assert.deepEqual(parseNavigationLink('https://alidd11.github.io/navigate?lat=0&lon=0'), { lat: 0, lon: 0 });
+  it('accepts signed and zero coordinate values', () => {
+    assert.deepEqual(parseNavigationLink('ridercomms://navigate?lat=0&lon=0'), { lat: 0, lon: 0 });
     assert.deepEqual(parseNavigationLink('ridercomms://navigate?lat=-33.8&lon=151.2'), { lat: -33.8, lon: 151.2 });
   });
 
-  it('rejects HTTPS links from untrusted domains and deceptive URL authorities', () => {
+  it('rejects retired Pages navigation paths and other web links', () => {
     for (const link of [
-      'https://evil.example/navigate?lat=51.5&lon=-0.1',
+      'https://alidd11.github.io/rider-comms/navigate?lat=51.5&lon=-0.1',
+      'https://alidd11.github.io/navigate?lat=51.5&lon=-0.1',
+      'https://example.com/navigate?lat=51.5&lon=-0.1',
       'https://alidd11.github.io.attacker.example/rider-comms/navigate?lat=51.5&lon=-0.1',
       'https://alidd11.github.io@attacker.example/rider-comms/navigate?lat=51.5&lon=-0.1',
       'https://attacker@alidd11.github.io/rider-comms/navigate?lat=51.5&lon=-0.1',
@@ -31,8 +33,6 @@ describe('parseNavigationLink', () => {
     ]) {
       assert.equal(parseNavigationLink(link), null, link);
     }
-    assert.deepEqual(parseNavigationLink('https://alidd11.github.io/navigate?lat=51.5&lon=-0.1'),
-      { lat: 51.5, lon: -0.1 });
   });
 
   it('rejects custom-scheme links with an untrusted authority', () => {
@@ -51,15 +51,15 @@ describe('parseNavigationLink', () => {
   });
 
   it('rejects missing, non-numeric, and out-of-range coordinates', () => {
-    assert.equal(parseNavigationLink('https://alidd11.github.io/navigate?lon=1'), null);
-    assert.equal(parseNavigationLink('https://alidd11.github.io/navigate?lat=one&lon=1'), null);
-    assert.equal(parseNavigationLink('https://alidd11.github.io/navigate?lat=91&lon=1'), null);
-    assert.equal(parseNavigationLink('https://alidd11.github.io/navigate?lat=1&lon=-181'), null);
+    assert.equal(parseNavigationLink('ridercomms://navigate?lon=1'), null);
+    assert.equal(parseNavigationLink('ridercomms://navigate?lat=one&lon=1'), null);
+    assert.equal(parseNavigationLink('ridercomms://navigate?lat=91&lon=1'), null);
+    assert.equal(parseNavigationLink('ridercomms://navigate?lat=1&lon=-181'), null);
   });
 
   it('accepts coordinates on the supported latitude and longitude boundaries', () => {
-    assert.deepEqual(parseNavigationLink('https://alidd11.github.io/navigate?lat=90&lon=180'), { lat: 90, lon: 180 });
-    assert.deepEqual(parseNavigationLink('https://alidd11.github.io/navigate?lat=-90&lon=-180'), { lat: -90, lon: -180 });
+    assert.deepEqual(parseNavigationLink('ridercomms://navigate?lat=90&lon=180'), { lat: 90, lon: 180 });
+    assert.deepEqual(parseNavigationLink('ridercomms://navigate?lat=-90&lon=-180'), { lat: -90, lon: -180 });
   });
 
   it('rejects malformed URLs, unsupported paths, and protocols', () => {
@@ -152,4 +152,13 @@ describe('navigation handoff URLs', () => {
       openURL: async () => { throw new Error('handoff failed'); },
     }), false);
   });
+});
+
+it('returns control to Rider Comms when the maps app fails to open', async () => {
+  const calls: string[] = [];
+  assert.equal(await openNavigationUrl('https://maps.apple.com/?daddr=51.5%2C-0.1', {
+    async canOpenURL() { return true; },
+    async openURL(url) { calls.push(url); throw new Error('fixture: OS could not open maps'); },
+  }), false);
+  assert.equal(calls.length, 1);
 });

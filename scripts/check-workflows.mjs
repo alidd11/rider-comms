@@ -32,7 +32,41 @@ assert.ok(native.includes('transport=true'), 'Explicit transport evidence is req
 assert.ok(native.includes('if [ "$attempt" -eq 2 ] || [ "$transport" != true ]; then'), 'One recovery maximum');
 assert.ok(!native.includes('scripts/maestro_transport.py'), 'No duplicate Python Maestro classifier');
 assert.ok(!native.includes('maestro-ios-first-attempt.xml'), 'No obsolete duplicate evidence path');
+// Petrol must open the keyboard-free browse control, not the typing field.
+const [maestroSmoke, placeSearch, rideHistory] = await Promise.all([
+  readFile(new URL('../mobile/maestro/authenticated-smoke.yaml', import.meta.url), 'utf8'),
+  readFile(new URL('../mobile/src/screens/PlaceSearchBar.tsx', import.meta.url), 'utf8'),
+  readFile(new URL('../mobile/src/ride/RecentRides.tsx', import.meta.url), 'utf8'),
+]);
+const petrolBrowseId = maestroSmoke.match(/id: drawer-petrol[\s\S]*?- assertVisible:\s+id: \^([a-z-]+)\$/)?.[1];
+assert.ok(petrolBrowseId && placeSearch.includes(`testID="${petrolBrowseId}"`),
+  'Maestro Petrol browse selector must exist on the native search control');
+const petrolReturn = maestroSmoke.match(/takeScreenshot: authenticated-petrol([\s\S]*?)# On the iOS simulator a first tap/)?.[1] ?? '';
+assert.match(petrolReturn, /tapOn:\n +id: \^place-search-back-to-map\$[\s\S]*?notVisible:\n +id: \^place-search-back-to-map\$[\s\S]*?visible:\n +id: drawer-home/,
+  'Petrol smoke must close the sheet before accepting the underlying map');
+assert.ok(placeSearch.includes('testID="place-search-back-to-map"'), 'Keep the icon-only search back selector stable');
+// A slow iOS host is not a reason to double-tap or skip the actual Menu.
+const iosMenu = await readFile(new URL('../mobile/maestro/ios-open-menu.yaml', import.meta.url), 'utf8');
+assert.equal((iosMenu.match(/^\s*- tapOn:/gm) ?? []).length, 1, 'iOS Menu gets exactly one tap');
+assert.doesNotMatch(iosMenu, /\b(?:optional|retry):/, 'iOS Menu remains required, without tap retries');
+assert.match(iosMenu, /- tapOn:\n +id: \^open-menu\$\n +retryTapIfNoChange: false\n(?:#[^\n]*\n)*- extendedWaitUntil:\n +visible:\n +id: \^close-menu\$\n +timeout: 240000\b/,
+  'Allow the observed hosted delay, but fail if Menu never opens');
+
+for (const id of ['ride-history-edit-profile', 'ride-history-back-to-menu']) {
+  assert.ok(rideHistory.includes(`"${id}"`) && maestroSmoke.includes(`id: ^${id}$`),
+    `Keep the unified iOS profile smoke aligned with the native ${id} control`);
+}
+// A late iOS credential sheet must be checked again during the welcome wait,
+// without skipping onboarding or globally relaxing product assertions.
+const welcomeGate = maestroSmoke.match(/- runFlow:\n {4}when:\n {6}platform: iOS\n {4}commands:\n {6}- retry:[\s\S]*?(?=\n- runFlow:\n {4}when:\n {6}platform: Android)/)?.[0];
+assert.ok(welcomeGate, 'The iOS onboarding wait must have an iOS-only recovery loop');
+assert.match(welcomeGate, /maxRetries: 2\n {10}commands:/, 'Bound late credential-sheet recovery');
+assert.match(welcomeGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n {16}commands:\n {18}- tapOn: '\^Not Now\(,\.\*\)\?\$'\n {12}- extendedWaitUntil:\n {16}visible:\n {18}id: \^onboarding-get-started\$/,
+  'Recheck and dismiss the system prompt before every required welcome assertion');
 const pages = workflows.find(({ path }) => path.endsWith('pages.yml'))?.source ?? '';
+assert.match(pages, /^on:\n {2}workflow_dispatch:\n/m, 'Pages must be manually dispatched after cutover prerequisites are verified');
+assert.doesNotMatch(pages, /^ {2}push:/m, 'A native merge must not automatically publish Pages');
+
 assert.match(pages, /- run: npm ci(?:\n|$)/, 'Pages deployment must install the exact lockfile with npm ci');
 assert.doesNotMatch(pages, /- run: npm install(?:\n|$)/, 'Pages deployment must not mutate dependency resolution');
 

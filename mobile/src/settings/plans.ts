@@ -1,5 +1,5 @@
 import type { BillingStatus, PaidZoneTier, ZoneTier } from '@rider-comms/shared';
-import { SUBSCRIPTION_FALLBACK_PRICES, SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES, compareTiers } from '@rider-comms/shared';
+import { SUBSCRIPTION_FALLBACK_PRICES, SUBSCRIPTION_PRODUCT_IDS, TIER_RADIUS_MILES, compareTiers, rideHostingBenefit } from '@rider-comms/shared';
 
 // Plans set the Nearby range. Paid plans are monthly App Store / Google
 // Play subscriptions (guideline 3.1.1); the server grants a tier only after
@@ -16,17 +16,17 @@ export const PLAN_INFO: Record<ZoneTier, PlanInfo> = {
   free: {
     name: 'Free',
     blurb: 'Good for riding around town with friends close by.',
-    features: [`${TIER_RADIUS_MILES.free} mi Nearby range`, 'Group rides at any distance with a host code', 'Voice chat, navigation and road alerts'],
+    features: [`${TIER_RADIUS_MILES.free} mi Nearby range`, rideHostingBenefit('free'), 'Join friends’ rides by code', 'Voice chat, navigation and road alerts'],
   },
   premium: {
     name: 'Premium',
     blurb: 'A wider range for group rides that spread out on the motorway.',
-    features: [`${TIER_RADIUS_MILES.premium} mi Nearby range`, 'Everything in Free'],
+    features: [`${TIER_RADIUS_MILES.premium} mi Nearby range`, rideHostingBenefit('premium'), 'Everything in Free'],
   },
   premium_plus: {
     name: 'Premium+',
     blurb: 'The widest range, for a long convoy spread over miles.',
-    features: [`${TIER_RADIUS_MILES.premium_plus} mi Nearby range`, 'Everything in Free'],
+    features: [`${TIER_RADIUS_MILES.premium_plus} mi Nearby range`, rideHostingBenefit('premium_plus'), 'Everything in Free'],
   },
 };
 
@@ -34,7 +34,7 @@ export function isPaidTier(tier: ZoneTier): tier is PaidZoneTier {
   return tier !== 'free';
 }
 
-export type PlanAction = 'current' | 'subscribe' | 'upgrade' | 'downgrade' | 'manage';
+export type PlanAction = 'current' | 'subscribe' | 'upgrade' | 'downgrade' | 'informational' | 'switch_period';
 
 export interface PlanOption {
   tier: ZoneTier;
@@ -46,8 +46,8 @@ export interface PlanOption {
 
 /**
  * What each plan row shows. `prices` are the store's localised prices by
- * product ID; until they load, the US prices stand in. Moving down to Free
- * is done by cancelling in the store, so it's "manage".
+ * product ID; until they load, the US prices stand in. The Free card
+ * describes the plan only; subscription management is a separate action.
  */
 export function planOptions(currentTier: ZoneTier, prices: Record<string, string>): PlanOption[] {
   return PLAN_ORDER.map((tier) => {
@@ -56,7 +56,7 @@ export function planOptions(currentTier: ZoneTier, prices: Record<string, string
       : 'Free';
     let action: PlanAction;
     if (tier === currentTier) action = 'current';
-    else if (tier === 'free') action = 'manage';
+    else if (tier === 'free') action = 'informational';
     else if (currentTier === 'free') action = 'subscribe';
     else action = compareTiers(tier, currentTier) > 0 ? 'upgrade' : 'downgrade';
     return { tier, info: PLAN_INFO[tier], priceLabel, action };

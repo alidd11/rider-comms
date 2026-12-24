@@ -15,7 +15,7 @@ export interface RiderCoordinate {
   lon: number;
 }
 
-export function routeMatchesRideWindow(route: CuratedRoute, window: RideWindow): boolean {
+export function routeMatchesRideWindow(route: Pick<CuratedRoute, 'estimatedDurationMinutes'>, window: RideWindow): boolean {
   if (window === 'quick') return route.estimatedDurationMinutes < 90;
   if (window === 'half_day') return route.estimatedDurationMinutes >= 90 && route.estimatedDurationMinutes <= 180;
   if (window === 'day_trip') return route.estimatedDurationMinutes > 180;
@@ -38,10 +38,4 @@ export function sortRoutesForDiscovery(
     .map((route, index) => ({ route, index, distance: distanceMilesToRouteStart(route, rider) }))
     .sort((a, b) => a.distance - b.distance || a.index - b.index)
     .map(({ route }) => route);
-}
-
-export function formatApproachDistance(miles: number): string {
-  if (miles < 0.1) return 'Start is here';
-  if (miles < 10) return `${miles.toFixed(1)} mi from you`;
-  return `${Math.round(miles)} mi from you`;
 }

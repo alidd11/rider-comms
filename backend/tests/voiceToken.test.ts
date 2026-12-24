@@ -107,6 +107,65 @@ describe('POST /voice/token', () => {
       assert.deepEqual(await blocked.json(), { connections: [], refreshAfterMs: 20_000, authorizationLeaseMs: 60_000 });
     });
 
+    it('rechecks a narrower or expired range in both directions even while a pair row is cached', needsDb, async () => {
+      const a = 'range-rider-a';
+      const b = 'range-rider-b';
+      for (const id of [a, b]) await ctx.profileStore.update(id, { shareLocation: true });
+      const now = Date.now();
+      await getPool().query("UPDATE rider_profiles SET zone_tier = 'premium', zone_tier_expires_at = $1 WHERE rider_id = ANY($2)", [now + 60_000, [a, b]]);
+      for (const [i, id] of [a, b].entries()) {
+        const fix = await postJson(ctx, id, '/presence', { lat: 51.5 + i * 2 / 69, lon: -0.1, accuracyMeters: 5, recordedAt: now });
+        assert.equal(fix.status, 200);
+        assert.equal((await fix.json() as { radiusMiles: number }).radiusMiles, 6);
+      }
+      const peers = async (id: string) => {
+        const response = await postJson(ctx, id, '/voice/token', { target: 'channel' });
+        assert.equal(response.status, 200);
+        return (await response.json() as { connections: Array<{ peerId: string }> }).connections.map(x => x.peerId);
+      };
+      assert.deepEqual(await peers(a), [b]);
+      assert.deepEqual(await peers(b), [a]);
+      // Directly update the stored preference, deliberately leaving the old pair in place.
+      const updated = await ctx.profileStore.update(a, { nearbyRangeMiles: 1 });
+      assert.equal(updated.ok, true);
+      assert.deepEqual(await peers(a), []);
+      assert.deepEqual(await peers(b), []);
+      await getPool().query('UPDATE rider_profiles SET nearby_range_miles = NULL, zone_tier_expires_at = $1 WHERE rider_id = $2', [now - 1, a]);
+      assert.deepEqual(await peers(a), []);
+      assert.deepEqual(await peers(b), []);
+    });
+
+    it('persists the chosen range privately, rejects over-plan input and drops wider pairs on a confirmed save', needsDb, async () => {
+      const a = 'range-free-a';
+      const b = 'range-free-b';
+      const profileUrl = `/riders/${a}/profile`;
+      for (const id of [a, b]) await ctx.profileStore.update(id, { shareLocation: true });
+      const now = Date.now();
+      const save = (nearbyRangeMiles: number) => authenticatedFetch(ctx, a, profileUrl, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nearbyRangeMiles }),
+      });
+      assert.equal((await save(6)).status, 400);
+      assert.equal((await save(0.2)).status, 400);
+      assert.equal((await save(0.5)).status, 200);
+      const self = await authenticatedFetch(ctx, a, profileUrl);
+      assert.equal((await self.json() as { nearbyRangeMiles: number }).nearbyRangeMiles, 0.5);
+      const stranger = await authenticatedFetch(ctx, b, `/profiles/${a}`);
+      assert.equal(stranger.status, 200);
+      assert.equal('nearbyRangeMiles' in (await stranger.json() as object), false);
+      const sendFix = (id: string, shift: number, time: number) => postJson(ctx, id, '/presence', {
+        lat: 51.5 + shift / 69, lon: -0.1, accuracyMeters: 5, recordedAt: time,
+      });
+      assert.equal((await sendFix(a, 0, now)).status, 200);
+      const far = await sendFix(b, 0.75, now);
+      assert.deepEqual((await far.json() as { inZoneWith: string[] }).inZoneWith, []);
+      assert.equal((await save(1)).status, 200);
+      const pair = await sendFix(a, 0, now + 1);
+      assert.deepEqual((await pair.json() as { inZoneWith: string[] }).inZoneWith, [b]);
+      assert.equal((await save(0.5)).status, 200);
+      const removed = await postJson(ctx, b, '/voice/token', { target: 'channel' });
+      assert.deepEqual((await removed.json() as { connections: unknown[] }).connections, []);
+    });
+
     it('ejects both riders from an authorised public pair room when either rider blocks', needsDb, async () => {
       const revocations: Array<{ riderA: string; riderB: string; riderId: string; revokedAt: number | undefined }> = [];
       const isolated = startTestServer({

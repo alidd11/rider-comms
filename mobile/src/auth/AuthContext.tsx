@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -15,23 +16,30 @@ import {
   Image,
   ImageBackground,
   StatusBar,
+  useWindowDimensions,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { BRAND_COPY } from '@rider-comms/shared';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { ACCOUNT_PASSWORD_MAX_LENGTH, BRAND_COPY, isNewAccountPassword, NEW_ACCOUNT_PASSWORD_MESSAGE } from '@rider-comms/shared';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../config';
+import { STARTUP_STORAGE_DEADLINE_MS, StartupDeadlineError, withNativeDeadline } from '../navigation/startupDeadline';
 import { LEGAL_LINKS } from '../legalLinks';
 import { AUTH_ACCENT, AUTH_BUTTON_INK, AUTH_MUTED, styles } from './AuthContext.styles';
 import { AUTH_HERO_IMAGE, BRAND_MARK_IMAGE } from '../brandAssets';
 import { ApiError, RiderCommsClient } from '../api/client';
+import { SuspendedSignIn } from '../api/suspensionAppeal';
+import { SuspensionAppealScreen } from './SuspensionAppealScreen';
 import { clearTemporaryAccountExports, pruneExpiredAccountExports } from '../security/accountExportFiles';
 import type { LoginSession } from '../api/client';
+import { getNativeMapKitPlaces } from '../api/nativeMapKitPlaces';
 import { pressedFeedback } from '../theme';
 import { AppleAuthButton } from './AppleAuthButton';
 import { createAppleAuthorizationFlow } from './appleAuthorizationFlow';
+import { nativeRiderPasskeys } from './nativeRiderPasskeys';
 import { nativeAppleAuthorization } from './nativeAppleAuthorization';
 import { socialRetryDelayMs } from '../friends/socialRetry';
+import { createSignInReturnCheck } from './returnToSignIn';
 
 
 // Expo SecureStore allows only letters, digits, periods, hyphens and underscores.
@@ -59,7 +67,7 @@ const AUTH_COPY = {
   reset: {
     eyebrow: 'SECURE RESET',
     title: 'Choose a new password',
-    description: 'Enter the code from your email. It works for an hour, and you’ll be signed out on your other devices.',
+    description: 'Use the link in your email to choose a new password. If your email includes a reset code, you can enter it here instead.',
   },
 } as const;
 
@@ -111,7 +119,7 @@ function authErrorMessage(error: unknown): string {
     email_taken: 'That email is already registered.',
     invalid_username: 'Use 3–20 letters, numbers, or underscores.',
     invalid_email: 'Enter a valid email address.',
-    weak_password: 'Use a password between 8 and 128 characters.',
+    weak_password: NEW_ACCOUNT_PASSWORD_MESSAGE,
     invalid_credentials: 'The username or password is incorrect.',
     account_suspended: 'This account has been suspended for breaking the community rules. Contact support if you think this is a mistake.',
     invalid_token: 'That reset code is invalid or has already been used.',
@@ -137,6 +145,8 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   signedOutNotice?: string | null;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  const ios = Platform.OS === 'ios';
   const [mode, setMode] = React.useState<'login' | 'signup' | 'recover' | 'reset'>('login');
   const [username, setUsername] = React.useState('');
   const [email, setEmail] = React.useState('');
@@ -145,19 +155,75 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const [notice, setNotice] = React.useState<string | null>(signedOutNotice);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [appeal, setAppeal] = React.useState<SuspendedSignIn | null>(null);
+  const closeAppeal = React.useCallback(() => setAppeal(null), []);
+  const openAppeal = React.useCallback((proof: SuspendedSignIn) => {
+    Keyboard.dismiss();
+    setPassword('');
+    setPasswordVisible(false);
+    setAppeal(proof);
+  }, []);
   const [passwordVisible, setPasswordVisible] = React.useState(false);
+  // XCTest does not reliably expose focused on React Native text fields.
+  // Keep the normal selector as the prefix and expose actual native focus
+  // to the sign-in smoke test without altering the spoken label or layout.
+  const [editingAuthField, setEditingAuthField] = React.useState<'username' | 'password' | null>(null);
+  const endEditingAuthField = (field: 'username' | 'password') =>
+    setEditingAuthField((editing) => editing === field ? null : editing);
+
   const [rememberMe, setRememberMe] = React.useState(true);
   const [agreedToTerms, setAgreedToTerms] = React.useState(false);
+  const [passkeysEnabled, setPasskeysEnabled] = React.useState(false);
+  const passkeyAttempt = React.useRef<AbortController | null>(null);
+  React.useEffect(() => {
+    if (!nativeRiderPasskeys.available()) return;
+    const check = new AbortController();
+    void new RiderCommsClient(API_BASE_URL).passkeyAvailability(check.signal).then(
+      ({ enabled }) => { if (!check.signal.aborted) setPasskeysEnabled(enabled === true); }, () => undefined,
+    );
+    return () => { check.abort(); passkeyAttempt.current?.abort(); passkeyAttempt.current = null; };
+  }, []);
   const [appleEnabled, setAppleEnabled] = React.useState(false);
   const appleActive = React.useRef<ReturnType<typeof createAppleAuthorizationFlow<StoredSession>> | null>(null);
   React.useEffect(() => {
     if (Platform.OS !== 'ios') return;
     let active = true;
+    let pending = false;
+    let resolved = false;
+    let retryScheduled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const client = new RiderCommsClient(API_BASE_URL);
-    void Promise.resolve().then(() => client.appleAvailability()).then((response) => {
-      if (active && response?.enabled === true) setAppleEnabled(true);
-    }).catch(() => { /* Older servers and unavailable Apple service leave email sign-in unchanged. */ });
-    return () => { active = false; appleActive.current?.cancel(); appleActive.current = null; };
+    const check = async () => {
+      if (!active || pending || resolved) return;
+      pending = true;
+      try {
+        const response = await client.appleAvailability();
+        resolved = true;
+        if (active) setAppleEnabled(response.enabled === true);
+      } catch (failure) {
+        // Do not repeatedly call disabled or older servers. A timeout or a
+        // brief loss of connectivity should not hide Apple login for the session.
+        if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500
+          && failure.status !== 408 && failure.status !== 429) resolved = true;
+        if (active && !resolved && !retryScheduled) {
+          retryScheduled = true;
+          retry = setTimeout(() => { void check(); }, 1_500);
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    void check();
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check();
+    });
+    return () => {
+      active = false;
+      if (retry !== undefined) clearTimeout(retry);
+      foreground.remove();
+      appleActive.current?.cancel();
+      appleActive.current = null;
+    };
   }, []);
 
 
@@ -167,6 +233,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   const isSignup = mode === 'signup';
   const isRecovery = mode === 'recover' || mode === 'reset';
   const copy = AUTH_COPY[mode];
+  // Preserve the photograph on a tall phone without pushing the form below
+  // the fold on smaller screens or at larger text sizes.
+  const compactAuth = fontScale > 1.25;
+  const heroSpace = !ios ? 170 : compactAuth ? 30 : isSignup
+    ? Math.round(Math.max(40, Math.min(76, height * 0.1)))
+    : Math.round(Math.max(54, Math.min(138, height * 0.17)));
 
   async function submit(): Promise<void> {
     const normalizedUsername = username.trim();
@@ -181,8 +253,12 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       setError('Enter a valid email address.');
       return;
     }
-    if (mode !== 'recover' && (password.length < 8 || password.length > 128)) {
-      setError('Use a password between 8 and 128 characters.');
+    if ((isSignup || mode === 'reset') && !isNewAccountPassword(password)) {
+      setError(NEW_ACCOUNT_PASSWORD_MESSAGE);
+      return;
+    }
+    if (mode === 'login' && (!password || password.length > ACCOUNT_PASSWORD_MAX_LENGTH)) {
+      setError('Enter your password.');
       return;
     }
     if (mode === 'reset' && !resetToken.trim()) {
@@ -200,7 +276,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       if (mode === 'recover') {
         await publicClient.requestPasswordReset(normalizedEmail);
         setMode('reset');
-        setNotice('If that address belongs to an account, a one-hour reset link and code has been sent.');
+        setNotice('If that address belongs to an account, we’ve sent a password reset link. It expires in one hour.');
       } else if (mode === 'reset') {
         await publicClient.resetPassword(resetToken.trim(), password);
         setMode('login');
@@ -229,9 +305,35 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
         await onAuthenticated(await publicClient.logIn(normalizedUsername, password), rememberMe);
       }
     } catch (submitError) {
-      setError(authErrorMessage(submitError));
+      if (mode === 'login' && submitError instanceof SuspendedSignIn) openAppeal(submitError);
+      else setError(authErrorMessage(submitError));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function submitPasskey(): Promise<void> {
+    if (busy || mode !== 'login' || !passkeysEnabled || passkeyAttempt.current) return;
+    const active = new AbortController();
+    const client = new RiderCommsClient(API_BASE_URL);
+    passkeyAttempt.current = active;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { options } = await client.beginPasskeySignIn(active.signal);
+      if (active.signal.aborted) return;
+      const credential = await nativeRiderPasskeys.authorize(options, 'sign-in');
+      if (!credential || active.signal.aborted) return;
+      const session = await client.completePasskeySignIn(options.challenge, credential, active.signal);
+      if (!active.signal.aborted) await onAuthenticated(session, rememberMe);
+    } catch {
+      if (!active.signal.aborted) setError('Couldn’t sign in with a passkey. Try again or sign in with your password.');
+    } finally {
+      if (passkeyAttempt.current === active) {
+        passkeyAttempt.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -249,13 +351,21 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       return;
     }
     const client = new RiderCommsClient(API_BASE_URL);
+    const denied: { appeal?: SuspendedSignIn } = {};
     const flow = createAppleAuthorizationFlow<StoredSession>({
       available: nativeAppleAuthorization.available,
       authorize: nativeAppleAuthorization.authorize,
       issue: (purpose, signal) => client.issueAppleChallenge(purpose, signal),
-      redeem: (proof, signal) => client.completeAppleSignIn(proof, isSignup
-        ? { username: normalizedUsername, acceptTerms: true, ageConfirmed: true }
-        : null, signal),
+      redeem: async (proof, signal) => {
+        try {
+          return await client.completeAppleSignIn(proof, isSignup
+            ? { username: normalizedUsername, acceptTerms: true, ageConfirmed: true }
+            : null, signal);
+        } catch (error) {
+          if (error instanceof SuspendedSignIn) denied.appeal = error;
+          throw error;
+        }
+      },
     });
     appleActive.current = flow;
     setBusy(true);
@@ -263,6 +373,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
       const result = await flow.run(isSignup ? 'signup' : 'login');
       if (appleActive.current !== flow) return;
       if (result.status === 'authenticated') await onAuthenticated(result.session, isSignup || rememberMe);
+      else if (result.status === 'failed' && denied.appeal) openAppeal(denied.appeal);
       else if (result.status !== 'cancelled') setError('Couldn’t sign in with Apple. Try again or use your Rider Comms login.');
     } finally {
       if (appleActive.current === flow) {
@@ -273,6 +384,11 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
   }
 
   function switchMode(nextMode: 'login' | 'signup' | 'recover' | 'reset'): void {
+    if (passkeyAttempt.current) {
+      passkeyAttempt.current.abort();
+      passkeyAttempt.current = null;
+      setBusy(false);
+    }
     if (appleActive.current) {
       appleActive.current.cancel();
       appleActive.current = null;
@@ -285,23 +401,32 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
     setPasswordVisible(false);
   }
 
+  if (appeal) return <SuspensionAppealScreen appeal={appeal} onBack={closeAppeal} />;
+
   return (
     <ImageBackground
       source={AUTH_HERO_IMAGE}
       style={styles.screen}
       imageStyle={styles.backgroundImage}
-      accessibilityLabel="A motorcyclist with their bike on a mountain road at night, under the stars"
+      accessible={false}
     >
       <StatusBar barStyle="light-content" />
       <View style={styles.backgroundShade} />
       <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
+          alwaysBounceHorizontal={false}
+          overScrollMode="auto"
+          testID="auth-scroll"
+          // Keep true overflow scrollable for the keyboard and Dynamic Type.
+          // When the form fits, don't move the page just because it was dragged.
+          alwaysBounceVertical={false}
+          bounces={ios ? false : undefined}
           keyboardShouldPersistTaps="handled"
           contentInsetAdjustmentBehavior="never"
-          contentContainerStyle={[styles.authScroll, { paddingTop: insets.top + 170, paddingBottom: insets.bottom + 20 }]}
+          contentContainerStyle={[styles.authScroll, { paddingTop: insets.top + heroSpace, paddingBottom: insets.bottom + 20 }]}
         >
           <View style={styles.intro}>
-            <Text style={styles.title}>{copy.title}</Text>
+            <Text accessibilityRole="header" style={styles.title}>{copy.title}</Text>
             {copy.description ? <Text style={styles.subtitle}>{copy.description}</Text> : null}
           </View>
 
@@ -324,7 +449,9 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <View style={styles.fieldWrap}>
                 <MaterialCommunityIcons name="account-outline" size={18} color={AUTH_MUTED} style={styles.fieldIcon} />
                 <TextInput
-                  testID="auth-username"
+                  testID={ios && editingAuthField === 'username' ? 'auth-username-editing' : 'auth-username'}
+                  onFocus={ios ? () => setEditingAuthField('username') : undefined}
+                  onBlur={ios ? () => endEditingAuthField('username') : undefined}
                   accessibilityLabel="Username"
                   autoFocus={false}
                   autoCapitalize="none"
@@ -365,14 +492,16 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <View style={styles.fieldWrap}>
                 <MaterialCommunityIcons name="lock-outline" size={18} color={AUTH_MUTED} style={styles.fieldIcon} />
                 <TextInput
-                  testID="auth-password"
+                  testID={ios && editingAuthField === 'password' ? 'auth-password-editing' : 'auth-password'}
+                  onFocus={ios ? () => setEditingAuthField('password') : undefined}
+                  onBlur={ios ? () => endEditingAuthField('password') : undefined}
                   accessibilityLabel="Password"
                   autoCapitalize="none"
                   autoCorrect={false}
                   autoComplete={isSignup ? 'new-password' : 'current-password'}
                   textContentType={isSignup ? 'newPassword' : 'password'}
                   secureTextEntry={!passwordVisible}
-                  maxLength={128}
+                  maxLength={ACCOUNT_PASSWORD_MAX_LENGTH}
                   returnKeyType="go"
                   onSubmitEditing={() => { if (!busy) void submit(); }}
                   value={password}
@@ -411,7 +540,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 </View>
               ) : (
                 <>
-                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. Password: at least 8 characters.</Text>
+                  <Text style={styles.requirements}>Username: 3–20 letters, numbers or underscores. {NEW_ACCOUNT_PASSWORD_MESSAGE}</Text>
                   <View style={styles.termsRow}>
                     <Pressable
                       accessibilityRole="checkbox"
@@ -448,6 +577,11 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                 {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>{isSignup ? BRAND_COPY.createAccount : BRAND_COPY.signIn}</Text>}
               </Pressable>
 
+              {passkeysEnabled && mode === 'login' && <Pressable accessibilityRole="button" disabled={busy}
+                accessibilityState={{ disabled: busy }} onPress={() => void submitPasskey()}
+                style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
+                <Text style={styles.createAccountText}>Sign in with a passkey</Text>
+              </Pressable>}
               <AppleAuthButton purpose={isSignup ? 'signup' : 'login'} enabled={appleEnabled} busy={busy} onPress={() => void submitApple()} />
 
               {isSignup ? (
@@ -509,8 +643,10 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   accessibilityLabel="New password"
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
                   secureTextEntry={!passwordVisible}
-                  maxLength={128}
+                  maxLength={ACCOUNT_PASSWORD_MAX_LENGTH}
                   value={password}
                   onChangeText={setPassword}
                   placeholder="New password"
@@ -526,6 +662,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   <MaterialCommunityIcons name={passwordVisible ? 'eye-off-outline' : 'eye-outline'} size={18} color={AUTH_MUTED} />
                 </Pressable>
               </View>
+              <Text style={styles.requirements}>{NEW_ACCOUNT_PASSWORD_MESSAGE}</Text>
               {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
                 {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Reset password</Text>}
@@ -541,10 +678,10 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
 }
 
 /** The branded start-up screen, also laid over the map until it is ready (LaunchCover). */
-export function AuthSplash(): React.JSX.Element {
+export function AuthSplash({ testID }: { testID?: string }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   return (
-    <ImageBackground source={AUTH_HERO_IMAGE} style={styles.splash} imageStyle={styles.backgroundImage}>
+    <ImageBackground source={AUTH_HERO_IMAGE} style={styles.splash} imageStyle={styles.backgroundImage} testID={testID}>
       <StatusBar barStyle="light-content" />
       <View style={styles.splashShade} />
       <View style={[styles.splashCenter, { paddingTop: insets.top + 70 }]}>
@@ -659,8 +796,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       try {
         let stored: string | null;
         try {
-          stored = await SecureStore.getItemAsync(KEY);
-        } catch {
+          stored = await withNativeDeadline(SecureStore.getItemAsync(KEY), STARTUP_STORAGE_DEADLINE_MS);
+        } catch (error) {
+          if (error instanceof StartupDeadlineError) {
+            // A slow bridge is not an unreadable or expired credential.
+            if (!cancelled) setRestoreError('We couldn’t load your saved session. Retry or sign in again.');
+            return;
+          }
           // Unreadable, not unreachable: on Android, clearing app data can
           // leave a value the keystore can no longer decrypt. There is no
           // session to restore, so start signed out without an error.
@@ -684,9 +826,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
           throw new Error('Stored account identity didn’t match the server.');
         }
         const refreshed = { ...cached, emailVerified: me.emailVerified, termsAccepted: me.termsAccepted ?? true };
+        if (cancelled) return;
         if (me.termsVersion) setTermsVersion(me.termsVersion);
-        await savedSession(() => SecureStore.setItemAsync(KEY, JSON.stringify(refreshed)));
-        if (!cancelled) setSession(refreshed);
+        if (refreshed.emailVerified !== cached.emailVerified || refreshed.termsAccepted !== cached.termsAccepted) {
+          // Only refresh changed flags. The server already validated this
+          // session; native storage should not delay the map again.
+          void savedSession(() => SecureStore.setItemAsync(KEY, JSON.stringify(refreshed)));
+        }
+        setSession(refreshed);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           // A definite server-side revocation expires this device's account,
@@ -746,7 +893,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       expired = true;
       setSignedOutNotice(SESSION_ENDED_NOTICE);
       void clearLocalSession(session.token);
-    });
+    }, Platform.OS === 'ios' ? getNativeMapKitPlaces() : undefined);
     return {
       riderId: session.riderId,
       emailVerified: session.emailVerified,
@@ -761,6 +908,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       },
     };
   }, [session, clearLocalSession]);
+
+  // Cold launches validate saved credentials above. A password reset can also
+  // return to an app that is still running; explicitly check that same session.
+  React.useEffect(() => {
+    if (!value) return;
+    const checkReturnLink = createSignInReturnCheck(() => value.client.getMe());
+    const subscription = Linking.addEventListener('url', ({ url }) => void checkReturnLink(url));
+    return () => subscription.remove();
+  }, [value]);
 
   // After an offline launch, keep asking the server about the saved session,
   // backing off like the friends feed, until it answers. A 401 signs out via
@@ -799,7 +955,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     return () => { stopped = true; if (timer) clearTimeout(timer); };
   }, [value, session, unverified, clearLocalSession]);
 
-  if (loading) return <AuthSplash />;
+  if (loading) return <AuthSplash testID="startup-auth-splash" />;
   if (value && session?.termsAccepted === false) {
     return (
       <TermsAgreementScreen

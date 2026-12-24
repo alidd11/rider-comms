@@ -1,5 +1,7 @@
 # Premium Rider Cockpit — Menu-first product refinement
 
+> Historical design notes. The Ride Safe control described here was removed from the coordinated native release candidate.
+
 Date: 23 November 2026  
 Branch: `feat/premium-cockpit-menu-hub-20261123`  
 Scope: **Menu only** in this PR. PWA and native must remain one product.
