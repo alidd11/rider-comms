@@ -107,92 +107,95 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
         </ImageBackground>}
 
         <View style={ios ? styles.iosRideBody : styles.joinBody}>
-          <View style={styles.card}>
-            {ios ? null : <Text style={styles.cardKicker}>01 / JOIN</Text>}
-            <Text style={styles.cardTitle} accessibilityRole="header">Join a ride</Text>
-            <Text style={styles.cardBody}>Enter the six-character code from your host.</Text>
-            <Pressable
-              style={[styles.codeSlots, codeFocused && styles.codeSlotsFocused, error && styles.codeSlotsError]}
-              onPress={() => codeInputRef.current?.focus()}
-              accessibilityRole="button"
-              accessibilityLabel={`Invite code, ${code.length} of 6 characters entered`}
-              accessibilityHint="Opens the keyboard to enter or paste the six-character code"
-            >
-              {Array.from({ length: 6 }, (_, index) => (
-                <View
-                  key={index}
-                  style={[
-                    styles.codeSlot,
-                    index === 3 && styles.codeSlotGroupGap,
-                    codeFocused && index === code.length && styles.codeSlotActive,
-                  ]}
-                >
-                  <Text style={[styles.codeSlotText, !code[index] && styles.codeSlotEmpty]}>{code[index] ?? '·'}</Text>
-                </View>
-              ))}
-              {/* One real field over the boxes: typing, pasting a whole code
-                  or a whole invite message all land here. No maxLength, so a
-                  pasted "ABC 234" isn't cut short before it is cleaned up. */}
-              <TextInput
-                ref={codeInputRef}
-                style={styles.codeInputOverlay}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                autoComplete="off"
-                keyboardType="ascii-capable"
-                returnKeyType="go"
-                value={code}
-                onFocus={() => setCodeFocused(true)}
-                onBlur={() => setCodeFocused(false)}
-                onChangeText={(text) => {
-                  setCode(normalizeRideCodeInput(text));
-                  if (error) setError(null);
-                }}
-                onSubmitEditing={() => { if (canSubmit) void handleJoin(); }}
-                accessibilityLabel="Ride invite code"
-                accessibilityHint="Enter or paste the six-character code from the ride host"
-              />
-            </Pressable>
-            {error ? (
-              <RiderStatusBanner tone="error" message={error} />
-            ) : null}
-            {ios ? <RideLocationChoice value={shareOnJoin} onChange={setShareOnJoin} disabled={loading} /> : null}
-            <Pressable accessibilityRole="button"
-              accessibilityLabel={loading ? 'Joining ride' : 'Join ride'}
-              accessibilityHint={complete ? undefined : 'Enter all six characters of the code first'}
-              accessibilityState={{ disabled: !canSubmit, busy: loading }}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                !complete && !loading && styles.primaryButtonDisabled,
-                pressed && canSubmit && styles.primaryButtonPressed,
-              ]}
-              onPress={() => void handleJoin()}
-              disabled={!canSubmit}
-            >
-              {loading ? (
-                <View style={styles.buttonBusy}>
-                  <ActivityIndicator color={colors.accentText} />
-                  <Text style={styles.primaryButtonText}>Joining…</Text>
-                </View>
-              ) : (
-                <Text style={[styles.primaryButtonText, !complete && styles.primaryButtonTextDisabled]}>Join ride</Text>
-              )}
-            </Pressable>
-          </View>
+          <View style={ios ? styles.iosJoinHostCard : styles.joinHostStack}>
+            <View style={ios ? styles.iosJoinSection : styles.card}>
+              {ios ? null : <Text style={styles.cardKicker}>01 / JOIN</Text>}
+              <Text style={styles.cardTitle} accessibilityRole="header">Join a ride</Text>
+              <Text style={styles.cardBody}>Enter the six-character code from your host.</Text>
+              <Pressable
+                style={[styles.codeSlots, codeFocused && styles.codeSlotsFocused, error && styles.codeSlotsError]}
+                onPress={() => codeInputRef.current?.focus()}
+                accessibilityRole="button"
+                accessibilityLabel={`Invite code, ${code.length} of 6 characters entered`}
+                accessibilityHint="Opens the keyboard to enter or paste the six-character code"
+              >
+                {Array.from({ length: 6 }, (_, index) => (
+                  <View
+                    key={index}
+                    style={[
+                      styles.codeSlot,
+                      index === 3 && styles.codeSlotGroupGap,
+                      codeFocused && index === code.length && styles.codeSlotActive,
+                    ]}
+                  >
+                    <Text style={[styles.codeSlotText, !code[index] && styles.codeSlotEmpty]}>{code[index] ?? '·'}</Text>
+                  </View>
+                ))}
+                {/* One real field over the boxes: typing, pasting a whole code
+                    or a whole invite message all land here. No maxLength, so a
+                    pasted "ABC 234" isn't cut short before it is cleaned up. */}
+                <TextInput
+                  ref={codeInputRef}
+                  style={styles.codeInputOverlay}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  keyboardType="ascii-capable"
+                  returnKeyType="go"
+                  value={code}
+                  onFocus={() => setCodeFocused(true)}
+                  onBlur={() => setCodeFocused(false)}
+                  onChangeText={(text) => {
+                    setCode(normalizeRideCodeInput(text));
+                    if (error) setError(null);
+                  }}
+                  onSubmitEditing={() => { if (canSubmit) void handleJoin(); }}
+                  accessibilityLabel="Ride invite code"
+                  accessibilityHint="Enter or paste the six-character code from the ride host"
+                />
+              </Pressable>
+              {error ? (
+                <RiderStatusBanner tone="error" message={error} />
+              ) : null}
+              {ios ? <RideLocationChoice value={shareOnJoin} onChange={setShareOnJoin} disabled={loading} /> : null}
+              <Pressable accessibilityRole="button"
+                accessibilityLabel={loading ? 'Joining ride' : 'Join ride'}
+                accessibilityHint={complete ? undefined : 'Enter all six characters of the code first'}
+                accessibilityState={{ disabled: !canSubmit, busy: loading }}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  !complete && !loading && styles.primaryButtonDisabled,
+                  pressed && canSubmit && styles.primaryButtonPressed,
+                ]}
+                onPress={() => void handleJoin()}
+                disabled={!canSubmit}
+              >
+                {loading ? (
+                  <View style={styles.buttonBusy}>
+                    <ActivityIndicator color={colors.accentText} />
+                    <Text style={styles.primaryButtonText}>Joining…</Text>
+                  </View>
+                ) : (
+                  <Text style={[styles.primaryButtonText, !complete && styles.primaryButtonTextDisabled]}>Join ride</Text>
+                )}
+              </Pressable>
+            </View>
 
-          <View style={styles.card}>
-            {ios ? null : <Text style={styles.cardKicker}>02 / HOST</Text>}
-            <Text style={styles.cardTitle} accessibilityRole="header">{ios ? 'Host a ride' : 'Start a ride'}</Text>
-            {ios ? null : <Text style={styles.cardBody}>Create a group and invite your friends with a code.</Text>}
-            <Pressable accessibilityRole="button"
-              accessibilityLabel="Start a ride"
-              accessibilityHint="Create a private ride and invite your friends"
-              onPress={() => navigation.navigate('CreateRide')}
-              style={({ pressed }) => [styles.primaryButton, styles.buttonWithIcon, pressed && styles.primaryButtonPressed]}
-            >
-              <Ionicons name="add-circle-outline" size={20} color={colors.accentText} />
-              <Text style={styles.primaryButtonText}>Start a ride</Text>
-            </Pressable>
+            <View style={ios ? [styles.iosJoinSection, styles.iosHostSection] : styles.card}>
+              {ios ? null : <Text style={styles.cardKicker}>02 / HOST</Text>}
+              <Text style={styles.cardTitle} accessibilityRole="header">{ios ? 'Host a ride' : 'Start a ride'}</Text>
+              {ios ? null : <Text style={styles.cardBody}>Create a group and invite your friends with a code.</Text>}
+              <Pressable accessibilityRole="button"
+                accessibilityLabel="Start a ride"
+                accessibilityHint="Create a private ride and invite your friends"
+                onPress={() => navigation.navigate('CreateRide')}
+                style={({ pressed }) => [styles.primaryButton, styles.buttonWithIcon, pressed && styles.primaryButtonPressed]}
+              >
+                <Ionicons name="add-circle-outline" size={20} color={colors.accentText} />
+                <Text style={styles.primaryButtonText}>Start a ride</Text>
+              </Pressable>
+            </View>
+
           </View>
 
           <RecentRides />
@@ -414,6 +417,10 @@ const styles = StyleSheet.create({
   joinScroll: { flexGrow: 1, backgroundColor: colors.background },
   joinBody: { gap: spacing.md, paddingHorizontal: 20, paddingTop: spacing.md },
   iosRideBody: { gap: spacing.md, paddingTop: spacing.md, paddingHorizontal: spacing.lg },
+  joinHostStack: { gap: spacing.md },
+  iosJoinHostCard: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, overflow: 'hidden' },
+  iosJoinSection: { gap: spacing.sm, padding: spacing.md },
+  iosHostSection: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   activeScroll: { flex: 1, backgroundColor: colors.background },
   activePanel: { flexGrow: 1 },
   form: { flexGrow: 1, gap: spacing.md, paddingTop: spacing.sm, paddingHorizontal: spacing.lg },

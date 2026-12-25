@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 import { DarkTheme, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import type { NavigatorScreenParams } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -164,6 +164,7 @@ export function AppNavigator(): React.JSX.Element {
               <AppNavigationContainer navigationRef={navigationRef} theme={navigationTheme}>
                 <Stack.Navigator
                   screenOptions={{
+                    ...(Platform.OS === 'ios' ? { statusBarStyle: 'auto' as const } : {}),
                     headerStyle: { backgroundColor: colors.surface },
                     headerTitleStyle: { color: colors.textPrimary },
                     headerTintColor: colors.accent,

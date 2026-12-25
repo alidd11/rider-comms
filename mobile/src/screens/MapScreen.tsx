@@ -11,7 +11,7 @@
 // and matches the PWA's tab-owned interaction model.
 import * as React from 'react';
 import { ROAD_REPORT_HINT, ROAD_REPORT_LABEL, RoadHazardIcon } from '../components/RoadHazardIcon';
-import { AccessibilityInfo, ActivityIndicator, BackHandler, Platform, View, Text, Pressable, Alert, Linking, Share, StatusBar, StyleSheet, useColorScheme, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, Platform, View, Text, Pressable, Alert, Linking, Share, StyleSheet, useColorScheme, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -59,6 +59,7 @@ import { useMovementSafety } from '../safety/MovementSafetyContext';
 import { useVoiceMute } from '../voice/VoiceMuteContext';
 import { useDarkOutside } from './useDarkOutside';
 import { NavigationRouteOverlay } from './NavigationRouteOverlay';
+import { useIosMapStatusBar } from './useIosMapStatusBar';
 import { useMapActionIssues } from './useMapActionIssues';
 import { MapControlGlow, MapHeaderEdgeGlow, MapHeaderWarning, MAP_HEADER_BUTTON_SIZE, mapNoticeColor, selectMapNoticeTone, type MapNoticeTone } from './MapHeaderWarning';
 import { MapSelfRiderCard, useMapSelfRiderCard } from './MapSelfRiderCard';
@@ -1093,6 +1094,7 @@ export function MapScreen(): React.JSX.Element {
   // measured height already includes that inset, so don't add it to the rail.
   const iosTripBottomPadding = Math.max(insets.bottom, spacing.xs);
   const iosGuidance = Boolean(activeRoute && currentNavigationStep);
+  useIosMapStatusBar(rootNavigation, mapFocused, mapChromeNight, iosGuidance);
   const locatePending = iosGuidance ? guidanceRecentre.pending : browseRecentre.pending;
   const showIosGuidanceNotice = Platform.OS === 'ios' && iosGuidance && mapFocused;
   const navigationControlNotice = !showIosGuidanceNotice ? null : selectNavigationMapControlNotice(
@@ -1115,7 +1117,6 @@ export function MapScreen(): React.JSX.Element {
   return (
     <NavigationNightContext.Provider value={mapChromeNight}>
     <View style={styles.container}>
-      {mapFocused && mapChromeNight && !(activeRoute && currentNavigationStep) ? <StatusBar barStyle="light-content" /> : null}
       {segment === 'public' ? (
         <View style={styles.mapFill}>
           <MapView
@@ -1742,7 +1743,6 @@ export function MapScreen(): React.JSX.Element {
 
       {activeRoute && currentNavigationStep && (
         <NavigationNightContext.Provider value={mapChromeNight || (darkOutside && colorScheme !== 'dark')}>
-          {Platform.OS === 'ios' && mapFocused ? <StatusBar barStyle="light-content" /> : null}
           <NavigationBanner
             top={insets.top + spacing.sm}
             topSafeInset={Platform.OS === 'ios' ? insets.top : undefined}

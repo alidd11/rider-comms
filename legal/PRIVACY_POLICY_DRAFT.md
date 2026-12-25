@@ -140,8 +140,9 @@ Summary of our retention schedule:
   request deletion.
 - Depending on where you live, you may have rights to access, correct,
   export, restrict or object to processing of your data, and to complain to
-  your data protection authority ([e.g. ICO in the UK]). Contact [support
-  email] and we'll respond within [30 days / the legal deadline].
+  your data protection authority ([e.g. ICO in the UK]). Contact
+  [BTS Labs support](https://btslabs.co.uk/support/#help-contact-title) and
+  we'll respond within [30 days / the legal deadline].
 
 ## Safety and moderation
 

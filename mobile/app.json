@@ -80,6 +80,7 @@
       "buildNumber": "1",
       "supportsTablet": false,
       "infoPlist": {
+        "UIViewControllerBasedStatusBarAppearance": true,
         "NSAppleMusicUsageDescription": "Rider Comms can show what’s playing and let you play library playlists, pause or skip tracks while parked.",
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
         "NSLocationWhenInUseUsageDescription": "Rider Comms uses your location to show your position on the map and continue directions on an active route with the screen locked. Group sharing and Nearby matching are opt-in.",

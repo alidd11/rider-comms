@@ -30,8 +30,8 @@ a guarantee, which is why reporting matters.
 
 ## Ride safely
 
-- Don't look at or touch your phone while moving. Rider Comms locks
-  distracting controls when it detects you're riding.
+- Don't look at or touch your phone while moving. Stop somewhere safe before
+  using the app.
 - Use hands-free voice only, with equipment that's legal where you ride.
 - Hazard reports and routes can be wrong. The road, signs and the law always
   come first.

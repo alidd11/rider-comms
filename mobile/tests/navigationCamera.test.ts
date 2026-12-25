@@ -4,6 +4,7 @@ import {
   combineNavigationCameraPaths,
   navigationCameraAltitudeMeters,
   navigationCameraProfile,
+  navigationCameraZoomForDock,
   navigationCentreAheadMeters,
   nextNavigationCameraCorrection,
   offsetAlongHeading,
@@ -11,6 +12,19 @@ import {
 } from '../src/navigationCamera.ts';
 
 describe('adaptive navigation camera', () => {
+  it('widens the iPhone expanded dock framing with a bounded scale and restores normal collapsed framing', () => {
+    const frame = { zoom: 18.8, viewportHeight: 853, topOcclusion: 168, collapsedDockHeight: 138 };
+    assert.equal(navigationCameraZoomForDock({ ...frame, bottomOcclusion: 110 }), 18.8);
+    const expanded = navigationCameraZoomForDock({ ...frame, bottomOcclusion: 310 });
+    assert.ok(expanded < 18.8 && expanded >= 17.9);
+    // As the clear map shrinks, reserve roughly the same ground span.
+    const collapsedClear = frame.viewportHeight - frame.topOcclusion - frame.collapsedDockHeight;
+    const expandedClear = frame.viewportHeight - frame.topOcclusion - 310;
+    assert.ok(Math.abs(expandedClear * 2 ** (18.8 - expanded) - collapsedClear) < 0.01);
+    assert.ok(Math.abs(navigationCameraZoomForDock({ ...frame, bottomOcclusion: 900 }) - 17.9) < 1e-9);
+    assert.equal(navigationCameraZoomForDock({ ...frame, viewportHeight: 0, bottomOcclusion: 310 }), 18.8);
+  });
+
   it('shows progressively more road as speed rises', () => {
     const stopped = navigationCameraProfile({ speedMps: 0 });
     const city = navigationCameraProfile({ speedMps: 10 });

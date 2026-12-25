@@ -228,6 +228,7 @@ export function ProximityVoice({
   const availablePeers = React.useMemo(() => prunePeerSet(remotePeers, connectedPeers), [remotePeers, connectedPeers]);
   const reportHistory = useRecentVoiceReports(riderId, active, Platform.OS === 'ios' && !activeRide, availablePeers, peerNames);
   const tripPeopleAvailable = active && showTripPeople;
+  const peopleSheetVisible = (peopleOpen && headerDetailsAvailable) || tripPeopleAvailable;
   const reportAvailable = (headerDetailsAvailable || tripPeopleAvailable)
     && (Platform.OS === 'ios' || (active && movementState === 'stationary'));
   const reportAllowed = React.useRef(reportAvailable);
@@ -701,11 +702,11 @@ export function ProximityVoice({
         style={[styles.host, { top: insets.top + 72 }]}
         accessibilityLiveRegion="polite"
       >
-        {!useSharedIssue && (statusHasIssue || !showHeaderDetails) ? voiceStatus : null}
-        {!showHeaderDetails ? speakerStatus : null}
+        {!useSharedIssue && (statusHasIssue || (!showHeaderDetails && !peopleSheetVisible)) ? voiceStatus : null}
+        {!showHeaderDetails && !peopleSheetVisible ? speakerStatus : null}
       </View>
       <VoicePeopleSheet
-        visible={(peopleOpen && headerDetailsAvailable) || tripPeopleAvailable}
+        visible={peopleSheetVisible}
         onClose={() => {
           if (showTripPeople) onCloseTripPeople?.();
           setPeopleOpen(false);

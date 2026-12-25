@@ -428,21 +428,21 @@ export function NavigationTripSummary({
           } : {})}>
           <View style={styles.navigationTripActions}>
             {tripDetails && (!tripDetails.stopEditor && tripDetails.stopLabel && tripDetails.onSkipStop ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Skip the stop at ${tripDetails.stopLabel}`} onPress={() => { setExpanded(false); haptics.select(); tripDetails.onSkipStop?.(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Skip the stop at ${tripDetails.stopLabel}`} onPress={() => { setExpanded(false); haptics.select(); tripDetails.onSkipStop?.(); }} style={({ pressed }) => [styles.navigationTripAction, compactIos && styles.navigationTripActionIos, isNight && night.endButton, pressed && pressedFeedback]}>
                 <RiderActionGlyph action="skip" color={palette.textPrimary} />
                 {!compactIos && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Skip stop</Text>}
               </Pressable>
             ) : !tripDetails.stopEditor || tripDetails.stopEditor.canAdd ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Add stop" onPress={() => { setExpanded(false); tripDetails.onAddStop(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Add stop" onPress={() => { setExpanded(false); tripDetails.onAddStop(); }} style={({ pressed }) => [styles.navigationTripAction, compactIos && styles.navigationTripActionIos, isNight && night.endButton, pressed && pressedFeedback]}>
                 <RiderActionGlyph action="add" color={palette.textPrimary} />
                 {!compactIos && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Add stop</Text>}
               </Pressable>
             ) : null)}
-            {tripDetails ? <Pressable accessibilityRole="button" accessibilityLabel="Share ETA" onPress={tripDetails.onShareEta} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+            {tripDetails ? <Pressable accessibilityRole="button" accessibilityLabel="Share ETA" onPress={tripDetails.onShareEta} style={({ pressed }) => [styles.navigationTripAction, compactIos && styles.navigationTripActionIos, isNight && night.endButton, pressed && pressedFeedback]}>
               <RiderActionGlyph action="share" color={palette.textPrimary} />
               {!compactIos && <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Share ETA</Text>}
             </Pressable> : null}
-            <Pressable accessibilityRole="button" accessibilityLabel={compactIos ? 'End trip' : 'End navigation from trip details'} onPress={() => { haptics.tap(); onEnd(); }} style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={compactIos ? 'End trip' : 'End navigation from trip details'} onPress={() => { haptics.tap(); onEnd(); }} style={({ pressed }) => [styles.navigationTripAction, compactIos && styles.navigationTripActionIos, isNight && night.endButton, pressed && pressedFeedback]}>
               {!compactIos && <RiderActionGlyph action="close" color={palette.danger} />}
               <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, { color: palette.danger }]}>{compactIos ? 'End trip' : 'End'}</Text>
             </Pressable>
@@ -454,7 +454,7 @@ export function NavigationTripSummary({
           ) : null}
           {tripDetails?.onShareRideRoute ? (
             <Pressable accessibilityRole="button" onPress={tripDetails.onShareRideRoute}
-              style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+              style={({ pressed }) => [styles.navigationTripAction, compactIos && styles.navigationTripActionIos, isNight && night.endButton, pressed && pressedFeedback]}>
               <Text style={[styles.navigationTripActionText, { color: palette.textPrimary }]}>Share route with ride</Text>
             </Pressable>
           ) : null}
@@ -462,12 +462,12 @@ export function NavigationTripSummary({
             <View style={[styles.navigationTripActions, { marginTop: spacing.sm }]}>
               <Pressable accessibilityRole="button" accessibilityLabel="Show route overview"
                 onPress={() => { setExpanded(false); iosPanel.onOverview(); }}
-                style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+                style={({ pressed }) => [styles.navigationTripAction, compactIos && styles.navigationTripActionIos, isNight && night.endButton, pressed && pressedFeedback]}>
                 <Ionicons name="map-outline" size={22} color={palette.textPrimary} />
               </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={iosPanel.muted ? 'Unmute navigation guidance' : 'Mute navigation guidance'}
                 accessibilityState={{ selected: iosPanel.muted }} onPress={iosPanel.onToggleMute}
-                style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+                style={({ pressed }) => [styles.navigationTripAction, compactIos && styles.navigationTripActionIos, isNight && night.endButton, pressed && pressedFeedback]}>
                 <Ionicons name={iosPanel.muted ? 'volume-mute' : 'volume-high'} size={22} color={palette.textPrimary} />
               </Pressable>
             </View>
@@ -477,7 +477,7 @@ export function NavigationTripSummary({
             {tripDetails.onOpenNearbyRiders && (
               <Pressable accessibilityRole="button" accessibilityLabel="Nearby riders"
                 onPress={() => { setExpanded(false); tripDetails.onOpenNearbyRiders?.(); }}
-                style={({ pressed }) => [styles.navigationTripAction, isNight && night.endButton, pressed && pressedFeedback]}>
+                style={({ pressed }) => [styles.navigationTripAction, compactIos && [styles.navigationTripActionIos, styles.navigationTripNearbyIos], isNight && night.endButton, pressed && pressedFeedback]}>
                 <NearbyRidersIcon size={20} color={palette.textPrimary} />
                 <Text maxFontSizeMultiplier={GLANCE_TEXT_MAX_SCALE} style={[styles.navigationTripActionText, isNight && night.primaryText]}>Nearby riders</Text>
               </Pressable>

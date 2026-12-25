@@ -19,6 +19,7 @@ type Room = {
 };
 type Sheet = {
   visible: boolean;
+  voiceStatus?: React.ReactNode;
   reportOnly?: boolean;
   peers: ReadonlyMap<string, string>;
   canReport?: (id: string) => boolean;
@@ -333,6 +334,9 @@ test('Trip details opens the report controls without covering the map header and
   await roomConnected('A');
   expect(mockSheet?.visible).toBe(true);
   expect(mockSheet?.canReport?.('A')).toBe(true);
+  // The sheet owns healthy voice status while open, so the dimmed map does not show a duplicate.
+  expect(mockSheet?.voiceStatus).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /tap to mute microphone/i })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Nearby riders and voice controls' })).toBeNull();
   const report = mockSheet!.canReport!;
   await act(async () => { mockSheet?.onClose(); });

@@ -131,6 +131,7 @@ interface Props {
   setNavigationTarget: jest.Mock;
   setSelectedHazardId: jest.Mock;
   navigationBannerHeight?: number;
+  navigationSummaryHeight?: number;
   routeAvoidance?: { highways: boolean; tolls: boolean; ferries: boolean };
 }
 
@@ -167,7 +168,7 @@ async function renderNavigation(overrides: Partial<Props> = {}) {
         SPACING,
         800,
         p.navigationBannerHeight ?? 96,
-        72,
+        p.navigationSummaryHeight ?? 72,
         'km',
         p.currentLocation,
         p.currentLocationAccuracyRef,
@@ -1098,6 +1099,30 @@ test('the camera follows the rider only while following is on', async () => {
   expect(map.animateCamera).toHaveBeenCalledTimes(1);
 });
 
+test.each(['ios', 'android'] as const)('%s adjusts only iPhone following scale to the expanded trip panel without restarting GPS', async (platform) => {
+  jest.replaceProperty(Platform, 'OS', platform);
+  const { props, rerender, result } = await startNavigation({ navigationBannerHeight: 165, navigationSummaryHeight: 110 });
+  const map = props.mapRef.current!;
+  await sendFix(51.50142, -0.1, 0, 0, 5);
+  const collapsed = map.animateCamera.mock.lastCall?.[0];
+  expect(collapsed?.zoom).toBeDefined();
+  const watchCount = mockWatchNavigationLocation.mock.calls.length;
+  await rerender({ ...props, navigationSummaryHeight: 310 });
+  await sendFix(51.50142, -0.1, 0, 0, 5);
+  const expanded = map.animateCamera.mock.lastCall?.[0];
+  if (platform === 'ios') {
+    expect(expanded?.zoom).toBeLessThan(collapsed?.zoom ?? 0);
+    expect(expanded?.altitude).toBeGreaterThan(collapsed?.altitude ?? 0);
+  } else {
+    expect(expanded?.zoom).toBe(collapsed?.zoom);
+  }
+  expect(mockWatchNavigationLocation).toHaveBeenCalledTimes(watchCount);
+  expect(result.current.navigationPuck?.now.lat).toBeCloseTo(51.50142, 6);
+  await rerender({ ...props, navigationSummaryHeight: 110 });
+  await sendFix(51.50142, -0.1, 0, 0, 5);
+  expect(map.animateCamera.mock.lastCall?.[0].zoom).toBeCloseTo(collapsed?.zoom ?? 0, 6);
+});
+
 test('uses setCamera instead of animating when reduce motion is on', async () => {
   const { props } = await startNavigation({ reduceMotionEnabled: true });
   const map = props.mapRef.current!;
@@ -1315,6 +1340,32 @@ test.each([0, -1])('iPhone uses the actual fix without an assumed route heading 
   expect(moving.glideMs).toBe(1000);
   expect(moving.routeGlide?.(0)).toEqual(moving.now);
   expect(moving.routeGlide?.(1)).toEqual(moving.target);
+});
+
+test.each([0, -1, null])('iPhone keeps the displayed route and traffic at the last confirmed moving progress when speed is %s', async (speed) => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const route: InAppNavigationRoute = { ...ROUTE, traffic: [{ speed: 'slow', startIndex: 0, endIndex: ROUTE.coordinates.length - 1 }] };
+  const { result } = await startNavigation({ client: { getDrivingRoute: jest.fn(async () => route) } });
+  const raw = { lat: 51.5005, lon: -0.09988 };
+  await sendFix(raw.lat, raw.lon, speed, 90, 5);
+  expect(result.current.navigationPuck).toEqual({ now: raw, target: raw, glideMs: 0, coneDegrees: null });
+  expect(result.current.navigationRouteLine).toEqual(ROUTE.coordinates);
+  expect(result.current.navigationTrafficLines[0]?.coordinates).toEqual(ROUTE.coordinates);
+
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  await sendFix(51.5006, -0.1, 8, 0, 5);
+  const confirmed = result.current.navigationRouteLine;
+  const confirmedTraffic = result.current.navigationTrafficLines[0]?.coordinates;
+  expect(confirmed?.[0]?.lat).toBeGreaterThan(51.5);
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  await sendFix(51.5008, -0.09988, speed, 90, 5);
+  expect(result.current.navigationRouteLine).toEqual(confirmed);
+  expect(result.current.navigationTrafficLines[0]?.coordinates).toEqual(confirmedTraffic);
+
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  await sendFix(51.5009, -0.1, 8, 0, 5);
+  expect(result.current.navigationRouteLine?.[0]?.lat).toBeGreaterThan(confirmed?.[0]?.lat ?? 0);
+  expect(result.current.navigationTrafficLines[0]?.coordinates[0]).toEqual(result.current.navigationRouteLine?.[0]);
 });
 
 /** A short scenic itinerary that follows the same synthetic road as ROUTE. */
