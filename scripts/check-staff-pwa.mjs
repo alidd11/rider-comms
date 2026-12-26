@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 
 const root = new URL('../docs/', import.meta.url);
 const load = (path) => readFile(new URL(path, root), 'utf8');
-const [manifestText, html, worker, riderWorker, adminJs, buildScript, adminHtml] = await Promise.all([
+const [manifestText, html, worker, adminJs, buildScript, adminHtml] = await Promise.all([
   load('staff/manifest.json'), load('staff/index.html'), load('staff/sw.js'),
-  load('rider-web-retirement-sw.js'), load('admin.js'),
+  load('admin.js'),
   readFile(new URL('./build-pwa.mjs', import.meta.url), 'utf8'),
   load('admin.html'),
 ]);
@@ -52,8 +52,6 @@ assert.match(worker, /request\.method !== 'GET'/);
 assert.match(worker, /requestUrl|url\.origin !== self\.location\.origin/);
 assert.match(worker, /key\.startsWith\(PREFIX\)/);
 assert.doesNotMatch(worker, /auth\/login|auth\/staff-login|localStorage|Authorization/);
-assert.match(riderWorker, /startsWith\('rider-comms-pwa-v'\)/);
-assert.doesNotMatch(riderWorker, /addEventListener\(['"]fetch|rider-comms-staff|caches\.open/);
 assert.match(buildScript, /resolve\(source, 'staff'\)/);
 assert.match(buildScript, /rider-comms-staff-v/);
 console.log('Staff PWA install, CSP, safe updates, session and cache isolation contracts valid');

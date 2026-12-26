@@ -23,7 +23,7 @@ The client checks `GET /admin/me` before persisting its bearer token under `ride
 The existing `/admin` and `/moderation` endpoints still enforce current staff roles and recent reauthentication for sensitive actions. Staff removal, account suspension and session revocation remain server-controlled. No staff account or role is created at installation.
 
 ## Offline and deployment safety
-The Staff worker caches **only static, public shell assets** and handles its own `/staff/` navigations. It never caches API responses, token storage, rider records, audit logs, sensitive report details or cross-origin traffic. Offline mode can render the shell, but cannot display authenticated data without a current backend response. The rider retirement worker does not evict the Staff worker's cache or claim Staff navigations.
+The Staff worker caches **only static, public shell assets** and handles its own `/staff/` navigations. It never caches API responses, token storage, rider records, audit logs, sensitive report details or cross-origin traffic. Offline mode can render the shell, but cannot display authenticated data without a current backend response. The retired Rider worker is no longer built or served; Staff keeps an independent cache namespace.
 
 The repository rehearsal build versions the worker cache when shell files change, and lint runs `scripts/check-staff-pwa.mjs`. For an actual branded release, validate the authoritative site source and deployed asset/cache revision together. `staff/index.html` keeps a restrictive CSP with explicit `worker-src 'self'` and `manifest-src 'self'`.
 

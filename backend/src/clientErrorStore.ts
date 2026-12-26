@@ -67,19 +67,33 @@ export class ClientErrorStore {
   async record(report: ClientErrorReport, now = Date.now()): Promise<boolean> {
     await ensureMigrated();
     const fingerprint = clientErrorFingerprint(report);
+    // A report may wait on another transaction. Keep observation times
+    // monotonic even when the database receives them out of order.
     return withTransaction(async (client) => {
       const updated = await client.query(
         `UPDATE client_error_groups
-            SET last_seen = $2, sample_stack = CASE WHEN $3 <> '' THEN $3 ELSE sample_stack END
+            SET first_seen = LEAST(first_seen, $2),
+                last_seen = GREATEST(last_seen, $2),
+                sample_stack = CASE WHEN $3 <> '' AND $2 >= last_seen THEN $3 ELSE sample_stack END
           WHERE fingerprint = $1`,
         [fingerprint, now, report.stack],
       );
       if (updated.rowCount === 0) {
+        // Serialize admission of new groups across backend replicas; existing
+        // groups take the fast path above. A concurrent first report may
+        // have created this fingerprint while we waited, even at capacity.
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('client-error-group-cap-v1', 0))");
         const inserted = await client.query(
           `INSERT INTO client_error_groups (fingerprint, platform, app_version, context, message, sample_stack, first_seen, last_seen)
            SELECT $1, $2, $3, $4, $5, $6, $7, $7
-            WHERE (SELECT count(*) FROM client_error_groups) < $8
-           ON CONFLICT (fingerprint) DO UPDATE SET last_seen = EXCLUDED.last_seen`,
+            WHERE EXISTS (SELECT 1 FROM client_error_groups WHERE fingerprint = $1)
+               OR (SELECT count(*) FROM client_error_groups) < $8
+           ON CONFLICT (fingerprint) DO UPDATE
+             SET first_seen = LEAST(client_error_groups.first_seen, EXCLUDED.first_seen),
+                 last_seen = GREATEST(client_error_groups.last_seen, EXCLUDED.last_seen),
+                 sample_stack = CASE
+                   WHEN EXCLUDED.sample_stack <> '' AND EXCLUDED.last_seen >= client_error_groups.last_seen
+                   THEN EXCLUDED.sample_stack ELSE client_error_groups.sample_stack END`,
           [fingerprint, report.platform, report.appVersion, report.context, report.message, report.stack, now, MAX_CLIENT_ERROR_GROUPS],
         );
         if (inserted.rowCount === 0) return false;

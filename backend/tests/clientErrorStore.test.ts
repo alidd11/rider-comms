@@ -71,6 +71,18 @@ describe('ClientErrorStore', { skip: !hasDatabase && 'DATABASE_URL not set; skip
     assert.deepEqual(days.rows.map((r) => r.day), [epochDay(NOW - 2 * DAY), epochDay(NOW - DAY), epochDay(NOW)]);
   });
 
+  it('counts delayed reports without moving the latest observation or stack backwards', async () => {
+    const store = new ClientErrorStore();
+    await store.record(report({ stack: 'at Latest' }), NOW);
+    await store.record(report({ stack: 'at Earlier', fatal: true }), NOW - DAY);
+    const summary = await store.summary(7, NOW);
+    assert.equal(summary.totals.reports, 2);
+    assert.equal(summary.totals.fatal, 1);
+    assert.equal(summary.groups[0]!.firstSeen, NOW - DAY);
+    assert.equal(summary.groups[0]!.lastSeen, NOW);
+    assert.equal(summary.groups[0]!.sampleStack, 'at Latest');
+  });
+
   it('stops storing new kinds of crash past the cap but keeps counting known ones', async () => {
     const store = new ClientErrorStore();
     await store.record(report(), NOW);
@@ -86,6 +98,53 @@ describe('ClientErrorStore', { skip: !hasDatabase && 'DATABASE_URL not set; skip
     assert.equal(summary.groupsFull, true);
     assert.equal(summary.groups[0]!.reports, 2);
     assert.equal(summary.groups.some((g) => g.message === 'brand new'), false);
+  });
+
+  it('enforces the group cap even for concurrent distinct first reports', async () => {
+    const store = new ClientErrorStore();
+    await getPool().query(
+      `INSERT INTO client_error_groups (fingerprint, platform, app_version, context, message, sample_stack, first_seen, last_seen)
+       SELECT md5(i::text) || md5((i + 1)::text), 'web', '', '', 'filler ' || i, '', $1, $1
+       FROM generate_series(1, $2) AS i`,
+      [NOW, MAX_CLIENT_ERROR_GROUPS - 1],
+    );
+    const candidates = Array.from({ length: 8 }, (_, i) => report({ message: `new kind ${i}` }));
+    const accepted = await Promise.all(candidates.map((candidate) => store.record(candidate, NOW)));
+    assert.equal(accepted.filter(Boolean).length, 1);
+    const count = await getPool().query<{ n: string }>('SELECT count(*) AS n FROM client_error_groups');
+    assert.equal(Number(count.rows[0]!.n), MAX_CLIENT_ERROR_GROUPS);
+    assert.equal(await store.record(candidates[accepted.indexOf(true)]!, NOW), true);
+    assert.equal((await store.summary(1, NOW)).totals.reports, 2);
+  });
+
+  it('keeps counting simultaneous reports of one new group at the capacity boundary', async () => {
+    const store = new ClientErrorStore();
+    await getPool().query(
+      `INSERT INTO client_error_groups (fingerprint, platform, app_version, context, message, sample_stack, first_seen, last_seen)
+       SELECT md5(i::text) || md5((i + 1)::text), 'web', '', '', 'filler ' || i, '', $1, $1
+       FROM generate_series(1, $2) AS i`,
+      [NOW, MAX_CLIENT_ERROR_GROUPS - 1],
+    );
+    const accepted = await Promise.all(Array.from({ length: 8 }, () => store.record(report(), NOW)));
+    assert.deepEqual(accepted, Array(8).fill(true));
+    const summary = await store.summary(1, NOW);
+    assert.equal(summary.totals.reports, 8);
+    assert.equal(summary.groups.length, 1);
+    assert.equal(summary.groupsFull, true);
+  });
+
+  it('keeps observation bounds and the newest stack across concurrent first reports', async () => {
+    const store = new ClientErrorStore();
+    await Promise.all([
+      store.record(report({ stack: 'at Latest' }), NOW),
+      store.record(report({ stack: 'at Earlier' }), NOW - DAY),
+    ]);
+    const summary = await store.summary(7, NOW);
+    assert.equal(summary.groups.length, 1);
+    assert.equal(summary.groups[0]!.reports, 2);
+    assert.equal(summary.groups[0]!.firstSeen, NOW - DAY);
+    assert.equal(summary.groups[0]!.lastSeen, NOW);
+    assert.equal(summary.groups[0]!.sampleStack, 'at Latest');
   });
 
   it('counts each report once when the first two of a new kind arrive together', async () => {

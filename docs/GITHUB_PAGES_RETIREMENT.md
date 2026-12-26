@@ -1,20 +1,23 @@
-# GitHub Pages cutover checklist
+# GitHub Pages retirement
 
-Rider Comms navigation uses the native `ridercomms://` scheme. GitHub
-Actions CI runs independently of Pages. Retire the Rider Comms Pages project
-without redirects once the remaining dependencies below are cleared. The Pages workflow is manual and only builds main.
-Merging the native release does not publish a new Pages bundle. Verify
-replacement domains and installed native builds before retiring old URLs.
+GitHub Pages was unpublished on 25 December 2026. The publication workflow was
+removed in PR #726. Do not republish the retired Rider browser app, fallback
+URLs, redirects or cache-cleanup workers.
 
-| Dependency | One-time cutover step |
-| --- | --- |
-| Browser Map beta | Ship the iOS and Android builds that remove the Settings launcher. Remove the published preview. The released native Maps remain available. The experimental renderer stays off in the app. |
-| Branded Staff Hub | Confirm the branded shell, assets, worker and API origin work independently of the Pages project. Move any remaining legacy Staff users to fresh sessions and branded Home Screen installs. Retire the legacy `/admin.html` and `/staff/` fallback, then remove the former Staff browser origin from the backend allowlist when no other approved surface uses it. |
-| Legacy caches | Keep the Rider retirement worker at its exact old URL for an agreed migration window. It clears only Rider caches and unregisters itself. If cleaning up the legacy Staff install, use a separate worker at the old Staff scope that clears only those Staff caches on the Pages origin. Remove the cleanup endpoints and disable the project at the end of the window. |
-| Privacy, support and deletion | Update store and public references to their branded destinations before shutdown. Verify the external deletion route alongside native account deletion. Coordinate Social.'s remaining Policy links separately before withdrawing their old documents. |
-| Branded account email | Keep the verified branded reset and verification delivery paths. Previously sent links to the removed Rider web root require reissue. |
-| Operational links and uptime | Verify the active backend and uptime probes use the branded product and privacy URLs. Replace any Pages URL overrides and stale published links before disabling the project. |
+Rider Comms navigation uses the native `ridercomms://` scheme. The branded
+public site, [Support](https://btslabs.co.uk/support/), and
+[Staff Hub](https://staff.btslabs.co.uk/staff/) are independent of Pages.
+Retained repository Staff and public fixtures are for local testing only;
+they do not represent the authoritative branded deployment.
 
-After shutdown, check that old URLs are unavailable and the branded Staff,
-support, legal and recovery paths still work. Keep Pages deployment and
-rollback approval separate from the native build.
+## Verification
+- Old hosted routes must return 404 without a redirect. Older links sent by
+  email must be reissued through the branded recovery and verification flows.
+- The retired browser origin must be denied by the backend. Branded public
+  recovery and Staff origin access controls must still pass.
+- Old offline browser caches may exist on devices that have not cleared them.
+  There is no guarantee that unpublishing removes these device-local copies;
+  do not republish the service worker.
+- Run `npm run build:web` and `npm run test:pages:visual` to verify local
+  regression fixtures. The retired root and root worker must be absent.
+- Verify actual branded deployment assets, auth and uptime independently.
