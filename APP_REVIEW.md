@@ -36,7 +36,7 @@ be verified; one isn't a replacement for the other.
 | Marketing URL (optional) | https://btslabs.co.uk/apps/rider-comms/ |
 | Category | Navigation (primary), Social Networking (secondary) |
 | Price | Proposed free download. Premium and Premium+ are auto-renewing subscriptions with monthly and annual iOS products. Verify the UK catalogue and localized StoreKit prices before submitting; do not advertise a product the store does not return. See `SUBSCRIPTIONS.md`. |
-| Sign-in required | Yes. Give the demo account in Review Notes. |
+| Sign-in required | Yes. Give the demo account in Review Notes. Password sign-in remains available; Sign in with Apple is conditional on the native capability and backend availability. |
 | Encryption export | **Confirm classification before public submission or a new signed upload** (see "Known judgement calls"). The build currently declares `ITSAppUsesNonExemptEncryption: false`. |
 | Content rights | The app shows riders' own content, plus Google and Apple maps under their terms. Route photos are licensed (`ROUTE_IMAGE_LICENSES.md`). |
 
@@ -384,6 +384,19 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
   uncertain classifications with a qualified export adviser; do not
   change the flag just to clear the upload prompt.
   [Apple's export compliance guidance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/).
+
+- **UK operational compliance, separate from store review.** Confirm the
+  service's scope with a qualified UK adviser, including the chat, public
+  Nearby Voice and shared-content features. For in-scope services, retain
+  the required illegal-content risk assessment, children's access assessment
+  and applicable safety-control records. A minimum age in the Terms or a
+  self-declared age is not proof that children cannot access the service.
+  Document the actual moderation, reporting and escalation coverage. Use the
+  [Ofcom compliance guide](https://www.ofcom.org.uk/online-safety/illegal-and-harmful-content/guide-for-services)
+  and [children's access assessment guidance](https://www.ofcom.org.uk/online-safety/illegal-and-harmful-content/childrens-access-assessment-duties-under-the-online-safety-act).
+  Separately verify the data controller's [ICO fee assessment](https://ico.org.uk/for-organisations/data-protection-fee/data-protection-fee-self-assessment/)
+  and retain any applicable registration or exemption record. These are
+  operational checks, not declarations that the requirements are satisfied.
 
 - **Sign-in is required for the whole app.** Apple can ask for
   account-free browsing (5.1.1(v)) when core features don't need an account.

@@ -1,6 +1,6 @@
 # Rider Comms project status
 
-> **For the current state (15 November 2026), start with `HANDOVER.md`.** This file is an older snapshot.
+> **Historical October snapshot.** The PWA and Ride Safe descriptions below are not current product scope. Use live GitHub state and the current release checklist; do not restore retired features or web links on the basis of this document.
 
 > Snapshot: 3 October 2026. This file is a handover/status snapshot, not a substitute for live GitHub state. Before changing code, re-check current `main`, open PRs, their exact HEAD SHAs/checks, and file overlap.
 
