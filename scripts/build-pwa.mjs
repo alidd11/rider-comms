@@ -17,16 +17,13 @@ if (brandedPartnersOnly) {
   process.exit(0);
 }
 
-// Publish only the explicitly retained Staff and public support files.
+// Build only retained Staff and public support fixtures for local rehearsal.
 const publicFiles = brandedStaffOnly ? ['admin.css', 'admin.js'] : [
   'admin.html', 'admin.css', 'admin.js', 'moderation.html',
   'privacy.html', 'terms.html', 'guidelines.html', 'support.html', 'legal.css',
 ];
 await Promise.all(publicFiles.map((file) => cp(resolve(source, file), resolve(destination, file))));
-if (!brandedStaffOnly) {
-  await cp(resolve(source, 'rider-web-retirement-sw.js'), resolve(destination, 'sw.js'));
-}
-// Staff retains an independent worker and manifest during the Pages cutover.
+// The branded Staff shell retains its own worker and manifest.
 await cp(resolve(source, 'staff'), resolve(destination, 'staff'), { recursive: true });
 for (const dir of brandedStaffOnly ? ['icons', 'fonts'] : ['partners', 'icons', 'fonts']) {
   await cp(resolve(source, dir), resolve(destination, dir), { recursive: true });
