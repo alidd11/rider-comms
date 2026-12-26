@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 
-const workflowPaths = ['.github/workflows/ci.yml', '.github/workflows/pages.yml', '.github/workflows/backup.yml', '.github/workflows/uptime.yml', '.github/workflows/native-builds.yml', '.github/workflows/security-isolated.yml', '.github/workflows/update-pr-branches.yml', '.github/workflows/pr-overlap.yml', '.github/workflows/release-apps.yml', '.github/workflows/social-app.yml'];
+const workflowPaths = ['.github/workflows/ci.yml', '.github/workflows/backup.yml', '.github/workflows/uptime.yml', '.github/workflows/native-builds.yml', '.github/workflows/security-isolated.yml', '.github/workflows/update-pr-branches.yml', '.github/workflows/pr-overlap.yml', '.github/workflows/release-apps.yml', '.github/workflows/social-app.yml'];
 // The uptime check only runs curl and gh, so it uses no external actions.
 // Keeping PR branches current only runs gh.
 const actionFreeWorkflows = new Set(['.github/workflows/uptime.yml', '.github/workflows/update-pr-branches.yml']);
@@ -63,12 +63,15 @@ assert.ok(welcomeGate, 'The iOS onboarding wait must have an iOS-only recovery l
 assert.match(welcomeGate, /maxRetries: 2\n {10}commands:/, 'Bound late credential-sheet recovery');
 assert.match(welcomeGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n {16}commands:\n {18}- tapOn: '\^Not Now\(,\.\*\)\?\$'\n {12}- extendedWaitUntil:\n {16}visible:\n {18}id: \^onboarding-get-started\$/,
   'Recheck and dismiss the system prompt before every required welcome assertion');
-const pages = workflows.find(({ path }) => path.endsWith('pages.yml'))?.source ?? '';
-assert.match(pages, /^on:\n {2}workflow_dispatch:\n/m, 'Pages must be manually dispatched after cutover prerequisites are verified');
-assert.doesNotMatch(pages, /^ {2}push:/m, 'A native merge must not automatically publish Pages');
-
-assert.match(pages, /- run: npm ci(?:\n|$)/, 'Pages deployment must install the exact lockfile with npm ci');
-assert.doesNotMatch(pages, /- run: npm install(?:\n|$)/, 'Pages deployment must not mutate dependency resolution');
+// The retired Pages origin must not be republished, even by a renamed workflow.
+const workflowDirectory = new URL('../.github/workflows/', import.meta.url);
+for (const filename of await readdir(workflowDirectory)) {
+  if (!/\.ya?ml$/i.test(filename)) continue;
+  assert.doesNotMatch(filename, /^pages\.ya?ml$/i, 'Retired Pages workflow must stay removed');
+  const content = await readFile(new URL(filename, workflowDirectory), 'utf8');
+  assert.doesNotMatch(content, /actions\/(?:configure-pages|upload-pages-artifact|deploy-pages)@|\bpages\s*:\s*write\b/i,
+    `${filename}: retired GitHub Pages publication is not permitted`);
+}
 
 console.log('Workflow action pins and deterministic installs valid');
 

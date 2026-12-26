@@ -30,7 +30,7 @@ test('branded Rider Comms email buttons verify and reset a disposable account', 
     (email, token) => sendPasswordResetEmail(email, token, { fetchImpl: capture }),
     email => sendPasswordChangedEmail(email, { fetchImpl: capture }),
   );
-  const server = createApp({ authStore, allowedOrigins: ['https://alidd11.github.io'] });
+  const server = createApp({ authStore, allowedOrigins: ['https://trusted-origin.example.test'] });
   server.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');

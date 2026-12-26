@@ -1,4 +1,4 @@
-// Watches the public web app (GitHub Pages) from the backend, which runs
+// Watches the branded public website from the backend, which runs
 // around the clock. The GitHub uptime workflow is scheduled every 10 minutes,
 // but GitHub delays scheduled runs by hours, so it slept through a 20-minute
 // outage on 2026-10-05 when the repository was briefly made private.

@@ -177,7 +177,7 @@ export function accessRequestInformation(): Record<string, unknown> {
       'Subscriptions: checking purchases with the app stores.',
     ],
     categories: 'Account and profile details, friends and blocks, messages, rides and locations you shared, hazard reports, Social posts, reports and moderation records, support cases and staff notes, devices and sign-in history, and subscriptions.',
-    recipients: 'Other riders see only what the app shows them under your settings. Our service providers handle data on our instructions: our hosting provider, LiveKit (voice), Google and Apple (maps), Resend (email), push notification services, GitHub Pages (web hosting) and the app stores. We also disclose data where the law requires it, or to protect someone from serious harm.',
+    recipients: 'Other riders see only what the app shows them under your settings. Our service providers handle data on our instructions: our backend and website hosting providers, LiveKit (voice), Google and Apple (maps), Resend (email), push notification services and the app stores. We also disclose data where the law requires it, or to protect someone from serious harm.',
     internationalTransfers: 'Some providers process data outside the UK, including in the United States, under UK adequacy regulations or the ICO International Data Transfer Addendum. Ask us for the safeguard used for a particular provider.',
     retention: RETENTION_RULES.map((rule) => ({ data: rule.data, keptFor: rule.keptFor })),
     source: 'From you and your devices, from other riders (messages, friend requests, and reports about you), from our staff (notes, cases and moderation decisions), and from the app stores (purchases).',

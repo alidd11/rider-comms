@@ -100,6 +100,8 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     assert.deepEqual(data.supportCasesAboutYou, [{ kind: 'support', status: 'open', created_at: 60, updated_at: 60 }]);
     // Article 15 information that has to come with the copy.
     assert.match(data.yourInformation.complaints as string, /Information Commissioner/);
+    assert.match(data.yourInformation.recipients as string, /backend and website hosting providers/);
+    assert.doesNotMatch(data.yourInformation.recipients as string, /GitHub Pages/i);
     assert.ok((data.yourInformation.retention as Rows).some((rule) => rule.data === 'Direct messages'));
     for (const field of ['purposes', 'recipients', 'source', 'automatedDecisions', 'yourRights', 'internationalTransfers']) assert.ok(data.yourInformation[field], field);
     assert.match(data.aboutThisCopy, /data access request/);
