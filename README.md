@@ -45,7 +45,7 @@ npm run test:pages:visual
 npx expo-doctor mobile
 ```
 
-The Pages browser checks exercise Staff Hub, public pages and the isolated native map preview. Native rider flows have their own Jest and device acceptance checks.
+The local browser checks exercise Staff Hub, public pages and the isolated native map preview. Native rider flows have their own Jest and device acceptance checks.
 
 Run the API:
 
@@ -105,7 +105,7 @@ shutdown drains both HTTP traffic and the PostgreSQL pool.
 
 ### Branded Staff Hub and public website
 
-Use the branded [Staff sign-in](https://btslabs.co.uk/staff/), [Staff Hub](https://staff.btslabs.co.uk/staff/) and [Support](https://btslabs.co.uk/support/). Rider Comms is distributed through the native apps only; the manual legacy Pages workflow is not the release path for these branded sites. Do not dispatch it as part of a native release.
+Use the branded [Staff sign-in](https://btslabs.co.uk/staff/), [Staff Hub](https://staff.btslabs.co.uk/staff/) and [Support](https://btslabs.co.uk/support/). Rider Comms is distributed through the native apps only; the retired legacy Pages origin must not be republished. Deploy branded sites through their own hosting workflow.
 
 The native Expo client uses `react-native-maps`, which can be tested in Expo Go
 without additional native setup. iOS uses Apple Maps by default. A standalone

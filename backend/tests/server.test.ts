@@ -919,7 +919,7 @@ describe('authenticated API', () => {
 });
 
 describe('production HTTP boundary', () => {
-  const allowedOrigin = 'https://alidd11.github.io';
+  const allowedOrigin = 'https://trusted-origin.example.test';
   const logs: ApiRequestLog[] = [];
   let ctx: TestServer;
 
