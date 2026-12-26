@@ -202,6 +202,8 @@
     }
   }
 
+  const MFA_UNAVAILABLE = 'Two-step sign-in is temporarily unavailable. Contact your administrator before trying again.';
+
   async function request(method, path, body, signal) {
     const headers = { Authorization: `Bearer ${session.token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -283,7 +285,8 @@
           submit.disabled = false;
           input.value = '';
           input.focus();
-          error.textContent = failure instanceof ApiError && failure.status === 401 ? 'That code isn’t right, or was already used.'
+          error.textContent = failure instanceof ApiError && failure.code === 'mfa_encryption_unavailable' ? MFA_UNAVAILABLE
+            : failure instanceof ApiError && failure.status === 401 ? 'That code isn’t right, or was already used.'
             : failure instanceof ApiError && failure.status === 429 ? 'Too many tries. Wait a few minutes, then try again.'
             : 'Could not reach the server. Try again.';
         }
@@ -399,7 +402,8 @@
     const alerts = emailAlertsSection();
     const show = (...children) => body.replaceChildren(el('h2', { class: 'card-title', id: 'securityTitle', text: 'Account security' }), ...children, error, alerts, el('div', { class: 'actions' }, [close]));
     const fail = (failure) => {
-      error.textContent = failure instanceof ApiError && failure.status === 401 ? 'That code isn’t right.'
+      error.textContent = failure instanceof ApiError && failure.code === 'mfa_encryption_unavailable' ? MFA_UNAVAILABLE
+        : failure instanceof ApiError && failure.status === 401 ? 'That code isn’t right.'
         : failure instanceof ApiError && failure.code === 'reauth_cancelled' ? 'Your password is needed to change this.'
         : 'Something went wrong. Try again.';
     };
@@ -6490,6 +6494,7 @@
         if (failure instanceof ApiError && failure.status === 429) error.textContent = 'Too many attempts. Try again later.';
         else if (failure instanceof ApiError && failure.code === 'staff_only') error.textContent = 'This account does not have staff access.';
         else if (failure instanceof ApiError && failure.code === 'account_suspended') error.textContent = 'This account is suspended.';
+        else if (failure instanceof ApiError && failure.code === 'mfa_encryption_unavailable') error.textContent = MFA_UNAVAILABLE;
         else if (usePasskey) {
           error.textContent = 'Passkey sign-in didn’t complete. Try again or enter an authenticator or recovery code.';
           submit.disabled = passkey.disabled = false;
