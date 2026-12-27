@@ -71,6 +71,7 @@ export async function exportRiderData(riderId: string, now = Date.now()): Promis
               CASE WHEN from_rider_id = $1 THEN to_rider_id ELSE from_rider_id END AS other_rider_id, text, created_at
        FROM direct_messages WHERE from_rider_id = $1 OR to_rider_id = $1 ORDER BY created_at, seq`,
     ),
+    recentRides: (await one('SELECT entries FROM rider_recent_rides WHERE rider_id = $1'))?.entries ?? [],
     rides: await many(
       `SELECT r.id, r.created_at, r.created_by = $1 AS created_by_you, m.location_sharing_enabled, r.regroup_label, r.regroup_set_at
        FROM rides r JOIN ride_members m ON m.ride_id = r.id AND m.rider_id = $1

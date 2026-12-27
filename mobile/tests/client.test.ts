@@ -638,3 +638,17 @@ it('fetches signed-in hosting allowances and sends only route coordinates for ha
     { endpoint: '/hazards/along-route', method: 'POST', body: { path: [{ lat: 51, lon: -1 }, destination] } },
   ]);
 });
+
+describe('RiderCommsClient recent ride sync', () => {
+  it('sends only the bounded summaries under the authenticated session', async () => {
+    const entries = [{ endedAt: 1_800_000_000_000, durationMs: 120_000, riders: 2, distanceMeters: 1200 }];
+    const client = new RiderCommsClient('https://example.test', fakeFetch((url, init) => {
+      assert.equal(url, 'https://example.test/auth/recent-rides/sync');
+      assert.equal(init.method, 'POST');
+      assert.equal((init.headers as Record<string,string>).Authorization, 'Bearer test-token');
+      assert.deepEqual(JSON.parse(init.body as string), { entries });
+      return { status: 200, body: { entries } };
+    }), 'test-token');
+    assert.deepEqual(await client.syncRecentRides(entries), { entries });
+  });
+});

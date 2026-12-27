@@ -69,6 +69,7 @@ For every row: not used for tracking, and no third-party advertising.
 | User content → Other user content (profile, hideouts, hazard reports) | Yes | App functionality |
 | Purchases → Purchase history | Yes | App functionality |
 | Usage data → Product interaction (last active, first ride, Inbox read state) | Yes | Analytics, app functionality |
+| Usage data → Other usage data (latest ten private ride summaries, no GPS trail or peer identities) | Yes | App functionality |
 | Diagnostics → Crash data | Yes | App functionality |
 | Diagnostics → Other diagnostic data (non-crash error categories) | Yes | App functionality |
 | Identifiers → Device ID (push routing) | Yes | App functionality |
@@ -421,3 +422,14 @@ stale/signed-out sessions and Share/Hide My Email without leaking a token.
 Verify the same rider ID, ride history and Store entitlement after switching
 sign-in methods, before enabling this path. Staff sign-in and passkeys are
 separate and unchanged.
+
+
+### Account Recent Rides release gate
+
+The latest ten completed/saved ride summaries sync to the rider's own account. Only the end date/time,
+duration, distance if recorded, rider count and kind are stored; no coordinates, route names,
+GPS trails or other riders' identities. The release flag `RIDER_RECENT_RIDES_SYNC_ENABLED` stays
+off until the branded privacy notice and App Store privacy label disclose linked Other Usage Data,
+used for App Functionality, not tracking. Test on two signed devices (same account), on a second
+account, after an offline ride/reconnect, and after data export/account deletion with a spare account.
+Do not mistake a local cached list for verified server history.

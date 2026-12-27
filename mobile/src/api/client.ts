@@ -16,6 +16,7 @@ import type {
   Hideout,
   ProfileUpdate,
   RiderProfile,
+  RideHistoryEntry,
   RoadType,
   ScenicRoute,
   SocialEventPage,
@@ -241,6 +242,9 @@ export class RiderCommsClient {
   getBilling(): Promise<NativeBillingStatus> { return this.request('GET', '/billing'); }
   /** The store can be slow to answer the server, so this waits longer. */
   verifyPurchase(request: VerifyPurchaseRequest): Promise<NativeBillingStatus> { return this.request('POST', '/billing/verify', request, 20_000); }
+  syncRecentRides(entries: readonly RideHistoryEntry[], signal?: AbortSignal): Promise<unknown> {
+    return this.request('POST', '/auth/recent-rides/sync', { entries }, 10_000, signal);
+  }
   getRideHostAllowance(signal?: AbortSignal): Promise<unknown> {
     return this.request('GET', '/rides/hosting-allowance', undefined, 6_000, signal);
   }

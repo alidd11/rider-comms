@@ -15,8 +15,7 @@ import { menuChrome } from '../components/menuChrome';
 import { NearbyRidersIcon } from '../components/NearbyRidersIcon';
 import { RiderProfileIdentity } from '../components/RiderProfileIdentity';
 
-/** The rider's last few finished rides, kept on this device (PWA:
- * #recentRides on the Ride screen). Nothing shows until there's one. */
+/** The rider's latest ten finished rides, cached locally and synced to their account. Nothing shows until there's one. */
 export function RecentRides(): React.JSX.Element | null {
   const { riderId } = useAuth();
   const { unitSystem } = useSettings();
@@ -36,7 +35,7 @@ export function RecentRides(): React.JSX.Element | null {
 }
 
 
-/** Profile and on-device history share a destination from the iPhone menu. */
+/** Profile and account history share a destination from the iPhone menu. */
 export function RideHistoryScreen({ navigation, route }: NativeStackScreenProps<RootStackParamList, 'RideHistory'>): React.JSX.Element {
   const { riderId } = useAuth();
   const { unitSystem, avatarId, displayName, handle, bio, instagramUsername, tiktokUsername } = useSettings();
@@ -80,7 +79,7 @@ export function RideHistoryScreen({ navigation, route }: NativeStackScreenProps<
         <View style={styles.historySection} testID="profile-ride-history">
           <View style={styles.historyHeading}>
             <Text style={styles.sectionTitle} accessibilityRole="header">Recent rides</Text>
-            <Text style={styles.storageLabel}>On this device</Text>
+            <Text style={styles.storageLabel}>Latest 10</Text>
           </View>
           {history.length === 0 ? (
             <View style={[menuChrome.card, styles.empty]}>

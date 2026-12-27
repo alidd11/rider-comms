@@ -87,7 +87,7 @@ export class AccountDeletionStore {
       await client.query('DELETE FROM hazard_reports WHERE reported_by = $1', [riderId]);
       await client.query('DELETE FROM scenic_routes WHERE created_by = $1', [riderId]);
 
-      // Sessions and email-verification tokens cascade from a persistent
+      // Recent ride summaries, sessions and email-verification tokens cascade from a persistent
       // account. Guest riders have no users row, which is an intentional no-op.
       await client.query('DELETE FROM users WHERE id = $1', [riderId]);
       await alongside?.(client);

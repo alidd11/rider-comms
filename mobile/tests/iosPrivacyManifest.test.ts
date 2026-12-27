@@ -40,3 +40,13 @@ test('discloses account-linked Inbox read status as app functionality', () => {
     ],
   }]);
 });
+
+test('discloses account-synced ride summaries as linked, non-tracking app functionality', () => {
+  const category = 'NSPrivacyCollectedDataTypeOtherUsageData';
+  assert.deepEqual(manifest.NSPrivacyCollectedDataTypes.filter(entry => entry.NSPrivacyCollectedDataType === category), [{
+    NSPrivacyCollectedDataType: category,
+    NSPrivacyCollectedDataTypeLinked: true,
+    NSPrivacyCollectedDataTypeTracking: false,
+    NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+  }]);
+});

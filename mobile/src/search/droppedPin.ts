@@ -10,7 +10,7 @@ export function droppedPinPlace(lat: number, lon: number): PlaceResult {
   return { id: `pin:${coordinates}`, name: 'Dropped pin', address: coordinates, lat, lon, distanceMeters: 0 };
 }
 
-/** A pin can be dropped only on a parked map: never while riding or navigating. */
+/** A pin can be dropped on the map only when navigation is inactive. */
 export function canDropPin(navigating: boolean): boolean {
   return !navigating;
 }

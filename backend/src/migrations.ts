@@ -2007,4 +2007,14 @@ export const MIGRATIONS: Migration[] = [
           CHECK (free_ride_hosts_used BETWEEN 0 AND 10);
     `,
   },
+  {
+    name: '0119_account_recent_rides',
+    sql: `
+      CREATE TABLE rider_recent_rides (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        entries JSONB NOT NULL CHECK (jsonb_typeof(entries) = 'array' AND jsonb_array_length(entries) BETWEEN 1 AND 10),
+        updated_at BIGINT NOT NULL CHECK (updated_at > 0)
+      );
+    `,
+  },
 ];

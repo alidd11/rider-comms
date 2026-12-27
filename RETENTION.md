@@ -43,6 +43,7 @@ Deletion happens in three ways:
 | Private-ride coordinates | Served for 30 s; stored at most 1 hour | 15-minute retention sweep (and on ride-location reads), or account deletion | `RIDE_LOCATION_MAX_AGE_MS`; `RIDE_LOCATION_RETENTION_MS` |
 | Private-ride join codes | 12 hours | 15-minute retention sweep | `shared/src/rideCode.ts`; `retentionStore.ts` |
 | Private rides and membership | Until the host ends the ride, or 30 days after creation | Ride end / 15-minute retention sweep | `RIDE_RETENTION_MS` |
+| Recent ride summaries (date, duration, distance, rider count and ride type; no GPS trail or peer IDs) | Latest 10 per account, until replaced or account deletion | Bounded merge; account deletion cascade | `rider_recent_rides`, `recentRideStore.ts` |
 | Hazard reports and their votes | 1 hour (police, camera, hidden police, checkpoint), 2 hours (accident), 8 hours (road closure) | 15-minute retention sweep (votes cascade) | `ttlMsForType`, `shared/src/hazards.ts` |
 | Friendships and friend requests | Until removed/cancelled or account deletion | User action / account deletion | `friendStore.ts` |
 | Direct messages | 12 months after sending, or account deletion of either participant | 15-minute retention sweep; account deletion | `DIRECT_MESSAGE_RETENTION_MS`, `retentionStore.ts` |

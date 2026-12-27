@@ -151,7 +151,7 @@ test('the rows go where they say, with Live and new counts', async () => {
   expect(nav.replace).not.toHaveBeenCalled();
 });
 
-test('the ride stats total the rides kept on this device', () => {
+test('the ride stats total the account ride summaries', () => {
   const { menuRideStats } = jest.requireActual('../../src/screens/MenuScreen') as typeof import('../../src/screens/MenuScreen');
   expect(menuRideStats([], 'mi')).toEqual({ rides: '0', countLabel: 'Rides', time: '0m', distance: 'Not recorded', distanceLabel: 'Distance' });
   const history = [
@@ -177,7 +177,7 @@ test('the menu puts recent rides in the profile card above all navigation', asyn
   const headings = screen.getAllByRole('header').map((node) => node.props.children);
   expect(headings.indexOf('Recent rides')).toBeLessThan(headings.indexOf('Ride & explore'));
   expect(headings.indexOf('Recent rides')).toBeLessThan(headings.indexOf('Account & support'));
-  // No rides on this device yet: a line saying what will show, not a row of zeros.
+  // No recent ride summaries yet: a line saying what will show, not a row of zeros.
   expect(screen.queryByTestId('menu-ride-stats')).toBeNull();
   expect(screen.getByText('No recent rides yet.')).toBeTruthy();
   for (const name of ['Ride', 'Friends', 'Routes', 'Social.', 'Store', 'Settings', 'Help & Support']) {
@@ -211,7 +211,7 @@ test('the menu does not offer the Inbox when there is no signed-in rider', async
   expect(screen.queryByRole('button', { name: 'Inbox' })).toBeNull();
 });
 
-test('totals the rides kept on this device once there are some', async () => {
+test('totals the account ride summaries once there are some', async () => {
   mockSocialBootstrap.mockResolvedValue({ entitlement: 'none' });
   await AsyncStorage.setItem(rideHistoryStorageKey('rider_menu'), JSON.stringify([
     { endedAt: Date.now(), durationMs: 5_400_000, riders: 3, distanceMeters: 80_467 },
