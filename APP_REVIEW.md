@@ -178,8 +178,8 @@ from an earlier build, a website mockup, or the retired rider web app.
 > music. It does not collect music library data, change ride voice or require
 > access for navigation. Start a track in the Music app first.
 >
-> **Account deletion** is under Settings → Account and login → Delete
-> account. Follow the confirmation prompts. If you can’t sign in, request
+> **Account deletion:** open Menu → Settings → Account and login → Advanced
+> → Delete account. Follow the confirmation prompts. If you can’t sign in, request
 > deletion help through https://btslabs.co.uk/account-deletion/.
 >
 > **Subscriptions:** open Menu → Store. Premium and Premium+
@@ -201,11 +201,11 @@ from an earlier build, a website mockup, or the retired rider web app.
 ## Private TestFlight release sequence
 
 Keep the approval to push and run PR checks separate from merging and
-uploading. The Pages workflow is manual-only; a PR merge does not dispatch it.
-Backend and Social deployments may follow a merge and need separate
-release-scope review. The live branded BTS Labs public site and Staff Hub
-are separately maintained; verify their deployed versions without restoring
-obsolete rider web links.
+uploading. Legacy GitHub Pages was unpublished on 25 December 2026; its
+publication workflow was removed in PR #726. Backend and Social deployments
+may follow a merge and need separate release-scope review. Verify the separately
+deployed branded BTS Labs public site and Staff Hub without restoring obsolete
+rider web links.
 
 1. Freeze the exact source SHA and check the required PR jobs on that
    candidate. Native PR builds are simulator or emulator checks, not
@@ -225,6 +225,10 @@ obsolete rider web links.
    private TestFlight groups. No public link, tester changes or App Review
    submission is implied. Confirm the signed checks below before proposing
    UK App Review and manual release.
+6. Before submission, verify the intended signed build is selected in the
+   App Store Connect version draft, public screenshots are current, and the
+   first subscription group and launch products are added to the same review
+   submission. Subscription review screenshots alone do not establish this.
 
 ## Signed iPhone acceptance
 
@@ -336,8 +340,11 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
 - **5.1.1 data and permissions:**
   - Permission strings explain each use.
   - Purpose strings that SDK plugins add for APIs the app doesn't use (camera,
-    Face ID, photo library, "always" location, motion) say so plainly instead of the generic
-    "Allow Rider Comms to access…" text. `scripts/check-native-permissions.mjs`
+    photo library, "always" location, motion) say so plainly instead of the generic
+    "Allow Rider Comms to access…" text. The iOS profile with the approved
+    consumer passkey domain describes Face ID only for user-selected passkey
+    authentication. The app does not receive or store biometric data.
+    `scripts/check-native-permissions.mjs`
     keeps it that way. Unused Android permissions (camera, storage, draw over
     other apps) are removed from the manifest.
   - The screen before the location prompt says "Continue", not "Enable" or "Allow".
@@ -401,7 +408,7 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
 
 ### Existing rider Apple account linking (locally tested; off by default)
 
-The native flow lives in iPhone Settings → Account → Login info. Do not
+The native flow lives in iPhone Menu → Settings → Account and login → Login info. Do not
 activate `APPLE_ACCOUNT_LINKING_ENABLED` before signed iOS verification. The server also requires configured, enabled
 Sign in with Apple. The iOS flow must opt in from Settings on the existing
 rider account, re-enter the password using `POST /auth/reauthenticate`, then

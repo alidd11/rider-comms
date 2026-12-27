@@ -507,7 +507,8 @@ async function startProductionServer(): Promise<void> {
   await ensureMigrated();
   const appleRuntime = createAppleRuntime(process.env);
   const passkeys = createRiderPasskeys({ enabled: process.env.RIDER_PASSKEYS_ENABLED === 'true',
-    rpId: process.env.RIDER_PASSKEYS_RP_ID, origin: process.env.RIDER_PASSKEYS_ORIGIN });
+    rpId: process.env.RIDER_PASSKEYS_RP_ID, origin: process.env.RIDER_PASSKEYS_ORIGIN,
+    access: process.env.RIDER_PASSKEYS_ACCESS, pilotRiderIds: process.env.RIDER_PASSKEYS_PILOT_RIDER_IDS });
   const productionAuthStore = new AuthStore();
   const productionRateLimitStore = new RateLimitStore();
   const productionSocialRateLimitStore = new SocialRateLimitStore();

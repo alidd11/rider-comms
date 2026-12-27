@@ -58,6 +58,11 @@ module.exports = ({ config }) => {
     plugins: [
       ...config.plugins.map((plugin) => {
         if (plugin === 'react-native-maps') return ['react-native-maps', { androidGoogleMapsApiKey }];
+        if (passkeyRP && Array.isArray(plugin) && plugin[0] === 'expo-secure-store') {
+          // Passkeys use Apple's system verification; keep the generated Face ID
+          // purpose string truthful without changing ordinary SecureStore use.
+          return [plugin[0], { ...plugin[1], faceIDPermission: 'Rider Comms uses Face ID to confirm your identity when you choose to sign in with a passkey.' }];
+        }
         if (isIosProductionBuild && Array.isArray(plugin) && plugin[0] === 'expo-notifications') {
           return [plugin[0], { ...plugin[1], mode: 'production' }];
         }

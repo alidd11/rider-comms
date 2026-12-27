@@ -5,9 +5,6 @@ type ChallengeDatabase = {
   query(sql: string, values: Array<string | number>): Promise<{ rows: Row[]; rowCount: number | null }>;
 };
 
-/** Dormant schema proposal. Do not add to the live migration registry until the flow and retention are reviewed. */
-export { APPLE_SIGN_IN_CHALLENGE_SCHEMA } from './appleSchema.ts';
-
 /** Postgres-backed challenge persistence; the caller supplies an isolated or managed pool. */
 export function createPostgresAppleChallengeStore(db: ChallengeDatabase): AppleChallengeStore {
   return {

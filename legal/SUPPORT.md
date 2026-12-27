@@ -54,7 +54,7 @@ your Rider Comms account doesn't cancel a store subscription.
 
 ## Delete your account
 
-In the iOS or Android app, go to **Settings → Account and login → Delete account**.
+In the iOS or Android app, go to **Menu → Settings → Account and login → Advanced → Delete account**.
 If you don't have the app or can't sign in, use the official
 [BTS Labs account-deletion page](https://btslabs.co.uk/account-deletion/).
 It explains identity checks, what is deleted or retained, and what to do

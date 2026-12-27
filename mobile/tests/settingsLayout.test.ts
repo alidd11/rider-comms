@@ -26,7 +26,7 @@ describe('Settings mockup contract', () => {
     assert.match(root, /title="Store" value=\{PLAN_INFO\[zoneTier\]\.name\} onPress=\{\(\) => navigation\.push\('Billing'\)\}/);
     // The version is on the About page, not under the list.
     assert.doesNotMatch(root, /Version \{appVersion\}/);
-    // The pages, in the same order as the PWA's.
+    // The approved native Settings page order.
     const pages = settingsSource.slice(settingsSource.indexOf('function GeneralPage('), settingsSource.indexOf('const VISIBILITY_LABELS'));
     const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"',
       'title="Nearby rider visibility"', 'title="Blocked riders"', 'title="Login info"', 'title="Email"', 'title="Signed-in devices"',
@@ -37,7 +37,7 @@ describe('Settings mockup contract', () => {
       assert.ok(next > cursor, `Expected ${label} after the previous Settings row`);
       cursor = next;
     }
-    // Both clients keep the current Avoid tolls toggle visible while the
+    // Native Settings keeps the current Avoid tolls toggle visible while the
     // future tolls page is feature-gated. The draft also has a hidden copy.
     assert.equal((pages.match(/<SwitchRow /g) ?? []).length, 11);
     assert.ok(pages.includes('disabled={!tollExemptionsLoaded}'),
@@ -62,6 +62,10 @@ describe('Settings mockup contract', () => {
     for (const old of ['Communication', 'Units & Preferences', 'accountHub', 'unitsPreferences']) {
       assert.ok(!settingsSource.includes(old), `Old Settings category still present: ${old}`);
     }
+  });
+
+  it('documents the complete account deletion path in Help & Support', () => {
+    assert.match(settingsScreenSource, /\['How do I delete my account\?', 'Menu → Settings → Account and login → Advanced → Delete account\./);
   });
 
   it('keeps settings rows compact and consistent', () => {
@@ -142,7 +146,7 @@ describe('Settings mockup contract', () => {
     assert.doesNotMatch(edit, /Rider Social/);
   });
 
-  it('matches backend and PWA profile field limits', () => {
+  it('enforces the agreed profile field limits', () => {
     assert.match(settingsSource, /value=\{nameDraft\}[\s\S]*?maxLength=\{50\}/);
     assert.match(settingsSource, /editable=\{!handleLocked\}[^\n]+value=\{handleLocked \? handle : handleDraft\}[^\n]+maxLength=\{25\}/);
   });
@@ -164,7 +168,7 @@ describe('Settings mockup contract', () => {
 
   it('validates and normalizes profile fields before syncing', () => {
     assert.ok(settingsSource.includes("rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`"));
-    // Edit profile saves on Save, like the PWA, not field by field on blur.
+    // Edit profile saves on Save, not field by field on blur.
     assert.match(settingsSource, /function EditProfilePage\(\)[\s\S]*testID="save-profile"[\s\S]*Save changes/);
     assert.doesNotMatch(settingsSource.slice(settingsSource.indexOf('function EditProfilePage()'), settingsSource.indexOf('function AccountPage()')), /onBlur=/);
     assert.match(settingsSource, /Use 3–24 letters, numbers or underscores for your handle\./);
@@ -187,7 +191,7 @@ describe('Settings mockup contract', () => {
     assert.match(settingsSource, /accessibilityRole="radiogroup"/);
   });
 
-  it('keeps distance-unit wording aligned with the PWA', () => {
+  it('keeps native distance-unit wording consistent', () => {
     assert.ok(settingsSource.includes("name: 'Kilometres'"));
     assert.ok(settingsSource.includes("blurb: 'Use miles and mph.'"));
     assert.ok(settingsSource.includes("blurb: 'Use kilometres and km/h.'"));

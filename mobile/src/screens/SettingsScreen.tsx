@@ -223,9 +223,7 @@ function AvatarPickerModal({
 }
 
 
-/** The pages a settings row opens (the Settings list itself holds the
- * switches). Keys match the PWA's page tokens, see
- * the native Settings layout tests. */
+/** Native Settings page keys; keep these in sync with the layout tests. */
 export type SettingsPageKey = 'myProfile' | 'editProfile' | 'general' | 'mapNavigation' | 'voiceSound' | 'vehicle' | 'notifications' | 'account' | 'privacy' | 'navigationApp' | 'tollsExemptions' | 'distanceUnits' | 'blockedRiders' | 'email' | 'devices' | 'help';
 
 export const SETTINGS_PAGE_TITLES: Record<SettingsPageKey, string> = {
@@ -375,8 +373,7 @@ function SettingsPageLayout({ title, page, children }: { title: string; page: Se
   );
 }
 
-/** The Settings root: categories only, each opening its own
- * page (the PWA's SETTINGS_CATEGORIES has the same rows and tints). */
+/** The Settings root: categories only, each opening its own page. */
 export function SettingsScreen(): React.JSX.Element {
   const { profileError, clearProfileError, unitSystem, navigationProvider, riderVehicle, zoneTier, spokenDirections } = useSettings();
   const insets = useSafeAreaInsets();
@@ -499,8 +496,7 @@ function TollsExemptionsPage(): React.JSX.Element {
   );
 }
 
-/** Home and Work: set here or from Where to; a tap there starts the route
- * (PWA: the Saved places section of Map & navigation). */
+/** Home and Work: set here or from Where to; a tap there starts the route. */
 function SavedPlacesGroup(): React.JSX.Element {
   const { riderId } = useAuth();
   const { savedPlaces, savedApplePlaces, savedPostcodes, setSavedPlace } = useSavedPlaces(riderId);
@@ -788,8 +784,8 @@ function MyProfilePage(): React.JSX.Element {
 }
 
 /**
- * Edit profile: avatar, name, handle and connected profiles. Like the PWA,
- * fields are drafts until Save (the avatar applies as soon as it's picked);
+ * Edit profile: avatar, name, handle and connected profiles. Fields are drafts
+ * until Save (the avatar applies as soon as it's picked);
  * Save sends only what changed, then returns to Account and login.
  */
 function EditProfilePage(): React.JSX.Element {
@@ -1127,7 +1123,7 @@ function DistanceUnitsPage(): React.JSX.Element {
   );
 }
 
-// Help & Support shares topics with the web app, with platform-specific setup steps.
+// Help & Support contains platform-specific setup steps.
 export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['Someone is bothering me', 'Report and block them from their profile, a chat, the ride roster, a friend request or the Nearby Voice rider list. Reports are reviewed within 24 hours.'],
   ['I can’t sign in', 'Use Forgot password? on the sign-in screen. We’ll email a reset link to the address on your account.'],
@@ -1136,7 +1132,7 @@ export const HELP_FAQ: ReadonlyArray<readonly [string, string]> = [
   ['Voice isn’t connecting', 'Check that Rider Comms can use your microphone and that you have a data connection. Your map and ride keep working while voice reconnects.'],
   ['I can’t see my location on the map', usesInsetSettings ? 'Allow location access in iPhone Settings, then tap Centre on my location on the map. If the position is still inaccurate, try somewhere with a clearer view of the sky.' : 'Check that location access is allowed for Rider Comms in your device settings. Then tap Re-centre on the map. If the position is still missing or inaccurate, try again somewhere with a clearer view of the sky.'],
   ['Other riders can’t see my location', usesInsetSettings ? 'Location sharing is off until you turn it on. Start navigation before joining Nearby Voice, or use Share my location in a group ride. Allow location access in iPhone Settings.' : 'Location sharing is off until you turn it on. Tap Go live for Nearby, or use the location switch in a group ride. Check that location access is allowed for Rider Comms.'],
-  ['How do I delete my account?', 'Settings → Account and login → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports are kept until closed, then for two years. Moderation decisions are kept for two years. Encrypted backups expire within 30 days.'],
+  ['How do I delete my account?', 'Menu → Settings → Account and login → Advanced → Delete account. It permanently deletes your account, profile, messages, friendships and rides straight away. Safety reports are kept until closed, then for two years. Moderation decisions are kept for two years. Encrypted backups expire within 30 days.'],
 ];
 
 const helpSettingShortcuts: Partial<Record<string, { label: string; page: SettingsPageKey }>> = {

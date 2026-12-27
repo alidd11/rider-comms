@@ -64,14 +64,25 @@ function envelope(input: unknown): Record<string, unknown> & { id: string; respo
 }
 
 /** Opt-in consumer-only passkey lifecycle; all proofs are verified server-side. */
-export function createRiderPasskeys(config: { enabled?: boolean; rpId?: string; origin?: string }) {
-  const { rpId, origin } = config;
+export function createRiderPasskeys(config: {
+  enabled?: boolean; rpId?: string; origin?: string; access?: string; pilotRiderIds?: string;
+}) {
+  const { rpId, origin, access, pilotRiderIds } = config;
   if (!config.enabled || !rpId || !origin || rpId === 'staff.btslabs.co.uk' ||
       !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(rpId) || origin !== `https://${rpId}`) return undefined;
+  // A server-side pilot must be an explicit, nonempty list of exact account
+  // identifiers. A missing/malformed list or ambiguous mode disables the
+  // entire feature, not just management. Public access is a separate choice.
+  const riders = pilotRiderIds?.split(',').map(id => id.trim()) ?? [];
+  if (access === 'pilot') {
+    if (!riders.length || riders.some(id => !/^[A-Za-z0-9_-]{1,128}$/.test(id))) return undefined;
+  } else if (access !== 'public' || pilotRiderIds !== undefined) return undefined;
+  const pilot = access === 'pilot' ? new Set(riders) : undefined;
+  const canUse = (riderId: string) => !pilot || pilot.has(riderId);
   const name = 'Rider Comms';
   return {
     async canManage(riderId: string, bearer: string, freshPassword: boolean) {
-      if (!bearer) return false;
+      if (!bearer || !canUse(riderId)) return false;
       await ensureMigrated();
       return Boolean((await getPool().query(
         `SELECT u.id FROM users u JOIN account_sessions a
@@ -82,7 +93,7 @@ export function createRiderPasskeys(config: { enabled?: boolean; rpId?: string; 
       )).rowCount);
     },
     async beginRegistration(riderId: string, bearer: string) {
-      if (!bearer) return null;
+      if (!bearer || !canUse(riderId)) return null;
       const hash = sessionTokenHash(bearer);
       return inTransaction(async client => {
         if (!await lockEligible(client, riderId) || !await lockFreshPassword(client, riderId, hash)) return null;
@@ -99,7 +110,7 @@ export function createRiderPasskeys(config: { enabled?: boolean; rpId?: string; 
       });
     },
     async completeRegistration(riderId: string, bearer: string, input: unknown): Promise<boolean> {
-      if (!bearer) return false;
+      if (!bearer || !canUse(riderId)) return false;
       const hash = sessionTokenHash(bearer);
       return inTransaction(async client => {
         if (!await lockEligible(client, riderId) || !await lockFreshPassword(client, riderId, hash)) return false;
@@ -145,7 +156,7 @@ export function createRiderPasskeys(config: { enabled?: boolean; rpId?: string; 
         );
         if (!owner) return null;
         const riderId = owner.rider_id;
-        if (response.response.userHandle !== userHandle(riderId).toString('base64url') || !await lockEligible(client, riderId)) return null;
+        if (!canUse(riderId) || response.response.userHandle !== userHandle(riderId).toString('base64url') || !await lockEligible(client, riderId)) return null;
         const { rows: [key] } = await client.query<Credentials>(
           'SELECT id, public_key, counter FROM rider_passkey_credentials WHERE rider_id = $1 AND id = $2 FOR UPDATE',
           [riderId, response.id],
@@ -187,7 +198,7 @@ export function createRiderPasskeys(config: { enabled?: boolean; rpId?: string; 
       });
     },
     async list(riderId: string, bearer: string) {
-      if (!bearer) return [];
+      if (!bearer || !canUse(riderId)) return [];
       await ensureMigrated();
       const { rows } = await getPool().query<{ id: string; createdAt: Date; lastUsedAt: Date | null }>(
         `SELECT p.id, p.created_at AS "createdAt", p.last_used_at AS "lastUsedAt"
@@ -198,7 +209,7 @@ export function createRiderPasskeys(config: { enabled?: boolean; rpId?: string; 
       return rows;
     },
     async remove(riderId: string, bearer: string, id: unknown) {
-      if (!bearer || !validId(id)) return false;
+      if (!bearer || !canUse(riderId) || !validId(id)) return false;
       return inTransaction(async client => {
         if (!await lockEligible(client, riderId) || !await lockFreshPassword(client, riderId, sessionTokenHash(bearer))) return false;
         const removed = await client.query('DELETE FROM rider_passkey_credentials WHERE rider_id = $1 AND id = $2', [riderId, id]);
