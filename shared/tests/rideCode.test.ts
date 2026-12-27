@@ -9,6 +9,8 @@ import {
   regroupAnnouncement,
   isRideBatteryLow,
   parseRideHistory,
+  accountRideSummary,
+  mergeAccountRideHistory,
   rideHistoryLine,
   RIDE_HISTORY_MAX,
   rideHistoryStorageKey,
@@ -226,5 +228,41 @@ describe('guided ride recaps', () => {
     expect(withRideHistoryEntry(entry, earlier)).toEqual([ride, earlier]);
     expect(rideHistoryLine(ride, 'mi', endedAt)).toBe('Today · 2 min · Guided ride · 1.0 mi');
     expect(rideHistoryLine(earlier, 'mi', endedAt)).toBe('Today · 2 min · Guided ride with Nearby Voice · 1.0 mi');
+  });
+});
+
+describe('private account ride summary contract', () => {
+  const ride = { endedAt: 100_000, durationMs: 60_000, riders: 1, distanceMeters: null };
+  it('accepts only canonical summary fields and preserves the ride type', () => {
+    expect(accountRideSummary(ride)).toEqual(ride);
+    expect(accountRideSummary({ ...ride, kind: 'guided' })).toEqual({ ...ride, kind: 'guided' });
+    expect(accountRideSummary({ ...ride, kind: 'guided_nearby', distanceMeters: 0 })).toEqual({ ...ride, kind: 'guided_nearby', distanceMeters: 0 });
+    expect(accountRideSummary({ ...ride, riders: 20, durationMs: 30 * 86_400_000, distanceMeters: 100_000_000 })).toEqual({ ...ride, riders: 20, durationMs: 30 * 86_400_000, distanceMeters: 100_000_000 });
+  });
+  it('rejects malformed or excessive data rather than accepting private extras', () => {
+    for (const value of [
+      null, [], 1, {}, { ...ride, route: [] }, { ...ride, peerId: 'other' },
+      { ...ride, endedAt: 0 }, { ...ride, endedAt: 1.5 }, { ...ride, endedAt: '100000' },
+      { ...ride, durationMs: 59_999 }, { ...ride, durationMs: 30 * 86_400_000 + 1 },
+      { ...ride, durationMs: Infinity }, { ...ride, durationMs: '60000' },
+      { ...ride, riders: 0 }, { ...ride, riders: 21 }, { ...ride, riders: 1.5 },
+      { ...ride, riders: '1' }, { ...ride, distanceMeters: -1 },
+      { ...ride, distanceMeters: Infinity }, { ...ride, distanceMeters: '0' },
+      { ...ride, distanceMeters: 100_000_001 }, { ...ride, kind: 'unknown' },
+    ]) expect(accountRideSummary(value)).toBe(null);
+  });
+  it('reconciles duplicates and older batches without losing the latest ten or ride type', () => {
+    const now = ride.endedAt;
+    const older = Array.from({ length: 10 }, (_, i) => ({ ...ride, endedAt: now + i }));
+    const latest = Array.from({ length: 10 }, (_, i) => ({ ...ride, endedAt: now + 5 + i }));
+    const expected = latest.slice().reverse();
+    expect(mergeAccountRideHistory(older, latest, older)).toEqual(expected);
+    expect(mergeAccountRideHistory(latest, older)).toEqual(expected);
+    expect(mergeAccountRideHistory([{ ...ride, durationMs: 0 }], latest)).toEqual(expected);
+    expect(mergeAccountRideHistory()).toEqual([]);
+    const guided = { ...ride, kind: 'guided' as const };
+    const nearby = { ...ride, kind: 'guided_nearby' as const };
+    expect(mergeAccountRideHistory([guided, nearby, guided])).toEqual(mergeAccountRideHistory([nearby, guided]));
+    expect(mergeAccountRideHistory([guided, nearby])).toHaveLength(2);
   });
 });
