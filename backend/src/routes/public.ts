@@ -97,16 +97,15 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
     }
     const result = await authStore.logIn(body.username, body.password, body.deviceName);
     if ('error' in result) return sendJson(res, result.error === 'account_suspended' ? 403 : 401, { error: result.error });
-    const staffRole = await authStore.staffRole(result.riderId);
-    if (!staffRole) {
-      await authStore.revokeToken(result.token);
-      return sendJson(res, 403, { error: 'staff_only' });
-    }
-    const canUsePasskeys = staffPasskeysAvailable(req.headers.origin);
-    if (body.passkey !== undefined) {
-      res.setHeader('Cache-Control', 'no-store');
-      let keepSession = false;
-      try {
+    // All unsuccessful staff-login paths must dispose of the provisional
+    // password-authenticated session, including configuration failures.
+    let keepSession = false;
+    try {
+      const staffRole = await authStore.staffRole(result.riderId);
+      if (!staffRole) return sendJson(res, 403, { error: 'staff_only' });
+      const canUsePasskeys = staffPasskeysAvailable(req.headers.origin);
+      if (body.passkey !== undefined) {
+        res.setHeader('Cache-Control', 'no-store');
         if (!canUsePasskeys) return sendJson(res, 404, { error: 'not_found' });
         if (body.passkey === 'begin') {
           const options = await staffPasskeys.beginSignIn(result.riderId);
@@ -119,27 +118,21 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
         if (!(await authStore.staffRole(result.riderId)) || !(await staffMfa.status(result.riderId)).enabled) {
           return sendJson(res, 403, { error: 'staff_only' });
         }
-        keepSession = true;
-        return sendJson(res, 200, result);
-      } finally {
-        if (!keepSession) await authStore.revokeToken(result.token);
+      } else if ((await staffMfa.status(result.riderId)).enabled) {
+        if (body.code === undefined || body.code === '') {
+          return sendJson(res, 401, { error: 'mfa_required', ...(canUsePasskeys ? { passkeyAvailable: (await staffPasskeys.list(result.riderId)).length > 0 } : {}) });
+        }
+        if (!(await staffMfa.verify(result.riderId, body.code))) {
+          return sendJson(res, 401, { error: 'invalid_code' });
+        }
+        await staffMfa.markSessionVerified(result.token);
       }
+      // /admin/me still rechecks current role on every dashboard launch.
+      keepSession = true;
+      return sendJson(res, 200, result);
+    } finally {
+      if (!keepSession) await authStore.revokeToken(result.token);
     }
-    // Two-step sign-in: without a valid code the new session is revoked at
-    // once, so a stolen password alone never yields a staff session.
-    if ((await staffMfa.status(result.riderId)).enabled) {
-      if (body.code === undefined || body.code === '') {
-        await authStore.revokeToken(result.token);
-        return sendJson(res, 401, { error: 'mfa_required', ...(canUsePasskeys ? { passkeyAvailable: (await staffPasskeys.list(result.riderId)).length > 0 } : {}) });
-      }
-      if (!(await staffMfa.verify(result.riderId, body.code))) {
-        await authStore.revokeToken(result.token);
-        return sendJson(res, 401, { error: 'invalid_code' });
-      }
-      await staffMfa.markSessionVerified(result.token);
-    }
-    // /admin/me still rechecks current role on every dashboard launch.
-    return sendJson(res, 200, result);
   }
   if (req.method === 'POST' && url.pathname === '/auth/verify-email') {
     if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('ip', address), 'auth'))) return;

@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { sessionTokenHash } from './authStore.ts';
+import { RequestError } from './serverHttp.ts';
 
 /**
  * Two-step sign-in for staff with an authenticator app (RFC 6238 TOTP:
@@ -8,10 +9,10 @@ import { sessionTokenHash } from './authStore.ts';
  * Authy expect). Once a staff member turns it on, every staff request from a
  * session that has not passed a code is refused with `mfa_required`.
  *
- * The shared secret is encrypted with AES-256-GCM when STAFF_MFA_ENCRYPTION_KEY
- * (32 bytes, base64) is set; without it, it is stored as is in the database,
- * which is still only reachable by the backend. Recovery codes are stored
- * only as SHA-256 hashes and each works once.
+ * New shared secrets require AES-256-GCM encryption with a canonical base64
+ * 32-byte STAFF_MFA_ENCRYPTION_KEY. Existing plain: records remain readable
+ * for login compatibility and are upgraded after successful verification
+ * once a key is configured. Recovery codes are SHA-256 hashes and work once.
  */
 export const TOTP_STEP_SECONDS = 30;
 export const TOTP_DIGITS = 6;
@@ -88,30 +89,101 @@ function newRecoveryCodes(): string[] {
   });
 }
 
+function decodeCanonicalBase64(raw: string): Buffer {
+  const bytes = Buffer.from(raw, 'base64');
+  if (bytes.toString('base64') !== raw) throw new Error('mfa_secret_unreadable');
+  return bytes;
+}
+
 function encryptionKey(): Buffer | null {
   const raw = process.env.STAFF_MFA_ENCRYPTION_KEY;
   if (!raw) return null;
   const key = Buffer.from(raw, 'base64');
-  return key.length === 32 ? key : null;
+  // Buffer's decoder tolerates malformed input; require the canonical value.
+  return key.length === 32 && key.toString('base64') === raw ? key : null;
+}
+
+/** A single explicitly configured previous key is read-only during rotation.
+ * Reject malformed or duplicate keys instead of silently ignoring them. */
+function encryptionKeys(): { current: Buffer; previous: Buffer | null } {
+  const current = encryptionKey();
+  if (!current) throw new Error('mfa_encryption_unavailable');
+  const raw = process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY;
+  if (raw === undefined) return { current, previous: null };
+  const previous = Buffer.from(raw, 'base64');
+  if (previous.length !== 32 || previous.toString('base64') !== raw || timingSafeEqual(current, previous)) {
+    throw new Error('mfa_encryption_unavailable');
+  }
+  return { current, previous };
 }
 
 export function sealSecret(secret: string): string {
-  const key = encryptionKey();
-  if (!key) return 'plain:' + secret;
+  const { current: key } = encryptionKeys();
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
   const body = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
   return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join(':');
 }
 
+/** The v1 envelope has no key identifier. Authenticate with the current key
+ * first, then at most one explicitly configured previous key. New writes
+ * always use the current key. Never accept truncated authentication tags. */
+export function inspectSecret(sealed: string): { seed: string; key: 'legacy' | 'current' | 'previous' } {
+  if (sealed.startsWith('plain:')) return { seed: sealed.slice(6), key: 'legacy' };
+  const parts = sealed.split(':');
+  const [version, iv, tag, body] = parts;
+  if (parts.length !== 4 || version !== 'v1' || !iv || !tag || !body) throw new Error('mfa_secret_unreadable');
+  const nonce = decodeCanonicalBase64(iv);
+  const authenticationTag = decodeCanonicalBase64(tag);
+  const ciphertext = decodeCanonicalBase64(body);
+  if (nonce.length !== 12 || authenticationTag.length !== 16 || ciphertext.length === 0) throw new Error('mfa_secret_unreadable');
+  let keys: ReturnType<typeof encryptionKeys>;
+  try { keys = encryptionKeys(); } catch { throw new Error('mfa_secret_unreadable'); }
+  const decrypt = (key: Buffer) => {
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
+    decipher.setAuthTag(authenticationTag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  };
+  try {
+    return { seed: decrypt(keys.current), key: 'current' };
+  } catch {
+    if (keys.previous) {
+      try { return { seed: decrypt(keys.previous), key: 'previous' }; } catch { /* fail closed */ }
+    }
+    throw new Error('mfa_secret_unreadable');
+  }
+}
+
 export function openSecret(sealed: string): string {
-  if (sealed.startsWith('plain:')) return sealed.slice(6);
-  const [version, iv, tag, body] = sealed.split(':');
-  const key = encryptionKey();
-  if (version !== 'v1' || !iv || !tag || !body || !key) throw new Error('mfa_secret_unreadable');
-  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64'));
-  return Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8');
+  return inspectSecret(sealed).seed;
+}
+
+/** Upgrade a legacy record only after its owner proves possession of a
+ * valid code, inside the same locked database transaction. If the key is
+ * not configured yet, preserve existing sign-in rather than lock staff out.
+ * This is not a substitute for the planned bulk migration. */
+function upgradeVerifiedSecret(sealed: string): string {
+  if (sealed.startsWith('plain:') && !encryptionKey()) return sealed;
+  const record = inspectSecret(sealed);
+  return record.key === 'current' ? sealed : sealSecret(record.seed);
+}
+
+// Keep cryptographic helpers independent of HTTP; map unavailable or
+// unreadable MFA configuration to a stable, non-sensitive service error at
+// the store boundary. Never turn this failure into a successful login.
+function requireEncryptionKey(): void {
+  try { encryptionKeys(); } catch { throw new RequestError(503, 'mfa_encryption_unavailable'); }
+}
+
+function openForVerification(sealed: string): string {
+  try {
+    if (encryptionKey() || process.env.STAFF_MFA_PREVIOUS_ENCRYPTION_KEY !== undefined) encryptionKeys();
+    const seed = openSecret(sealed);
+    if (!/^[A-Z2-7]{32}$/.test(seed)) throw new Error('invalid_mfa_seed');
+    return seed;
+  } catch {
+    throw new RequestError(503, 'mfa_encryption_unavailable');
+  }
 }
 
 type MfaRow = { rider_id: string; secret: string; enabled_at: string | null; last_step: string | null; recovery_hashes: string[] };
@@ -146,6 +218,7 @@ export class StaffMfaStore {
 
   /** A new secret, not yet active. Re-running replaces an unconfirmed one. */
   async beginSetup(riderId: string, account: string): Promise<{ secret: string; uri: string } | { error: 'already_enabled' }> {
+    requireEncryptionKey();
     await ensureMigrated();
     const secret = base32Encode(randomBytes(20));
     const { rowCount } = await getPool().query(
@@ -167,12 +240,14 @@ export class StaffMfaStore {
       const row = rows[0];
       if (!row) return { error: 'not_started' as const };
       if (row.enabled_at) return { error: 'already_enabled' as const };
-      const step = matchTotp(openSecret(row.secret), code);
+      requireEncryptionKey();
+      const seed = openForVerification(row.secret);
+      const step = matchTotp(seed, code);
       if (step === null) return { error: 'invalid_code' as const };
       const recoveryCodes = newRecoveryCodes();
       await client.query(
-        'UPDATE staff_mfa SET enabled_at = $2, last_step = $3, recovery_hashes = $4 WHERE rider_id = $1',
-        [riderId, Date.now(), step, recoveryCodes.map(hashRecovery)],
+        'UPDATE staff_mfa SET enabled_at = $2, last_step = $3, recovery_hashes = $4, secret = $5 WHERE rider_id = $1',
+        [riderId, Date.now(), step, recoveryCodes.map(hashRecovery), upgradeVerifiedSecret(row.secret)],
       );
       return { recoveryCodes };
     });
@@ -195,15 +270,15 @@ export class StaffMfaStore {
       const row = rows[0];
       if (!row) return false;
       const trimmed = code.trim();
-      const step = matchTotp(openSecret(row.secret), trimmed);
+      const step = matchTotp(openForVerification(row.secret), trimmed);
       if (step !== null) {
         if (row.last_step !== null && step <= Number(row.last_step)) return false;
-        await client.query('UPDATE staff_mfa SET last_step = $2 WHERE rider_id = $1', [riderId, step]);
+        await client.query('UPDATE staff_mfa SET last_step = $2, secret = $3 WHERE rider_id = $1', [riderId, step, upgradeVerifiedSecret(row.secret)]);
         return true;
       }
       const hash = hashRecovery(trimmed);
       if (!row.recovery_hashes.includes(hash)) return false;
-      await client.query('UPDATE staff_mfa SET recovery_hashes = array_remove(recovery_hashes, $2) WHERE rider_id = $1', [riderId, hash]);
+      await client.query('UPDATE staff_mfa SET recovery_hashes = array_remove(recovery_hashes, $2), secret = $3 WHERE rider_id = $1', [riderId, hash, upgradeVerifiedSecret(row.secret)]);
       return true;
     });
     await this.record(riderId, ok ? 'mfa_verified' : 'mfa_failed');

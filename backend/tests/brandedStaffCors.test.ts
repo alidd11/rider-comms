@@ -45,7 +45,13 @@ test('Staff Hub preflights use only explicitly configured browser origins', asyn
 
 test('rehearses branded and legacy Staff Hub sign-in with real role, MFA and recovery state', {
   skip: !process.env.DATABASE_URL && 'requires isolated PostgreSQL',
-}, async () => {
+}, async (t) => {
+  const oldKey = process.env.STAFF_MFA_ENCRYPTION_KEY;
+  process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
+  t.after(() => {
+    if (oldKey === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+    else process.env.STAFF_MFA_ENCRYPTION_KEY = oldKey;
+  });
   await ensureMigrated();
   const server = startTestServer({ allowedOrigins: parseAllowedOrigins([legacy, branded].join(',')) });
   const ids: string[] = [];

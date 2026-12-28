@@ -3443,6 +3443,56 @@ test('two-step sign-in: staff set it up from Account security and see recovery c
   await expect(dialog.getByRole('list', { name: 'Recovery codes' }).locator('li')).toHaveCount(10);
 });
 
+const MFA_UNAVAILABLE_COPY = 'Two-step sign-in is temporarily unavailable. Contact your administrator before trying again.';
+
+test('two-step sign-in: staff sign-in reports encryption service unavailable', async ({ page }) => {
+  await signIn(page);
+  const state = await mockModerationApi(page, { mfa: true });
+  await page.route('**/auth/staff-login', (route) => {
+    state.staffLogins.push(route.request().postDataJSON());
+    return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'mfa_encryption_unavailable' }) });
+  });
+  await page.goto('/staff/');
+  await page.getByRole('textbox', { name: 'Rider Comms username' }).fill('synthetic');
+  await page.getByLabel('Password', { exact: true }).fill('fixture-only');
+  await page.getByRole('button', { name: 'Sign in to Operations Hub' }).click();
+  await expect(page.getByRole('alert')).toHaveText(MFA_UNAVAILABLE_COPY);
+  await expect(page.getByRole('button', { name: 'Sign in to Operations Hub' })).toBeEnabled();
+  expect(state.staffLogins).toHaveLength(1);
+});
+
+test('two-step sign-in: verification reports encryption service unavailable', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page, { mfa: true });
+  await page.route('**/admin/mfa/verify', (route) => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'mfa_encryption_unavailable' }),
+  }));
+  await page.goto('/admin.html#overview');
+  const dialog = page.getByRole('dialog', { name: 'Two-step sign-in' });
+  await dialog.getByRole('textbox', { name: 'Authenticator or recovery code' }).fill('123456');
+  await dialog.getByRole('button', { name: 'Verify' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText(MFA_UNAVAILABLE_COPY);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Verify' })).toBeEnabled();
+});
+
+test('two-step sign-in: setup reports encryption service unavailable', async ({ page }) => {
+  await signIn(page);
+  await mockModerationApi(page);
+  await page.route('**/admin/mfa/setup', (route) => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'mfa_encryption_unavailable' }),
+  }));
+  await page.goto('/admin.html#overview');
+  await expect(page.locator('.page-title')).toHaveText('Overview');
+  await openMenuIfPhone(page);
+  await openAccountMenuIfWide(page);
+  await page.getByRole('button', { name: 'Account security' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Account security' });
+  await dialog.getByRole('button', { name: 'Set up two-step sign-in' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText(MFA_UNAVAILABLE_COPY);
+  await expect(dialog.getByRole('link', { name: 'Open in authenticator app' })).toHaveCount(0);
+});
+
 test('email alerts: staff turn on their own morning summary and urgent-case emails', async ({ page }) => {
   await signIn(page);
   const state = await mockModerationApi(page);

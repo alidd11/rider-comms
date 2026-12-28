@@ -34,6 +34,7 @@ describe('fixture-only rider-facing published support messages', { skip: !proces
   const password = 'Fixture only passphrase!';
   let sessionToken: string;
   let recoveryCode: string;
+  const oldMfaKey = process.env.STAFF_MFA_ENCRYPTION_KEY;
   const staffLogin = async () => {
     const login = await auth.logIn(actorId, password);
     assert.ok('token' in login);
@@ -45,6 +46,7 @@ describe('fixture-only rider-facing published support messages', { skip: !proces
   };
 
   before(async () => {
+    process.env.STAFF_MFA_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
     await ensureMigrated();
     await clean();
     const salt = randomBytes(16);
@@ -63,8 +65,13 @@ describe('fixture-only rider-facing published support messages', { skip: !proces
   });
 
   after(async () => {
-    await clean();
-    await resetDbForTests();
+    try {
+      await clean();
+      await resetDbForTests();
+    } finally {
+      if (oldMfaKey === undefined) delete process.env.STAFF_MFA_ENCRYPTION_KEY;
+      else process.env.STAFF_MFA_ENCRYPTION_KEY = oldMfaKey;
+    }
   });
 
   async function fixture() {
