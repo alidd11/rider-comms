@@ -92,8 +92,7 @@
         "UIBackgroundModes": [
           "audio",
           "location"
-        ],
-        "ITSAppUsesNonExemptEncryption": false
+        ]
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,

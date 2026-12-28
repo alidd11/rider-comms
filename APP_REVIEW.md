@@ -37,7 +37,7 @@ be verified; one isn't a replacement for the other.
 | Category | Navigation (primary), Social Networking (secondary) |
 | Price | Proposed free download. Premium and Premium+ are auto-renewing subscriptions with monthly and annual iOS products. Verify the UK catalogue and localized StoreKit prices before submitting; do not advertise a product the store does not return. See `SUBSCRIPTIONS.md`. |
 | Sign-in required | Yes. Give the demo account in Review Notes. |
-| Encryption export | **Confirm classification before public submission or a new signed upload** (see "Known judgement calls"). The build currently declares `ITSAppUsesNonExemptEncryption: false`. |
+| Encryption export | **Confirm classification before public submission or a new signed upload** (see "Known judgement calls"). The candidate omits `ITSAppUsesNonExemptEncryption` pending a supported determination; answer Apple’s questionnaire accurately, including bundled WebRTC. |
 | Content rights | The app shows riders' own content, plus Google and Apple maps under their terms. Route photos are licensed (`ROUTE_IMAGE_LICENSES.md`). |
 
 ### Age rating questionnaire
@@ -382,13 +382,14 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
 
 - **Encryption export compliance.** Voice uses WebRTC, which encrypts audio
   with standard algorithms (DTLS-SRTP) from its own bundled library, not
-  only with iOS's built-in encryption. The build currently declares
-  `ITSAppUsesNonExemptEncryption: false`. Treat that declaration as
-  unverified: using standard algorithms does not by itself establish
-  whether the encryption is exempt. Before the next upload, inventory
+  only with iOS's built-in encryption. The candidate deliberately omits
+  `ITSAppUsesNonExemptEncryption` because the exemption has not been established.
+  Apple’s questionnaire must be answered accurately before distribution; omission
+  is not an exemption or a waiver of documentation. Standard algorithms alone
+  do not establish whether encryption is exempt. Before the next upload, inventory
   bundled cryptography for the exact signed configuration, determine the
-  export classification for the planned storefronts, and make the build
-  flag and App Store Connect answers match that determination. Confirm
+  export classification for the planned storefronts, and make any build
+  declaration and App Store Connect answers match that determination. Confirm
   uncertain classifications with a qualified export adviser; do not
   change the flag just to clear the upload prompt.
   [Apple's export compliance guidance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/).
@@ -407,11 +408,11 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
   [UK App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/uk/#user-generated-content).
 
 
-### Existing rider Apple account linking (locally tested; off by default)
+### Existing rider Apple account linking (locally tested; production enabled 25 December 2026)
 
-The native flow lives in iPhone Menu → Settings → Account and login → Login info. Do not
-activate `APPLE_ACCOUNT_LINKING_ENABLED` before signed iOS verification. The server also requires configured, enabled
-Sign in with Apple. The iOS flow must opt in from Settings on the existing
+The native flow lives in iPhone Menu → Settings → Account and login → Login info. Production was separately authorised to enable `APPLE_ACCOUNT_LINKING_ENABLED` on
+25 December 2026. Signed iPhone account-linking proof remains outstanding; the
+server also requires configured, enabled Sign in with Apple. The iOS flow must opt in from Settings on the existing
 rider account, re-enter the password using `POST /auth/reauthenticate`, then
 call `POST /auth/apple/link/challenge`, supply its nonce to the system Apple
 prompt, and send the returned proof to `POST /auth/apple/link/complete` from
@@ -420,7 +421,7 @@ password sign-in, and never join accounts by matching email or transfer an
 Apple identity already attached to a different account. Test cancellation,
 stale/signed-out sessions and Share/Hide My Email without leaking a token.
 Verify the same rider ID, ride history and Store entitlement after switching
-sign-in methods, before enabling this path. Staff sign-in and passkeys are
+sign-in methods, before public release. Staff sign-in and passkeys are
 separate and unchanged.
 
 
