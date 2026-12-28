@@ -23,7 +23,7 @@ import type { RideHistoryEntry } from '@rider-comms/shared';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Menu'>;
 
-/** Totals over the rides kept on this device (PWA: renderMenuRideStats). */
+/** Totals over the latest ten ride summaries for the signed-in rider. */
 export function menuRideStats(history: readonly RideHistoryEntry[], unit: 'mi' | 'km'): { rides: string; time: string; distance: string; distanceLabel: string; countLabel: string } {
   const minutes = Math.round(history.reduce((sum, entry) => sum + entry.durationMs, 0) / 60_000);
   const measured = history.filter(entry => entry.distanceMeters !== null);
@@ -228,12 +228,12 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
           </Pressable>
 
           {!compactHistory && <View style={styles.history} testID="menu-profile-history">
-            <Text style={styles.sectionTitle} accessibilityRole="header" accessibilityLabel="Recent rides, saved on this device">Recent rides</Text>
+            <Text style={styles.sectionTitle} accessibilityRole="header" accessibilityLabel="Recent rides, latest ten">Recent rides</Text>
             {history.length === 0 ? (
               <Text style={styles.statsEmptyText} testID="menu-ride-stats-empty">No recent rides yet.</Text>
             ) : (
               <>
-                <View style={[styles.stats, stackMenuContent && styles.statsStack]} accessibilityLabel="Recent ride totals on this device" testID="menu-ride-stats">
+                <View style={[styles.stats, stackMenuContent && styles.statsStack]} accessibilityLabel="Recent ride totals" testID="menu-ride-stats">
                   {[[stats.rides, stats.countLabel], [stats.time, 'Ride time'], [stats.distance, stats.distanceLabel]].map(([value, label]) => (
                     <View key={label} style={[styles.stat, stackMenuContent && styles.statStack]} accessible accessibilityLabel={`${label}: ${value}`}>
                       <Text style={styles.statValue}>{value}</Text>

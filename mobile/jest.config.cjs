@@ -5,7 +5,7 @@ const NODE_TESTED_MODULES = [
   'friends/messageDay.ts', 'friends/messageState.ts', 'friends/requestState.ts', 'friends/socialEventState.ts', 'friends/socialRefresh.ts',
   'navigationCamera.ts', 'navigationGpsHealth.ts', 'navigationGuidance.ts', 'navigationLinks.ts',
   'navigationLiveActivity.ts', 'navigationManeuver.ts', 'navigationPreference.ts', 'navigationRoadEvents.ts',
-  'rideSafePreference.ts', 'routeOptionsPreference.ts',
+  'routeOptionsPreference.ts',
   'routes/curatedRoutes.ts', 'routes/routeDiscovery.ts', 'routes/routeImages.ts',
   'safety/movementAdapter.ts', 'search/recentPlaces.ts', 'search/savedPlaces.ts', 'settings/avatars.ts', 'settings/plans.ts',
   'voice/proximityVoiceState.ts',

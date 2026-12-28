@@ -268,6 +268,35 @@ export function withRideHistoryEntry(history: readonly RideHistoryEntry[], entry
     .sort((a, b) => b.endedAt - a.endedAt).slice(0, RIDE_HISTORY_MAX);
 }
 
+/** Canonical private summary accepted by the account sync contract. Neither
+ * route points nor other riders' IDs are part of this type or payload. */
+export function accountRideSummary(value: unknown): RideHistoryEntry | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (Object.keys(v).some(key => !['endedAt', 'durationMs', 'riders', 'distanceMeters', 'kind'].includes(key))
+      || typeof v.endedAt !== 'number' || !Number.isSafeInteger(v.endedAt) || v.endedAt <= 0
+      || typeof v.durationMs !== 'number' || !Number.isFinite(v.durationMs) || v.durationMs < RIDE_HISTORY_MIN_MS
+      || v.durationMs > 30 * 86_400_000
+      || typeof v.riders !== 'number' || !Number.isSafeInteger(v.riders) || v.riders < 1 || v.riders > 20
+      || (v.distanceMeters !== null && (typeof v.distanceMeters !== 'number' || !Number.isFinite(v.distanceMeters) || v.distanceMeters < 0 || v.distanceMeters > 100_000_000))
+      || (v.kind !== undefined && v.kind !== 'guided' && v.kind !== 'guided_nearby')) return null;
+  return { endedAt: v.endedAt, durationMs: v.durationMs, riders: v.riders, distanceMeters: v.distanceMeters,
+    ...(v.kind ? { kind: v.kind } : {}) };
+}
+
+/** Deterministic union, bounded to the newest ten. A retry or another device
+ * sending an already synced summary cannot increase the count or erase newer
+ * records. Only these exact fields participate in the identity. */
+export function mergeAccountRideHistory(...lists: ReadonlyArray<readonly RideHistoryEntry[]>): RideHistoryEntry[] {
+  const byKey = new Map<string, RideHistoryEntry>();
+  for (const list of lists) for (const item of list) {
+    const entry = accountRideSummary(item);
+    if (entry) byKey.set(JSON.stringify(entry), entry);
+  }
+  return [...byKey.entries()].sort(([ka, a], [kb, b]) => b.endedAt - a.endedAt || (ka < kb ? -1 : ka > kb ? 1 : 0))
+    .slice(0, RIDE_HISTORY_MAX).map(([, entry]) => entry);
+}
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

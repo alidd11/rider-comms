@@ -11,10 +11,10 @@ test('Menu stays fixed when content fits but never traps short-screen accessibil
   assert.match(native, /minHeight: 50/);
 });
 
-test('Ride stats report the truthful local recent-ride scope on native', () => {
+test('Ride stats report the bounded account recent-ride scope on native', () => {
   assert.match(native, /Recent rides/);
-    assert.match(native, /Recent ride totals on this device/);
-  assert.doesNotMatch(native, /Last 10 · this device|>Saved on this device</);
-  assert.match(native, /accessibilityLabel="Recent rides, saved on this device"/);
+    assert.match(native, /Recent ride totals/);
+  assert.doesNotMatch(native, /Last 10 · this device|>Saved on this device<|recent rides, saved on this device/);
+  assert.match(native, /accessibilityLabel="Recent rides, latest ten"/);
   assert.doesNotMatch(native, /historyExpanded|Show recent rides|Hide recent rides/);
 });

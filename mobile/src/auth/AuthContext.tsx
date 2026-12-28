@@ -1,3 +1,4 @@
+import { forgetRideHistory } from '../ride/rideHistory';
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -745,6 +746,7 @@ function TermsAgreementScreen({ client, knownVersion, onAccepted, onLogOut }: {
  * Work, recent rides, reports waiting for signal (every key that ends in
  * the rider's ID). PWA: deleteCurrentAccount does the same. */
 export async function forgetRiderOnDevice(riderId: string): Promise<void> {
+  try { await forgetRideHistory(riderId); } catch { /* still clear the other account keys */ }
   try {
     const keys = await AsyncStorage.getAllKeys();
     const mine = keys.filter((key) => [`.${riderId}`, `:${riderId}`, `/${riderId}`].some((end) => key.endsWith(end)));

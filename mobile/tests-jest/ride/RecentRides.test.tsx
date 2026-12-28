@@ -1,9 +1,10 @@
 import * as React from 'react';
 import { act, render, renderHook, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { rideHistoryStorageKey } from '@rider-comms/shared';
 import { RecentRides } from '../../src/ride/RecentRides';
-import { recordRideHistory, saveGuidedRideHistory, useRideHistory } from '../../src/ride/rideHistory';
+import { recordRideHistory, saveGuidedRideHistory, useRideHistory, useRideHistorySync, forgetRideHistory } from '../../src/ride/rideHistory';
 
 let mockRiderId: string | null = 'me';
 let mockUnit = 'mi';
@@ -11,9 +12,11 @@ jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: mock
 jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({ unitSystem: mockUnit }) }));
 
 const HOUR = 3_600_000;
+const originalAppState = AppState.currentState;
 
 afterEach(() => {
   jest.useRealTimers();
+  AppState.currentState = originalAppState;
 });
 
 beforeEach(async () => {
@@ -24,6 +27,7 @@ beforeEach(async () => {
     doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask'],
   });
   await AsyncStorage.clear();
+  AppState.currentState = 'active';
   mockRiderId = 'me';
   mockUnit = 'mi';
 });
@@ -100,7 +104,7 @@ test('a slow initial read cannot replace a newer completed ride', async () => {
 });
 
 
-test('saving a guided ride is opt-in, device-local and excludes route labels, points and peer identities', async () => {
+test('saving a guided ride is opt-in, cached locally and excludes route labels, points and peer identities', async () => {
   const arrival = { endedAt: Date.now(), seconds: 600, recordedDistance: 5000,
     label: 'home', route: [{ lat: 51.5, lon: 0 }], peers: ['another-rider'] };
   const view = await render(<RecentRides />);
@@ -121,4 +125,39 @@ test('declines invalid or accidental short recaps and does not turn a missing di
   expect(await AsyncStorage.getItem(rideHistoryStorageKey('me'))).toBeNull();
   expect(await saveGuidedRideHistory('me', { endedAt: Date.now(), seconds: 600, recordedDistance: null }, false)).toBe(true);
   expect(JSON.parse((await AsyncStorage.getItem(rideHistoryStorageKey('me')))!)?.[0]?.distanceMeters).toBeNull();
+});
+
+test('two devices reconcile cached summaries without leaking another account or replacing a newer local save', async () => {
+  const own = { endedAt: Date.now() - 1000, durationMs: HOUR, riders: 2, distanceMeters: null };
+  const remote = { ...own, endedAt: Date.now() - 2000, riders: 1 };
+  const newest = { ...own, endedAt: Date.now(), riders: 3 };
+  await AsyncStorage.setItem(rideHistoryStorageKey('sync-one'), JSON.stringify([own]));
+  await AsyncStorage.setItem(rideHistoryStorageKey('sync-other'), JSON.stringify([{ ...own, riders: 4 }]));
+  let release!: (value: unknown) => void;
+  const delayed = new Promise(resolve => { release = resolve; });
+  const client = { syncRecentRides: jest.fn().mockReturnValueOnce(delayed).mockResolvedValue({ entries: [newest, own, remote] }) };
+  const view = await renderHook(() => {
+    useRideHistorySync('sync-one', client);
+    return useRideHistory('sync-one');
+  });
+  await waitFor(() => expect(client.syncRecentRides).toHaveBeenCalledWith([own], expect.anything()));
+  await act(async () => { await recordRideHistory('sync-one', newest); });
+  await act(async () => { release({ entries: [own, remote] }); });
+  await waitFor(() => expect(view.result.current).toEqual([newest, own, remote]));
+  expect(JSON.parse((await AsyncStorage.getItem(rideHistoryStorageKey('sync-other')))!)).toEqual([{ ...own, riders: 4 }]);
+  await view.unmount();
+});
+
+test('a cancelled account sync cannot write history after logout or account deletion', async () => {
+  const own = { endedAt: Date.now(), durationMs: HOUR, riders: 2, distanceMeters: null };
+  let release!: (value: unknown) => void;
+  const delayed = new Promise(resolve => { release = resolve; });
+  const client = { syncRecentRides: jest.fn().mockReturnValue(delayed) };
+  const view = await renderHook(() => useRideHistorySync('delete-sync', client));
+  await waitFor(() => expect(client.syncRecentRides).toHaveBeenCalledTimes(1));
+  await act(async () => { await forgetRideHistory('delete-sync'); });
+  await act(async () => { release({ entries: [own] }); });
+  expect(await AsyncStorage.getItem(rideHistoryStorageKey('delete-sync'))).toBeNull();
+  expect(await recordRideHistory('delete-sync', own)).toBe(false);
+  await view.unmount();
 });

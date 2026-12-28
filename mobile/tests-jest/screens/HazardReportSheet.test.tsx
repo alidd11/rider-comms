@@ -18,7 +18,7 @@ describe('HazardReportSheet', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  it('closes itself when no hazard is picked, matching the PWA', async () => {
+  it('closes itself when no hazard is picked, with a bounded countdown', async () => {
     const onClose = jest.fn();
     await render(
       <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
@@ -33,38 +33,25 @@ describe('HazardReportSheet', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('gives a parked rider time to read and dismiss without a countdown', async () => {
-    const onClose = jest.fn();
-    await render(
-      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
-        <HazardReportSheet visible stayOpenWhileParked onClose={onClose} onReport={jest.fn()} />
-      </SafeAreaProvider>,
-    );
-    expect(screen.queryByText(/Closes in/)).toBeNull();
-    await act(async () => { jest.advanceTimersByTime(30_000); });
-    expect(onClose).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByRole('button', { name: 'Close report sheet' }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('closes an open parked picker as soon as parked evidence is lost', async () => {
+  it('cancels a hidden picker countdown and starts afresh when reopened', async () => {
     const onClose = jest.fn();
     const onReport = jest.fn();
-    function sheet(visible: boolean, parked: boolean) {
+    function sheet(visible: boolean) {
       return (
         <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
-          <HazardReportSheet visible={visible} stayOpenWhileParked={parked} onClose={onClose} onReport={onReport} />
+          <HazardReportSheet visible={visible} confirmBeforeSending onClose={onClose} onReport={onReport} />
         </SafeAreaProvider>
       );
     }
-    const { rerender } = await render(sheet(true, true));
-    await rerender(sheet(true, false));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    await rerender(sheet(false, false));
-    await rerender(sheet(true, false));
+    const { rerender } = await render(sheet(true));
+    await act(async () => { jest.advanceTimersByTime(3_000); });
+    await rerender(sheet(false));
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+    expect(onClose).not.toHaveBeenCalled();
+    await rerender(sheet(true));
     expect(screen.getByText(/Closes in 10 seconds/)).toBeTruthy();
     await act(async () => { jest.advanceTimersByTime(10_000); });
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(1);
     expect(onReport).not.toHaveBeenCalled();
   });
 
@@ -193,11 +180,11 @@ test('iPhone uses the same panel surface as Discover', async () => {
 });
 
 
-it('uses the map night palette for the parked report picker', async () => {
+it('uses the map night palette for the report picker', async () => {
   await render(
     <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
       <NavigationNightContext.Provider value>
-        <HazardReportSheet visible stayOpenWhileParked onClose={jest.fn()} onReport={jest.fn()} />
+        <HazardReportSheet visible onClose={jest.fn()} onReport={jest.fn()} />
       </NavigationNightContext.Provider>
     </SafeAreaProvider>,
   );

@@ -68,6 +68,8 @@ export const RETENTION_RULES: readonly RetentionRule[] = [
     deletedBy: '15-minute retention sweep', limitMs: 12 * HOUR_MS, measure: { table: 'ride_codes', at: 'expires_at', kind: 'expires' } },
   { key: 'rides', data: 'Private rides and their members', keptFor: 'Until the host ends the ride, or 30 days',
     deletedBy: 'Ride end, or the 15-minute retention sweep', limitMs: RIDE_RETENTION_MS, measure: { table: 'rides', at: 'created_at', kind: 'age' } },
+  { key: 'recentRideSummaries', data: 'Private recent ride summaries (up to ten per rider)', keptFor: 'Latest ten until account deletion; no GPS trails or peer identities',
+    deletedBy: 'Replaced by newer summaries or account deletion', limitMs: null, measure: { table: 'rider_recent_rides', at: 'updated_at', kind: 'age' } },
   { key: 'hazards', data: 'Hazard reports and votes', keptFor: '1 to 8 hours, by type',
     deletedBy: '15-minute retention sweep', limitMs: 8 * HOUR_MS, measure: { table: 'hazard_reports', at: 'expires_at', kind: 'expires' } },
   { key: 'directMessages', data: 'Direct messages', keptFor: '12 months, or until either rider deletes their account',

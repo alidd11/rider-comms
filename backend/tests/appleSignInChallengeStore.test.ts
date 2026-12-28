@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPostgresAppleChallengeStore, APPLE_SIGN_IN_CHALLENGE_SCHEMA } from '../src/appleSignInChallengeStore.ts';
+import { createPostgresAppleChallengeStore } from '../src/appleSignInChallengeStore.ts';
+import { APPLE_SIGN_IN_CHALLENGE_SCHEMA } from '../src/appleSchema.ts';
+import { MIGRATIONS } from '../src/migrations.ts';
 
 const record = { idHash: 'a'.repeat(64), expectedNonce: 'n'.repeat(43), scopeHash: 'b'.repeat(64), expiresAt: 1_800_000_000_000 };
 const row = { id_hash: record.idHash, expected_nonce: record.expectedNonce, scope_hash: record.scopeHash, expires_at: String(record.expiresAt) };
@@ -15,6 +17,11 @@ test('writes only the hashed ID, scoped nonce, and deadline as query parameters'
   await store.insert(record);
   assert.match(APPLE_SIGN_IN_CHALLENGE_SCHEMA, /id_hash TEXT PRIMARY KEY/);
   assert.match(APPLE_SIGN_IN_CHALLENGE_SCHEMA, /expiry_idx/);
+});
+
+test('registers the canonical Apple challenge schema exactly once in migration 0085', () => {
+  const matching = MIGRATIONS.filter(({ sql }) => sql.includes(APPLE_SIGN_IN_CHALLENGE_SCHEMA));
+  assert.deepEqual(matching.map(({ name }) => name), ['0085_apple_sign_in']);
 });
 
 test('reads current rows and rejects deadlines that cannot be represented exactly', async () => {

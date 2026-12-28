@@ -1,5 +1,6 @@
 import { bearerToken, consumeRateLimit, rateLimitSubject, readJsonBody, RequestError, sendEmpty, sendJson } from '../serverHttp.ts';
 import { exportRiderData } from '../accountExport.ts';
+import { syncRecentRides, validateRecentRideBatch } from '../recentRideStore.ts';
 import type { createAppleSignInService, AppleLinkService } from '../appleSignInService.ts';
 import { AppleChallengeRejectedError } from '../appleSignInChallenge.ts';
 import { AppleIdentityError } from '../appleIdentity.ts';
@@ -81,6 +82,16 @@ export async function handleAccountRoutes(ctx: RouteContext, appleStepUp?: Apple
     }
   }
 
+  if (req.method === 'POST' && url.pathname === '/auth/recent-rides/sync') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (process.env.RIDER_RECENT_RIDES_SYNC_ENABLED !== 'true') return sendJson(res, 404, { error: 'recent_rides_unavailable' });
+    const entries = validateRecentRideBatch(await readJsonBody(req));
+    if (!entries) return sendJson(res, 400, { error: 'invalid_ride_summaries' });
+    const result = await syncRecentRides(actorId, entries);
+    return result === null
+      ? sendJson(res, 403, { error: 'account_required' })
+      : sendJson(res, 200, { entries: result });
+  }
   if (req.method === 'GET' && url.pathname === '/auth/me') {
     const identity = await authStore.getIdentity(actorId);
     return sendJson(res, 200, {

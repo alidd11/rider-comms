@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SignJWT, generateKeyPair, jwtVerify } from 'jose';
+import { generateKeyPairSync, sign, verify } from 'node:crypto';
 import {
   createAppleSignInChallenges,
   type AppleChallengeRecord,
@@ -76,19 +76,32 @@ test('rejects at expiry both before verification and if verification finishes af
 });
 
 test('validates a signed fixture nonce, then atomically admits only one concurrent redemption', async () => {
-  const key = await generateKeyPair('RS256');
+  // Test-only RS256 fixture, matching the signed identity tests. Production
+  // provider verification remains in AppleIdentityService.
+  const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pack = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const f = fixture(async (assertion, expected) => {
     assert.equal(typeof assertion, 'string');
-    const { payload } = await jwtVerify(assertion as string, key.publicKey, { algorithms: ['RS256'] });
+    const parts = (assertion as string).split('.');
+    assert.equal(parts.length, 3);
+    const [header, claims, signature] = parts;
+    assert.ok(header && claims && signature);
+    assert.deepEqual(JSON.parse(Buffer.from(header, 'base64url').toString('utf8')), { alg: 'RS256' });
+    assert.ok(verify('RSA-SHA256', Buffer.from(header + '.' + claims), key.publicKey, Buffer.from(signature, 'base64url')));
+    const payload = JSON.parse(Buffer.from(claims, 'base64url').toString('utf8'));
     assert.equal(payload.nonce, expected);
     assert(typeof payload.sub === 'string');
     return { subject: payload.sub };
   });
   const { challengeId, nonce } = await f.issue(login);
-  const sign = (value: string) => new SignJWT({ nonce: value, sub: 'signed-fixture' })
-    .setProtectedHeader({ alg: 'RS256' }).sign(key.privateKey);
-  await assert.rejects(f.redeem(challengeId, login, await sign('wrong nonce')));
-  const token = await sign(nonce);
+  const signFixture = (value: string) => {
+    const signed = pack({ alg: 'RS256' }) + '.' + pack({ nonce: value, sub: 'signed-fixture' });
+    return signed + '.' + sign('RSA-SHA256', Buffer.from(signed), key.privateKey).toString('base64url');
+  };
+  await assert.rejects(f.redeem(challengeId, login, signFixture('wrong nonce')));
+  const token = signFixture(nonce);
+  const [header, , signature] = token.split('.');
+  await assert.rejects(f.redeem(challengeId, login, `${header}.${pack({ nonce, sub: 'tampered' })}.${signature}`));
   const outcomes = await Promise.allSettled([f.redeem(challengeId, login, token), f.redeem(challengeId, login, token)]);
   const accepted = outcomes.filter((item) => item.status === 'fulfilled');
   assert.deepEqual(accepted, [{ status: 'fulfilled', value: { subject: 'signed-fixture' } }]);

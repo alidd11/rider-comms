@@ -63,6 +63,13 @@ assert.ok(welcomeGate, 'The iOS onboarding wait must have an iOS-only recovery l
 assert.match(welcomeGate, /maxRetries: 2\n {10}commands:/, 'Bound late credential-sheet recovery');
 assert.match(welcomeGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n {16}commands:\n {18}- tapOn: '\^Not Now\(,\.\*\)\?\$'\n {12}- extendedWaitUntil:\n {16}visible:\n {18}id: \^onboarding-get-started\$/,
   'Recheck and dismiss the system prompt before every required welcome assertion');
+// A credential sheet appearing after the location tap must not masquerade
+// as completed onboarding. Keep the bounded iOS-only strict Map recovery.
+const locationMapGate = maestroSmoke.match(/# On iOS the system Save Password sheet[\s\S]*?(?=# Keep the common strict Map gate)/)?.[0] ?? '';
+assert.match(locationMapGate, /platform: iOS\n +commands:\n +- retry:\n +maxRetries: 2/);
+assert.match(locationMapGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n +commands:\n +- tapOn: '\^Not Now\(,\.\*\)\?\$'[\s\S]*?id: \^drawer-home\$\n +timeout: 30000/);
+assert.match(locationMapGate, /- assertNotVisible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n +- assertNotVisible:\n +id: \^onboarding-location-title\$/);
+assert.doesNotMatch(locationMapGate, /optional: true|tapOn:\n|id: onboarding-continue/);
 // The retired Pages origin must not be republished, even by a renamed workflow.
 const workflowDirectory = new URL('../.github/workflows/', import.meta.url);
 for (const filename of await readdir(workflowDirectory)) {

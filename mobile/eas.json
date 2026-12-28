@@ -22,6 +22,11 @@
     "production": {
       "environment": "production",
       "autoIncrement": true,
+      "ios": {
+        "env": {
+          "RIDER_PASSKEYS_IOS_RP_ID": "btslabs.co.uk"
+        }
+      },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://backend-production-7fa0.up.railway.app"
       }

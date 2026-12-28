@@ -25,6 +25,7 @@ representative, if required]
 | Username, email address, password (stored only as a salted hash) | Creating an account | To run your account, verify your email and let you reset your password | Contract |
 | Profile: display name, handle, avatar, distance units, optional Instagram/TikTok usernames with your chosen visibility | When you edit your profile | To show you to other riders the way you choose | Contract |
 | Precise location | While the app is in use. The one exception is turn-by-turn navigation you start: it keeps using your location with the screen locked so directions continue, and stops when navigation ends. | Nearby riders (only if you turn on sharing and go live), private-ride locations (only if you opt in for that ride), hazard reports, map search, navigation | Consent (you can turn each off at any time) |
+| Recent ride summaries (date, duration, distance if recorded, rider count and ride type) | When a group ride ends or you choose to save a guided ride; synced from your devices while signed in | To show your private latest ten rides across your devices; no GPS trail, route points or other riders' identities are saved for this feature | Contract |
 | Voice audio | Only while you're connected to a voice channel | Carried live between riders by our voice provider. We don't record or store voice. | Contract |
 | Messages, friend requests, hideouts | When you use them | To deliver them to the riders you choose | Contract |
 | Hazard reports and confirmations | When you submit them | To warn nearby riders; they expire within hours | Legitimate interest (road safety) |
@@ -96,6 +97,7 @@ Summary of our retention schedule:
 - **Hazard reports** expire after 1–8 hours depending on type.
 - **Ride join codes** expire after 12 hours. Rides are deleted when the host
   ends them, or 30 days after creation at the latest.
+- **Recent ride summaries** are private to your account. We keep the latest ten until replaced by newer summaries or you delete your account; these do not include GPS trails, route points or other riders' identities.
 - **Push notification addresses** are kept until you turn notifications
   off on that device, sign out on it, or the push service tells us the
   address no longer works. An address the app hasn't used for 60 days is

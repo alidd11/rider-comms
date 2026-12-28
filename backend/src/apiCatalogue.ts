@@ -74,6 +74,7 @@ export const API_ENDPOINTS: readonly Endpoint[] = [
   e('POST', '/auth/logout', 'Account', 'rider', 'Sign out this device'),
   e('POST', '/auth/reauthenticate', 'Account', 'rider', 'Re-enter the password before staff changes'),
   e('GET', '/auth/export', 'Account', 'rider', 'Download all data held about the rider'),
+  e('POST', '/auth/recent-rides/sync', 'Account', 'rider', 'Merge and retrieve the latest ten private ride summaries'),
   e('GET', '/auth/security-events', 'Account', 'rider', 'Sign-ins and other account security history'),
   e('POST', '/auth/resend-verification', 'Account', 'rider', 'Send the verification email again'),
 

@@ -6,7 +6,7 @@ import { useAuth } from '../auth/AuthContext';
 import { RIDE_DROPPED_ALERT_MS, isRideBatteryLow, recordNavigationTripFix, rideSummary, startNavigationTrip } from '@rider-comms/shared';
 import type { NavigationTrip, RegroupPoint, SharedRideRoute } from '@rider-comms/shared';
 import { useSettings } from '../settings/SettingsContext';
-import { recordRideHistory } from './rideHistory';
+import { recordRideHistory, useRideHistorySync } from './rideHistory';
 import { ApiError, type RideMemberLocation } from '../api/client';
 
 export const RIDE_LOCATION_REFRESH_MS = 10_000;
@@ -82,6 +82,7 @@ const RideContext = React.createContext<Value | null>(null);
 
 export function RideProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { client, riderId } = useAuth();
+  useRideHistorySync(riderId, client);
   const { unitSystem } = useSettings();
   const [activeRide, setActiveRide] = React.useState<ActiveRide | null>(null);
   const [roster, setRoster] = React.useState<string[]>([]);

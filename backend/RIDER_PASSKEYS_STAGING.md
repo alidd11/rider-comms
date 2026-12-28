@@ -1,6 +1,12 @@
 # Rider Comms consumer passkeys
 
-This opt-in implementation adds discoverable iOS passkey sign-in, and add/remove in Account and login. The previous password, Sign in with Apple, and Staff Hub paths remain separate. APIs are off unless `RIDER_PASSKEYS_ENABLED=true` and both `RIDER_PASSKEYS_RP_ID` and `RIDER_PASSKEYS_ORIGIN` are set to the exact verified consumer host and its HTTPS origin. The iOS app only exposes this option if its build config has the same explicit `RIDER_PASSKEYS_IOS_RP_ID`, a locally available native module and the enabled backend. No domain or build variable is configured by default.
+This opt-in implementation adds discoverable iOS passkey sign-in, and add/remove in Account and login. The previous password, Sign in with Apple, and Staff Hub paths remain separate. APIs are off unless `RIDER_PASSKEYS_ENABLED=true` and both `RIDER_PASSKEYS_RP_ID` and `RIDER_PASSKEYS_ORIGIN` are set to the exact verified consumer host and its HTTPS origin. The iOS app only exposes this option if its build config has the same explicit `RIDER_PASSKEYS_IOS_RP_ID`, a locally available native module and the enabled backend. The production iOS EAS profile selects the approved consumer host `btslabs.co.uk`; the backend remains disabled by default. Other profiles must not acquire it implicitly except profiles that intentionally extend production iOS. Confirm direct HTTPS AASA delivery and Apple device association before enabling.
+
+## Release access gate
+
+The backend requires an explicit access mode in addition to the existing enable flag and verified origin. For private signed testing, use `RIDER_PASSKEYS_ACCESS=pilot` and `RIDER_PASSKEYS_PILOT_RIDER_IDS` containing an explicit comma-separated list of exact, approved synthetic rider IDs. An absent, blank, malformed or wildcard list disables the feature entirely; wrong accounts cannot enrol, enumerate or remove keys, or receive a session even with a valid assertion. Anonymous challenges remain account-neutral and rate-limited. An allowlisted rider still must satisfy every existing account, password, credential and session check.
+
+Only after device testing and explicit release approval may operations select `RIDER_PASSKEYS_ACCESS=public` and remove the pilot list variable (do not leave it empty). Conflicting or missing access mode fails closed. Keep `RIDER_PASSKEYS_ENABLED=false` until approved private testing begins. Disable it to halt new passkey actions; normal password/Apple sign-in and existing session/recovery behaviour remain unchanged.
 
 ## Contract
 
