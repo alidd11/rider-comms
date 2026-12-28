@@ -276,8 +276,31 @@ appId: com.ridercomms.app
                 visible:
                   id: drawer-home
                 timeout: 10000
-# On iOS, wait for the map separately once the location page closes. A
-# slow initial map draw should use this wait, not retry the onboarding tap.
+# On iOS the system Save Password sheet can appear after the location tap,
+# hiding the onboarding title and the Map together (CI #728 step 74).
+# Dismiss only that specific system sheet, never repeat the onboarding tap.
+# Require the real Map and a gone location page after the sheet is closed.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - retry:
+          maxRetries: 2
+          commands:
+            - runFlow:
+                when:
+                  visible: '^Save Password[?](,.*)?$'
+                commands:
+                  - tapOn: '^Not Now(,.*)?$'
+                  - waitForAnimationToEnd
+            - extendedWaitUntil:
+                visible:
+                  id: ^drawer-home$
+                timeout: 30000
+            - assertNotVisible: '^Save Password[?](,.*)?$'
+            - assertNotVisible:
+                id: ^onboarding-location-title$
+# Keep the common strict Map gate for both platforms.
 # No tab bar: the map's Where to drawer holds search and Home, Work and
 # Petrol; Ride, Friends, Routes and Settings are in the menu behind the
 # rider's avatar. A page opened from the menu goes back to the menu.
