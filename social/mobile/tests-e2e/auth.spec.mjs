@@ -382,7 +382,7 @@ test('failed server logout clears the device session and explains how to revoke 
   await page.getByRole('button', { name: 'Sign out of Social' }).click();
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.getByTestId('auth-error')).toContainText('Session safety');
-  await expect(page.getByTestId('auth-error')).toContainText('Revoke it from Rider Comms');
+  await expect(page.getByTestId('auth-error')).toContainText('Revoke the session from Rider Comms when connected');
   expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_account_session_v1'))).toBeNull();
 });
 
@@ -461,6 +461,45 @@ test('server 401 during session restore clears local credential and shows sign-i
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_account_session_v1'))).toBeNull();
   expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_age_ack_v1'))).toBeNull();
+});
+test('signed-out restore drops old age acknowledgement and requires confirmation after a new login', async ({ page }) => {
+  await fakeBackend(page);
+  await page.addInitScript((riderId) => {
+    if (window.sessionStorage.getItem('fixture_age_marker_seeded')) return;
+    window.sessionStorage.setItem('fixture_age_marker_seeded', 'yes');
+    window.sessionStorage.setItem('rider_social_age_ack_v1', riderId);
+  }, fakeAccount.riderId);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_age_ack_v1'))).toBeNull();
+  await page.getByRole('textbox', { name: 'Username' }).fill('sample-rider');
+  await page.getByRole('textbox', { name: 'Password' }).fill(randomUUID());
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Continue to Social' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Continue to Social' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Home' })).toHaveCount(0);
+});
+test('temporary restore outage preserves the marker until the server confirms expiry', async ({ page }) => {
+  await fakeBackend(page, { accountResult: 'expired' });
+  let checks = 0;
+  await page.route(origin + '/auth/me', async route => {
+    checks++;
+    if (checks === 1) return route.abort('failed');
+    return route.fallback();
+  });
+  await page.addInitScript((riderId) => {
+    window.sessionStorage.setItem('rider_social_account_session_v1', 'synthetic-expiring-session');
+    window.sessionStorage.setItem('rider_social_age_ack_v1', riderId);
+  }, fakeAccount.riderId);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Retry session check' })).toBeVisible();
+  expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_age_ack_v1'))).toBe(fakeAccount.riderId);
+  await page.getByRole('button', { name: 'Retry session check' }).click();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_account_session_v1'))).toBeNull();
+  expect(await page.evaluate(() => window.sessionStorage.getItem('rider_social_age_ack_v1'))).toBeNull();
+  expect(checks).toBe(2);
 });
 test('signup never submits without accepting Terms and Guidelines', async ({ page }) => {
   await fakeBackend(page);

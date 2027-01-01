@@ -35,6 +35,24 @@ const muted = C.muted;
 const bg = C.bg;
 const border = C.border;
 const SESSION_CHECK_FAILED = 'Couldn’t check your account. Check your connection and try again.';
+const AGE_ACK_KEY = 'rider_social_age_ack_v1';
+
+function clearWebAgeAcknowledgement(): void {
+  if (Platform.OS !== 'web') return;
+  try { window.sessionStorage.removeItem(AGE_ACK_KEY); }
+  catch { /* Session storage may be unavailable. */ }
+}
+function restoreWebAgeAcknowledgement(identity: AccountIdentity | null): boolean {
+  if (Platform.OS !== 'web') return false;
+  try {
+    if (identity && window.sessionStorage.getItem(AGE_ACK_KEY) === identity.riderId) return true;
+  } catch { /* Protected browser mode requires re-acknowledgement. */ }
+  // A confirmed signed-out or different-account restore cannot retain the
+  // previous session's acknowledgement. An outage never calls this helper.
+  clearWebAgeAcknowledgement();
+  return false;
+}
+
 
 function deviceName() {
   return Platform.OS === 'ios' ? 'Rider Social on iPhone'
@@ -179,20 +197,13 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
         setIdentity(null);
         setAgeAcknowledged(false);
         setAgeChecked(false);
-        if (Platform.OS === 'web') {
-          try { window.sessionStorage.removeItem('rider_social_age_ack_v1'); }
-          catch { /* Session storage may be unavailable. */ }
-        }
+        clearWebAgeAcknowledgement();
       }
     });
     void client.restore().then(result => {
       if (!alive || authEpoch.current !== restoreEpoch) return;
       setIdentity(result);
-      if (result && Platform.OS === 'web') {
-        try {
-          setAgeAcknowledged(window.sessionStorage.getItem('rider_social_age_ack_v1') === result.riderId);
-        } catch { /* Protected browser mode requires re-acknowledgement. */ }
-      }
+      setAgeAcknowledged(restoreWebAgeAcknowledgement(result));
     }).catch(() => { if (alive && authEpoch.current === restoreEpoch) setError(SESSION_CHECK_FAILED); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; client.setSessionExpiredHandler(null); activateLocalAccount(null); };
@@ -207,9 +218,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
     setPassword('');
     setMode('login');
     setNotice('');
-    if (Platform.OS === 'web') {
-      try { window.sessionStorage.removeItem('rider_social_age_ack_v1'); } catch { /* no storage */ }
-    }
+    clearWebAgeAcknowledgement();
   };
   const signOut = async () => {
     if (pending.current || !mounted.current || (identity && !sessionClient?.bindAccountSession()())) return;
@@ -284,6 +293,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
           ? await client.signup(username, email, password, deviceName(), termsChecked)
           : await client.login(username, password, deviceName());
         if (!mounted.current || authEpoch.current !== submitEpoch) return;
+        clearWebAgeAcknowledgement();
         setIdentity(account);
         setAgeAcknowledged(false);
         setAgeChecked(false);
@@ -306,7 +316,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
     if (!ageChecked || !identity || !sessionClient?.bindAccountSession()()) return;
     setAgeAcknowledged(true);
     if (Platform.OS === 'web') {
-      try { window.sessionStorage.setItem('rider_social_age_ack_v1', identity.riderId); }
+      try { window.sessionStorage.setItem(AGE_ACK_KEY, identity.riderId); }
       catch { /* Session-only acknowledgment; no age or DOB is persisted. */ }
     }
   };
@@ -333,12 +343,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
       // A transient connection error must not silently discard the prior
       // session's age acknowledgement. Re-check the account-scoped key, just
       // as the initial restoration path does.
-      let acknowledged = false;
-      if (result && Platform.OS === 'web') {
-        try { acknowledged = window.sessionStorage.getItem('rider_social_age_ack_v1') === result.riderId; }
-        catch { /* Browser may disallow session storage. */ }
-      }
-      setAgeAcknowledged(acknowledged);
+      setAgeAcknowledged(restoreWebAgeAcknowledgement(result));
     }).catch(() => { if (mounted.current && retryEpoch === authEpoch.current) setError(SESSION_CHECK_FAILED); })
       .finally(() => { pending.current = false; if (mounted.current) setLoading(false); });
   };
