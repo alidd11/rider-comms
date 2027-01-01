@@ -1,0 +1,272 @@
+diff -ruN upstream/api/crypto/crypto_options.cc patched/api/crypto/crypto_options.cc
+--- upstream/api/crypto/crypto_options.cc	2026-12-29 12:01:14.108468920 +0000
++++ patched/api/crypto/crypto_options.cc	2026-12-29 12:02:34.699012068 +0000
+@@ -69,6 +69,7 @@
+     struct SFrame {
+       bool require_frame_encryption;
+     } sframe;
++    bool strict_audio_quarantine;
+     EphemeralKeyExchangeCipherGroups ephemeral_key_exchange_cipher_groups;
+   };
+   static_assert(sizeof(data_being_tested_for_equality) == sizeof(*this),
+@@ -84,6 +85,7 @@
+              other.srtp.enable_encrypted_rtp_header_extensions &&
+          sframe.require_frame_encryption ==
+              other.sframe.require_frame_encryption &&
++         strict_audio_quarantine == other.strict_audio_quarantine &&
+          ephemeral_key_exchange_cipher_groups ==
+              other.ephemeral_key_exchange_cipher_groups;
+ }
+diff -ruN upstream/api/crypto/crypto_options.h patched/api/crypto/crypto_options.h
+--- upstream/api/crypto/crypto_options.h	2026-12-29 12:01:14.131847973 +0000
++++ patched/api/crypto/crypto_options.h	2026-12-29 12:02:34.697944545 +0000
+@@ -70,6 +70,11 @@
+     bool require_frame_encryption = false;
+   } sframe;
+ 
++  // Native-only opt-in for a private audio connection. In this staged API
++  // all audio remains closed; the stock transformer cannot establish an
++  // authenticated media lease. Never interpret this flag as E2EE readiness.
++  bool strict_audio_quarantine = false;
++
+   // Cipher groups used by DTLS when establishing an ephemeral key during
+   // handshake.
+   class RTC_EXPORT EphemeralKeyExchangeCipherGroups {
+diff -ruN upstream/api/crypto/crypto_options_unittest.cc patched/api/crypto/crypto_options_unittest.cc
+--- upstream/api/crypto/crypto_options_unittest.cc	2026-12-29 12:01:41.705609827 +0000
++++ patched/api/crypto/crypto_options_unittest.cc	2026-12-29 12:02:34.707095144 +0000
+@@ -22,6 +22,17 @@
+ namespace webrtc {
+ namespace {
+ 
++TEST(CryptoOptionsTest, QuarantineDefaultOffCopiesAndCompares) {
++  CryptoOptions ordinary;
++  EXPECT_FALSE(ordinary.strict_audio_quarantine);
++  CryptoOptions strict = ordinary;
++  strict.strict_audio_quarantine = true;
++  EXPECT_NE(strict, ordinary);
++  EXPECT_EQ(CryptoOptions(strict), strict);
++  strict.strict_audio_quarantine = false;
++  EXPECT_EQ(strict, ordinary);
++}
++
+ TEST(EphemeralKeyExchangeCipherGroupsTest, GetSupported) {
+   std::set<uint16_t> expected = {
+ #ifdef SSL_GROUP_SECP224R1
+diff -ruN upstream/audio/channel_receive.cc patched/audio/channel_receive.cc
+--- upstream/audio/channel_receive.cc	2026-12-29 12:01:14.183382693 +0000
++++ patched/audio/channel_receive.cc	2026-12-29 12:02:34.705712434 +0000
+@@ -309,7 +309,7 @@
+   // E2EE Audio Frame Decryption
+   scoped_refptr<FrameDecryptorInterface> frame_decryptor_
+       RTC_GUARDED_BY(worker_thread_checker_);
+-  CryptoOptions crypto_options_;
++  const CryptoOptions crypto_options_;
+ 
+   AbsoluteCaptureTimeInterpolator absolute_capture_time_interpolator_
+       RTC_GUARDED_BY(worker_thread_checker_);
+@@ -341,6 +341,9 @@
+ void ChannelReceive::OnReceivedPayloadData(ArrayView<const uint8_t> payload,
+                                            const RTPHeader& rtpHeader,
+                                            Timestamp receive_time) {
++  if (crypto_options_.strict_audio_quarantine) {
++    return;
++  }
+   if (!playing_) {
+     // Avoid inserting into NetEQ when we are not playing. Count the
+     // packet as discarded.
+@@ -413,6 +416,12 @@
+   TRACE_EVENT_BEGIN1("webrtc", "ChannelReceive::GetAudioFrameWithInfo",
+                      "sample_rate_hz", sample_rate_hz);
+   RTC_DCHECK_RUNS_SERIALIZED(&audio_thread_race_checker_);
++  if (crypto_options_.strict_audio_quarantine) {
++    // Do not decode, emit to external sinks or enter the mixer.
++    TRACE_EVENT_END1("webrtc", "ChannelReceive::GetAudioFrameWithInfo",
++                     "error", 1);
++    return AudioMixer::Source::AudioFrameInfo::kError;
++  }
+ 
+   env_.event_log().Log(std::make_unique<RtcEventAudioPlayout>(remote_ssrc_));
+ 
+@@ -640,6 +649,9 @@
+ 
+ void ChannelReceive::StartPlayout() {
+   RTC_DCHECK_RUN_ON(&worker_thread_checker_);
++  if (crypto_options_.strict_audio_quarantine) {
++    return;
++  }
+   playing_ = true;
+ }
+ 
+@@ -680,6 +692,9 @@
+ 
+ void ChannelReceive::OnRtpPacket(const RtpPacketReceived& packet) {
+   RTC_DCHECK_RUN_ON(&worker_thread_checker_);
++  if (crypto_options_.strict_audio_quarantine) {
++    return;
++  }
+   Timestamp now = env_.clock().CurrentTime();
+ 
+   last_received_rtp_timestamp_ = packet.Timestamp();
+@@ -721,6 +736,9 @@
+                                    size_t packet_length,
+                                    const RTPHeader& header,
+                                    Timestamp receive_time) {
++  if (crypto_options_.strict_audio_quarantine) {
++    return;
++  }
+   const uint8_t* payload = packet + header.headerLength;
+   RTC_DCHECK_GE(packet_length, header.headerLength);
+   size_t payload_length = packet_length - header.headerLength;
+diff -ruN upstream/audio/channel_receive_unittest.cc patched/audio/channel_receive_unittest.cc
+--- upstream/audio/channel_receive_unittest.cc	2026-12-29 12:01:41.748463691 +0000
++++ patched/audio/channel_receive_unittest.cc	2026-12-29 12:02:34.707016485 +0000
+@@ -69,8 +69,10 @@
+     ON_CALL(*audio_device_module_, PlayoutDelay).WillByDefault(Return(0));
+   }
+ 
+-  std::unique_ptr<ChannelReceiveInterface> CreateTestChannelReceive() {
++  std::unique_ptr<ChannelReceiveInterface> CreateTestChannelReceive(
++      bool quarantine = false) {
+     CryptoOptions crypto_options;
++    crypto_options.strict_audio_quarantine = quarantine;
+     auto channel = CreateChannelReceive(
+         CreateEnvironment(time_controller_.GetClock()),
+         /* neteq_factory= */ nullptr, audio_device_module_.get(), &transport_,
+@@ -240,6 +242,25 @@
+   EXPECT_NE(ProbeCaptureStartNtpTime(*channel), -1);
+ }
+ 
++TEST_F(ChannelReceiveTest, QuarantineRejectsDirectAndGenericAudio) {
++  auto channel = CreateTestChannelReceive(true);
++  channel->StartPlayout();
++  channel->OnRtpPacket(CreateRtpPacket());
++  AudioFrame frame;
++  EXPECT_EQ(channel->GetAudioFrameWithInfo(kSampleRateHz, &frame),
++            AudioMixer::Source::AudioFrameInfo::kError);
++
++  scoped_refptr<MockFrameTransformer> transformer =
++      make_ref_counted<MockFrameTransformer>();
++  EXPECT_CALL(*transformer, RegisterTransformedFrameCallback);
++  EXPECT_CALL(*transformer, Transform).Times(0);
++  channel->SetDepacketizerToDecoderFrameTransformer(transformer);
++  channel->StartPlayout();
++  channel->OnRtpPacket(CreateRtpPacket());
++  EXPECT_EQ(channel->GetAudioFrameWithInfo(kSampleRateHz, &frame),
++            AudioMixer::Source::AudioFrameInfo::kError);
++}
++
+ TEST_F(ChannelReceiveTest, SettingFrameTransformer) {
+   auto channel = CreateTestChannelReceive();
+ 
+diff -ruN upstream/audio/channel_send.cc patched/audio/channel_send.cc
+--- upstream/audio/channel_send.cc	2026-12-29 12:01:14.205985133 +0000
++++ patched/audio/channel_send.cc	2026-12-29 12:02:34.701609203 +0000
+@@ -379,6 +379,9 @@
+                               size_t payloadSize,
+                               int64_t absolute_capture_timestamp_ms) {
+   RTC_DCHECK_RUN_ON(&encoder_queue_checker_);
++  if (crypto_options_.strict_audio_quarantine) {
++    return -1;
++  }
+   ArrayView<const uint8_t> payload(payloadData, payloadSize);
+ 
+   std::optional<uint8_t> audio_level_dbov;
+@@ -412,6 +415,10 @@
+                                   int64_t absolute_capture_timestamp_ms,
+                                   ArrayView<const uint32_t> csrcs,
+                                   std::optional<uint8_t> audio_level_dbov) {
++  // Last boundary before packetization, including generic callbacks.
++  if (crypto_options_.strict_audio_quarantine) {
++    return -1;
++  }
+   // E2EE Custom Audio Frame Encryption (This is optional).
+   // Keep this buffer around for the lifetime of the send call.
+   Buffer encrypted_audio_payload;
+@@ -572,6 +579,9 @@
+ 
+ void ChannelSend::StartSend() {
+   RTC_DCHECK_RUN_ON(&worker_thread_checker_);
++  if (crypto_options_.strict_audio_quarantine) {
++    return;
++  }
+   RTC_DCHECK(!sending_);
+   sending_ = true;
+ 
+@@ -721,6 +731,9 @@
+ 
+ bool ChannelSend::SendTelephoneEventOutband(int event, int duration_ms) {
+   RTC_DCHECK_RUN_ON(&worker_thread_checker_);
++  if (crypto_options_.strict_audio_quarantine) {
++    return false;
++  }
+   RTC_DCHECK_LE(0, event);
+   RTC_DCHECK_GE(255, event);
+   RTC_DCHECK_LE(0, duration_ms);
+@@ -849,6 +862,9 @@
+   TRACE_EVENT0("webrtc", "ChannelSend::ProcessAndEncodeAudio");
+ 
+   RTC_DCHECK_RUNS_SERIALIZED(&audio_thread_race_checker_);
++  if (crypto_options_.strict_audio_quarantine) {
++    return;
++  }
+   RTC_DCHECK_GT(audio_frame->samples_per_channel_, 0);
+   RTC_DCHECK_LE(audio_frame->num_channels_, 8);
+ 
+diff -ruN upstream/audio/channel_send_unittest.cc patched/audio/channel_send_unittest.cc
+--- upstream/audio/channel_send_unittest.cc	2026-12-29 12:01:41.780514841 +0000
++++ patched/audio/channel_send_unittest.cc	2026-12-29 12:02:34.706618583 +0000
+@@ -77,7 +77,7 @@
+ 
+ class ChannelSendTest : public ::testing::Test {
+  protected:
+-  ChannelSendTest()
++  explicit ChannelSendTest(bool quarantine = false)
+       : time_controller_(Timestamp::Seconds(1)),
+         field_trials_(CreateTestFieldTrials()),
+         env_(CreateTestEnvironment(
+@@ -85,6 +85,7 @@
+         transport_controller_(
+             RtpTransportConfig{.env = env_,
+                                .bitrate_config = GetBitrateConfig()}) {
++    crypto_options_.strict_audio_quarantine = quarantine;
+     channel_ = voe::CreateChannelSend(env_, &transport_, nullptr, nullptr,
+                                       crypto_options_, false, kRtcpIntervalMs,
+                                       kSsrc, nullptr, &transport_controller_);
+@@ -132,6 +133,36 @@
+   scoped_refptr<AudioEncoderFactory> encoder_factory_;
+ };
+ 
++class QuarantinedChannelSendTest : public ChannelSendTest {
++ protected:
++  QuarantinedChannelSendTest() : ChannelSendTest(true) {}
++};
++
++TEST_F(QuarantinedChannelSendTest, NoPlaintextOrTelephoneEventBeforeAuthority) {
++  EXPECT_CALL(transport_, SendRtp).Times(0);
++  channel_->StartSend();
++  ProcessNextFrame();
++  ProcessNextFrame();
++  EXPECT_FALSE(channel_->SendTelephoneEventOutband(1, 200));
++  time_controller_.AdvanceTime(TimeDelta::Millis(300));
++  channel_->StopSend();
++}
++
++TEST_F(QuarantinedChannelSendTest, GenericTransformerCannotOpenAudio) {
++  scoped_refptr<MockFrameTransformer> transformer =
++      make_ref_counted<MockFrameTransformer>();
++  EXPECT_CALL(*transformer, RegisterTransformedFrameCallback);
++  EXPECT_CALL(*transformer, UnregisterTransformedFrameCallback);
++  EXPECT_CALL(*transformer, Transform).Times(0);
++  EXPECT_CALL(transport_, SendRtp).Times(0);
++  channel_->SetEncoderToPacketizerFrameTransformer(transformer);
++  channel_->StartSend();
++  ProcessNextFrame();
++  ProcessNextFrame();
++  time_controller_.AdvanceTime(TimeDelta::Millis(300));
++  channel_->StopSend();
++}
++
+ TEST_F(ChannelSendTest, StopSendShouldResetEncoder) {
+   channel_->StartSend();
+   // Insert two frames which should trigger a new packet.

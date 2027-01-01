@@ -7,6 +7,11 @@ const mockStopAudioSession = jest.fn(async () => { mockCalls.push('stop'); });
 const mockStartForegroundService = jest.fn(async () => { mockCalls.push('fgs:start'); });
 const mockStopForegroundService = jest.fn(async () => { mockCalls.push('fgs:stop'); });
 
+jest.mock('@livekit/react-native-webrtc', () => ({
+  AudioDeviceModule: { setMuteMode: async () => { mockCalls.push('mute-mode:input-mixer'); } },
+  AudioEngineMuteMode: { InputMixer: 2 },
+}));
+
 jest.mock('@livekit/react-native', () => ({
   AudioSession: {
     configureAudio: async () => { mockCalls.push('configure'); },
@@ -63,7 +68,7 @@ test('voice takes over from navigation and hands the session back', async () => 
   mockCalls.length = 0;
 
   await session.acquireVoiceAudioSession('private-ride');
-  expect(mockCalls).toEqual(['stop', 'fgs:start', 'configure', 'category:playAndRecord', 'start']);
+  expect(mockCalls).toEqual(['stop', 'fgs:start', 'mute-mode:input-mixer', 'configure', 'category:playAndRecord', 'start']);
 
   mockCalls.length = 0;
   await session.releaseVoiceAudioSession('private-ride');
@@ -107,7 +112,7 @@ test('a failed voice start restores the navigation prompt session', async () => 
   // The failed owner was dropped, so a retry starts voice afresh.
   mockCalls.length = 0;
   await session.acquireVoiceAudioSession('private-ride');
-  expect(mockCalls).toEqual(['stop', 'fgs:start', 'configure', 'category:playAndRecord', 'start']);
+  expect(mockCalls).toEqual(['stop', 'fgs:start', 'mute-mode:input-mixer', 'configure', 'category:playAndRecord', 'start']);
 });
 
 test('rejects a blank voice owner', async () => {
@@ -167,4 +172,49 @@ test('a failing audio start from an unmounted owner cannot erase its replacement
   expect(mockStartAudioSession).toHaveBeenCalledTimes(2);
   await session.releaseVoiceAudioSession('private-ride');
   expect(mockCalls.slice(-2)).toEqual(['stop', 'fgs:stop']);
+});
+
+test('voice cancelled while navigation teardown awaits native must never activate a stale voice mode', async () => {
+  const session = loadAudioSession();
+  await session.acquireNavigationAudioSession();
+  mockCalls.length = 0;
+  let finish!: () => void;
+  let notify!: () => void;
+  const entered = new Promise<void>((resolve) => { notify = resolve; });
+  mockStopAudioSession.mockImplementationOnce(() => new Promise<void>((resolve) => {
+    mockCalls.push('stop'); finish = resolve; notify();
+  }));
+  const voice = session.acquireVoiceAudioSession('proximity');
+  await entered;
+  const release = session.releaseVoiceAudioSession('proximity');
+  finish();
+  await Promise.all([voice, release]);
+  expect(mockCalls).toEqual(['stop', 'category:playback', 'start']);
+});
+
+test('navigation cancelled while voice teardown awaits native must never start stale playback', async () => {
+  const session = loadAudioSession();
+  await session.acquireVoiceAudioSession('private-ride');
+  await session.acquireNavigationAudioSession();
+  mockCalls.length = 0;
+  let finish!: () => void;
+  let notify!: () => void;
+  const entered = new Promise<void>((resolve) => { notify = resolve; });
+  mockStopAudioSession.mockImplementationOnce(() => new Promise<void>((resolve) => {
+    mockCalls.push('stop'); finish = resolve; notify();
+  }));
+  const releaseVoice = session.releaseVoiceAudioSession('private-ride');
+  await entered;
+  const releaseNav = session.releaseNavigationAudioSession();
+  finish();
+  await Promise.all([releaseVoice, releaseNav]);
+  expect(mockCalls).toEqual(['stop', 'fgs:stop']);
+});
+
+test('native deactivation is never called to balance an unsuccessful activation', async () => {
+  const session = loadAudioSession();
+  mockStartAudioSession.mockRejectedValueOnce(new Error('activation rejected'));
+  await expect(session.acquireVoiceAudioSession('private-ride')).rejects.toThrow('activation rejected');
+  expect(mockCalls).not.toContain('stop');
+  expect(mockCalls).toContain('fgs:stop');
 });

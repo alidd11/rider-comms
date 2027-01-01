@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { waitFor } from '@testing-library/react-native';
 import * as iap from 'expo-iap';
 import { createStoreAdapter } from '../../src/billing/storeAdapter';
 
@@ -113,6 +114,49 @@ describe('store adapter', () => {
     expect(mocked.isEligibleForIntroOfferIOS).not.toHaveBeenCalled();
   });
 
+  it('preserves native regular price amounts and currency without parsing localized labels', async () => {
+    const annual = { ...monthlyProduct, id: 'premium_annual', subscriptionPeriodUnitIOS: 'year',
+      displayPrice: '29,99 €', price: 29.99, currency: 'EUR' };
+    mocked.fetchProducts.mockResolvedValueOnce([
+      { ...monthlyProduct, displayPrice: '3,99 €', price: 3.99, currency: 'EUR' },
+      annual,
+    ]);
+    mocked.isEligibleForIntroOfferIOS.mockResolvedValueOnce(true);
+    const [monthly, yearly] = await createStoreAdapter().loadProducts(['premium_monthly', 'premium_annual']);
+    expect(monthly.appleTerms).toEqual({ trialDays: 14, groupId: 'test-group', regularPrice: { amount: 3.99, currency: 'EUR', period: 'month' as const } });
+    expect(yearly.appleTerms).toEqual({ period: 'year', groupId: 'test-group', regularPrice: { amount: 29.99, currency: 'EUR', period: 'year' as const } });
+  });
+
+  it.each([
+    ['missing amount', { price: undefined }],
+    ['missing currency', { currency: undefined }],
+    ['currency symbol only', { currency: '£' }],
+    ['lowercase currency', { currency: 'gbp' }],
+    ['zero amount', { price: 0 }],
+    ['negative amount', { price: -1 }],
+    ['nonfinite amount', { price: NaN }],
+    ['string amount', { price: '3.99' }],
+    ['commitment terms', { pricingTermsIOS: [{ billingPlanType: 'monthly' }] }],
+  ])('omits the regular price comparison metadata for %s', async (_name, override) => {
+    mocked.fetchProducts.mockResolvedValueOnce([{ ...monthlyProduct, price: 3.99, currency: 'GBP', ...override }]);
+    mocked.isEligibleForIntroOfferIOS.mockResolvedValueOnce(false);
+    const [product] = await createStoreAdapter().loadProducts(['premium_monthly']);
+    expect(product.appleTerms).toEqual({ groupId: 'test-group' });
+    expect(product.displayPrice).toBe('£4.49');
+  });
+
+  it.each([
+    ['wrong unit', { subscriptionPeriodUnitIOS: 'week' }],
+    ['unknown unit', { subscriptionPeriodUnitIOS: undefined }],
+    ['multiple months', { subscriptionPeriodNumberIOS: '2' }],
+    ['unknown number', { subscriptionPeriodNumberIOS: undefined }],
+  ])('does not confirm ordinary recurring pricing for %s', async (_name, override) => {
+    mocked.fetchProducts.mockResolvedValueOnce([{ ...monthlyProduct, price: 3.99, currency: 'GBP', ...override }]);
+    const [product] = await createStoreAdapter().loadProducts(['premium_monthly']);
+    expect(product.appleTerms).toBeUndefined();
+    expect(mocked.isEligibleForIntroOfferIOS).not.toHaveBeenCalled();
+  });
+
   it('buys the base plan on Google Play and replaces the current plan when changing', async () => {
     setPlatform('android');
     const store = createStoreAdapter();
@@ -166,6 +210,35 @@ describe('store adapter', () => {
     expect(await store.loadProducts([])).toEqual([]);
     mocked.getAvailablePurchases.mockResolvedValueOnce(null);
     expect(await store.availablePurchases()).toEqual([]);
+  });
+
+  it('settles an old native connect and disconnect before starting a replacement connection', async () => {
+    setPlatform('ios');
+    const first = createStoreAdapter();
+    const replacement = createStoreAdapter();
+    let finishConnect!: (connected: boolean) => void;
+    let finishDisconnect!: (disconnected: boolean) => void;
+    mocked.initConnection.mockImplementationOnce(() => new Promise<boolean>(resolve => { finishConnect = resolve; }));
+    mocked.endConnection.mockImplementationOnce(() => new Promise<boolean>(resolve => { finishDisconnect = resolve; }));
+    const firstConnect = first.connect();
+    await waitFor(() => expect(mocked.initConnection).toHaveBeenCalledTimes(1));
+
+    const firstDisconnect = first.disconnect();
+    const nextConnect = replacement.connect();
+    await Promise.resolve();
+    expect(mocked.endConnection).not.toHaveBeenCalled();
+    expect(mocked.initConnection).toHaveBeenCalledTimes(1);
+
+    finishConnect(true);
+    expect(await firstConnect).toBe(true);
+    await waitFor(() => expect(mocked.endConnection).toHaveBeenCalledTimes(1));
+    expect(mocked.initConnection).toHaveBeenCalledTimes(1);
+    mocked.initConnection.mockResolvedValueOnce(true);
+    finishDisconnect(true);
+    await firstDisconnect;
+    expect(await nextConnect).toBe(true);
+    expect(mocked.initConnection).toHaveBeenCalledTimes(2);
+    await replacement.disconnect();
   });
 
   it('does nothing on platforms without a store', async () => {

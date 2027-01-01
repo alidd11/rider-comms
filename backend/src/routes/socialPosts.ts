@@ -48,6 +48,7 @@ function pageWithLinks(service: SocialMediaService, viewer: MediaLinkViewer, pag
  */
 export async function handleSocialMediaRoute(
   ctx: PublicRouteContext & { socialPostStore: SocialPostStore; socialMedia: SocialMediaService | null },
+  isSocialRiderEntitled: (riderId: string) => boolean,
 ): Promise<unknown> {
   const { req, res, url, socialPostStore, socialMedia } = ctx;
   const s = url.pathname.split('/').filter(Boolean);
@@ -66,7 +67,11 @@ export async function handleSocialMediaRoute(
     !(await ctx.authStore.isSessionActive(viewer.riderId, viewer.sessionId))) {
     return sendJson(res, 403, { error: 'invalid_media_link' });
   }
-  const media = await socialPostStore.servableMedia(viewer.riderId, mediaId) ??
+  // Ordinary media access must still be admitted by today's policy, even
+  // when the session and link are valid. A moderator may retain the existing
+  // staff-review path independently of pilot membership, but only while the
+  // moderation permission is current. Do not reveal inaccessible files.
+  const media = (isSocialRiderEntitled(viewer.riderId) ? await socialPostStore.servableMedia(viewer.riderId, mediaId) : null) ??
     (await ctx.authStore.can(viewer.riderId, 'moderate') ? await socialPostStore.mediaForStaff(mediaId) : null);
   const key = variant === 'poster' ? media?.posterKey : media?.objectKey;
   if (!media || !key) return sendJson(res, 404, { error: 'not_found' });

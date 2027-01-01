@@ -1,3 +1,5 @@
+import { PRIVATE_DEVICE_SPONSOR_SCHEMA } from './privateDeviceSponsorSchema.ts';
+import { RIDER_ID_NONREUSE_SCHEMA } from './riderIdSchema.ts';
 import { APPLE_ACCOUNT_SCHEMA, APPLE_LIFECYCLE_SCHEMA, APPLE_REVOCATION_SCHEMA, APPLE_SIGN_IN_CHALLENGE_SCHEMA } from './appleSchema.ts';
 
 /**
@@ -2015,6 +2017,611 @@ export const MIGRATIONS: Migration[] = [
         entries JSONB NOT NULL CHECK (jsonb_typeof(entries) = 'array' AND jsonb_array_length(entries) BETWEEN 1 AND 10),
         updated_at BIGINT NOT NULL CHECK (updated_at > 0)
       );
+    `,
+  },
+  {
+    name: '0120_private_device_bootstrap',
+    sql: `
+      CREATE TABLE private_device_identities (
+        id UUID PRIMARY KEY,
+        rider_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+        public_key BYTEA NOT NULL UNIQUE CHECK (octet_length(public_key) = 32),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        revoked_at TIMESTAMPTZ
+      );
+      CREATE TABLE private_device_challenges (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        challenge TEXT NOT NULL CHECK (char_length(challenge) = 43),
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+    `,
+  },
+  {
+    name: '0121_private_device_directory_challenges',
+    sql: `
+      CREATE TABLE private_device_directory_challenges (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('friend','ride')),
+        target_id TEXT NOT NULL CHECK (char_length(target_id) BETWEEN 1 AND 128),
+        id UUID NOT NULL UNIQUE,
+        nonce TEXT NOT NULL CHECK (char_length(nonce) = 43),
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+    `,
+  },
+  {
+    name: '0122_private_device_key_package_reservations',
+    sql: `
+      CREATE TABLE private_key_package_digests (
+        digest BYTEA PRIMARY KEY CHECK (octet_length(digest)=32),
+        forget_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX private_key_package_digest_expiry ON private_key_package_digests(forget_at);
+      CREATE TABLE private_key_package_reservations (
+        digest BYTEA PRIMARY KEY REFERENCES private_key_package_digests(digest) ON DELETE CASCADE,
+        publisher_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        claimant_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        publisher_session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('friend','ride')),
+        context_id TEXT NOT NULL CHECK (char_length(context_id) BETWEEN 1 AND 128),
+        group_id BYTEA NOT NULL CHECK (octet_length(group_id) BETWEEN 16 AND 64),
+        base_epoch BIGINT NOT NULL CHECK (base_epoch>=0 AND base_epoch<9223372036854775807),
+        key_package BYTEA NOT NULL CHECK (octet_length(key_package) BETWEEN 1 AND 16384),
+        expires_at TIMESTAMPTZ NOT NULL,
+        CHECK (publisher_device_id<>claimant_device_id)
+      );
+      CREATE INDEX private_key_package_reservation_expiry ON private_key_package_reservations(expires_at);
+      CREATE TABLE private_key_package_challenges (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        publisher_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        claimant_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        id UUID UNIQUE NOT NULL,
+        nonce TEXT NOT NULL CHECK (char_length(nonce)=43),
+        scope JSONB NOT NULL CHECK(jsonb_typeof(scope)='object'),
+        expires_at TIMESTAMPTZ NOT NULL,
+        CHECK (publisher_device_id<>claimant_device_id)
+      );
+      CREATE INDEX private_key_package_challenge_expiry ON private_key_package_challenges(expires_at);
+    `,
+  },
+  {
+    name: '0123_private_mls_group_ledger',
+    sql: `
+      CREATE TABLE private_mls_group_ids (
+        digest BYTEA PRIMARY KEY CHECK(octet_length(digest)=32)
+      );
+      -- A deleted group cannot be recreated even if its digest is targeted
+      -- by an accidental maintenance query. Privileged restoration remains
+      -- gated by external non-rollback reconciliation.
+      CREATE FUNCTION reject_private_mls_group_id_removal() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'Issued MLS group IDs cannot be released' USING ERRCODE = '23514'; END $$;
+      CREATE TRIGGER private_mls_group_ids_no_remove BEFORE UPDATE OR DELETE OR TRUNCATE ON private_mls_group_ids
+        FOR EACH STATEMENT EXECUTE FUNCTION reject_private_mls_group_id_removal();
+      CREATE TABLE private_mls_groups (
+        group_id BYTEA PRIMARY KEY CHECK(octet_length(group_id) BETWEEN 16 AND 64),
+        scope_key TEXT UNIQUE NOT NULL CHECK(char_length(scope_key) BETWEEN 6 AND 264),
+        friend_low TEXT REFERENCES users(id) ON DELETE CASCADE,
+        friend_high TEXT REFERENCES users(id) ON DELETE CASCADE,
+        ride_id TEXT REFERENCES rides(id) ON DELETE CASCADE,
+        creator_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        epoch BIGINT NOT NULL CHECK(epoch>=0),
+        application_revision BIGINT NOT NULL CHECK(application_revision>=0),
+        epoch_application_revision BIGINT NOT NULL CHECK(epoch_application_revision>=0 AND epoch_application_revision<=application_revision),
+        roster_digest BYTEA NOT NULL CHECK(octet_length(roster_digest)=32),
+        roster_count INTEGER NOT NULL CHECK(roster_count BETWEEN 1 AND 20),
+        CHECK((friend_low IS NOT NULL AND friend_high IS NOT NULL AND friend_low<>friend_high AND ride_id IS NULL)
+          OR (friend_low IS NULL AND friend_high IS NULL AND ride_id IS NOT NULL))
+      );
+      CREATE TABLE private_mls_group_members (
+        group_id BYTEA NOT NULL REFERENCES private_mls_groups(group_id) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        public_key BYTEA NOT NULL CHECK(octet_length(public_key)=32),
+        PRIMARY KEY(group_id,device_id)
+      );
+      CREATE TABLE private_mls_epoch_plans (
+        id UUID PRIMARY KEY,
+        group_id BYTEA UNIQUE NOT NULL REFERENCES private_mls_groups(group_id) ON DELETE CASCADE,
+        base_epoch BIGINT NOT NULL CHECK(base_epoch>=0 AND base_epoch<9223372036854775807),
+        application_revision BIGINT NOT NULL CHECK(application_revision>=0),
+        operation TEXT NOT NULL CHECK(operation IN ('add','remove','rekey')),
+        sponsor_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        sponsor_session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        target_device_id UUID REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        next_digest BYTEA NOT NULL CHECK(octet_length(next_digest)=32),
+        next_count INTEGER NOT NULL CHECK(next_count BETWEEN 1 AND 20),
+        eligible_digest BYTEA NOT NULL CHECK(octet_length(eligible_digest)=32),
+        expires_at TIMESTAMPTZ NOT NULL,
+        CHECK((operation='rekey' AND target_device_id IS NULL) OR (operation IN ('add','remove') AND target_device_id IS NOT NULL AND target_device_id<>sponsor_device_id))
+      );
+      CREATE INDEX private_mls_plan_expiry ON private_mls_epoch_plans(expires_at);
+      CREATE TABLE private_mls_plan_members (
+        plan_id UUID NOT NULL REFERENCES private_mls_epoch_plans(id) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        public_key BYTEA NOT NULL CHECK(octet_length(public_key)=32),
+        PRIMARY KEY(plan_id,device_id)
+      );
+      CREATE TABLE private_mls_group_challenges (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        target_device_id UUID REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        friend_low TEXT REFERENCES users(id) ON DELETE CASCADE,
+        friend_high TEXT REFERENCES users(id) ON DELETE CASCADE,
+        ride_id TEXT REFERENCES rides(id) ON DELETE CASCADE,
+        id UUID UNIQUE NOT NULL,
+        nonce TEXT NOT NULL CHECK(char_length(nonce)=43),
+        request JSONB NOT NULL CHECK(jsonb_typeof(request)='object'),
+        base_digest BYTEA NOT NULL CHECK(octet_length(base_digest)=32),
+        next_digest BYTEA NOT NULL CHECK(octet_length(next_digest)=32),
+        eligible_digest BYTEA NOT NULL CHECK(octet_length(eligible_digest)=32),
+        application_revision BIGINT NOT NULL CHECK(application_revision>=0),
+        expires_at TIMESTAMPTZ NOT NULL,
+        CHECK((friend_low IS NOT NULL AND friend_high IS NOT NULL AND friend_low<>friend_high AND ride_id IS NULL)
+          OR (friend_low IS NULL AND friend_high IS NULL AND ride_id IS NOT NULL))
+      );
+      CREATE INDEX private_mls_group_challenge_expiry ON private_mls_group_challenges(expires_at);
+      CREATE INDEX private_mls_group_ride_scope ON private_mls_groups(ride_id) WHERE ride_id IS NOT NULL;
+      CREATE INDEX private_mls_group_friend_scope ON private_mls_groups(friend_low,friend_high) WHERE friend_low IS NOT NULL;
+      CREATE FUNCTION private_mls_group_wire_id(value BYTEA) RETURNS TEXT IMMUTABLE LANGUAGE sql AS $$
+        SELECT rtrim(translate(replace(encode(value,'base64'),chr(10),''),'+/','-_'),'=')
+      $$;
+      CREATE FUNCTION private_mls_clear_plan_reservations() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        DELETE FROM private_key_package_reservations WHERE group_id=OLD.group_id AND base_epoch=OLD.base_epoch;
+        DELETE FROM private_key_package_challenges WHERE scope->>'groupId'=private_mls_group_wire_id(OLD.group_id)
+          AND scope->>'baseEpoch'=OLD.base_epoch::text;
+        RETURN OLD;
+      END $$;
+      CREATE TRIGGER private_mls_plan_deleted AFTER DELETE ON private_mls_epoch_plans
+        FOR EACH ROW EXECUTE FUNCTION private_mls_clear_plan_reservations();
+      CREATE FUNCTION private_mls_clear_group_reservations() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        DELETE FROM private_key_package_reservations WHERE group_id=OLD.group_id;
+        DELETE FROM private_key_package_challenges WHERE scope->>'groupId'=private_mls_group_wire_id(OLD.group_id);
+        DELETE FROM private_mls_group_challenges WHERE request->>'groupId'=private_mls_group_wire_id(OLD.group_id);
+        RETURN OLD;
+      END $$;
+      CREATE TRIGGER private_mls_group_deleted AFTER DELETE ON private_mls_groups
+        FOR EACH ROW EXECUTE FUNCTION private_mls_clear_group_reservations();
+      CREATE FUNCTION private_mls_invalidate_ride_scope(scope_id TEXT) RETURNS VOID LANGUAGE plpgsql AS $$
+      DECLARE affected BYTEA;
+      BEGIN
+        FOR affected IN UPDATE private_mls_groups SET application_revision=application_revision+1
+          WHERE ride_id=scope_id RETURNING group_id
+        LOOP
+          DELETE FROM private_mls_epoch_plans WHERE group_id=affected;
+          DELETE FROM private_mls_group_challenges WHERE request->>'groupId'=private_mls_group_wire_id(affected);
+        END LOOP;
+      END $$;
+      CREATE FUNCTION private_mls_ride_membership_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF TG_OP='DELETE' THEN PERFORM private_mls_invalidate_ride_scope(OLD.ride_id); RETURN OLD; END IF;
+        PERFORM private_mls_invalidate_ride_scope(NEW.ride_id); RETURN NEW;
+      END $$;
+      CREATE TRIGGER private_mls_ride_membership AFTER INSERT OR DELETE ON ride_members
+        FOR EACH ROW EXECUTE FUNCTION private_mls_ride_membership_changed();
+      CREATE TRIGGER private_mls_ride_removal_marker AFTER INSERT OR DELETE ON ride_removed_members
+        FOR EACH ROW EXECUTE FUNCTION private_mls_ride_membership_changed();
+      CREATE FUNCTION private_mls_friendship_removed() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        DELETE FROM private_mls_groups WHERE friend_low=least(OLD.rider_id COLLATE "C",OLD.friend_id COLLATE "C")
+          AND friend_high=greatest(OLD.rider_id COLLATE "C",OLD.friend_id COLLATE "C");
+        RETURN OLD;
+      END $$;
+      CREATE TRIGGER private_mls_friendship_deleted AFTER DELETE ON friendships
+        FOR EACH ROW EXECUTE FUNCTION private_mls_friendship_removed();
+      CREATE FUNCTION private_mls_block_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+      DECLARE actor TEXT; peer TEXT; shared_ride TEXT;
+      BEGIN
+        IF TG_OP='DELETE' THEN actor=OLD.rider_id; peer=OLD.blocked_rider_id;
+        ELSE actor=NEW.rider_id; peer=NEW.blocked_rider_id; END IF;
+        DELETE FROM private_mls_groups WHERE friend_low=least(actor COLLATE "C",peer COLLATE "C")
+          AND friend_high=greatest(actor COLLATE "C",peer COLLATE "C");
+        FOR shared_ride IN SELECT g.ride_id FROM private_mls_groups g
+          JOIN ride_members a ON a.ride_id=g.ride_id AND a.rider_id=actor
+          JOIN ride_members b ON b.ride_id=g.ride_id AND b.rider_id=peer
+        LOOP PERFORM private_mls_invalidate_ride_scope(shared_ride); END LOOP;
+        IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
+      END $$;
+      CREATE TRIGGER private_mls_block_change AFTER INSERT OR DELETE ON rider_blocks
+        FOR EACH ROW EXECUTE FUNCTION private_mls_block_changed();
+
+    `,
+  },
+  { name: '0124_v2_rider_id_nonreuse', sql: RIDER_ID_NONREUSE_SCHEMA },
+  { name: '0125_private_device_sponsor_proof_staging', sql: PRIVATE_DEVICE_SPONSOR_SCHEMA },
+  {
+    name: '0126_private_mls_claim_receipt',
+    sql: `
+      -- Staged v1 ephemeral proofs lack plan identity: invalidate rather than
+      -- attempt unsafe backfill. Public digest tombstones remain untouched.
+      DELETE FROM private_key_package_challenges;
+      DELETE FROM private_key_package_reservations;
+      ALTER TABLE private_mls_epoch_plans
+        ADD CONSTRAINT private_mls_plan_revision_unique UNIQUE(id,application_revision),
+        ADD CONSTRAINT private_mls_plan_claim_scope_unique UNIQUE(id,group_id,base_epoch,application_revision,sponsor_device_id,target_device_id);
+      ALTER TABLE private_key_package_challenges
+        ADD COLUMN plan_id UUID NOT NULL,
+        ADD COLUMN application_revision BIGINT NOT NULL CHECK(application_revision>=0),
+        ADD CONSTRAINT private_key_package_challenge_plan_fk FOREIGN KEY(plan_id,application_revision)
+          REFERENCES private_mls_epoch_plans(id,application_revision) ON DELETE CASCADE;
+      ALTER TABLE private_key_package_reservations
+        ADD COLUMN plan_id UUID NOT NULL,
+        ADD COLUMN application_revision BIGINT NOT NULL CHECK(application_revision>=0),
+        ADD CONSTRAINT private_key_package_reservation_plan_fk FOREIGN KEY(plan_id,group_id,base_epoch,application_revision,claimant_device_id,publisher_device_id)
+          REFERENCES private_mls_epoch_plans(id,group_id,base_epoch,application_revision,sponsor_device_id,target_device_id) ON DELETE CASCADE;
+      CREATE TABLE private_mls_claim_receipts (
+        id UUID PRIMARY KEY,
+        digest BYTEA UNIQUE NOT NULL REFERENCES private_key_package_digests(digest) ON DELETE CASCADE,
+        plan_id UUID NOT NULL,
+        group_id BYTEA NOT NULL CHECK(octet_length(group_id) BETWEEN 16 AND 64),
+        base_epoch BIGINT NOT NULL CHECK(base_epoch>=0 AND base_epoch<9223372036854775807),
+        application_revision BIGINT NOT NULL CHECK(application_revision>=0),
+        publisher_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        claimant_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        publisher_session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        claimant_session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        consumed_candidate_id UUID UNIQUE,
+        consumed_at TIMESTAMPTZ,
+        CHECK((consumed_candidate_id IS NULL)=(consumed_at IS NULL)),
+        CHECK(publisher_device_id<>claimant_device_id),
+        FOREIGN KEY(plan_id,group_id,base_epoch,application_revision,claimant_device_id,publisher_device_id)
+          REFERENCES private_mls_epoch_plans(id,group_id,base_epoch,application_revision,sponsor_device_id,target_device_id) ON DELETE CASCADE
+      );
+      CREATE INDEX private_mls_claim_receipt_expiry ON private_mls_claim_receipts(expires_at);
+    `,
+  },
+  {
+    name: '0127_private_mls_candidate_proofs',
+    sql: `
+      ALTER TABLE private_mls_epoch_plans ADD CONSTRAINT private_mls_plan_candidate_scope_unique UNIQUE(id,group_id,base_epoch,application_revision,sponsor_device_id,sponsor_session_hash);
+      ALTER TABLE private_mls_claim_receipts ADD CONSTRAINT private_mls_receipt_candidate_scope_unique UNIQUE(id,consumed_candidate_id);
+      ALTER TABLE private_mls_epoch_plans ADD COLUMN candidate_consumed BOOLEAN NOT NULL DEFAULT false;
+      CREATE TABLE private_mls_candidates (
+        id UUID PRIMARY KEY,
+        plan_id UUID UNIQUE NOT NULL,
+        group_id BYTEA NOT NULL REFERENCES private_mls_groups(group_id) ON DELETE CASCADE,
+        base_epoch BIGINT NOT NULL CHECK(base_epoch>=0 AND base_epoch<9223372036854775807),
+        application_revision BIGINT NOT NULL CHECK(application_revision>=0),
+        sponsor_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        sponsor_session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        claim_receipt_id UUID UNIQUE,
+        envelope JSONB NOT NULL CHECK(jsonb_typeof(envelope)='object'),
+        digest BYTEA UNIQUE NOT NULL CHECK(octet_length(digest)=32),
+        submit_challenge_id UUID UNIQUE NOT NULL,
+        submit_nonce TEXT NOT NULL CHECK(char_length(submit_nonce)=43),
+        submit_signature BYTEA NOT NULL CHECK(octet_length(submit_signature)=64),
+        commit_payload BYTEA NOT NULL CHECK(octet_length(commit_payload) BETWEEN 1 AND 1048576),
+        welcome_payload BYTEA CHECK(octet_length(welcome_payload) BETWEEN 1 AND 1048576),
+        required_count INTEGER NOT NULL CHECK(required_count BETWEEN 1 AND 19),
+        required_digest BYTEA NOT NULL CHECK(octet_length(required_digest)=32),
+        expires_at TIMESTAMPTZ NOT NULL,
+        CHECK((claim_receipt_id IS NULL)=(welcome_payload IS NULL)),
+        FOREIGN KEY(plan_id,group_id,base_epoch,application_revision,sponsor_device_id,sponsor_session_hash) REFERENCES private_mls_epoch_plans(id,group_id,base_epoch,application_revision,sponsor_device_id,sponsor_session_hash) ON DELETE CASCADE,
+        FOREIGN KEY(claim_receipt_id,id) REFERENCES private_mls_claim_receipts(id,consumed_candidate_id) ON DELETE CASCADE
+      );
+      CREATE INDEX private_mls_candidate_expiry ON private_mls_candidates(expires_at);
+      CREATE TABLE private_mls_candidate_required_acks (
+        candidate_id UUID NOT NULL REFERENCES private_mls_candidates(id) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('commit','welcome')),
+        PRIMARY KEY(candidate_id,device_id),
+        UNIQUE(candidate_id,device_id,role)
+      );
+      CREATE TABLE private_mls_candidate_deliveries (
+        candidate_id UUID NOT NULL,
+        device_id UUID NOT NULL,
+        role TEXT NOT NULL,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        PRIMARY KEY(candidate_id,device_id),
+        UNIQUE(candidate_id,device_id,session_hash),
+        FOREIGN KEY(candidate_id,device_id,role) REFERENCES private_mls_candidate_required_acks(candidate_id,device_id,role) ON DELETE CASCADE
+      );
+      CREATE TABLE private_mls_candidate_acks (
+        candidate_id UUID NOT NULL,
+        device_id UUID NOT NULL,
+        role TEXT NOT NULL,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        challenge_id UUID UNIQUE NOT NULL,
+        nonce TEXT NOT NULL CHECK(char_length(nonce)=43),
+        signature BYTEA NOT NULL CHECK(octet_length(signature)=64),
+        PRIMARY KEY(candidate_id,device_id),
+        FOREIGN KEY(candidate_id,device_id,role) REFERENCES private_mls_candidate_required_acks(candidate_id,device_id,role) ON DELETE CASCADE,
+        FOREIGN KEY(candidate_id,device_id,session_hash) REFERENCES private_mls_candidate_deliveries(candidate_id,device_id,session_hash) ON DELETE CASCADE
+      );
+      CREATE TABLE private_mls_candidate_challenges (
+        id UUID PRIMARY KEY,
+        plan_id UUID NOT NULL REFERENCES private_mls_epoch_plans(id) ON DELETE CASCADE,
+        candidate_id UUID NOT NULL,
+        candidate_digest BYTEA NOT NULL CHECK(octet_length(candidate_digest)=32),
+        purpose TEXT NOT NULL CHECK(purpose IN ('submit','deliver','ack')),
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        role TEXT CHECK(role IN ('commit','welcome')),
+        nonce TEXT NOT NULL CHECK(char_length(nonce)=43),
+        expires_at TIMESTAMPTZ NOT NULL,
+        UNIQUE(device_id,purpose),
+        CHECK((purpose='submit')=(role IS NULL))
+      );
+      CREATE INDEX private_mls_candidate_challenge_expiry ON private_mls_candidate_challenges(expires_at);
+      CREATE FUNCTION private_mls_candidate_deleted() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN DELETE FROM private_mls_candidate_challenges WHERE candidate_id=OLD.id; RETURN OLD; END $$;
+      CREATE TRIGGER private_mls_candidate_delete_cleanup AFTER DELETE ON private_mls_candidates
+        FOR EACH ROW EXECUTE FUNCTION private_mls_candidate_deleted();
+    `,
+  },
+  {
+    name: '0128_private_mls_access_generation',
+    sql: `
+      CREATE TABLE private_mls_access_generations (
+        rider_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        generation BIGINT NOT NULL DEFAULT 0 CHECK(generation>=0)
+      );
+      CREATE FUNCTION private_mls_access_generation_monotonic() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF TG_OP='UPDATE' THEN
+          IF NEW.rider_id<>OLD.rider_id OR NEW.generation<=OLD.generation
+            THEN RAISE EXCEPTION 'Private MLS access generation cannot roll back' USING ERRCODE='23514'; END IF;
+          RETURN NEW;
+        END IF;
+        IF EXISTS(SELECT 1 FROM users WHERE id=OLD.rider_id)
+          THEN RAISE EXCEPTION 'Private MLS access generation belongs to active account' USING ERRCODE='23514'; END IF;
+        RETURN OLD;
+      END $$;
+      CREATE TRIGGER private_mls_access_generation_guard BEFORE UPDATE OR DELETE ON private_mls_access_generations
+        FOR EACH ROW EXECUTE FUNCTION private_mls_access_generation_monotonic();
+      CREATE FUNCTION private_mls_access_generation_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'Private MLS access generations cannot be truncated' USING ERRCODE='23514'; END $$;
+      CREATE TRIGGER private_mls_access_generation_truncate_guard BEFORE TRUNCATE ON private_mls_access_generations
+        FOR EACH STATEMENT EXECUTE FUNCTION private_mls_access_generation_no_truncate();
+      INSERT INTO private_mls_access_generations(rider_id)
+        SELECT DISTINCT rider_id FROM private_device_identities ON CONFLICT DO NOTHING;
+      -- Existing staged authorizations lack monotonic access generations.
+      -- Discard temporary plans/proofs instead of backfilling blind trust.
+      -- Group IDs, epoch metadata and global digest tombstones remain.
+      DELETE FROM private_mls_epoch_plans;
+      DELETE FROM private_mls_group_challenges;
+      ALTER TABLE private_mls_groups ADD COLUMN epoch_eligibility_generation_digest BYTEA
+        CHECK(octet_length(epoch_eligibility_generation_digest)=32);
+      ALTER TABLE private_mls_epoch_plans ADD COLUMN eligibility_generation_digest BYTEA NOT NULL
+        CHECK(octet_length(eligibility_generation_digest)=32);
+      ALTER TABLE private_mls_group_challenges ADD COLUMN eligibility_generation_digest BYTEA NOT NULL
+        CHECK(octet_length(eligibility_generation_digest)=32);
+      CREATE FUNCTION private_mls_bump_access_generation(affected TEXT) RETURNS VOID LANGUAGE sql AS $$
+        UPDATE private_mls_access_generations SET generation=generation+1 WHERE rider_id=affected
+      $$;
+      CREATE FUNCTION private_mls_user_eligibility_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM private_mls_bump_access_generation(NEW.id); RETURN NEW; END $$;
+      CREATE TRIGGER private_mls_user_eligibility_change
+        AFTER UPDATE OF email_verified_at,is_admin,terms_version,terms_accepted_at,suspended_at,suspended_until ON users
+        FOR EACH ROW WHEN (OLD.email_verified_at IS DISTINCT FROM NEW.email_verified_at OR
+          OLD.is_admin IS DISTINCT FROM NEW.is_admin OR OLD.terms_version IS DISTINCT FROM NEW.terms_version OR
+          OLD.terms_accepted_at IS DISTINCT FROM NEW.terms_accepted_at OR OLD.suspended_at IS DISTINCT FROM NEW.suspended_at OR
+          OLD.suspended_until IS DISTINCT FROM NEW.suspended_until)
+        EXECUTE FUNCTION private_mls_user_eligibility_changed();
+      CREATE FUNCTION private_mls_staff_eligibility_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF TG_OP='DELETE' THEN PERFORM private_mls_bump_access_generation(OLD.rider_id); RETURN OLD; END IF;
+        IF TG_OP='UPDATE' AND OLD.rider_id IS DISTINCT FROM NEW.rider_id THEN PERFORM private_mls_bump_access_generation(OLD.rider_id); END IF;
+        PERFORM private_mls_bump_access_generation(NEW.rider_id); RETURN NEW;
+      END $$;
+      CREATE TRIGGER private_mls_staff_eligibility_change AFTER INSERT OR DELETE OR UPDATE OF rider_id ON staff_roles
+        FOR EACH ROW EXECUTE FUNCTION private_mls_staff_eligibility_changed();
+      CREATE FUNCTION private_mls_device_registered() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO private_mls_access_generations(rider_id) VALUES(NEW.rider_id)
+          ON CONFLICT(rider_id) DO UPDATE SET generation=private_mls_access_generations.generation+1;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER private_mls_device_registration AFTER INSERT ON private_device_identities
+        FOR EACH ROW EXECUTE FUNCTION private_mls_device_registered();
+      CREATE FUNCTION private_mls_device_access_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF TG_OP='DELETE' THEN PERFORM private_mls_bump_access_generation(OLD.rider_id); RETURN OLD; END IF;
+        IF OLD.rider_id IS DISTINCT FROM NEW.rider_id THEN PERFORM private_mls_bump_access_generation(OLD.rider_id); END IF;
+        PERFORM private_mls_bump_access_generation(NEW.rider_id); RETURN NEW;
+      END $$;
+      CREATE TRIGGER private_mls_device_access_change AFTER UPDATE OF public_key,revoked_at,rider_id ON private_device_identities
+        FOR EACH ROW WHEN (OLD.public_key IS DISTINCT FROM NEW.public_key OR
+          OLD.revoked_at IS DISTINCT FROM NEW.revoked_at OR OLD.rider_id IS DISTINCT FROM NEW.rider_id)
+        EXECUTE FUNCTION private_mls_device_access_changed();
+      CREATE TRIGGER private_mls_device_deleted AFTER DELETE ON private_device_identities
+        FOR EACH ROW EXECUTE FUNCTION private_mls_device_access_changed();
+      CREATE FUNCTION private_mls_irreversible_revocation() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at
+          THEN RAISE EXCEPTION 'Revoked private device identity cannot be reactivated' USING ERRCODE='23514'; END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER private_mls_device_revocation_tombstone BEFORE UPDATE OF revoked_at ON private_device_identities
+        FOR EACH ROW EXECUTE FUNCTION private_mls_irreversible_revocation();
+    `,
+  },
+  {
+    name: '0129_private_mls_accepted_metadata',
+    sql: `
+      CREATE TABLE private_mls_promotion_challenges (
+        candidate_id UUID PRIMARY KEY REFERENCES private_mls_candidates(id) ON DELETE CASCADE,
+        id UUID UNIQUE NOT NULL,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        ack_digest BYTEA NOT NULL CHECK(octet_length(ack_digest)=32),
+        nonce TEXT NOT NULL CHECK(char_length(nonce)=43),
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX private_mls_promotion_challenge_expiry ON private_mls_promotion_challenges(expires_at);
+      CREATE TABLE private_mls_accepted_transitions (
+        id UUID PRIMARY KEY,
+        group_id BYTEA NOT NULL REFERENCES private_mls_groups(group_id) ON DELETE CASCADE,
+        base_epoch BIGINT NOT NULL CHECK(base_epoch>=0 AND base_epoch<9223372036854775807),
+        next_epoch BIGINT NOT NULL CHECK(next_epoch=base_epoch+1),
+        application_revision BIGINT NOT NULL CHECK(application_revision>=0),
+        generation_digest BYTEA NOT NULL CHECK(octet_length(generation_digest)=32),
+        sponsor_device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        envelope JSONB NOT NULL CHECK(jsonb_typeof(envelope)='object'),
+        candidate_digest BYTEA UNIQUE NOT NULL CHECK(octet_length(candidate_digest)=32),
+        submit_challenge_id UUID UNIQUE NOT NULL,
+        submit_nonce TEXT NOT NULL CHECK(char_length(submit_nonce)=43),
+        submit_signature BYTEA NOT NULL CHECK(octet_length(submit_signature)=64),
+        promote_challenge_id UUID UNIQUE NOT NULL,
+        promote_nonce TEXT NOT NULL CHECK(char_length(promote_nonce)=43),
+        promote_signature BYTEA NOT NULL CHECK(octet_length(promote_signature)=64),
+        ack_digest BYTEA NOT NULL CHECK(octet_length(ack_digest)=32),
+        commit_payload BYTEA NOT NULL CHECK(octet_length(commit_payload) BETWEEN 1 AND 1048576),
+        welcome_payload BYTEA CHECK(octet_length(welcome_payload) BETWEEN 1 AND 1048576),
+        base_count INTEGER NOT NULL CHECK(base_count BETWEEN 1 AND 20),
+        next_count INTEGER NOT NULL CHECK(next_count BETWEEN 2 AND 20),
+        required_count INTEGER NOT NULL CHECK(required_count=next_count-1),
+        promoted_at TIMESTAMPTZ NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL CHECK(expires_at>promoted_at),
+        UNIQUE(group_id,base_epoch)
+      );
+      CREATE INDEX private_mls_accepted_expiry ON private_mls_accepted_transitions(expires_at);
+      CREATE TABLE private_mls_accepted_rosters (
+        transition_id UUID NOT NULL REFERENCES private_mls_accepted_transitions(id) ON DELETE CASCADE,
+        side TEXT NOT NULL CHECK(side IN ('base','next')),
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        public_key BYTEA NOT NULL CHECK(octet_length(public_key)=32),
+        PRIMARY KEY(transition_id,side,device_id)
+      );
+      CREATE TABLE private_mls_accepted_acks (
+        transition_id UUID NOT NULL REFERENCES private_mls_accepted_transitions(id) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('commit','welcome')),
+        challenge_id UUID UNIQUE NOT NULL,
+        nonce TEXT NOT NULL CHECK(char_length(nonce)=43),
+        signature BYTEA NOT NULL CHECK(octet_length(signature)=64),
+        PRIMARY KEY(transition_id,device_id)
+      );
+      CREATE TABLE private_mls_accepted_recipients (
+        transition_id UUID NOT NULL REFERENCES private_mls_accepted_transitions(id) ON DELETE CASCADE,
+        device_id UUID NOT NULL REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('sponsor','commit','welcome')),
+        payload_digest BYTEA NOT NULL CHECK(octet_length(payload_digest)=32),
+        PRIMARY KEY(transition_id,device_id),
+        UNIQUE(transition_id,device_id,role)
+      );
+      CREATE TABLE private_mls_receipt_challenges (
+        transition_id UUID NOT NULL,
+        device_id UUID NOT NULL,
+        role TEXT NOT NULL,
+        id UUID UNIQUE NOT NULL,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        nonce TEXT NOT NULL CHECK(char_length(nonce)=43),
+        expires_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY(transition_id,device_id),
+        FOREIGN KEY(transition_id,device_id,role) REFERENCES private_mls_accepted_recipients(transition_id,device_id,role) ON DELETE CASCADE
+      );
+      CREATE INDEX private_mls_receipt_challenge_expiry ON private_mls_receipt_challenges(expires_at);
+      CREATE FUNCTION private_mls_accepted_metadata_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'Accepted MLS metadata is immutable' USING ERRCODE='23514'; END $$;
+      CREATE TRIGGER private_mls_accepted_transition_immutable BEFORE UPDATE ON private_mls_accepted_transitions
+        FOR EACH ROW EXECUTE FUNCTION private_mls_accepted_metadata_immutable();
+      CREATE TRIGGER private_mls_accepted_roster_immutable BEFORE UPDATE ON private_mls_accepted_rosters
+        FOR EACH ROW EXECUTE FUNCTION private_mls_accepted_metadata_immutable();
+      CREATE TRIGGER private_mls_accepted_ack_immutable BEFORE UPDATE ON private_mls_accepted_acks
+        FOR EACH ROW EXECUTE FUNCTION private_mls_accepted_metadata_immutable();
+      CREATE TRIGGER private_mls_accepted_recipient_immutable BEFORE UPDATE ON private_mls_accepted_recipients
+        FOR EACH ROW EXECUTE FUNCTION private_mls_accepted_metadata_immutable();
+      -- Deleting any historical member invalidates the exact roster and wipes
+      -- the whole opaque accepted payload rather than retaining partial history.
+      CREATE FUNCTION private_mls_accepted_roster_deleted() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN DELETE FROM private_mls_accepted_transitions WHERE id=OLD.transition_id; RETURN OLD; END $$;
+      CREATE TRIGGER private_mls_accepted_roster_delete_cleanup AFTER DELETE ON private_mls_accepted_rosters
+        FOR EACH ROW EXECUTE FUNCTION private_mls_accepted_roster_deleted();
+    `,
+  },
+  {
+    name: '0130_private_native_open_challenges',
+    sql: `
+      CREATE TABLE private_native_open_challenges (
+        device_id UUID PRIMARY KEY REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        id UUID UNIQUE NOT NULL,
+        nonce TEXT NOT NULL CHECK(char_length(nonce)=43),
+        generation BIGINT NOT NULL CHECK(generation>0),
+        access_generation BIGINT NOT NULL CHECK(access_generation>=0),
+        challenge TEXT NOT NULL CHECK(char_length(challenge)=43),
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX private_native_open_challenge_expiry ON private_native_open_challenges(expires_at);
+    `,
+  },
+  {
+    name: '0131_private_committed_scope_challenges',
+    sql: `
+      CREATE TABLE private_committed_scope_challenges (
+        device_id UUID PRIMARY KEY REFERENCES private_device_identities(id) ON DELETE CASCADE,
+        transition_id UUID NOT NULL REFERENCES private_mls_accepted_transitions(id) ON DELETE CASCADE,
+        rider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE,
+        id UUID UNIQUE NOT NULL,
+        binding_digest BYTEA NOT NULL CHECK(octet_length(binding_digest)=32),
+        challenge TEXT NOT NULL CHECK(char_length(challenge)=43),
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX private_committed_scope_challenge_expiry ON private_committed_scope_challenges(expires_at);
+    `,
+  },
+  {
+    name: '0132_public_support_mailbox_v1',
+    sql: `
+      CREATE TABLE public_support_mailboxes (
+        case_id UUID PRIMARY KEY REFERENCES company_cases(id) ON DELETE CASCADE,
+        request_id UUID UNIQUE NOT NULL,
+        request_digest BYTEA NOT NULL CHECK(octet_length(request_digest)=32),
+        address_cipher BYTEA NOT NULL,
+        address_tag BYTEA NOT NULL CHECK(octet_length(address_tag)=32),
+        proof_digest BYTEA NOT NULL CHECK(octet_length(proof_digest)=32),
+        consent_version INTEGER NOT NULL CHECK(consent_version=1),
+        consent_at BIGINT NOT NULL,
+        proof_expires_at BIGINT NOT NULL,
+        verified_at BIGINT,
+        consent_expires_at BIGINT,
+        revoked_at BIGINT,
+        challenge_attempt UUID UNIQUE NOT NULL,
+        challenge_state TEXT NOT NULL CHECK(challenge_state IN ('claimed','accepted','refused','unknown')),
+        reply_attempt UUID UNIQUE,
+        reply_actor TEXT,
+        reply_template TEXT,
+        reply_state TEXT CHECK(reply_state IN ('claimed','accepted','refused','unknown')),
+        reply_claimed_at BIGINT,
+        reply_finished_at BIGINT,
+        CHECK ((reply_attempt IS NULL) = (reply_state IS NULL))
+      );
+      CREATE INDEX public_support_mailbox_recipient_window ON public_support_mailboxes(address_tag, consent_at);
+      CREATE TABLE public_support_mailbox_events (
+        id UUID PRIMARY KEY,
+        case_id UUID NOT NULL REFERENCES public_support_mailboxes(case_id) ON DELETE CASCADE,
+        event TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        created_at BIGINT NOT NULL
+      );
+      CREATE INDEX public_support_mailbox_events_case ON public_support_mailbox_events(case_id, created_at);
+    `,
+  },
+  {
+    // Optional request identity lives on the application itself, so it has
+    // exactly the same lifecycle and no separately retained submission data.
+    name: '0134_partner_submission_idempotency',
+    sql: `
+      ALTER TABLE partner_applications ADD COLUMN submission_request_id UUID UNIQUE;
+      ALTER TABLE partner_applications ADD COLUMN submission_payload_digest BYTEA;
+      ALTER TABLE partner_applications ADD CONSTRAINT partner_submission_identity_pair_check
+        CHECK (
+          (submission_request_id IS NULL AND submission_payload_digest IS NULL)
+          OR (submission_request_id IS NOT NULL AND submission_payload_digest IS NOT NULL
+            AND octet_length(submission_payload_digest) = 32)
+        );
     `,
   },
 ];

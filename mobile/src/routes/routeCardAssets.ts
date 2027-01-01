@@ -6,7 +6,7 @@ import type { ImageSourcePropType } from 'react-native';
  *
  * Generated card derivatives preserve embedded image metadata. Keep this list
  * in sync with ROUTE_CARD_ASSETS.json. The client test verifies
- * that every curated route has matching native + PWA bytes and provenance.
+ * every curated route has a native image matching the provenance manifest.
  */
 const ROUTE_CARD_IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "surrey-hills-circuit": require('../../assets/routes/cards/surrey-hills-circuit.jpg'),

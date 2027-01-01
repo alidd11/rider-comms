@@ -5,7 +5,7 @@ export type UnitSystem = 'mi' | 'km';
 /** The longest profile bio, in characters. */
 export const MAX_PROFILE_BIO_LENGTH = 160;
 
-/** Rider Social, the photo and Reels app on the same accounts (PWA: RIDER_SOCIAL_URL in 18-map-init-events.js). */
+/** Rider Social, the photo and Reels app on the same accounts. */
 export const RIDER_SOCIAL_URL = 'https://social-web-preview-preview.up.railway.app';
 export type SocialVisibility = 'public' | 'friends' | 'private';
 

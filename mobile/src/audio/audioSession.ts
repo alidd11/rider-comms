@@ -20,6 +20,7 @@
  */
 import { Platform } from 'react-native';
 import { AudioSession } from '@livekit/react-native';
+import { AudioDeviceModule, AudioEngineMuteMode } from '@livekit/react-native-webrtc';
 import type { AudioConfiguration } from '@livekit/react-native';
 import {
   startAndroidVoiceForegroundService,
@@ -96,6 +97,10 @@ async function startVoiceAudioSession(): Promise<void> {
     await startAndroidVoiceForegroundService();
     foregroundServiceStarted = true;
 
+    // Select the native input mixer before audio starts. Muting the
+    // published track must not stop the local capture engine used by VOX.
+    // This is an iOS-only WebRTC API; no Android call.
+    if (Platform.OS === 'ios') await AudioDeviceModule.setMuteMode(AudioEngineMuteMode.InputMixer);
     await AudioSession.configureAudio(VOICE_AUDIO_CONFIG);
     // configureAudio()'s own `ios` option only covers output routing (see
     // AudioConfiguration above) — the actual AVAudioSession category/mode
@@ -161,12 +166,15 @@ function desiredSessionMode(): SessionMode {
  * platform error never leaves a stale "started" flag behind.
  */
 async function reconcileSession(): Promise<void> {
-  const desired = desiredSessionMode();
-  if (desired === sessionMode) return;
+  if (desiredSessionMode() === sessionMode) return;
   const previous = sessionMode;
   sessionMode = 'off';
   if (previous === 'voice') await stopVoiceAudioSession();
   else if (previous === 'navigation') await AudioSession.stopAudioSession();
+  // Owners may release or change while native teardown is in flight. Never
+  // start a mode based on a superseded request. Do not retry iOS deactivation
+  // or balance a failed activation: WebRTC's activation count is shared.
+  const desired = desiredSessionMode();
   if (desired === 'voice') await startVoiceAudioSession();
   else if (desired === 'navigation') await startNavigationAudioSession();
   sessionMode = desired;

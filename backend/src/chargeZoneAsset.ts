@@ -4,17 +4,13 @@
  * A checksum confirms the reviewed bytes have not changed; it does NOT prove
  * that the data is correct, current or licensed for redistribution.
  */
+import { isCalendarDay as validDay } from './calendarDay.ts';
 import { createHash } from 'node:crypto';
 import { compileChargeZoneGeoJson, type ChargeZoneProvenance,
   type PreparedChargeZone } from './chargeZoneGeometry.ts';
 
 const MAX_ZONE_ASSET_BYTES = 5 * 1024 * 1024;
 const SHA256 = /^[a-f0-9]{64}$/;
-function validDay(value: unknown): boolean {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
 function hasHumanApprovedCommercialLicence(asset: ReviewedChargeZoneAsset): boolean {
   const review = asset.licenceReview;
   return Boolean(review && typeof review === 'object'

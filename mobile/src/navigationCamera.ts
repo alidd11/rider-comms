@@ -2,7 +2,7 @@
 // The pure zoom/pitch/heading math now lives in the shared package (it takes
 // plain numbers, no platform-specific coordinate shape). combineNavigationCameraPaths
 // stays here because it operates on this app's {lat, lon} route-coordinate
-// shape, which the PWA's {lat, lng} Google Maps LatLng literal does not share.
+// shape.
 export {
   navigationCameraAltitudeMeters,
   navigationCameraProfile,

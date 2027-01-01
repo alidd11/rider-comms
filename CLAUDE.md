@@ -2,7 +2,7 @@
 
 ## Main Rider Comms app boundaries
 
-- The public rider app is iOS/Android only; the legacy rider web shell is an internal test fixture, not an installable product. Audit entire
+- The public rider app is iOS/Android only; the legacy rider web shell is an internal test fixture, not an installable product. The current release target is UK-only manual iOS; Android release is paused unless explicitly approved. Audit entire
   journeys, not just screens: permissions, loading, errors, offline recovery,
   accessibility, safe areas and parked versus moving behavior. Label evidence
   as source review, fixture or simulator observation, or physical-device
@@ -10,7 +10,8 @@
   background behavior or a distributable build.
 - Maps preview and the routing provider are separate. An admin-only preview
   must exercise implemented preview interactions, recheck access, and provide
-  a safe way back to the classic map. Preserve Ride Safe, keep provider content
+  a safe way back to the classic map. Do not restore the retired Ride Safe or
+  parked-mode product features. Keep provider content
   separate, and leave public defaults and beta access unchanged unless the
   approved change specifically covers release. Do not claim unsupported
   platform or routing features are available.
@@ -129,8 +130,8 @@ not a root workspace) on the same Rider Comms accounts. Its backend is
   the post's visibility. Keep it that way.
 - **Moderation decisions need a note** and go in `moderation_actions`, like
   the rest of the staff dashboard.
-- **Ride safety still applies:** nothing in Social is reachable from the
-  Rider Comms map while the rider is moving.
+- **Product boundary:** Social. remains a separate, invite-only product. Do
+  not introduce Social. feeds or distracting controls into Rider Comms navigation.
 
 ## One look for both apps
 

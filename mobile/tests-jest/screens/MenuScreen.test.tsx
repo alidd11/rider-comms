@@ -1,3 +1,9 @@
+import { riderPrivateCache } from '../../src/security/privateCache';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-crypto', () => require('../fixtures/privateCacheCrypto.cjs'));
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-secure-store', () => require('../fixtures/privateCacheSecureStore.cjs'));
+beforeEach(() => { jest.requireMock('expo-secure-store').__resetPrivateCacheFixture(); });
 import * as React from 'react';
 import { Alert, Dimensions, Linking, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
@@ -48,7 +54,9 @@ async function renderMenu(nav = navigation()) {
   return nav;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear();
+  riderPrivateCache.activate('rider_menu');
   Platform.OS = 'android';
   mockRiderId = 'rider_menu';
   mockSocialBootstrap.mockReset();
@@ -615,4 +623,24 @@ test('Profile VoiceOver Back names the Map entry when opened from the map', asyn
   await fireEvent.press(screen.getByRole('button', { name: 'Back to map' }));
   expect(nav.goBack).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Back to menu' })).toBeNull();
+});
+
+test('profile distinguishes rides with otherwise identical rounded summaries and shows the bounded account scope', async () => {
+  Platform.OS = 'ios';
+  const first = { endedAt: new Date(2026, 11, 14, 14, 20).getTime(), durationMs: 240_000, riders: 2, distanceMeters: null };
+  const second = { ...first, endedAt: new Date(2026, 11, 14, 12, 10).getTime() };
+  await AsyncStorage.setItem(rideHistoryStorageKey('rider_menu'), JSON.stringify([first, first, second]));
+  await render(<SafeAreaProvider initialMetrics={METRICS}>
+    <RideHistoryScreen navigation={navigation() as never} route={{ key: 'RideHistory', name: 'RideHistory' } as never} />
+  </SafeAreaProvider>);
+  await act(async () => {});
+  expect(screen.getByText('Latest 10')).toBeTruthy();
+  expect(screen.queryByText('On this device')).toBeNull();
+  const rows = screen.getAllByTestId('profile-ride-row');
+  expect(rows).toHaveLength(2);
+  const finishTimes = rows.map(row => within(row).getByTestId('profile-ride-finish-time').props.children);
+  expect(finishTimes).toEqual([first, second].map(entry => new Date(entry.endedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })));
+  expect(finishTimes[0]).not.toBe(finishTimes[1]);
+  expect(rows[0].props.accessibilityLabel).toContain(finishTimes[0]);
+  expect(within(rows[0]).getByText('Distance not recorded')).toBeTruthy();
 });

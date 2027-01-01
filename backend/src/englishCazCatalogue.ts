@@ -3,6 +3,7 @@
  * entitlement source, charge schedule, geographic boundary or payment check.
  * Reviewed from GOV.UK on 21 Nov 2026; unknown/expired catalogue is advisory.
  */
+import { parseCalendarDay as dateDay } from './calendarDay.ts';
 export type CazClass = 'B' | 'C' | 'D';
 export interface EnglishCleanAirZone {
   id: string;
@@ -21,13 +22,6 @@ export const ENGLISH_CAZ_CATALOGUE: ReadonlyArray<EnglishCleanAirZone> = Object.
   Object.freeze({ id: 'sheffield_caz', label: 'Sheffield', cazClass: 'C' }),
   Object.freeze({ id: 'tyneside_caz', label: 'Tyneside (Newcastle and Gateshead)', cazClass: 'C' }),
 ]);
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-function dateDay(value: string): number | null {
-  if (!ISO_DAY.test(value)) return null;
-  const timestamp = Date.parse(value + 'T00:00:00Z');
-  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value
-    ? timestamp / 86400000 : null;
-}
 /** Prompts a source recheck rather than trusting indefinitely cached scheme info. */
 export function isEnglishCazCatalogueCurrent(asOfLondonDate: string): boolean {
   const day = dateDay(asOfLondonDate), reviewed = dateDay(ENGLISH_CAZ_REVIEWED_AT);

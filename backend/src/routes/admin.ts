@@ -32,6 +32,7 @@ import { announcementStore, parseAnnouncement } from '../announcements.ts';
 import { handleStaffMemberInbox } from './memberInbox.ts';
 import { appSettings, isAppSettingKey, parseAppSetting } from '../appSettings.ts';
 import type { ContentKind } from '../staffContentStore.ts';
+import type { PublicSupportMailbox } from '../publicSupportMailbox.ts';
 import type { PrivateSupportWorkflow } from '../privateSupportWorkflow.ts';
 import { handleCompanyCaseRoutes, type FixtureStaffReadFollowUps } from './adminCases.ts';
 import { handlePartnerRoutes } from './adminPartners.ts';
@@ -102,7 +103,7 @@ async function carryOutApproval(ctx: RouteContext, approval: Approval, deciderId
 
 
 /** Staff dashboard. The caller's role is re-read from Postgres on every request. */
-export async function handleAdminRoutes(ctx: RouteContext, fixtureStaffReadFollowUps?: FixtureStaffReadFollowUps, privateSupport?: PrivateSupportWorkflow): Promise<unknown> {
+export async function handleAdminRoutes(ctx: RouteContext, fixtureStaffReadFollowUps?: FixtureStaffReadFollowUps, privateSupport?: PrivateSupportWorkflow, publicMailbox?: PublicSupportMailbox): Promise<unknown> {
   const { req, res, url, actorId, s, authStore, adminStatsStore, moderationStore, profileStore } = ctx;
   if (s[0] !== 'admin') return NOT_HANDLED;
   const role = await authStore.staffRole(actorId);
@@ -176,7 +177,7 @@ export async function handleAdminRoutes(ctx: RouteContext, fixtureStaffReadFollo
     return handleStaffMemberInbox(ctx);
   }
 
-  if (s[1] === 'cases') return handleCompanyCaseRoutes(ctx, role, fixtureStaffReadFollowUps, privateSupport);
+  if (s[1] === 'cases') return handleCompanyCaseRoutes(ctx, role, fixtureStaffReadFollowUps, privateSupport, publicMailbox);
   if (s[1] === 'partners') return handlePartnerRoutes(ctx, role);
   if (s[1] === 'social' && s[2] === 'brand') return handleBrandAdminRoutes(ctx, role);
 

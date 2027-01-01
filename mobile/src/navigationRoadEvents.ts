@@ -107,8 +107,8 @@ function selectVisibleAlerts(
 /**
  * Returns only crowdsourced hazards that are actually on the active route and
  * still ahead of the rider. This deliberately works from Rider Comms' own
- * hazard feed, so PWA/native can share the same product behaviour without
- * pretending Google Directions exposes incident/camera data that it does not.
+ * hazard feed rather than assuming Google Directions exposes incident/camera
+ * data that it does not.
  *
  * The distance ahead is derived from remaining path distance rather than
  * straight-line distance. That matters on bends, loops and parallel roads:
@@ -218,7 +218,7 @@ export function createNavigationHazardResolver(routeCoordinates: readonly RouteC
 
 /**
  * Every hazard riders have reported along a whole route, from its start, for
- * choosing a way before Start (PWA: routeHazards in navigation-road-events.js).
+ * choosing a way before Start.
  * The same corridor, freshness and crowd-hiding rules as the alerts ahead.
  */
 export function routeHazards(

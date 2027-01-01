@@ -1430,8 +1430,7 @@ export const CURATED_ROUTES: readonly CuratedRoute[] = [
 ];
 
 /** Route types on Routes, from each route's reviewed road type and
- * difficulty rather than words in its description (PWA: routes.js
- * categoryLabels and matchesCategory). */
+ * difficulty rather than words in its description. */
 export type RouteCategory = 'all' | 'coastal' | 'mountain' | 'countryside' | 'relaxed' | 'challenging' | 'near';
 export const ROUTE_CATEGORIES: ReadonlyArray<{ value: RouteCategory; label: string }> = [
   { value: 'all', label: 'All' },

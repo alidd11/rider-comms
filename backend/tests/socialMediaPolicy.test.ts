@@ -36,6 +36,11 @@ describe('Social media intake contract', () => {
     }
   });
 
+  it('fails closed if a persisted media declaration is outside the supported union', () => {
+    const unsupported = 'image/unknown' as keyof typeof SOCIAL_MEDIA_TYPES;
+    assert.equal(matchesSocialMediaSignature(unsupported, Uint8Array.from([255, 216, 255])), false);
+  });
+
   it('checks all allowed magic signatures, not file extensions or Content-Type alone', () => {
     const valid: Array<[keyof typeof SOCIAL_MEDIA_TYPES, Uint8Array]> = [
       ['image/jpeg', Uint8Array.from([255, 216, 255, 224, 0, 16])],

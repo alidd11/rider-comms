@@ -96,7 +96,7 @@ function CreateRideScreenContent({ navigation }: Props): React.JSX.Element {
       contentContainerStyle={[styles.frameWidth, styles.content, { paddingBottom: bottom + spacing.lg }]} testID="host-ride-scroll">
       <View style={styles.intro}>
         <View style={styles.iconBadge} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <MaterialCommunityIcons name="motorbike" size={28} color={colors.accent} />
+          <MaterialCommunityIcons name="motorbike" size={28} color={colors.accentInk} />
         </View>
         <Text style={styles.body}>
           Share a code with your riders and manage who joins. Rides expire after 12 hours of inactivity.
@@ -159,7 +159,7 @@ const styles = StyleSheet.create({
   allowanceTitle: { ...type.body, color: colors.textPrimary, fontWeight: '700' },
   allowanceText: { ...type.body, color: colors.textSecondary },
   allowanceAction: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', alignSelf: 'flex-start' },
-  allowanceActionText: { ...type.body, color: colors.accent, fontWeight: '600' },
+  allowanceActionText: { ...type.body, color: colors.accentInk, fontWeight: '600' },
   joinAction: { alignSelf: 'center', marginTop: spacing.xs },
   button: {
     minHeight: MIN_TOUCH_TARGET,

@@ -1,5 +1,5 @@
-// Shown under a short friends list so the screen isn't bare (PWA:
-// #friendInvite): share your handle, or add a rider by theirs.
+// Shown under a short friends list so the screen isn't bare:
+// share your handle, or add a rider by theirs.
 import * as React from 'react';
 import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';

@@ -1,6 +1,6 @@
 import { userFacingError } from '../errors/userFacingError';
 import * as React from 'react';
-import { ActivityIndicator, Modal, Pressable, Text, TextInput, View, Animated } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, Text, TextInput, View, Animated } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Location from 'expo-location';
 import MapView, { Marker } from 'react-native-maps';
@@ -8,6 +8,7 @@ import type { MapPressEvent } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, pressedFeedback } from '../theme';
 import { styles } from './FriendChatScreen.styles';
+import { sheetChrome } from '../components/menuChrome';
 import { SHEET_GRAB_ZONE, useDragToDismiss } from '../components/useDragToDismiss';
 
 /** Share only a point chosen by the rider, after their explicit confirmation. */
@@ -130,7 +131,7 @@ export function PlanHideoutModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={close}>
-      <Pressable accessible={false} style={styles.modalBackdrop} onPress={close}>
+      <Pressable accessible={false} style={[styles.modalBackdrop, Platform.OS === 'ios' && sheetChrome.routineBackdrop]} onPress={close}>
         <Animated.View style={{ transform: [{ translateY: sheetDrag.translateY }] }}>
         <Pressable accessible={false} style={[styles.modalSheet, { paddingBottom: insets.bottom + spacing.md }]} onPress={(e) => e.stopPropagation()}>
           <View {...sheetDrag.panHandlers} style={SHEET_GRAB_ZONE}><View style={styles.modalHandle} /></View>

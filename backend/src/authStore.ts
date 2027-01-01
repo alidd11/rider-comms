@@ -1,10 +1,11 @@
+import { newRiderId } from './riderId.ts';
 import { riderDecisionsEnabled } from './decisionNoticeStore.ts';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { errorFields, log } from './log.ts';
 import { roleCan } from './staffRoles.ts';
 import type { StaffPermission, StaffRole } from './staffRoles.ts';
 import type { ScryptOptions } from 'node:crypto';
-import { ACCOUNT_PASSWORD_MAX_LENGTH, generateRideCode, isNewAccountPassword } from '@rider-comms/shared';
+import { ACCOUNT_PASSWORD_MAX_LENGTH, isNewAccountPassword } from '@rider-comms/shared';
 import { getPool, ensureMigrated, withTransaction } from './db.ts';
 import { sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from './email.ts';
 import { containsObjectionableText } from './contentFilter.ts';
@@ -214,6 +215,10 @@ export class AuthStore {
       if (session.riderId === riderId) this.riderByTokenDigest.delete(digest);
     }
   }
+  isTestSession(token: string, riderId: string): boolean {
+    const cached = this.riderByTokenDigest.get(this.digest(token));
+    return cached?.riderId === riderId && cached.expiresAt === Number.POSITIVE_INFINITY;
+  }
   createTestSession(riderId: string): GuestSession {
     const token = randomBytes(32).toString('base64url');
     this.issuedRiderIds.add(riderId);
@@ -258,8 +263,7 @@ export class AuthStore {
     if (!isNewAccountPassword(password)) return { error: 'weak_password' };
     await ensureMigrated();
     const passwordHash = await hashPassword(password);
-    let riderId: string;
-    do { riderId = `rider_${generateRideCode(8).toLowerCase()}`; } while (this.issuedRiderIds.has(riderId));
+    const riderId = newRiderId();
     const pool = getPool();
     try {
       await pool.query(

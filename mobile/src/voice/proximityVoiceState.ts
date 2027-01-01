@@ -133,7 +133,7 @@ export interface PeerRetryState { count: number; lastAt: number }
  * When to fetch fresh credentials after a Nearby call drops. A one-off drop
  * reconnects at once; repeated drops within a minute wait 2 s, 4 s, 8 s and
  * so on up to a minute, so a LiveKit outage doesn't become a tight
- * fail-and-reconnect loop (the web app backs off the same way).
+ * fail-and-reconnect loop.
  */
 export function nextPeerRetry(state: PeerRetryState, now: number): { delayMs: number; state: PeerRetryState } {
   const count = now - state.lastAt > PEER_RETRY_WINDOW_MS ? 0 : state.count;

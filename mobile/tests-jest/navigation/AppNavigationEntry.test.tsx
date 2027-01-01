@@ -69,6 +69,22 @@ test('iPhone Continue displays the first Map route when the native launch URL ne
   expect(screen.queryByText('Loading Rider Comms')).toBeNull();
 });
 
+test('a completed iPhone tour stays completed on a new app mount', async () => {
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(null);
+  const first = await render(<Fixture />);
+  for (const id of ['onboarding-get-started', 'onboarding-map-next', 'onboarding-ride-next', 'onboarding-continue']) {
+    await fireEvent.press(screen.getByTestId(id));
+  }
+  expect(await screen.findByTestId('drawer-home')).toHaveTextContent('Home');
+  expect(screen.queryByTestId('onboarding-location-title')).toBeNull();
+  expect(await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)).toBe('true');
+  await first.unmount();
+  await render(<Fixture />);
+  expect(await screen.findByTestId('drawer-home')).toHaveTextContent('Home');
+  expect(screen.queryByTestId('onboarding-get-started')).toBeNull();
+  expect(screen.queryByTestId('onboarding-location-title')).toBeNull();
+});
+
 test('iPhone writes only opt-in startup phases', async () => {
   const flag = process.env.TEST_IOS_STARTUP_EXPECTED === '1';
   const info = jest.spyOn(console, 'info').mockImplementation(() => {});
@@ -168,4 +184,22 @@ test('Android opens Map when the native launch URL never settles', async () => {
   expect(screen.getByText('Loading Rider Comms')).toBeTruthy();
   await act(async () => { await jest.advanceTimersByTimeAsync(ANDROID_LAUNCH_URL_DEADLINE_MS); });
   expect(screen.getByTestId('drawer-home')).toHaveTextContent('Home');
+});
+
+test('enabled iPhone startup diagnostics emit only the named startup phases', async () => {
+  const previous = process.env.EXPO_PUBLIC_TRACE_IOS_STARTUP;
+  process.env.EXPO_PUBLIC_TRACE_IOS_STARTUP = '1';
+  try {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true');
+    jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(null);
+    await render(<Fixture />);
+    expect(await screen.findByTestId('drawer-home')).toBeTruthy();
+    const phases = info.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('[RiderComms startup] '));
+    expect(phases).toEqual(expect.arrayContaining([expect.stringMatching(/^\[RiderComms startup\] navigation-ready [0-9]{13}$/)]));
+    expect(phases.every(line => /^\[RiderComms startup\] (?:link-started|link-resolved|link-timeout|navigation-ready|onboarding-done) [0-9]{13}$/.test(line))).toBe(true);
+  } finally {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_TRACE_IOS_STARTUP;
+    else process.env.EXPO_PUBLIC_TRACE_IOS_STARTUP = previous;
+  }
 });

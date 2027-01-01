@@ -1,0 +1,149 @@
+--- upstream/sdk/objc/api/peerconnection/RTCCryptoOptions.h	2026-12-29 12:05:45.329436801 +0000
++++ propagation-patched/sdk/objc/api/peerconnection/RTCCryptoOptions.h	2026-12-29 12:06:58.119655527 +0000
+@@ -47,6 +47,12 @@
+ @property(nonatomic, assign) BOOL sframeRequireFrameEncryption;
+ 
+ /**
++ * Native opt-in to a quarantined audio connection, set before construction.
++ * No encrypted media lease is available yet. This does not enable E2EE.
++ */
++@property(nonatomic, assign) BOOL strictAudioQuarantine;
++
++/**
+  * Initializes CryptoOptions with all possible options set explicitly. This
+  * is done when converting from a native RTCConfiguration.crypto_options.
+  */
+--- upstream/sdk/objc/api/peerconnection/RTCCryptoOptions.mm	2026-12-29 12:05:45.138579888 +0000
++++ propagation-patched/sdk/objc/api/peerconnection/RTCCryptoOptions.mm	2026-12-29 12:06:58.122043239 +0000
+@@ -18,6 +18,7 @@
+ @synthesize srtpEnableEncryptedRtpHeaderExtensions =
+     _srtpEnableEncryptedRtpHeaderExtensions;
+ @synthesize sframeRequireFrameEncryption = _sframeRequireFrameEncryption;
++@synthesize strictAudioQuarantine = _strictAudioQuarantine;
+ 
+ - (instancetype)
+          initWithSrtpEnableGcmCryptoSuites:(BOOL)srtpEnableGcmCryptoSuites
+@@ -33,6 +34,7 @@
+     _srtpEnableEncryptedRtpHeaderExtensions =
+         srtpEnableEncryptedRtpHeaderExtensions;
+     _sframeRequireFrameEncryption = sframeRequireFrameEncryption;
++    _strictAudioQuarantine = NO;
+   }
+   return self;
+ }
+--- upstream/sdk/objc/api/peerconnection/RTCConfiguration.mm	2026-12-29 12:05:45.214216671 +0000
++++ propagation-patched/sdk/objc/api/peerconnection/RTCConfiguration.mm	2026-12-29 12:06:58.123607392 +0000
+@@ -141,6 +141,8 @@
+             config.crypto_options.srtp.enable_encrypted_rtp_header_extensions
+                   sframeRequireFrameEncryption:config.crypto_options.sframe
+                                                    .require_frame_encryption];
++    _cryptoOptions.strictAudioQuarantine =
++        config.crypto_options.strict_audio_quarantine ? YES : NO;
+ 
+     _turnLoggingId =
+         [NSString stringWithUTF8String:config.turn_logging_id.c_str()];
+@@ -297,6 +299,8 @@
+         _cryptoOptions.srtpEnableEncryptedRtpHeaderExtensions ? true : false;
+     nativeCryptoOptions.sframe.require_frame_encryption =
+         _cryptoOptions.sframeRequireFrameEncryption ? true : false;
++    nativeCryptoOptions.strict_audio_quarantine =
++        _cryptoOptions.strictAudioQuarantine ? true : false;
+     nativeConfig->crypto_options = nativeCryptoOptions;
+   }
+   nativeConfig->turn_logging_id = [_turnLoggingId UTF8String];
+--- upstream/sdk/objc/unittests/RTCConfigurationTest.mm	2026-12-29 12:06:32.369770825 +0000
++++ propagation-patched/sdk/objc/unittests/RTCConfigurationTest.mm	2026-12-29 12:06:58.132295868 +0000
+@@ -53,6 +53,8 @@
+          srtpEnableAes128Sha1_32CryptoCipher:YES
+       srtpEnableEncryptedRtpHeaderExtensions:YES
+                 sframeRequireFrameEncryption:YES];
++  EXPECT_FALSE(config.cryptoOptions.strictAudioQuarantine);
++  config.cryptoOptions.strictAudioQuarantine = YES;
+   config.rtcpAudioReportIntervalMs = 2500;
+   config.rtcpVideoReportIntervalMs = 3750;
+ 
+@@ -89,6 +91,7 @@
+       true,
+       nativeConfig->crypto_options.srtp.enable_encrypted_rtp_header_extensions);
+   EXPECT_EQ(true, nativeConfig->crypto_options.sframe.require_frame_encryption);
++  EXPECT_TRUE(nativeConfig->crypto_options.strict_audio_quarantine);
+   EXPECT_EQ(2500, nativeConfig->audio_rtcp_report_interval_ms());
+   EXPECT_EQ(3750, nativeConfig->video_rtcp_report_interval_ms());
+ }
+@@ -121,6 +124,7 @@
+          srtpEnableAes128Sha1_32CryptoCipher:NO
+       srtpEnableEncryptedRtpHeaderExtensions:NO
+                 sframeRequireFrameEncryption:NO];
++  config.cryptoOptions.strictAudioQuarantine = YES;
+   config.rtcpAudioReportIntervalMs = 1500;
+   config.rtcpVideoReportIntervalMs = 2150;
+ 
+@@ -160,6 +164,7 @@
+             newConfig.cryptoOptions.srtpEnableEncryptedRtpHeaderExtensions);
+   EXPECT_EQ(config.cryptoOptions.sframeRequireFrameEncryption,
+             newConfig.cryptoOptions.sframeRequireFrameEncryption);
++  EXPECT_TRUE(newConfig.cryptoOptions.strictAudioQuarantine);
+   EXPECT_EQ(config.rtcpAudioReportIntervalMs,
+             newConfig.rtcpAudioReportIntervalMs);
+   EXPECT_EQ(config.rtcpVideoReportIntervalMs,
+--- upstream/pc/peer_connection.cc	2026-12-29 12:05:45.292605450 +0000
++++ propagation-patched/pc/peer_connection.cc	2026-12-29 12:06:58.126250670 +0000
+@@ -1597,6 +1597,16 @@
+     return validate_error;
+   }
+ 
++  // This native-only connection property cannot change after construction,
++  // even prior to the first local description or on renegotiation. Otherwise
++  // an existing strict channel could be replaced by an ordinary one.
++  if (configuration.crypto_options.strict_audio_quarantine !=
++      configuration_.crypto_options.strict_audio_quarantine) {
++    LOG_AND_RETURN_ERROR(RTCErrorType::INVALID_MODIFICATION,
++                         "Can't change strict audio quarantine after "
++                         "PeerConnection construction.");
++  }
++
+   if (has_local_description &&
+       configuration.crypto_options != configuration_.crypto_options) {
+     LOG_AND_RETURN_ERROR(RTCErrorType::INVALID_MODIFICATION,
+--- upstream/pc/peer_connection_interface_unittest.cc	2026-12-29 12:06:32.445886504 +0000
++++ propagation-patched/pc/peer_connection_interface_unittest.cc	2026-12-29 12:06:58.126582458 +0000
+@@ -2489,6 +2489,39 @@
+   }
+ }
+ 
++TEST_P(PeerConnectionInterfaceTest, StrictAudioQuarantineIsImmutable) {
++  RTCConfiguration config;
++  config.sdp_semantics = sdp_semantics_;
++  config.crypto_options.strict_audio_quarantine = true;
++  CreatePeerConnection(config);
++  EXPECT_TRUE(pc_->GetConfiguration().crypto_options.strict_audio_quarantine);
++
++  // Reject downgrade even before applying local SDP.
++  RTCConfiguration proposed = config;
++  proposed.crypto_options.strict_audio_quarantine = false;
++  EXPECT_EQ(pc_->SetConfiguration(proposed).type(),
++            RTCErrorType::INVALID_MODIFICATION);
++  EXPECT_TRUE(pc_->GetConfiguration().crypto_options.strict_audio_quarantine);
++  EXPECT_TRUE(pc_->SetConfiguration(config).ok());
++
++  std::unique_ptr<SessionDescriptionInterface> offer;
++  ASSERT_TRUE(DoCreateOffer(&offer, nullptr));
++  EXPECT_TRUE(DoSetLocalDescription(std::move(offer)));
++  EXPECT_EQ(pc_->SetConfiguration(proposed).type(),
++            RTCErrorType::INVALID_MODIFICATION);
++  EXPECT_TRUE(pc_->GetConfiguration().crypto_options.strict_audio_quarantine);
++}
++
++TEST_P(PeerConnectionInterfaceTest, CannotConvertOrdinaryPeerToQuarantine) {
++  RTCConfiguration config;
++  config.sdp_semantics = sdp_semantics_;
++  CreatePeerConnection(config);
++  config.crypto_options.strict_audio_quarantine = true;
++  EXPECT_EQ(pc_->SetConfiguration(config).type(),
++            RTCErrorType::INVALID_MODIFICATION);
++  EXPECT_FALSE(pc_->GetConfiguration().crypto_options.strict_audio_quarantine);
++}
++
+ TEST_P(PeerConnectionInterfaceTest,
+        SetConfigurationFailsWithMismatchingCryptoOptions) {
+   {

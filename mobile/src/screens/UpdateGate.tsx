@@ -65,7 +65,7 @@ export function UpdateRequiredScreen({ url }: { url: string | null }): React.JSX
   return (
     <View testID="update-required" style={[styles.screen, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.lg }]}>
       <View style={styles.body}>
-        <Ionicons name="arrow-up-circle" size={56} color={colors.accent} />
+        <Ionicons name="arrow-up-circle" size={56} color={colors.accentInk} />
         <Text style={styles.title} accessibilityRole="header">Update Rider Comms</Text>
         <Text style={styles.text}>
           This version is no longer supported. Update from {store} to keep riding with your group.

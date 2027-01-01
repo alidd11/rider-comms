@@ -13,7 +13,7 @@ import { DecisionNoticeAppeal } from './DecisionNoticeAppeal';
 import { useAuth } from '../auth/AuthContext';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { menuChrome } from '../components/menuChrome';
-import { colors, MIN_TOUCH_TARGET, pressedFeedback, spacing, type } from '../theme';
+import { colors, MIN_TOUCH_TARGET, pressedFeedback, radii, spacing, type } from '../theme';
 
 type InboxEntry = MemberInboxItem | { id: string; title: string; kind: 'decision'; startsAt: number; readAt: number | null; notice: DecisionNotice }
   | { id: string; title: string; kind: 'support'; startsAt: number; readAt: null };
@@ -44,7 +44,8 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
   const [decisionError, setDecisionError] = React.useState<string | null>(null);
   const [openId, setOpenId] = React.useState<string | null>(null);
   const [supportError, setSupportError] = React.useState<string | null>(null);
-  const [supportCases, setSupportCases] = React.useState<PrivateSupportCaseSummary[]>([]);
+  const supportEnabled = process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED === 'true';
+  const [supportCases, setSupportCases] = React.useState<PrivateSupportCaseSummary[] | null>(null);
   // Receipts stay separate from the refreshed snapshot: a GET started
   // before a read acknowledgement can still return that item as unread.
   const [readStatus, setReadStatus] = React.useState<Record<string, number | 'pending' | 'failed'>>({});
@@ -103,7 +104,7 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
           if (isCurrent()) setDecisionError('Couldn’t load account decisions. Try again.');
         }
       })(),
-      ...(process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED === 'true' ? [(async () => {
+      ...(supportEnabled ? [(async () => {
         try {
           const supported = await client.getPrivateSupportCases(signal);
           if (isCurrent()) setSupportCases(supported);
@@ -115,7 +116,7 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
         }
       })()] : []),
     ]);
-  }, () => setError('Couldn’t load your inbox. Try again.')), [client, run]);
+  }, () => setError('Couldn’t load your inbox. Try again.')), [client, run, supportEnabled]);
 
   useFocusEffect(React.useCallback(() => {
     const visit = new AbortController();
@@ -168,7 +169,7 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
 
   const items: InboxEntry[] = [
     ...(snapshot?.items.filter((item) => item.endsAt > now && (item.kind === 'update' || snapshot.offersEnabled)) ?? []),
-    ...supportCases.map(({ reference, updatedAt }) => ({ id: reference, title: 'Support update', kind: 'support' as const, startsAt: updatedAt, readAt: null })),
+    ...(supportEnabled ? supportCases ?? [] : []).map(({ reference, updatedAt }) => ({ id: reference, title: 'Support update', kind: 'support' as const, startsAt: updatedAt, readAt: null })),
     ...(decisions?.map((notice) => ({ id: notice.id, title: notice.title, kind: 'decision' as const, startsAt: notice.createdAt, readAt: notice.readAt, notice })) ?? []),
   ].map((item) => {
     const receipt = readStatus[entryKey(item)];
@@ -190,7 +191,10 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
     setOpenId(entryKey(item));
     if (item.kind !== 'support' && item.readAt === null) void markRead(item);
   };
-  const loading = Boolean(riderId) && busy !== 'refresh' && ((!snapshot && !error) || (!decisions && !decisionError));
+  const loading = Boolean(riderId) && busy !== 'refresh' && ((!snapshot && !error) || (!decisions && !decisionError)
+    || (supportEnabled && !supportCases && !supportError));
+  const empty = Boolean(riderId && snapshot && decisions && (!supportEnabled || supportCases)
+    && items.length === 0 && !error && !decisionError && !supportError);
   // Let native measure the full content, including large text and safe areas.
   const needsScroll = viewportHeight > 0 && contentHeight > viewportHeight + 1;
 
@@ -206,7 +210,7 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
         key={detail ? entryKey(detail) : 'message-list'}
         testID="member-inbox-scroll"
         style={styles.screen}
-        contentContainerStyle={[menuChrome.insetContent, styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
+        contentContainerStyle={[menuChrome.insetContent, styles.content, !detail && empty && styles.emptyContent, { paddingBottom: insets.bottom + spacing.xl }]}
         contentInsetAdjustmentBehavior="never"
         onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
         onContentSizeChange={(_width, height) => setContentHeight(height)}
@@ -247,17 +251,20 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
           </>
         ) : (
           <>
-            {loading ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading inbox" /> : null}
+            {loading ? <ActivityIndicator color={colors.accentInk} accessibilityLabel="Loading inbox" /> : null}
             {!riderId ? <Text style={styles.secondary}>Sign in to view your inbox.</Text> : null}
             {error || decisionError || supportError ? (
               <RiderStatusBanner tone="error" message={[error, decisionError, supportError].filter(Boolean).join(' ')}
                 action={{ label: 'Refresh inbox', text: 'Refresh inbox', disabled: busy !== null,
                   onPress: () => void reload() }} />
             ) : null}
-            {snapshot && decisions && items.length === 0 && !error && !decisionError && !supportError ? (
-              <View style={[menuChrome.card, styles.card]}>
-                <Text style={styles.title}>No messages yet.</Text>
-                <Text style={styles.secondary}>Updates and account messages will appear here.</Text>
+            {empty ? (
+              <View style={styles.emptyState} testID="member-inbox-empty">
+                <View style={styles.emptyIconBadge} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                  <Ionicons name="mail-outline" size={32} color={colors.accentInk} accessible={false} />
+                </View>
+                <Text accessibilityRole="header" style={styles.emptyTitle}>No messages yet.</Text>
+                <Text style={styles.emptyText}>Updates and account messages will appear here.</Text>
               </View>
             ) : null}
             {items.length ? (
@@ -274,7 +281,11 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
                       onPress={() => openMessage(item)}
                       style={({ pressed }) => [styles.messageRow, index > 0 && styles.rowSeparator, pressed && pressedFeedback]}
                     >
-                      <View accessible={false} style={[styles.statusDot, unread && styles.unreadDot]} />
+                      <View style={[styles.messageIconBadge, unread && styles.unreadIconBadge]}
+                        accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                        <Ionicons name={messageIcon(item)} size={22} color={unread ? colors.accentInk : colors.textSecondary} accessible={false} />
+                        {unread ? <View style={styles.unreadDot} accessible={false} /> : null}
+                      </View>
                       <View style={styles.rowCopy}>
                         <Text style={[styles.title, unread && styles.unreadTitle]}>{item.title}</Text>
                         <Text style={styles.secondary}>{context}{unread ? ' · Unread' : ''}</Text>
@@ -292,6 +303,15 @@ function InboxContent({ riderId, client, onBack, rootBackLabel }: {
   );
 }
 
+function messageIcon(item: InboxEntry): React.ComponentProps<typeof Ionicons>['name'] {
+  switch (item.kind) {
+    case 'decision': return 'shield-checkmark-outline';
+    case 'support': return 'chatbubble-ellipses-outline';
+    case 'offer': return 'pricetag-outline';
+    default: return 'mail-outline';
+  }
+}
+
 function messageContext(item: InboxEntry): string {
   if (item.kind === 'decision') return `Account decision · ${noticeDate(item.startsAt)}`;
   const kind = item.kind === 'offer' ? 'Offer' : item.kind === 'support' ? 'Private support' : 'Update';
@@ -303,12 +323,31 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { gap: spacing.md },
   card: { padding: spacing.md, gap: spacing.sm },
+  emptyContent: { flexGrow: 1 },
+  emptyState: {
+    flexGrow: 1, width: '100%', maxWidth: 320, alignSelf: 'center',
+    alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
+    paddingVertical: spacing.xxl, paddingHorizontal: spacing.sm,
+  },
+  emptyIconBadge: {
+    width: 64, height: 64, borderRadius: radii.xl, backgroundColor: colors.accentSoft,
+    alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm,
+  },
+  emptyTitle: { ...type.heading, color: colors.textPrimary, textAlign: 'center' },
+  emptyText: { ...type.body, color: colors.textSecondary, textAlign: 'center' },
   title: { ...type.subheading, color: colors.textPrimary },
   messageTitle: { ...type.heading, color: colors.textPrimary },
-  messageRow: { minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', alignItems: 'center', padding: spacing.md, gap: spacing.sm },
+  messageRow: { minHeight: MIN_TOUCH_TARGET, flexDirection: 'row', alignItems: 'center', padding: spacing.md, gap: spacing.md },
   rowSeparator: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  statusDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: 'transparent' },
-  unreadDot: { backgroundColor: colors.accentInk },
+  messageIconBadge: {
+    position: 'relative', width: 40, height: 40, borderRadius: radii.md,
+    backgroundColor: colors.surfaceRaised, alignItems: 'center', justifyContent: 'center',
+  },
+  unreadIconBadge: { backgroundColor: colors.accentSoft },
+  unreadDot: {
+    position: 'absolute', top: -2, right: -2, width: 11, height: 11,
+    borderRadius: radii.pill, borderWidth: 2, borderColor: colors.surface, backgroundColor: colors.accentInk,
+  },
   unreadTitle: { fontWeight: '700' },
   rowCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
   body: { ...type.body, color: colors.textPrimary },

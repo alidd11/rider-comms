@@ -1,7 +1,7 @@
 import * as React from 'react';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-/** A motorbike, the same drawing as the PWA's #i-bike symbol. */
+/** The native motorbike icon. */
 export function MotorbikeIcon({ size = 22, color }: { size?: number; color: string }): React.JSX.Element {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">

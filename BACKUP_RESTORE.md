@@ -135,8 +135,16 @@ policy must state the backup retention period (see `RETENTION.md`).
    BACKUP_AGE_IDENTITY=/path/to/rider-comms-backup.agekey \
      scripts/db-restore-verify.sh rider-comms-<stamp>.dump.age
    ```
-4. **Point the backend at the restored database** by changing `DATABASE_URL`,
-   then start it. On startup the backend applies any migrations newer than the
+4. **Before starting the backend**, treat a backup as a historical snapshot.
+   Reconcile deletion, revocation, session, device and epoch state with the
+   independent non-rollback authority described below; do not activate private
+   transport if its freshness cannot be established. Revoke restored login
+   sessions that cannot be proven current before service traffic resumes.
+   A session alive at the snapshot may have been signed out, revoked or
+   replaced afterwards. The backup verification script is deliberately not
+   a production session-revocation tool.
+   Only then point the backend at the restored database by changing
+   `DATABASE_URL` and start it. On startup the backend applies any migrations newer than the
    backup (see `ensureMigrated`) before accepting traffic, and runs its
    retention sweeps.
 5. **Check health.** `/health` and `/ready` should respond, and a test account
@@ -215,3 +223,50 @@ Exact head 15f69bf passed CI and isolated security staging; the repository-wide 
 The existing scheduled/manual Database backup workflow gains an independent monitor job, disabled until the owner explicitly configures `OFFSITE_BACKUP_MONITOR_ENABLED=1` in GitHub repository variables. Set `OFFSITE_MONITOR_ENDPOINT`, `OFFSITE_MONITOR_BUCKET`, `OFFSITE_MONITOR_REGION` as variables and separately scoped `OFFSITE_MONITOR_ACCESS_KEY_ID`, `OFFSITE_MONITOR_SECRET_ACCESS_KEY` as secrets. Restrict list access to daily/ and read access to daily/*; no upload or deletion permissions. Never reuse Railway bucket credentials or the offsite publisher identity. Keep the existing legacy backup job failing visibly until the independent transfer, monitoring, alert ownership and actual decrypt/restore have been verified and replacement approved. GitHub scheduled runs can be delayed; this is a point-in-time freshness check, not a guarantee of a 24-hour RPO. Configure an independently delivered missed-run/failure alert and check its delivery before release.
 
 Synthetic tests are called from the existing disposable CI drill and exercise valid, missing, stale, future, incomplete, corrupt, size-mismatched and incomplete-listing cases, without a provider or credentials. No production secret, variable, storage or workflow dispatch has been changed. The new code requires exact-head CI; real-provider integration and recovery remain unverified.
+
+### Private identity and MLS non-reuse registries (staged)
+
+Migrations 0123 and 0124 introduce minimal irreversible digest registries.
+Include both `private_mls_group_ids` and `issued_v2_rider_id_digests` in a
+complete encrypted backup. The disposable CI drill compares the exact sorted
+digest sets without logging their values. A successful historical restore is
+**not** evidence that its identity, revocation, or epoch state is current.
+Before live restoration or private transport activation, reconcile monotonically
+retained deletion/revocation/non-reuse records against a separately authenticated
+non-rollback authority. If that authority cannot prove freshness, keep private
+transport and pending native erasure locked. Never clear or replace a registry
+to make an older backup usable. Do not rely on an old dump to authorise new
+devices, old group epochs or an account-deletion receipt.
+
+### One-use private challenges (staged)
+
+New logical dumps exclude data (not schema) for all nine explicit private
+device/MLS challenge tables listed in
+`scripts/private-challenge-backup-policy.sh`. A snapshot can retain proofs that
+were later consumed; restoring these short-lived rows can resurrect a nonce
+within its acceptance window. Clients must obtain a fresh challenge after
+recovery. Accepted transition records, signed ACKs and non-reuse digests
+remain backed up; do not broaden the exclusion to arbitrary MLS data or
+remove their identifiers. The drill checks that no table in the exclusion
+list is the target of an inbound foreign key, restores a real synthetic
+fixture with all nine populated, and proves durable metadata unchanged.
+
+Older archives can still be checked in isolated scratch when the challenge
+tables are absent (pre-migration), or present and empty. A legacy archive
+containing any challenge row fails verification, even when the row is now
+expired. Discard the isolated restored database immediately on that failure.
+Do not modify historical backup objects or import the refused scratch
+database into service. Older snapshots with these rows require an explicitly
+reviewed, isolated recovery procedure before they may be used. The existing
+30-day archive retention schedule is unchanged; provider volume snapshots
+are not filtered by these logical dump scripts and remain subject to the
+same pre-service reconciliation requirement.
+
+Excluding nonce data does not turn a historical snapshot into current
+authority: candidate plans, accepted transitions, identity/epoch ledgers,
+sponsorship ceremony state, login sessions, passkey and Apple sign-in
+state can also differ from current production. Those rows are not silently
+discarded by this narrowly scoped change. Reconcile or invalidate staged
+authorisations and revoke stale account/staff sessions before opening
+service traffic, under an independently reviewed recovery plan. Do not
+restore service merely because the scratch integrity check succeeded.

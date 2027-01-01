@@ -2,8 +2,8 @@
 
 Written 15 November 2026, around 08:00 UTC, by Claude, the previous lead developer. It is meant for the next developer (ChatGPT) taking over both apps. **Live GitHub state is authoritative.** Before changing anything, re-check `main`, the open PRs, their exact head SHAs and their checks.
 
-This file is the current picture. Older documents are still accurate for their topics:
-- `PROJECT_STATUS.md`: a 3 October snapshot; its feature descriptions still hold, but its PR and test counts are out of date.
+This is a historical November handover, not the current release picture. The retired rider web app, Ride Safe and parked-mode features described below are historical only. Use the live repository, approved scope and current `APP_REVIEW.md` / `LAUNCH_CHECKLIST.md` for release decisions. Older references:
+- `PROJECT_STATUS.md`: a 3 October historical snapshot; feature descriptions, PR and test counts may be superseded.
 - `LAUNCH_CHECKLIST.md`: what the owner must do before the store submission.
 - `backend/SOCIAL_PILOT.md`: Social's backend contract, switches and media pipeline.
 - `social/README.md` and the other `social/*.md` files: Social's product and safety docs.

@@ -1,3 +1,4 @@
+import { defaultRiderHandle } from './riderId.ts';
 import type { Pool } from 'pg';
 import { containsObjectionableText } from './contentFilter.ts';
 import { effectiveNearbyRange, isNearbyRangePreset, MAX_PROFILE_BIO_LENGTH, TIER_RADIUS_MILES } from '@rider-comms/shared';
@@ -160,7 +161,7 @@ export class ProfileStore {
     return {
       riderId,
       displayName: 'Rider',
-      handle: `@${riderId.replace(/^rider_/, '')}`,
+      handle: defaultRiderHandle(riderId),
       avatarId: 'ember',
       zoneTier: 'free',
       unitSystem: 'mi',

@@ -1,3 +1,4 @@
+import { defaultRiderHandle } from './riderId.ts';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { FriendRequest, FriendRequestStatus, FriendSummary } from '@rider-comms/shared';
@@ -62,7 +63,7 @@ function summaryFromRow(row: FriendSummaryRow): FriendSummary {
   return {
     riderId: row.rider_id,
     displayName: row.display_name ?? 'Rider',
-    handle: row.handle ?? `@${row.rider_id.replace(/^rider_/, '')}`,
+    handle: row.handle ?? defaultRiderHandle(row.rider_id),
     avatarId: row.avatar_id ?? 'ember',
   };
 }

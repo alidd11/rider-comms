@@ -1,5 +1,5 @@
 import * as React from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { riderPrivateCache } from '../security/privateCache';
 import { AppState } from 'react-native';
 import type { RiderCommsClient } from '../api/client';
 import { accountRideSummary, mergeAccountRideHistory, parseRideHistory, rideHistoryStorageKey, RIDE_HISTORY_MIN_MS, RIDE_HISTORY_MAX, type RideHistoryEntry } from '@rider-comms/shared';
@@ -25,11 +25,11 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 export function recordRideHistory(riderId: string, entry: RideHistoryEntry): Promise<boolean> {
   const summary = accountRideSummary(entry);
   if (!summary || summary.endedAt > Date.now() + 300_000 || deletedRiders.has(riderId)) return Promise.resolve(false);
+  const lease = riderPrivateCache.lease(riderId);
   return enqueue(async () => {
     if (deletedRiders.has(riderId)) return false;
     const key = rideHistoryStorageKey(riderId);
-    const history = mergeAccountRideHistory(parseRideHistory(await AsyncStorage.getItem(key)), [summary]);
-    await AsyncStorage.setItem(key, JSON.stringify(history));
+    const history = parseRideHistory(await riderPrivateCache.update(lease, key, raw => JSON.stringify(mergeAccountRideHistory(parseRideHistory(raw), [summary]))));
     if (deletedRiders.has(riderId)) return false;
     publish(riderId, history);
     for (const listener of localChanges) listener(riderId);
@@ -41,8 +41,7 @@ export function recordRideHistory(riderId: string, entry: RideHistoryEntry): Pro
 export async function forgetRideHistory(riderId: string): Promise<void> {
   deletedRiders.add(riderId);
   await enqueue(async () => {
-    await AsyncStorage.removeItem(rideHistoryStorageKey(riderId));
-    publish(riderId, []);
+    try { await riderPrivateCache.remove(riderPrivateCache.lease(riderId), rideHistoryStorageKey(riderId)); } finally { publish(riderId, []); }
   });
 }
 
@@ -58,6 +57,7 @@ function batchFromResponse(value: unknown): RideHistoryEntry[] | null {
 export function useRideHistorySync(riderId: string | null | undefined, client: Pick<RiderCommsClient, 'syncRecentRides'>): void {
   React.useEffect(() => {
     if (!riderId || typeof client.syncRecentRides !== 'function' || deletedRiders.has(riderId)) return;
+    const lease = riderPrivateCache.lease(riderId);
     let disposed = false;
     let foreground = AppState.currentState == null || AppState.currentState === 'active';
     let inFlight: AbortController | null = null;
@@ -76,7 +76,7 @@ export function useRideHistorySync(riderId: string | null | undefined, client: P
       inFlight = controller;
       const current = () => active() && !controller.signal.aborted;
       try {
-        const local = await enqueue(async () => mergeAccountRideHistory(parseRideHistory(await AsyncStorage.getItem(rideHistoryStorageKey(riderId!))))
+        const local = await enqueue(async () => mergeAccountRideHistory(parseRideHistory(await riderPrivateCache.read(lease, rideHistoryStorageKey(riderId!))))
           .filter(entry => entry.endedAt <= Date.now() + 300_000));
         if (!current()) return;
         const remote = batchFromResponse(await client.syncRecentRides(local, controller.signal));
@@ -84,11 +84,11 @@ export function useRideHistorySync(riderId: string | null | undefined, client: P
         await enqueue(async () => {
           if (!current()) return;
           const key = rideHistoryStorageKey(riderId!);
-          const cached = parseRideHistory(await AsyncStorage.getItem(key));
+          const cached = parseRideHistory(await riderPrivateCache.read(lease, key));
           if (!current()) return;
           const merged = mergeAccountRideHistory(cached.filter(entry => entry.endedAt <= Date.now() + 300_000), remote);
           if (JSON.stringify(cached) !== JSON.stringify(merged)) {
-            await AsyncStorage.setItem(key, JSON.stringify(merged));
+            await riderPrivateCache.write(lease, key, JSON.stringify(merged));
             if (current()) publish(riderId!, merged);
           }
         });
@@ -147,9 +147,9 @@ export function useRideHistory(riderId: string | null | undefined): RideHistoryE
       setSnapshot({ riderId, history });
     };
     listeners.add(listener);
-    AsyncStorage.getItem(rideHistoryStorageKey(riderId))
+    riderPrivateCache.read(riderPrivateCache.lease(riderId), rideHistoryStorageKey(riderId))
       .then(raw => {
-        if (!cancelled && !receivedSave) setSnapshot({ riderId, history: parseRideHistory(raw) });
+        if (!cancelled && !receivedSave) setSnapshot({ riderId, history: mergeAccountRideHistory(parseRideHistory(raw)) });
       })
       .catch(() => {});
     return () => {

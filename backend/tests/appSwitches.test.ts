@@ -28,7 +28,13 @@ describe('staff app switches', { skip: !hasDatabase && 'DATABASE_URL not set' },
   };
   before(async () => {
     await ensureMigrated();
-    ctx = startTestServer({ liveKitCredentials: { apiKey: 'key', apiSecret: 'secret-secret-secret-secret-secret', url: 'wss://voice.example' } });
+    ctx = startTestServer({
+      liveKitCredentials: { apiKey: 'key', apiSecret: 'secret-secret-secret-secret-secret', url: 'wss://voice.example' },
+      appleAuth: {
+        async issue() { return { challengeId: 'a'.repeat(43), nonce: 'n'.repeat(43) }; },
+        async complete() { throw Error('paused signup must not invoke provider'); },
+      },
+    });
     await ctx.ready;
   });
   beforeEach(async () => {
@@ -78,6 +84,16 @@ describe('staff app switches', { skip: !hasDatabase && 'DATABASE_URL not set' },
       body: JSON.stringify({ username: 'switch_new', email: 'switchnew@example.org', password: 'long-enough-password', acceptTerms: true }),
     });
     assert.equal(again.status, 201);
+  });
+
+  it('pauses new Apple account enrollment before reaching its provider', async () => {
+    await appSwitches.set('signups', false, ADMIN, 'Fixture maintenance pause');
+    const result = await fetch(`${ctx.baseUrl()}/auth/apple/complete`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ purpose: 'signup', challengeId: 'a'.repeat(43), identityToken: 'fixture', authorizationCode: 'fixture' }),
+    });
+    assert.equal(result.status, 403);
+    assert.deepEqual(await result.json(), { error: 'signups_paused' });
   });
 
   it('hands out no Nearby Voice calls while paused, and says so', async () => {

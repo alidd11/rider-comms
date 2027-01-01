@@ -31,7 +31,7 @@ import { haptics } from '../haptics';
 function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: string | null; onBack?: () => void; backToMenu?: boolean }): React.JSX.Element {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { height: viewportHeight } = useWindowDimensions();
+  const { height: viewportHeight, width: viewportWidth, fontScale } = useWindowDimensions();
   // About a third shorter than before, so Join and Start sit higher.
   const heroHeight = viewportHeight <= 760 ? 124 : viewportHeight >= 820 ? 152 : 136;
   const { startRide } = useRide();
@@ -77,9 +77,37 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
   const ios = Platform.OS === 'ios';
   const complete = isCompleteRideCode(code);
   const canSubmit = !loading && complete;
+  // A regular input at larger text sizes or very narrow widths keeps all six
+  // characters visible without shrinking the user's chosen text size.
+  const inlineCodeInput = ios && (fontScale >= 1.4 || viewportWidth - (insets.left ?? 0) - (insets.right ?? 0) < 350);
+  const input = (
+    <TextInput
+      ref={codeInputRef}
+      testID="ride-code-input"
+      style={inlineCodeInput ? [styles.inlineCodeInput, codeFocused && styles.codeSlotsFocused, error && styles.codeSlotsError] : styles.codeInputOverlay}
+      placeholder={inlineCodeInput ? '6-character code' : undefined}
+      placeholderTextColor={colors.textMuted}
+      autoCapitalize="characters"
+      autoCorrect={false}
+      autoComplete="off"
+      keyboardType="ascii-capable"
+      returnKeyType="go"
+      value={code}
+      editable={!loading}
+      onFocus={() => setCodeFocused(true)}
+      onBlur={() => setCodeFocused(false)}
+      onChangeText={(text) => {
+        setCode(normalizeRideCodeInput(text));
+        if (error) setError(null);
+      }}
+      onSubmitEditing={() => { if (canSubmit) void handleJoin(); }}
+      accessibilityLabel="Ride invite code"
+      accessibilityHint="Enter or paste the six-character code from the ride host"
+    />
+  );
 
   return (
-    <View style={styles.joinScreen}>
+    <View style={[styles.joinScreen, ios && { paddingLeft: insets.left, paddingRight: insets.right }]}>
       {ios ? null : <StatusBar barStyle="light-content" />}
       <RideHeader topInset={insets.top} onBack={onBack} backToMenu={backToMenu} />
       <ScrollView
@@ -107,13 +135,20 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
         </ImageBackground>}
 
         <View style={ios ? styles.iosRideBody : styles.joinBody}>
-          <View style={ios ? styles.iosJoinHostCard : styles.joinHostStack}>
-            <View style={ios ? styles.iosJoinSection : styles.card}>
+          <View style={styles.joinHostStack}>
+            <View testID="join-ride-card" style={ios ? [styles.iosJoinHostCard, styles.iosJoinSection] : styles.card}>
               {ios ? null : <Text style={styles.cardKicker}>01 / JOIN</Text>}
-              <Text style={styles.cardTitle} accessibilityRole="header">Join a ride</Text>
-              <Text style={styles.cardBody}>Enter the six-character code from your host.</Text>
-              <Pressable
-                style={[styles.codeSlots, codeFocused && styles.codeSlotsFocused, error && styles.codeSlotsError]}
+              <View style={ios ? styles.sectionHeading : undefined}>
+                {ios ? <View style={styles.sectionIcon}><Ionicons name="enter-outline" size={20} color={colors.accentInk} accessible={false} /></View> : null}
+                <View style={ios ? styles.sectionCopy : styles.sectionCopyLegacy}>
+                  <Text style={styles.cardTitle} accessibilityRole="header">Join a ride</Text>
+                  <Text style={styles.cardBody}>Enter the six-character code from your host.</Text>
+                </View>
+              </View>
+              {inlineCodeInput ? input : <Pressable
+                testID="ride-code-slots"
+                disabled={loading}
+                style={[styles.codeSlots, ios && styles.iosCodeSlots, codeFocused && styles.codeSlotsFocused, error && styles.codeSlotsError]}
                 onPress={() => codeInputRef.current?.focus()}
                 accessibilityRole="button"
                 accessibilityLabel={`Invite code, ${code.length} of 6 characters entered`}
@@ -124,36 +159,18 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
                     key={index}
                     style={[
                       styles.codeSlot,
+                      ios && styles.iosCodeSlot,
                       index === 3 && styles.codeSlotGroupGap,
+                      Boolean(code[index]) && ios && styles.codeSlotFilled,
                       codeFocused && index === code.length && styles.codeSlotActive,
                     ]}
                   >
                     <Text style={[styles.codeSlotText, !code[index] && styles.codeSlotEmpty]}>{code[index] ?? '·'}</Text>
                   </View>
                 ))}
-                {/* One real field over the boxes: typing, pasting a whole code
-                    or a whole invite message all land here. No maxLength, so a
-                    pasted "ABC 234" isn't cut short before it is cleaned up. */}
-                <TextInput
-                  ref={codeInputRef}
-                  style={styles.codeInputOverlay}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  autoComplete="off"
-                  keyboardType="ascii-capable"
-                  returnKeyType="go"
-                  value={code}
-                  onFocus={() => setCodeFocused(true)}
-                  onBlur={() => setCodeFocused(false)}
-                  onChangeText={(text) => {
-                    setCode(normalizeRideCodeInput(text));
-                    if (error) setError(null);
-                  }}
-                  onSubmitEditing={() => { if (canSubmit) void handleJoin(); }}
-                  accessibilityLabel="Ride invite code"
-                  accessibilityHint="Enter or paste the six-character code from the ride host"
-                />
-              </Pressable>
+                {/* A single native input handles typing and whole invite pastes. */}
+                {input}
+              </Pressable>}
               {error ? (
                 <RiderStatusBanner tone="error" message={error} />
               ) : null}
@@ -181,18 +198,23 @@ function JoinOrHostForm({ inviteCode, onBack, backToMenu }: { inviteCode?: strin
               </Pressable>
             </View>
 
-            <View style={ios ? [styles.iosJoinSection, styles.iosHostSection] : styles.card}>
+            <View testID="host-ride-card" style={ios ? [styles.iosJoinHostCard, styles.iosJoinSection] : styles.card}>
               {ios ? null : <Text style={styles.cardKicker}>02 / HOST</Text>}
-              <Text style={styles.cardTitle} accessibilityRole="header">{ios ? 'Host a ride' : 'Start a ride'}</Text>
-              {ios ? null : <Text style={styles.cardBody}>Create a group and invite your friends with a code.</Text>}
+              <View style={ios ? styles.sectionHeading : undefined}>
+                {ios ? <View style={styles.sectionIcon}><Ionicons name="people-outline" size={20} color={colors.accentInk} accessible={false} /></View> : null}
+                <View style={ios ? styles.sectionCopy : styles.sectionCopyLegacy}>
+                  <Text style={styles.cardTitle} accessibilityRole="header">{ios ? 'Host a ride' : 'Start a ride'}</Text>
+                  <Text style={styles.cardBody}>{ios ? 'Create a private ride and invite your friends.' : 'Create a group and invite your friends with a code.'}</Text>
+                </View>
+              </View>
               <Pressable accessibilityRole="button"
                 accessibilityLabel="Start a ride"
                 accessibilityHint="Create a private ride and invite your friends"
                 onPress={() => navigation.navigate('CreateRide')}
-                style={({ pressed }) => [styles.primaryButton, styles.buttonWithIcon, pressed && styles.primaryButtonPressed]}
+                style={({ pressed }) => [styles.primaryButton, styles.buttonWithIcon, ios && styles.hostButton, pressed && (ios ? pressedFeedback : styles.primaryButtonPressed)]}
               >
-                <Ionicons name="add-circle-outline" size={20} color={colors.accentText} />
-                <Text style={styles.primaryButtonText}>Start a ride</Text>
+                <Ionicons name="add-circle-outline" size={20} color={ios ? colors.accentInk : colors.accentText} accessible={false} />
+                <Text style={[styles.primaryButtonText, ios && styles.hostButtonText]}>Start a ride</Text>
               </Pressable>
             </View>
 
@@ -221,7 +243,7 @@ function RideLocationSharing(): React.JSX.Element {
   };
 
   return (
-    <View style={styles.card}>
+    <View style={Platform.OS === 'ios' ? [styles.iosJoinSection, styles.iosHostSection] : styles.card}>
       <View style={styles.locationRow}>
         <View style={styles.locationCopy}>
           <View style={styles.locationTitleRow}>
@@ -255,7 +277,7 @@ function RideLocationSharing(): React.JSX.Element {
   );
 }
 
-/** The ride ticket (PWA: .ride-ticket): live status, the invite code large,
+/** The ride ticket: live status, the invite code large,
  * and Copy / Share. Anyone in the ride can invite; locked while moving. */
 function RideTicket(): React.JSX.Element {
   const { activeRide, roster } = useRide();
@@ -286,7 +308,7 @@ function RideTicket(): React.JSX.Element {
   };
 
   return (
-    <View style={Platform.OS === 'ios' ? styles.card : styles.ticket} testID="ride-ticket">
+    <View style={Platform.OS === 'ios' ? styles.iosJoinSection : styles.ticket} testID="ride-ticket">
       <View style={styles.ticketStatus}>
         <View style={styles.liveChip}>
           <View style={styles.liveDot} />
@@ -339,7 +361,7 @@ function SharedRideRouteCard(): React.JSX.Element | null {
   if (Platform.OS !== 'ios' || !route) return null;
   const label = route.destination.label || 'Group Ride destination';
   return (
-    <View style={styles.card}>
+    <View style={[styles.iosJoinSection, styles.iosHostSection]}>
       <Text accessibilityRole="header" style={styles.cardTitle}>Shared route</Text>
       <Text style={styles.cardBody}>{label}</Text>
       <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={() => navigation.navigate('Tabs', {
@@ -364,9 +386,11 @@ function ActiveRide({ isHost }: { isHost: boolean }): React.JSX.Element {
   const { roster } = useRide();
   return (
     <View style={Platform.OS === 'ios' ? styles.iosRideBody : styles.form}>
-      <RideTicket />
-      <RideLocationSharing />
-      <SharedRideRouteCard />
+      <View style={Platform.OS === 'ios' ? styles.iosJoinHostCard : styles.joinHostStack} testID="active-ride-details">
+        <RideTicket />
+        <RideLocationSharing />
+        <SharedRideRouteCard />
+      </View>
       <Text style={styles.sectionLabel}>Riders ({roster.length})</Text>
       {isHost ? null : <Text style={styles.cardBody}>Only the host can add or remove riders.</Text>}
       <RideRoster canRemove={isHost} />
@@ -382,7 +406,7 @@ function RideHeader({ topInset, onBack, backToMenu }: { topInset: number; onBack
         <HeaderGlyphButton action="back" label={backToMenu ? 'Back to menu' : 'Back to map'} onPress={onBack}
           hitSlop={8} size={26} style={styles.backToMap} testID="ride-back" />
       )}
-      <Text style={styles.screenTitle} accessibilityRole="header" numberOfLines={1}>Ride</Text>
+      <Text style={styles.screenTitle} accessibilityRole="header">Ride</Text>
     </View>
   );
 }
@@ -393,7 +417,7 @@ export function HostPanel({ inviteCode, onBack, backToMenu }: { inviteCode?: str
 
   if (!activeRide) return <JoinOrHostForm inviteCode={inviteCode} onBack={onBack} backToMenu={backToMenu} />;
   return (
-    <View style={styles.joinScreen}>
+    <View style={[styles.joinScreen, Platform.OS === 'ios' && { paddingLeft: insets.left, paddingRight: insets.right }]}>
       <RideHeader topInset={insets.top} onBack={onBack} backToMenu={backToMenu} />
       <ScrollView
         testID="ride-content-scroll"
@@ -404,7 +428,7 @@ export function HostPanel({ inviteCode, onBack, backToMenu }: { inviteCode?: str
         contentContainerStyle={[styles.activePanel, { paddingBottom: insets.bottom + spacing.lg }]}
         contentInsetAdjustmentBehavior="never"
       >
-        <ActiveRide isHost={activeRide.isHost} />
+        <ActiveRide key={activeRide.rideId} isHost={activeRide.isHost} />
       </ScrollView>
     </View>
   );
@@ -412,11 +436,11 @@ export function HostPanel({ inviteCode, onBack, backToMenu }: { inviteCode?: str
 
 const styles = StyleSheet.create({
   joinScreen: { flex: 1, backgroundColor: colors.background },
-  titleRow: { flexDirection: 'row', alignItems: 'center', minHeight: MIN_TOUCH_TARGET, marginHorizontal: spacing.lg, gap: spacing.sm },
+  titleRow: { flexDirection: 'row', alignItems: 'center', minHeight: MIN_TOUCH_TARGET, width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: spacing.lg, gap: spacing.sm },
   backToMap: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   joinScroll: { flexGrow: 1, backgroundColor: colors.background },
   joinBody: { gap: spacing.md, paddingHorizontal: 20, paddingTop: spacing.md },
-  iosRideBody: { gap: spacing.md, paddingTop: spacing.md, paddingHorizontal: spacing.lg },
+  iosRideBody: { gap: spacing.md, width: '100%', maxWidth: 560, alignSelf: 'center', paddingTop: spacing.md, paddingHorizontal: spacing.lg },
   joinHostStack: { gap: spacing.md },
   iosJoinHostCard: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, overflow: 'hidden' },
   iosJoinSection: { gap: spacing.sm, padding: spacing.md },
@@ -436,22 +460,32 @@ const styles = StyleSheet.create({
   cardKicker: { ...type.caption, color: colors.accentInk, fontSize: 11, lineHeight: 15, letterSpacing: 1.1, fontWeight: '800' },
   cardTitle: { ...type.subheading, color: colors.textPrimary, fontSize: 18, lineHeight: 22, fontWeight: '800' },
   cardBody: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 19 },
+  sectionHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm + spacing.xs },
+  sectionIcon: { width: 36, height: 36, flexShrink: 0, borderRadius: radii.sm, backgroundColor: colors.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
+  sectionCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
+  sectionCopyLegacy: { gap: spacing.sm },
+  iosCodeSlots: { padding: 0, gap: spacing.xs, backgroundColor: 'transparent', borderWidth: 1, borderColor: 'transparent', minHeight: 52 },
+  iosCodeSlot: { minWidth: 0, minHeight: 52, paddingVertical: spacing.xs, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background },
+  codeSlotFilled: { borderColor: colors.accentInk },
+  inlineCodeInput: { ...type.heading, minHeight: 52, paddingHorizontal: spacing.sm + spacing.xs, paddingVertical: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, color: colors.textPrimary, backgroundColor: colors.background, fontVariant: ['tabular-nums'] },
   codeSlots: { position: 'relative', minHeight: 56, flexDirection: 'row', gap: 6, marginTop: spacing.xs, padding: 4, borderWidth: 1.5, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surfaceRaised },
-  codeSlotsFocused: { borderColor: colors.accent },
+  codeSlotsFocused: { borderColor: colors.accentInk },
   codeSlotsError: { borderColor: colors.danger },
   codeSlot: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md, backgroundColor: colors.surface },
   codeSlotGroupGap: { marginLeft: 8 },
-  codeSlotActive: { borderWidth: 2, borderColor: colors.accent },
+  codeSlotActive: { borderWidth: 2, borderColor: colors.accentInk },
   codeSlotText: { fontSize: 22, lineHeight: 26, fontWeight: '800', letterSpacing: 0.5, color: colors.textPrimary },
   codeSlotEmpty: { color: colors.textMuted, fontWeight: '600' },
   codeInputOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: 0.01, color: 'transparent' },
-  primaryButton: { minHeight: 50, marginTop: spacing.xs, backgroundColor: colors.accent, borderRadius: radii.lg, alignItems: 'center', justifyContent: 'center' },
+  primaryButton: { minHeight: 50, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, marginTop: spacing.xs, backgroundColor: colors.accent, borderRadius: radii.lg, alignItems: 'center', justifyContent: 'center' },
   primaryButtonPressed: { backgroundColor: colors.accentPressed },
   primaryButtonDisabled: { backgroundColor: colors.surfaceRaised },
-  primaryButtonText: { ...type.button, color: colors.accentText, fontSize: 16 },
+  primaryButtonText: { ...type.button, color: colors.accentText, fontSize: 16, textAlign: 'center', flexShrink: 1 },
   primaryButtonTextDisabled: { color: colors.textMuted },
   buttonBusy: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   buttonWithIcon: { flexDirection: 'row', gap: spacing.sm },
+  hostButton: { backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.border },
+  hostButtonText: { color: colors.accentInk },
   locationRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   locationCopy: { flex: 1, gap: 4 },
   locationTitleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },

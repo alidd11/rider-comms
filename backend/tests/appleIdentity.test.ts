@@ -175,3 +175,19 @@ test('does not use a malformed RSA key returned by the provider', async () => {
     identityToken: jwt(identity()), authorizationCode: 'fixture-code',
   }, nonce), expected('apple_unavailable'));
 });
+
+
+test('treats a malformed provider response as unavailable without echoing its body', async () => {
+  for (const body of ['not-json', '[]']) {
+    const transport: typeof fetch = async (url) => {
+      assert.equal(new URL(String(url)).pathname, '/auth/keys');
+      return new Response(body, { status: 200 });
+    };
+    const provider = new AppleIdentityService({
+      clientId: audience, teamId: 'fixture-team', keyId: 'fixture-client-key', signingKey: clientKey.privateKey,
+    }, transport, () => now);
+    await assert.rejects(provider.authorize({
+      identityToken: jwt(identity()), authorizationCode: 'fixture-code',
+    }, nonce), expected('apple_unavailable'));
+  }
+});

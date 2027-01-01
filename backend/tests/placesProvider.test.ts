@@ -305,7 +305,7 @@ describe('Google places along the route', () => {
 });
 
 describe('places refusals', () => {
-  it("logs Google's reason for refusing a request, never the key", async () => {
+  it("logs only allowlisted Google refusal status, never provider text or key", async () => {
   const sessionToken = 'session-0123456789';
   const { mock } = await import('node:test');
   const warn = mock.method(console, 'warn', () => {});
@@ -318,7 +318,7 @@ describe('places refusals', () => {
     assert.equal(line.event, 'places_provider_refused');
     assert.equal(line.httpStatus, 403);
     assert.equal(line.googleStatus, 'PERMISSION_DENIED');
-    assert.match(line.googleMessage, /Places API \(New\)/);
+    assert.equal(line.googleMessage, undefined);
     assert.doesNotMatch(JSON.stringify(line), /secret-key/);
     // A body that isn't JSON still logs the HTTP status.
     await assertProviderError(fetchGooglePlaceSuggestions({ input: 'ace', near, sessionToken }, { apiKey: 'k', fetchImpl: (async () => new Response('nope', { status: 500 })) as typeof fetch }), 'places_unavailable');

@@ -43,6 +43,8 @@ const mockClient = {
   getRideVoiceToken: jest.fn(async () => ({ token: 'local-test-token', url: 'wss://local.invalid' })),
 };
 const mockSetMuted = jest.fn();
+const mockSetOpenMic = jest.fn();
+let mockOpenMicSource: 'ride' | null = null;
 const mockReportConnected = jest.fn();
 const mockUnsubscribe = () => {};
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: mockNavigation }), useRoute: () => mockUseContext(mockRoute), useIsFocused: () => mockUseContext(mockRoute).focused }));
@@ -65,7 +67,7 @@ jest.mock('../../src/audio/audioEngine', () => ({
   audioEngine: { getGains: () => ({ nav: 1, chat: 1 }), onGainsChanged: () => mockUnsubscribe },
 }));
 jest.mock('../../src/voice/VoiceMuteContext', () => ({
-  useVoiceMute: () => ({ muted: mockMuted, setMuted: mockSetMuted, reportConnected: mockReportConnected }),
+  useVoiceMute: () => ({ muted: mockMuted, setMuted: mockSetMuted, reportConnected: mockReportConnected, setOpenMic: mockSetOpenMic, openMicSource: mockOpenMicSource }),
 }));
 jest.mock('@livekit/react-native', () => ({
   useConnectionState: () => mockTransportState,
@@ -92,6 +94,7 @@ beforeEach(() => {
   mockRide = null;
   mockTransportState = 'connected';
   mockMuted = false;
+  mockOpenMicSource = null;
   mockSharing = false;
   mockOffline = false;
   mockRoster = [];
@@ -390,7 +393,11 @@ test('retryable token failure retries on reconnect to foreground; email refusal 
 test('the invite form handles pasted links and messages, missing or wrong targets, and host navigation', async () => {
   await render(<HostPanel />);
   const input = screen.getByLabelText('Ride invite code');
-  await fireEvent.press(screen.getByLabelText('Invite code, 0 of 6 characters entered'));
+  // Narrow layouts use a real inline text field; segmented layouts may
+  // also focus the same field by tapping the slot group.
+  const slots = screen.queryByLabelText('Invite code, 0 of 6 characters entered');
+  if (slots) await fireEvent.press(slots);
+  else expect(input).toHaveProp('placeholder', '6-character code');
   await fireEvent(input, 'focus');
   await fireEvent.changeText(input, 'Join me: ridercomms://join?code=abc234');
   expect(input.props.value).toBe('ABC234');
@@ -612,17 +619,21 @@ test('iPhone Group Ride reports SDK reconnecting without replacing the room or c
     mockMuted = true;
     const view = await render(<RideBar />);
     await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+    expect(mockReportConnected).toHaveBeenLastCalledWith('ride', false);
     await roomEvent('onConnected');
+    expect(mockReportConnected).toHaveBeenLastCalledWith('ride', true);
     const roomCount = mockConnectionSetup.mock.calls.length;
     mockTransportState = 'reconnecting';
     await view.rerender(<RideBar />);
     expect(screen.getByText('Reconnecting voice · Mic muted')).toBeTruthy();
+    expect(mockReportConnected).toHaveBeenLastCalledWith('ride', false);
     expect(mockConnectionSetup).toHaveBeenCalledTimes(roomCount);
     expect(mockSetMuted).not.toHaveBeenCalled();
     expect(mockRelease).not.toHaveBeenCalled();
     mockTransportState = 'connected';
     await view.rerender(<RideBar />);
     expect(screen.getByText('Mic muted')).toBeTruthy();
+    expect(mockReportConnected).toHaveBeenLastCalledWith('ride', true);
     expect(mockConnectionSetup).toHaveBeenCalledTimes(roomCount);
   } finally { platform.restore(); }
 });
@@ -695,4 +706,81 @@ test('retry never renders the previous credential as connectable while awaiting 
   await act(async () => { complete({ token: 'fresh-token', url: 'wss://local.invalid' }); });
   await waitFor(() => expect(mockRoom.mock.lastCall?.[0]).toMatchObject({ token: 'fresh-token', connect: true }));
   await view.unmount();
+});
+
+test('map group microphone long press and accessibility actions open controls, Open mic remains explicit, closing the sheet does not unmute', async () => {
+  mockRide = { rideId: 'ride-one', isHost: true };
+  const tile = { position: 'absolute', left: 8, bottom: 80 } as const;
+  const app = await render(<RideBar controlsVisible={false} mapVoiceTile={tile} />);
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  await roomEvent('onConnected');
+  const control = () => screen.getByRole('button', { name: 'Group ride microphone' });
+  await fireEvent(control(), 'longPress');
+  expect(screen.getByTestId('full-ride-controls-sheet')).toBeTruthy();
+  const openMic = () => screen.getByRole('switch', { name: 'Open mic' });
+  expect(openMic().props.accessibilityState.checked).toBe(false);
+  await fireEvent.press(openMic());
+  expect(mockSetOpenMic).toHaveBeenCalledWith('ride', true);
+  mockOpenMicSource = 'ride';
+  await app.rerender(<RideBar controlsVisible={false} mapVoiceTile={tile} />);
+  expect(openMic().props.accessibilityState.checked).toBe(true);
+  await fireEvent(screen.getByTestId('full-ride-controls-sheet'), 'requestClose');
+  expect(screen.queryByTestId('full-ride-controls-sheet')).toBeNull();
+  await fireEvent(control(), 'accessibilityAction', { nativeEvent: { actionName: 'longpress' } });
+  expect(screen.getByTestId('full-ride-controls-sheet')).toBeTruthy();
+  expect(mockSetMuted).not.toHaveBeenCalled();
+  await app.unmount();
+});
+
+test('temporary disconnected group voice automatically requests fresh credentials after its bounded delay without changing mute', async () => {
+  jest.useFakeTimers();
+  try {
+    mockRide = { rideId: 'ride-one', isHost: true };
+    mockMuted = true;
+    const app = await render(<RideBar />);
+    await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+    await roomEvent('onConnected');
+    await roomEvent('onDisconnected');
+    mockClient.getRideVoiceToken.mockResolvedValueOnce({ token: 'auto-retry-token', url: 'wss://local.invalid' });
+    await act(async () => { await jest.advanceTimersByTimeAsync(60_000); });
+    expect(mockClient.getRideVoiceToken).toHaveBeenCalledTimes(2);
+    expect(mockRoom.mock.lastCall?.[0]).toMatchObject({ token: 'auto-retry-token', connect: true });
+    expect(mockSetMuted).not.toHaveBeenCalled();
+    await app.unmount();
+  } finally { jest.useRealTimers(); }
+});
+
+
+test('group voice reports only confirmed current-room readiness and cannot re-arm Open mic from a stale attempt', async () => {
+  mockRide = { rideId: 'ride-one', isHost: true };
+  const app = await render(<RideBar />);
+  const value = () => screen.getByLabelText('Open ride controls').props.accessibilityValue.text;
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0].connect).toBe(true));
+  const previous = mockRoom.mock.lastCall?.[0] as RoomProps;
+  expect(value()).toBe('Connecting voice');
+  expect(mockReportConnected).toHaveBeenLastCalledWith('ride', false);
+  await fireEvent.press(screen.getByLabelText('Open ride controls'));
+  expect(screen.queryByRole('switch', { name: 'Open mic' })).toBeNull();
+  await act(async () => previous.onConnected());
+  expect(mockReportConnected).toHaveBeenLastCalledWith('ride', true);
+  expect(screen.getByRole('switch', { name: 'Open mic' })).toBeTruthy();
+  await act(async () => previous.onError(new Error('network dropped')));
+  expect(mockReportConnected).toHaveBeenLastCalledWith('ride', false);
+  expect(mockSetOpenMic).toHaveBeenCalledWith('ride', false);
+  expect(screen.queryByRole('switch', { name: 'Open mic' })).toBeNull();
+  mockClient.getRideVoiceToken.mockResolvedValueOnce({ token: 'fresh-token', url: 'wss://local.invalid' });
+  await fireEvent.press(screen.getByLabelText('Retry voice connection'));
+  await waitFor(() => expect(mockRoom.mock.lastCall?.[0]).toMatchObject({ token: 'fresh-token', connect: true }));
+  expect(screen.getAllByText('Connecting voice').length).toBeGreaterThan(0);
+  expect(mockReportConnected).toHaveBeenLastCalledWith('ride', false);
+  await act(async () => previous.onConnected());
+  expect(mockReportConnected).toHaveBeenLastCalledWith('ride', false);
+  expect(screen.queryByRole('switch', { name: 'Open mic' })).toBeNull();
+  await roomEvent('onConnected');
+  expect(mockReportConnected).toHaveBeenLastCalledWith('ride', true);
+  await roomEvent('onDisconnected');
+  expect(mockReportConnected).toHaveBeenLastCalledWith('ride', false);
+  expect(screen.queryByRole('switch', { name: 'Open mic' })).toBeNull();
+  expect(mockSetMuted).not.toHaveBeenCalled();
+  await app.unmount();
 });

@@ -4,7 +4,7 @@ import * as React from 'react';
 import { AccessibilityInfo, Alert, Animated, Easing, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LayoutChangeEvent, StyleProp, ViewStyle } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { riderPrivateCache } from '../security/privateCache';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { resolveSavedApplePlace } from '../api/nativeMapKitPlaces';
@@ -15,7 +15,7 @@ import { SAVED_PLACE_LABELS, SAVED_PLACE_SLOTS } from '../search/savedPlaces';
 import type { SavedPlaceSlot } from '../search/savedPlaces';
 import { useSavedPlaces } from '../search/useSavedPlaces';
 import { colors, darkColors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
-import { NearbyDiscovery, PlaceSearchBar } from './PlaceSearchBar';
+import { NearbyDiscovery, PlaceSearchBar, RecentSearchRow } from './PlaceSearchBar';
 import { useMapSheetSurface } from './mapSheetSurface';
 import { PlaceBadge } from '../components/PlaceBadge';
 import type { PlaceSearchHandle } from './PlaceSearchBar';
@@ -25,7 +25,7 @@ const SLIDE_THRESHOLD = 30;
 /** An open drawer stays open unless pulled down further than this. */
 const CLOSE_THRESHOLD = 60;
 /** Pulled up, the drawer stops this far below the safe area, clear of the
- * rider's avatar and the status chip (PWA: the same gap under the avatar). */
+ * rider's avatar and the status chip. */
 const OPEN_TOP_CLEARANCE = 96;
 /** Short screens still get a usable open drawer. */
 const MIN_OPEN_HEIGHT = 240;
@@ -50,7 +50,7 @@ export interface MapDrawerProps {
 }
 
 /**
- * The Where to drawer at the bottom of the map (PWA: #mapDrawer). At rest:
+ * The Where to drawer at the bottom of the map. At rest:
  * search, Group Ride, Home, Work and nearby petrol. Slide it up or tap
  * its handle for Discover nearby and recents.
  */
@@ -174,11 +174,11 @@ export function MapDrawer({
     setRecentQueries([]);
     setRecentPlaces([]);
     if (Platform.OS === 'ios') {
-      AsyncStorage.getItem(recentSearchQueriesStorageKey(riderId))
+      riderPrivateCache.read(riderPrivateCache.lease(riderId), recentSearchQueriesStorageKey(riderId))
         .then((raw) => { if (!cancelled) setRecentQueries(parseRecentSearchQueries(raw)); })
         .catch(() => {});
     }
-    AsyncStorage.getItem(recentPlacesStorageKey(riderId))
+    riderPrivateCache.read(riderPrivateCache.lease(riderId), recentPlacesStorageKey(riderId))
       .then((raw) => { if (!cancelled) setRecentPlaces(parseRecentPlaces(raw)); })
       .catch(() => { if (!cancelled) setRecentPlaces([]); });
     return () => { cancelled = true; };
@@ -321,36 +321,14 @@ export function MapDrawer({
             {hasRecents ? <>
               <Text style={drawerStyles.recentTitle} accessibilityRole="header">Recent</Text>
               {recentQueries.map((query) => (
-                <Pressable
-                  key={query}
-                  accessibilityRole="button"
+                <RecentSearchRow key={query} name={query}
                   accessibilityLabel={`Search again: ${query}`}
-                  onPress={() => { onOpenChange(false); searchRef.current?.open({ initialQuery: query }); }}
-                  style={({ pressed }) => [drawerStyles.recentRow, pressed && drawerStyles.pressed]}
-                >
-                  <PlaceBadge kind="recent" />
-                  <View style={drawerStyles.recentCopy}>
-                    <Text numberOfLines={2} style={drawerStyles.recentName}>{query}</Text>
-                  </View>
-                </Pressable>
+                  onPress={() => { onOpenChange(false); searchRef.current?.open({ initialQuery: query }); }} />
               ))}
               {recentPlaces.map((place) => (
-                <Pressable
-                  key={place.id}
-                  accessibilityRole="button"
+                <RecentSearchRow key={place.id} name={place.name} address={place.address}
                   accessibilityLabel={`Recent place: ${place.name}, ${place.address}`}
-                  onPress={() => {
-                    onOpenChange(false);
-                    onSelectPlace(place);
-                  }}
-                  style={({ pressed }) => [drawerStyles.recentRow, pressed && drawerStyles.pressed]}
-                >
-                  <PlaceBadge kind="recent" />
-                  <View style={drawerStyles.recentCopy}>
-                    <Text numberOfLines={1} style={drawerStyles.recentName}>{place.name}</Text>
-                    <Text numberOfLines={1} style={drawerStyles.recentAddress}>{place.address}</Text>
-                  </View>
-                </Pressable>
+                  onPress={() => { onOpenChange(false); onSelectPlace(place); }} />
               ))}
             </> : emptyRecents}
           </ScrollView>
@@ -389,8 +367,9 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
     gap: 7,
     paddingHorizontal: spacing.xs,
     paddingVertical: 6,
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
+    backgroundColor: colors.surfaceRaised,
     borderColor: colors.border,
   },
   shortcutCompact: { flexDirection: 'column', minHeight: 68, gap: 4, paddingHorizontal: 2 },
@@ -403,11 +382,7 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   recentClip: { overflow: 'hidden' },
   recent: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: spacing.md },
   recentScroll: { flex: 1 },
-  recentTitle: { ...type.caption, fontWeight: '700', color: colors.textSecondary, marginBottom: spacing.xs },
-  recentRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  recentCopy: { flex: 1, minWidth: 0 },
-  recentName: { ...type.body, fontWeight: '600', color: colors.textPrimary },
-  recentAddress: { ...type.caption, color: colors.textSecondary },
+  recentTitle: { ...type.subheading, color: colors.textPrimary, marginBottom: spacing.xs },
   empty: { alignItems: 'flex-start', gap: spacing.xs, paddingVertical: spacing.sm },
   emptyTitle: { ...type.body, fontWeight: '700', color: colors.textPrimary },
   emptyText: { ...type.caption, color: colors.textSecondary },

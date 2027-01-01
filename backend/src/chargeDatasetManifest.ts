@@ -3,6 +3,7 @@
  * approval, permission to use a bus lane, or a live charging rule.
  * Intentionally independent of the unapproved Maps #572 shared contract.
  */
+import { isCalendarDay } from './calendarDay.ts';
 import { createHash } from 'node:crypto';
 import { parseChargeInstant } from './chargeInstant.ts';
 import { londonChargingDate } from './chargingRules.ts';
@@ -47,7 +48,6 @@ export interface ChargeDatasetManifestReview {
 const ID = /^[a-z][a-z0-9_-]{2,63}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{2,95}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const EVIDENCE = new Set<ChargeReviewSubject>(['rule', 'tariff', 'geometry', 'entitlement']);
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -82,10 +82,7 @@ function https(value: unknown): boolean {
   } catch { return false; }
 }
 function validDay(value: unknown): string | null {
-  if (typeof value !== 'string' || !DAY.test(value)) return null;
-  const ms = Date.parse(value + 'T00:00:00Z');
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value
-    ? value : null;
+  return isCalendarDay(value) ? value : null;
 }
 
 /** Validate metadata only: source and derived bytes must be hashed separately. */

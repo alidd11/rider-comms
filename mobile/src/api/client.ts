@@ -1,3 +1,7 @@
+import { scopeFields, type KeyPackageScope, type KeyPackageChallenge, type KeyPackageCompletion, type KeyPackageReservation, type UnverifiedKeyPackageClaim } from '../auth/privateKeyPackageContract.ts';
+import type { PrivateDirectoryTarget, PrivateDirectoryChallenge, PrivateDirectoryCompletion, UnverifiedPrivateDirectory } from '../auth/privateDeviceContract';
+import type { PrivateDeviceChallenge, PrivateDeviceProof } from '../auth/nativePrivateDevice';
+import type { PrivateDeviceInfo } from '../auth/privateDeviceEnrollment';
 import type { PasskeyCredential, PasskeyOptions } from '../auth/nativeRiderPasskeys';
 import { DECISION_ID, parseDecisionNotices, type DecisionNotice } from './decisionNotices.ts';
 import { APPEAL_STATEMENT_LIMIT, type AppealResult, suspensionAppealFromResponse } from './suspensionAppeal.ts';
@@ -107,22 +111,88 @@ export class ApiError extends Error {
   readonly body: unknown;
   constructor(status: number, body: unknown) { super(`API error ${status}: ${JSON.stringify(body)}`); this.status = status; this.body = body; }
 }
+// Legacy HTTPS messages are not E2EE. Keep a single immutable session
+// transport choice; a native-required session cannot silently fall back to
+// the existing server-readable endpoints or generic chat reports.
+export type PrivateMessageSession = Readonly<{
+  riderId: string; mode: 'legacy' | 'native-required'; isCurrent?: () => boolean;
+}>;
+const messageScopeError = () => new ApiError(403, { error: 'message_scope_mismatch' });
+function messageRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw messageScopeError();
+  return value as Record<string, unknown>;
+}
+function boundedMessageString(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= max;
+}
+function messageCursor(value: unknown): string | null {
+  if (value === null || boundedMessageString(value, 512)) return value;
+  throw messageScopeError();
+}
+function messageInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+function checkedMessage(value: unknown, owner: string, peer: string, sentText?: string): DirectMessage {
+  const { id, fromRiderId, toRiderId, text, createdAt } = messageRecord(value);
+  const outbound = fromRiderId === owner && toRiderId === peer;
+  const inbound = fromRiderId === peer && toRiderId === owner;
+  if (!boundedMessageString(peer,128) || owner === peer || !(outbound || inbound) ||
+      !boundedMessageString(id,256) || !boundedMessageString(text,1000) || !messageInteger(createdAt) ||
+      (sentText !== undefined && (!outbound || text !== sentText.trim()))) throw messageScopeError();
+  return { id, fromRiderId: fromRiderId as string, toRiderId: toRiderId as string, text, createdAt };
+}
+function checkedConversation(value: unknown, owner: string): ConversationSummary {
+  const item = messageRecord(value), friend = messageRecord(item.friend);
+  const { riderId, displayName, handle, avatarId } = friend;
+  if (!boundedMessageString(riderId,128) || riderId === owner || typeof displayName !== 'string' ||
+      typeof handle !== 'string' || typeof avatarId !== 'string' || !messageInteger(item.unreadCount)) throw messageScopeError();
+  return { friend: { riderId, displayName, handle, avatarId }, lastMessage: checkedMessage(item.lastMessage, owner, riderId), unreadCount: item.unreadCount };
+}
+const SOCIAL_EVENT_TYPES = new Set(['message','message_read','friend_request','friend_request_resolved','friend_removed','social_refresh','typing']);
+function checkedSocialEvents(value: unknown): SocialEventPage {
+  const page = messageRecord(value);
+  if (!Array.isArray(page.events) || page.events.length > 100 || !boundedMessageString(page.cursor,512) || typeof page.hasMore !== 'boolean') throw messageScopeError();
+  const seen = new Set<string>();
+  const events = page.events.map(value => {
+    const { cursor, type, actorRiderId, entityId, createdAt } = messageRecord(value);
+    if (!boundedMessageString(cursor,512) || seen.has(cursor) || typeof type !== 'string' || !SOCIAL_EVENT_TYPES.has(type) ||
+        !boundedMessageString(actorRiderId,128) || !boundedMessageString(entityId,256) || !messageInteger(createdAt)) throw messageScopeError();
+    seen.add(cursor);
+    return { cursor, type: type as SocialEventPage['events'][number]['type'], actorRiderId, entityId, createdAt };
+  });
+  // Real event pages position the cursor at the final selected event; a
+  // baseline/long-poll timeout may be empty but cannot claim more pages.
+  if ((events.length > 0 && events.at(-1)?.cursor !== page.cursor) || (events.length === 0 && page.hasMore)) throw messageScopeError();
+  // Project only invalidation metadata; never surface arbitrary extra fields.
+  return { events, cursor: page.cursor, hasMore: page.hasMore };
+}
 export class RiderCommsClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly token?: string;
   private readonly onUnauthorized?: () => void;
   private readonly placesProvider?: NativeMapsProvider;
+  private readonly messageSession?: PrivateMessageSession;
   /**
    * onUnauthorized runs when the server rejects this client's session (401),
    * so a session revoked on another device, by a password reset or by account
-   * deletion signs the app out, as the web app does. A wrong password at
+   * deletion signs the app out. A wrong password at
    * reauthenticate is also a 401, but the session is still valid.
    */
-  constructor(baseUrl: string, fetchImpl: typeof fetch = fetch, token?: string, onUnauthorized?: () => void, placesProvider?: NativeMapsProvider) {
+  constructor(baseUrl: string, fetchImpl: typeof fetch = fetch, token?: string, onUnauthorized?: () => void, placesProvider?: NativeMapsProvider, messageSession?: PrivateMessageSession) {
+    this.messageSession = messageSession && Object.freeze({ ...messageSession });
     this.baseUrl = baseUrl.replace(/\/$/, ''); this.fetchImpl = fetchImpl; this.token = token; this.onUnauthorized = onUnauthorized; this.placesProvider = placesProvider;
   }
+  private messageOwner(): string {
+    const scope = this.messageSession;
+    if (!this.token || !scope || scope.mode !== 'legacy' || !boundedMessageString(scope.riderId,128) || scope.isCurrent?.() === false) throw messageScopeError();
+    return scope.riderId;
+  }
   private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 10_000, signal?: AbortSignal, appealAuthorization?: string): Promise<T> {
+    const endpoint = path.split('?')[0];
+    const privatePath = endpoint === '/messages' || endpoint?.startsWith('/messages/') || endpoint === '/conversations' || endpoint === '/social/events';
+    if (privatePath) this.messageOwner();
+    if (endpoint === '/reports' && (this.messageSession?.mode === 'native-required' || this.messageSession?.isCurrent?.() === false)) throw messageScopeError();
     const headers: Record<string, string> = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (appealAuthorization) headers.Authorization = appealAuthorization;
@@ -133,11 +203,22 @@ export class RiderCommsClient {
     if (signal?.aborted) abort();
     try {
       const res = await this.fetchImpl(`${this.baseUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store' });
+      if (privatePath) {
+        this.messageOwner();
+        // Error bodies and JSON parser failures can include private text. Do
+        // not parse a rejected private response or propagate its raw contents.
+        if (!res.ok) {
+          if (res.status === 401 && this.token) this.onUnauthorized?.();
+          throw new ApiError(res.status, null);
+        }
+      }
       if (res.status === 204 && res.ok) return undefined as T;
       const contentType = res.headers?.get?.('content-type') ?? '';
-      const json = contentType.includes('application/json') || !res.headers ? await res.json() : { error: await res.text() };
+      const parseBody = () => contentType.includes('application/json') || !res.headers ? res.json() : res.text().then(error => ({ error }));
+      const json = privatePath ? await parseBody().catch(() => { throw messageScopeError(); }) : await parseBody();
+      if (privatePath) this.messageOwner();
       if (!res.ok) {
-        if (path.startsWith('/account/decisions')) {
+        if (path.startsWith('/account/decisions') || path.startsWith('/auth/private-devices')) {
           if (res.status === 401 && this.token) this.onUnauthorized?.();
           throw new ApiError(res.status, null);
         }
@@ -191,6 +272,37 @@ export class RiderCommsClient {
   }
   removePasskey(id: string, signal: AbortSignal): Promise<{ removed: true }> {
     return this.request('POST', '/auth/passkeys/remove', { id }, 10_000, signal);
+  }
+  private privateDeviceRequest<T>(method: 'GET' | 'POST', path: string, signal: AbortSignal, body?: unknown): Promise<T> {
+    if (!this.token || signal.aborted) return Promise.reject(new Error('Private device identity is unavailable.'));
+    return this.request(method, '/auth/private-devices' + path, body, 10_000, signal);
+  }
+  listPrivateDevices(signal: AbortSignal): Promise<{ devices: PrivateDeviceInfo[] }> {
+    return this.privateDeviceRequest('GET', '', signal);
+  }
+  beginPrivateDeviceEnrollment(signal: AbortSignal): Promise<PrivateDeviceChallenge> {
+    return this.privateDeviceRequest('POST', '/enrol/challenge', signal, {});
+  }
+  completePrivateDeviceEnrollment(proof: PrivateDeviceProof, signal: AbortSignal): Promise<{ id: string }> {
+    return this.privateDeviceRequest('POST', '/enrol/complete', signal, { publicKey: proof.publicKey, signature: proof.signature });
+  }
+  revokePrivateDevice(id: string, signal: AbortSignal): Promise<{ revoked: true }> {
+    return this.privateDeviceRequest('POST', '/revoke', signal, { id });
+  }
+  beginPrivateDeviceDirectory(target: PrivateDirectoryTarget, signal: AbortSignal): Promise<PrivateDirectoryChallenge> {
+    return this.privateDeviceRequest('POST', '/directory/challenge', signal,
+      { deviceId: target.deviceId, kind: target.kind, targetId: target.targetId });
+  }
+  completePrivateDeviceDirectory(proof: PrivateDirectoryCompletion, signal: AbortSignal): Promise<UnverifiedPrivateDirectory> {
+    return this.privateDeviceRequest('POST', '/directory/complete', signal,
+      { deviceId: proof.deviceId, kind: proof.kind, targetId: proof.targetId, challengeId: proof.challengeId, signature: proof.signature });
+  }
+  beginPrivateKeyPackage(scope: KeyPackageScope, signal: AbortSignal): Promise<KeyPackageChallenge> {
+    return this.privateDeviceRequest('POST', '/key-packages/challenge', signal, scopeFields(scope));
+  }
+  completePrivateKeyPackage(proof: KeyPackageCompletion, signal: AbortSignal): Promise<KeyPackageReservation | UnverifiedKeyPackageClaim> {
+    return this.privateDeviceRequest('POST', '/key-packages/complete', signal, { ...scopeFields(proof),
+      planId:proof.planId, applicationRevision:proof.applicationRevision, challengeId:proof.challengeId, signature:proof.signature, ...(proof.operation==='publish' ? {keyPackage:proof.keyPackage} : {}) });
   }
   appleAvailability(): Promise<{ enabled: boolean }> { return this.request('GET', '/auth/apple/availability'); }
   issueAppleChallenge(purpose: 'login' | 'signup', signal: AbortSignal): Promise<{ challengeId: string; nonce: string }> {
@@ -354,29 +466,61 @@ export class RiderCommsClient {
   getFriendActivity(): Promise<{ activity: FriendActivity[] }> { return this.request('GET', '/friends/activity'); }
   /** clientMessageId is this app's own id for the message: sending it again
    * after a lost reply returns the copy the server already saved. */
-  sendMessage(toRiderId: string, text: string, clientMessageId?: string): Promise<DirectMessage> {
-    return this.request('POST', '/messages', clientMessageId === undefined ? { toRiderId, text } : { toRiderId, text, clientMessageId });
+  async sendMessage(toRiderId: string, text: string, clientMessageId?: string): Promise<DirectMessage> {
+    const owner = this.messageOwner();
+    const reply = await this.request<unknown>('POST', '/messages', clientMessageId === undefined ? { toRiderId, text } : { toRiderId, text, clientMessageId });
+    this.messageOwner();
+    return checkedMessage(reply, owner, toRiderId, text);
   }
-  getMessages(withRiderId: string, options: { before?: string; limit?: number } = {}): Promise<{ messages: DirectMessage[]; nextCursor: string | null; peerReadThroughMessageId: string | null }> {
+  async getMessages(withRiderId: string, options: { before?: string; limit?: number } = {}): Promise<{ messages: DirectMessage[]; nextCursor: string | null; peerReadThroughMessageId: string | null }> {
     const query = new URLSearchParams({ withRiderId });
     if (options.before) query.set('before', options.before);
     if (options.limit !== undefined) query.set('limit', String(options.limit));
-    return this.request('GET', `/messages?${query.toString()}`);
+    const owner = this.messageOwner();
+    const page = messageRecord(await this.request<unknown>('GET', `/messages?${query.toString()}`));
+    this.messageOwner();
+    if (!Array.isArray(page.messages) || page.messages.length > 100) throw messageScopeError();
+    const messages = page.messages.map(value => checkedMessage(value, owner, withRiderId));
+    if (new Set(messages.map(value => value.id)).size !== messages.length) throw messageScopeError();
+    const nextCursor = messageCursor(page.nextCursor);
+    if (nextCursor !== null && nextCursor === options.before) throw messageScopeError();
+    return { messages, nextCursor, peerReadThroughMessageId: messageCursor(page.peerReadThroughMessageId ?? null) };
   }
-  getConversations(options: { before?: string; limit?: number } = {}): Promise<{ conversations: ConversationSummary[]; nextCursor: string | null }> {
+  async getConversations(options: { before?: string; limit?: number } = {}): Promise<{ conversations: ConversationSummary[]; nextCursor: string | null }> {
     const query = new URLSearchParams({ limit: String(options.limit ?? 50) });
     if (options.before) query.set('before', options.before);
-    return this.request('GET', `/conversations?${query.toString()}`);
+    const owner = this.messageOwner();
+    const page = messageRecord(await this.request<unknown>('GET', `/conversations?${query.toString()}`));
+    this.messageOwner();
+    if (!Array.isArray(page.conversations) || page.conversations.length > 100) throw messageScopeError();
+    const conversations = page.conversations.map(value => checkedConversation(value, owner));
+    if (new Set(conversations.map(value => value.friend.riderId)).size !== conversations.length) throw messageScopeError();
+    const nextCursor = messageCursor(page.nextCursor);
+    if (nextCursor !== null && nextCursor === options.before) throw messageScopeError();
+    return { conversations, nextCursor };
   }
-  getUnreadMessageCount(): Promise<{ unreadCount: number }> { return this.request('GET', '/messages/unread-count'); }
+  async getUnreadMessageCount(): Promise<{ unreadCount: number }> {
+    const reply = messageRecord(await this.request<unknown>('GET', '/messages/unread-count'));
+    this.messageOwner();
+    if (!messageInteger(reply.unreadCount)) throw messageScopeError();
+    return { unreadCount: reply.unreadCount };
+  }
   sendTyping(toRiderId: string): Promise<Record<string, never>> { return this.request('POST', '/messages/typing', { toRiderId }); }
   deleteMessage(messageId: string): Promise<Record<string, never>> { return this.request('DELETE', `/messages/${encodeURIComponent(messageId)}`); }
-  markMessagesRead(withRiderId: string): Promise<{ readThroughSeq: number }> { return this.request('POST', '/messages/read', { withRiderId }); }
-  getSocialEvents(options: { after?: string; limit?: number; waitMs?: number } = {}): Promise<SocialEventPage> {
+  async markMessagesRead(withRiderId: string): Promise<{ readThroughSeq: number }> {
+    const reply = messageRecord(await this.request<unknown>('POST', '/messages/read', { withRiderId }));
+    this.messageOwner();
+    if (!messageInteger(reply.readThroughSeq)) throw messageScopeError();
+    return { readThroughSeq: reply.readThroughSeq };
+  }
+  async getSocialEvents(options: { after?: string; limit?: number; waitMs?: number } = {}): Promise<SocialEventPage> {
     const waitMs = options.waitMs ?? 25_000;
     const query = new URLSearchParams({ limit: String(options.limit ?? 100), waitMs: String(waitMs) });
     if (options.after) query.set('after', options.after);
-    return this.request('GET', `/social/events?${query.toString()}`, undefined, Math.max(10_000, waitMs + 5_000));
+    const reply = checkedSocialEvents(await this.request<unknown>('GET', `/social/events?${query.toString()}`, undefined, Math.max(10_000, waitMs + 5_000)));
+    this.messageOwner();
+    if (reply.events.length > 0 && reply.cursor === options.after) throw messageScopeError();
+    return reply;
   }
   getBlockedRiders(): Promise<{ blocked: BlockedRider[] }> { return this.request('GET', '/blocks'); }
   async getDecisionNotices(signal: AbortSignal): Promise<DecisionNotice[] | null> {

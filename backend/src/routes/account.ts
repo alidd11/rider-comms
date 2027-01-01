@@ -129,7 +129,7 @@ export async function handleAccountRoutes(ctx: RouteContext, appleStepUp?: Apple
       ? sendJson(res, 200, { reauthenticated: true, validForMs: STAFF_REAUTH_WINDOW_MS })
       : sendJson(res, 401, { error: 'invalid_credentials' });
   }
-  // Disabled by default until password-confirming PWA and native clients ship.
+  // Disabled by default until password-confirming native clients ship.
   const requiresStepUp = async () => {
     const { method, scope } = await methodAndScope();
     if (method === null) {

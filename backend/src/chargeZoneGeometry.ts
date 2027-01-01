@@ -3,6 +3,7 @@
  * hint, never verification that a road is chargeable (or charge-free).
  * The caller supplies correctly licensed, separately reviewed geographic data.
  */
+import { isCalendarDay as validDate } from './calendarDay.ts';
 import { validChargingZoneId, type ChargingSchemeId } from './chargingRules.ts';
 import { reviewChargeEvidenceFreshness } from './chargeSourceFreshness.ts';
 import { parseChargeInstant } from './chargeInstant.ts';
@@ -37,7 +38,6 @@ export interface ZoneScreenResult {
   status: ZoneScreenStatus; reason: ZoneScreenReason; schemeId: ChargingSchemeId; zoneId?: string;
 }
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_POLYGONS = 128;
 // Total envelope across all polygons. Independent of the topology-work cap.
 const MAX_VERTICES = 150_000;
@@ -52,11 +52,6 @@ const SCHEMES = new Set<ChargingSchemeId>([
   'london_congestion', 'london_ulez', 'london_lez',
   'blackwall_silvertown', 'dart_charge', 'uk_caz', 'oxford_zez',
 ]);
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !DATE.test(value)) return false;
-  const d = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
-}
 function httpsUrl(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   try { return new URL(value).protocol === 'https:'; } catch { return false; }

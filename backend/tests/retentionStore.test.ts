@@ -53,7 +53,7 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
 
   beforeEach(async () => {
     await getPool().query(
-      'TRUNCATE rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, decision_reviews, data_access_decisions, retention_sweep_status',
+      'TRUNCATE private_committed_scope_challenges, private_native_open_challenges, private_mls_receipt_challenges, private_mls_accepted_recipients, private_mls_accepted_acks, private_mls_accepted_rosters, private_mls_accepted_transitions, private_mls_promotion_challenges, private_mls_candidate_challenges, private_mls_candidate_acks, private_mls_candidate_deliveries, private_mls_candidate_required_acks, private_mls_candidates, private_mls_claim_receipts, private_key_package_challenges, private_key_package_reservations, private_mls_group_challenges, private_mls_plan_members, private_mls_epoch_plans, private_mls_group_members, private_mls_groups, rider_presence, presence_zone_pairs, presence_movement_anchors, ride_locations, ride_codes, ride_members, ride_removed_members, rides, hazard_reports, hazard_report_votes, client_error_groups, client_error_daily, direct_messages, direct_message_reads, push_subscriptions, safety_reports, safety_report_assignment_events, decision_reviews, data_access_decisions, retention_sweep_status',
     );
     await getPool().query('DELETE FROM moderation_actions; DELETE FROM company_cases');
     await getPool().query("DELETE FROM security_events WHERE rider_id = 'rider_retention'");
@@ -173,7 +173,7 @@ describe('RetentionStore', { skip: !hasDatabase && 'DATABASE_URL not set; skippi
     const counts = await new RetentionStore().sweep(NOW);
     assert.deepEqual(counts, {
       presence: 0, movementAnchors: 0, rideLocations: 0, rideCodes: 0, rides: 0, idleRides: 0, hazardReports: 0, clientErrorGroups: 0,
-      directMessages: 0, messageReadMarkers: 0, securityEvents: 0, pushSubscriptions: 0, safetyReports: 0, moderationActions: 0,
+      directMessages: 0, messageReadMarkers: 0, securityEvents: 0, privateDeviceChallenges: 0, privateDeviceDirectoryChallenges: 0, privateKeyPackageChallenges: 0, privateKeyPackageReservations: 0, privateKeyPackageDigests: 0, privateMlsGroupChallenges: 0, privateMlsEpochPlans: 0, privateMlsClaimReceipts: 0, privateMlsCandidates: 0, privateMlsCandidateChallenges: 0, privateMlsAcceptedTransitions: 0, privateMlsPromotionChallenges: 0, privateMlsReceiptChallenges: 0, privateNativeOpenChallenges: 0, privateCommittedScopeChallenges: 0, pushSubscriptions: 0, safetyReports: 0, moderationActions: 0,
       supportCases: 0,
       memberInboxItems: 0,
     });

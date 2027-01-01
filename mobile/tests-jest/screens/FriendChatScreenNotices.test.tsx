@@ -26,7 +26,7 @@ const mockClient = {
 };
 const mockFriends = {
   refresh: jest.fn(async () => undefined), refreshMessages: jest.fn(async () => undefined),
-  socialRevision: 0, typingAtByRider: {},
+  socialRevision: 0, typingAtByRider: {} as Record<string, number>,
 };
 const mockNavigation = { navigate: jest.fn(), goBack: jest.fn() };
 let mockProvider: NavigationProvider = 'apple_maps';
@@ -56,6 +56,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockProvider = 'apple_maps';
   mockFriends.socialRevision = 0;
+  mockFriends.typingAtByRider = {};
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.spyOn(Linking, 'canOpenURL').mockResolvedValue(true);
   jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('unsupported'));
@@ -200,9 +201,12 @@ test('a lost conversation disables sending, can refresh, and stays clear on anot
   await fireEvent.press(older());
   expect(await screen.findByText('This conversation is no longer available.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Send message' }).props.accessibilityState.disabled).toBe(true);
+  expect(screen.queryByText('Meet at six')).toBeNull();
+  expect(screen.queryByText('See you there')).toBeNull();
   mockClient.getMessages.mockResolvedValueOnce({ messages: [peerMessage], nextCursor: null, peerReadThroughMessageId: null });
   await fireEvent(messages, 'refresh');
-  expect(screen.getByText('Meet at six')).toBeTruthy();
+  expect(screen.queryByText('Meet at six')).toBeNull();
+  expect(screen.getByText('See you there')).toBeTruthy();
   mockClient.getMessages.mockRejectedValueOnce(new ApiError(403, {}));
   await fireEvent(messages, 'refresh');
   expect(await screen.findByText('This conversation is no longer available.')).toBeTruthy();
@@ -285,6 +289,27 @@ test('a thread refresh started before acknowledgement cannot erase a sent bubble
   expect(screen.getAllByText('Still here')).toHaveLength(1);
 });
 
+test('access loss clears optimistic content and a late acknowledgement cannot revive it', async () => {
+  const view = await openThread();
+  let finish!: (value: Awaited<ReturnType<typeof mockClient.sendMessage>>) => void;
+  mockClient.sendMessage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await fireEvent.changeText(screen.getByLabelText('Message Jamie'), 'Private pending');
+  // RNTL fireEvent awaits the async handler, so keep its promise pending
+  // until the simulated network acknowledgement is deliberately released.
+  const pendingPress = fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await waitFor(() => expect(mockClient.sendMessage).toHaveBeenCalledTimes(1));
+  expect(screen.getByText('Private pending')).toBeTruthy();
+  mockClient.getMessages.mockRejectedValueOnce(new ApiError(403, {}));
+  mockFriends.socialRevision = 1;
+  await view.rerender(<FriendChatScreen {...props} />);
+  expect(await screen.findByText('This conversation is no longer available.')).toBeTruthy();
+  expect(screen.queryByText('Private pending')).toBeNull();
+  await act(async () => finish({ ...messageFromMe, text: 'Private pending' }));
+  await pendingPress;
+  expect(screen.queryByText('Private pending')).toBeNull();
+  expect(screen.queryByText('See you there')).toBeNull();
+});
+
 test('thread refresh and pagination from before delete cannot restore the deleted bubble', async () => {
   mockClient.getMessages.mockResolvedValueOnce({ messages: [peerMessage, messageFromMe], nextCursor: 'older', peerReadThroughMessageId: null });
   const view = await openThread();
@@ -320,4 +345,44 @@ test('switching chats drops deferred results from the previous thread', async ()
   } finally {
     mockClient.getMessages.mockResolvedValue({ messages: [peerMessage], nextCursor: null, peerReadThroughMessageId: null });
   }
+});
+
+test('a rejected send immediately clears private content and disables the old clipboard action', async () => {
+  await openThread();
+  await fireEvent(screen.getByText('See you there'), 'longPress');
+  const copy = jest.mocked(Alert.alert).mock.calls.slice().reverse().find(([heading]) => heading === 'Message')?.[2]?.find(({ text }) => text === 'Copy');
+  expect(copy?.onPress).toBeDefined();
+  mockClient.sendMessage.mockRejectedValueOnce(new ApiError(403, {}));
+  await fireEvent.changeText(screen.getByLabelText('Message Jamie'), 'private draft');
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  expect(await screen.findByText('This conversation is no longer available.')).toBeTruthy();
+  expect(screen.queryByText('See you there')).toBeNull();
+  expect(screen.queryByText('private draft')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Open directions to Cafe' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Share a meeting point' }).props.accessibilityState.disabled).toBe(true);
+  await act(async () => copy?.onPress?.());
+  expect(Clipboard.setStringAsync).not.toHaveBeenCalled();
+});
+
+
+test('a peer typing indicator expires without another network event', async () => {
+  jest.useFakeTimers();
+  try {
+    mockFriends.typingAtByRider = { friend: Date.now() };
+    const view = await render(<FriendChatScreen {...props} />);
+    expect(screen.getByText('Jamie is typing…')).toBeTruthy();
+    await act(async () => { await jest.advanceTimersByTimeAsync(30_000); });
+    expect(screen.queryByText('Jamie is typing…')).toBeNull();
+    await view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a forbidden read receipt locks the conversation instead of continuing to display it', async () => {
+  mockClient.markMessagesRead.mockRejectedValueOnce(new ApiError(403, {}));
+  await render(<FriendChatScreen {...props} />);
+  await waitFor(() => expect(screen.queryByText('See you there')).toBeNull());
+  expect(mockClient.markMessagesRead).toHaveBeenCalledWith('friend');
+  expect(screen.queryByText('See you there')).toBeNull();
 });

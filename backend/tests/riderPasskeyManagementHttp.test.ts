@@ -82,6 +82,7 @@ test('discoverable sign-in is default off and uses the same generic rejection fo
   const stage = createApp({ ...common, riderPasskeySignIn: {
     async beginSignIn() { return { challenge, rpId: 'riders.example.test', userVerification: 'required' }; },
     async completeSignIn(challengeValue, credential) {
+      if ((credential as { id?: string } | null)?.id === 'fixture-unavailable') throw new Error('fixture provider unavailable');
       attempts.push([challengeValue, credential]);
       return (credential as { id?: string } | null)?.id === 'fixture'
         ? { riderId: 'synthetic-rider', token: 'test-session', emailVerified: true, termsAccepted: true } : null;
@@ -116,6 +117,9 @@ test('discoverable sign-in is default off and uses the same generic rejection fo
       assert.equal(result.status, 401);
       assert.deepEqual(await result.json(), { error: 'invalid_passkey' });
     }
+    const unavailable = await request(stage, '/sign-in/complete', JSON.stringify({ challenge, credential: { id: 'fixture-unavailable' } }));
+    assert.equal(unavailable.status, 503);
+    assert.deepEqual(await unavailable.json(), { error: 'passkey_signin_unavailable' });
     const session = await request(stage, '/sign-in/complete', JSON.stringify({ challenge, credential: { id: 'fixture' } }));
     assert.equal(session.status, 200);
     assert.deepEqual(await session.json(), { riderId: 'synthetic-rider', token: 'test-session', emailVerified: true, termsAccepted: true });

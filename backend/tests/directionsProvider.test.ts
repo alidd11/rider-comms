@@ -265,6 +265,14 @@ describe('Google Routes API provider', () => {
     assert.equal(route.durationSeconds, 120);
   });
 
+  it('reports an unavailable route when the legacy fallback also fails', async () => {
+    const fetchImpl = (async (url: string | URL | Request) => String(url).startsWith('https://routes.googleapis.com')
+      ? new Response('{}', { status: 403 })
+      : new Response('fixture provider unavailable', { status: 503 })) as typeof fetch;
+    await assert.rejects(fetchDrivingRoute(origin, destination, { apiKey: 'fixture', fetchImpl }),
+      (error: unknown) => error instanceof DirectionsProviderError && error.code === 'directions_unavailable');
+  });
+
   it('passes other failures through rather than falling back', async () => {
     const fail = (status: number, body: unknown = {}) => (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
     const code = async (promise: Promise<unknown>) => {

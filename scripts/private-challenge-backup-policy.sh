@@ -1,0 +1,14 @@
+# Only one-use challenge rows are excluded; their tables and all durable
+# digests, membership, accepted transitions and proof metadata are retained.
+# Explicit list: do not use a wildcard against future durable MLS tables.
+private_challenge_tables=(
+  0120_private_device_bootstrap:private_device_challenges
+  0121_private_device_directory_challenges:private_device_directory_challenges
+  0122_private_device_key_package_reservations:private_key_package_challenges
+  0123_private_mls_group_ledger:private_mls_group_challenges
+  0127_private_mls_candidate_proofs:private_mls_candidate_challenges
+  0129_private_mls_accepted_metadata:private_mls_promotion_challenges
+  0129_private_mls_accepted_metadata:private_mls_receipt_challenges
+  0130_private_native_open_challenges:private_native_open_challenges
+  0131_private_committed_scope_challenges:private_committed_scope_challenges
+)

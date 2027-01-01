@@ -1,0 +1,606 @@
+--- a/api/crypto/frame_crypto_transformer.cc
++++ b/api/crypto/frame_crypto_transformer.cc
+@@ -24,9 +24,6 @@
+ #include <openssl/pem.h>
+ #include <openssl/rand.h>
+ 
+-#include <iomanip>
+-#include <iostream>
+-#include <sstream>
+ #include <string>
+ 
+ #include "absl/container/inlined_vector.h"
+@@ -145,25 +142,6 @@
+       return true;
+   }
+   return false;
+-}
+-
+-std::string to_uint8_list(const uint8_t* data, int len) {
+-  std::stringstream ss;
+-  ss << "[";
+-  for (int i = 0; i < len; i++) {
+-    ss << static_cast<unsigned>(data[i]) << ",";
+-  }
+-  ss << "]";
+-  return ss.str();
+-}
+-
+-std::string to_hex(const uint8_t* data, int len) {
+-  std::stringstream ss;
+-  ss << std::uppercase << std::hex << std::setfill('0');
+-  for (int i = 0; i < len; i++) {
+-    ss << std::setw(2) << static_cast<unsigned>(data[i]);
+-  }
+-  return ss.str();
+ }
+ 
+ uint8_t get_unencrypted_bytes(webrtc::TransformableFrameInterface* frame,
+@@ -257,13 +235,6 @@
+     return ErrorUnexpected;
+   }
+ 
+-  RTC_LOG(LS_INFO) << "secret " << to_uint8_list(secret.data(), secret.size())
+-                   << " len " << secret.size() << " slat << "
+-                   << to_uint8_list(salt.data(), salt.size()) << " len "
+-                   << salt.size() << "\n derived_key "
+-                   << to_uint8_list(derived_key.data(), derived_key.size())
+-                   << " len " << derived_key.size();
+-
+   return Success;
+ }
+ 
+@@ -280,14 +251,6 @@
+     RTC_LOG(LS_ERROR) << "Failed to derive AES key from password.";
+     return ErrorUnexpected;
+   }
+-
+-  RTC_LOG(LS_INFO) << "raw_key "
+-                   << to_uint8_list(raw_key.data(), raw_key.size()) << " len "
+-                   << raw_key.size() << " slat << "
+-                   << to_uint8_list(salt.data(), salt.size()) << " len "
+-                   << salt.size() << "\n derived_key "
+-                   << to_uint8_list(derived_key.data(), derived_key.size())
+-                   << " len " << derived_key.size();
+ 
+   return Success;
+ }
+@@ -398,13 +361,22 @@
+     MediaType type,
+     Algorithm algorithm,
+     webrtc::scoped_refptr<KeyProvider> key_provider,
+-    std::optional<uint8_t> strict_audio_key_index)
++    std::optional<uint8_t> strict_audio_key_index,
++    scoped_refptr<StrictAudioCompletionSink> strict_audio_sink,
++    TransformableFrameInterface::Direction strict_audio_direction)
+     : signaling_thread_(signaling_thread),
+       thread_(webrtc::Thread::Create()),
+       participant_id_(participant_id),
+       type_(type),
+       algorithm_(algorithm),
+       strict_audio_key_index_(strict_audio_key_index),
++      strict_audio_sink_(std::move(strict_audio_sink)),
++      strict_audio_direction_(strict_audio_direction),
++      strict_audio_lease_(strict_audio_key_index && strict_audio_sink_ &&
++                                  strict_audio_direction !=
++                                      TransformableFrameInterface::Direction::kUnknown
++                              ? StrictAudioLease(new StrictAudioLeaseIdentity())
++                              : nullptr),
+       key_index_(strict_audio_key_index.value_or(0)),
+       key_provider_(key_provider) {
+   RTC_DCHECK(key_provider_ != nullptr);
+@@ -416,8 +388,36 @@
+   thread_->Stop();
+ }
+ 
++FrameCryptorTransformer::StrictAudioCryptoCompletion::StrictAudioCryptoCompletion(
++    StrictAudioLease lease,
++    TransformableFrameInterface::Direction direction,
++    uint8_t key_index,
++    std::vector<uint8_t> payload)
++    : lease_(std::move(lease)),
++      direction_(direction),
++      key_index_(key_index),
++      payload_(std::move(payload)) {}
++
+ void FrameCryptorTransformer::Transform(
+     std::unique_ptr<webrtc::TransformableFrameInterface> frame) {
++  if (strict_audio_key_index_) {
++    return;  // Generic WebRTC transform API has no strict media authority.
++  }
++  QueueTransform(std::move(frame));
++}
++
++void FrameCryptorTransformer::TransformStrictAudio(
++    const StrictAudioLease& lease,
++    std::unique_ptr<TransformableFrameInterface> frame) {
++  if (!strict_audio_lease_ || lease != strict_audio_lease_ || !frame ||
++      frame->GetDirection() != strict_audio_direction_) {
++    return;
++  }
++  QueueTransform(std::move(frame));
++}
++
++void FrameCryptorTransformer::QueueTransform(
++    std::unique_ptr<TransformableFrameInterface> frame) {
+   if (strict_audio_key_index_ &&
+       (!frame || !enabled() || type_ != MediaType::kAudioFrame ||
+        algorithm_ != Algorithm::kAesGcm || participant_id_.empty() ||
+@@ -425,14 +425,16 @@
+     return;
+   }
+   webrtc::MutexLock lock(&sink_mutex_);
+-  if (sink_callback_ == nullptr && sink_callbacks_.size() == 0) {
++  if (!strict_audio_key_index_ && sink_callback_ == nullptr &&
++      sink_callbacks_.size() == 0) {
+     RTC_LOG(LS_WARNING)
+         << "FrameCryptorTransformer::Transform sink_callback_ is NULL";
+     return;
+   }
+ 
+   // do encrypt or decrypt here...
+-  switch (frame->GetDirection()) {
++  switch (strict_audio_key_index_ ? strict_audio_direction_
++                                  : frame->GetDirection()) {
+     case webrtc::TransformableFrameInterface::Direction::kSender:
+       RTC_DCHECK(thread_ != nullptr);
+       thread_->PostTask([frame = std::move(frame), this]() mutable {
+@@ -467,7 +469,7 @@
+     }
+   }
+ 
+-  if (sink_callback == nullptr) {
++  if (!strict_audio_key_index_ && sink_callback == nullptr) {
+     RTC_LOG(LS_WARNING)
+         << "FrameCryptorTransformer::encryptFrame() sink_callback is NULL";
+     if (last_enc_error_ != FrameCryptionState::kInternalError) {
+@@ -567,13 +569,17 @@
+                                         frame_trailer.size());
+     }
+ 
+-    frame->SetData(data_out);
++    if (!strict_audio_key_index_) {
++      frame->SetData(data_out);
++    }
+ 
+     if (last_enc_error_ != FrameCryptionState::kOk) {
+       last_enc_error_ = FrameCryptionState::kOk;
+       onFrameCryptionStateChanged(last_enc_error_);
+     }
+-    if (strict_audio_key_index_ && !enabled()) {
++    if (strict_audio_key_index_) {
++      EmitStrictAudioCompletion(TransformableFrameInterface::Direction::kSender,
++                                data_out);
+       return;
+     }
+     sink_callback->OnTransformedFrame(std::move(frame));
+@@ -601,7 +607,7 @@
+     }
+   }
+ 
+-  if (sink_callback == nullptr) {
++  if (!strict_audio_key_index_ && sink_callback == nullptr) {
+     RTC_LOG(LS_WARNING)
+         << "FrameCryptorTransformer::decryptFrame() sink_callback is NULL";
+     if (last_dec_error_ != FrameCryptionState::kInternalError) {
+@@ -649,11 +655,7 @@
+     auto data = std::vector<uint8_t>(tmp.begin(), tmp.end());
+     if (uncrypted_magic_bytes == data) {
+       RTC_CHECK_EQ(tmp.size(), uncrypted_magic_bytes.size());
+-      RTC_LOG(LS_INFO) << "FrameCryptorTransformer::uncrypted_magic_bytes( tmp "
+-                       << to_hex(tmp.data(), tmp.size()) << ", magic bytes "
+-                       << to_hex(uncrypted_magic_bytes.data(),
+-                                 uncrypted_magic_bytes.size())
+-                       << ")";
++
+ 
+       // magic bytes detected, this is a non-encrypted frame, skip frame
+       // decryption.
+@@ -831,16 +833,35 @@
+   webrtc::Buffer data_out;
+   data_out.AppendData(frame_header);
+   data_out.AppendData(payload);
+-  frame->SetData(data_out);
++  if (!strict_audio_key_index_) {
++    frame->SetData(data_out);
++  }
+ 
+   if (last_dec_error_ != FrameCryptionState::kOk) {
+     last_dec_error_ = FrameCryptionState::kOk;
+     onFrameCryptionStateChanged(last_dec_error_);
+   }
+-  if (strict_audio_key_index_ && !enabled()) {
++  if (strict_audio_key_index_) {
++    EmitStrictAudioCompletion(TransformableFrameInterface::Direction::kReceiver,
++                              data_out);
+     return;
+   }
+   sink_callback->OnTransformedFrame(std::move(frame));
++}
++
++void FrameCryptorTransformer::EmitStrictAudioCompletion(
++    TransformableFrameInterface::Direction direction,
++    ArrayView<const uint8_t> authenticated_output) {
++  if (!strict_audio_lease_ || !strict_audio_sink_ || !enabled() ||
++      direction != strict_audio_direction_ || !strict_audio_key_index_) {
++    return;
++  }
++  strict_audio_sink_->OnStrictAudioCryptoCompletion(
++      std::unique_ptr<const StrictAudioCryptoCompletion>(
++          new StrictAudioCryptoCompletion(
++              strict_audio_lease_, direction, *strict_audio_key_index_,
++              std::vector<uint8_t>(authenticated_output.begin(),
++                                   authenticated_output.end()))));
+ }
+ 
+ void FrameCryptorTransformer::onFrameCryptionStateChanged(
+--- a/api/crypto/frame_crypto_transformer.h
++++ b/api/crypto/frame_crypto_transformer.h
+@@ -17,6 +17,7 @@
+ #ifndef WEBRTC_FRAME_CRYPTOR_TRANSFORMER_H_
+ #define WEBRTC_FRAME_CRYPTOR_TRANSFORMER_H_
+ 
++#include <memory>
+ #include <optional>
+ #include <unordered_map>
+ 
+@@ -405,6 +406,50 @@
+     kAesCbc,
+   };
+ 
++  // Opaque process-local identity. This is not a trusted session credential:
++  // the future native authority must bind it to a verified peer/session/epoch.
++  class StrictAudioLeaseIdentity final {
++   private:
++    friend class FrameCryptorTransformer;
++    StrictAudioLeaseIdentity() = default;
++    StrictAudioLeaseIdentity(const StrictAudioLeaseIdentity&) = delete;
++    StrictAudioLeaseIdentity& operator=(const StrictAudioLeaseIdentity&) = delete;
++  };
++  using StrictAudioLease = std::shared_ptr<const StrictAudioLeaseIdentity>;
++
++  // Only this cryptor can construct a completion, at a successful AEAD site.
++  // Immutable copied payload; no generic TransformableFrame can masquerade
++  // as a completion. There is deliberately no consumer in the audio channel.
++  class StrictAudioCryptoCompletion final {
++   public:
++    const StrictAudioLease& lease() const { return lease_; }
++    TransformableFrameInterface::Direction direction() const { return direction_; }
++    uint8_t key_index() const { return key_index_; }
++    const std::vector<uint8_t>& payload() const { return payload_; }
++
++   private:
++    friend class FrameCryptorTransformer;
++    StrictAudioCryptoCompletion(StrictAudioLease lease,
++                                TransformableFrameInterface::Direction direction,
++                                uint8_t key_index,
++                                std::vector<uint8_t> payload);
++    StrictAudioCryptoCompletion(const StrictAudioCryptoCompletion&) = delete;
++    StrictAudioCryptoCompletion& operator=(const StrictAudioCryptoCompletion&) =
++        delete;
++    const StrictAudioLease lease_;
++    const TransformableFrameInterface::Direction direction_;
++    const uint8_t key_index_;
++    const std::vector<uint8_t> payload_;
++  };
++
++  class StrictAudioCompletionSink : public RefCountInterface {
++   public:
++    virtual void OnStrictAudioCryptoCompletion(
++        std::unique_ptr<const StrictAudioCryptoCompletion> completion) = 0;
++   protected:
++    ~StrictAudioCompletionSink() override = default;
++  };
++
+   explicit FrameCryptorTransformer(
+       webrtc::Thread* signaling_thread,
+       const std::string participant_id,
+@@ -413,8 +458,19 @@
+       webrtc::scoped_refptr<KeyProvider> key_provider,
+       // Opt-in native strict audio cryptor, fixed to this epoch's key slot.
+       // Not media authority: the quarantined channel remains CLOSED.
+-      std::optional<uint8_t> strict_audio_key_index = std::nullopt);
++      std::optional<uint8_t> strict_audio_key_index = std::nullopt,
++      scoped_refptr<StrictAudioCompletionSink> strict_audio_sink = nullptr,
++      TransformableFrameInterface::Direction strict_audio_direction =
++          TransformableFrameInterface::Direction::kUnknown);
+   ~FrameCryptorTransformer();
++
++  // Native-only experimental entry. A generic FrameTransformerInterface call
++  // is never accepted in strict mode. Lease identity is local provenance,
++  // not authenticated room membership, and cannot authorize channel opening.
++  StrictAudioLease strict_audio_lease() const { return strict_audio_lease_; }
++  void TransformStrictAudio(
++      const StrictAudioLease& lease,
++      std::unique_ptr<TransformableFrameInterface> frame);
+   virtual void RegisterFrameCryptorTransformerObserver(
+       webrtc::scoped_refptr<FrameCryptorTransformerObserver> observer) {
+     webrtc::MutexLock lock(&mutex_);
+@@ -451,20 +507,32 @@
+       webrtc::scoped_refptr<webrtc::TransformedFrameCallback> callback)
+       override {
+     webrtc::MutexLock lock(&sink_mutex_);
++    if (strict_audio_key_index_) {
++      return;
++    }
+     sink_callback_ = callback;
+   }
+   virtual void UnregisterTransformedFrameCallback() override {
+     webrtc::MutexLock lock(&sink_mutex_);
++    if (strict_audio_key_index_) {
++      return;
++    }
+     sink_callback_ = nullptr;
+   }
+   virtual void RegisterTransformedFrameSinkCallback(
+       webrtc::scoped_refptr<webrtc::TransformedFrameCallback> callback,
+       uint32_t ssrc) override {
+     webrtc::MutexLock lock(&sink_mutex_);
++    if (strict_audio_key_index_) {
++      return;
++    }
+     sink_callbacks_[ssrc] = callback;
+   }
+   virtual void UnregisterTransformedFrameSinkCallback(uint32_t ssrc) override {
+     webrtc::MutexLock lock(&sink_mutex_);
++    if (strict_audio_key_index_) {
++      return;
++    }
+     auto it = sink_callbacks_.find(ssrc);
+     if (it != sink_callbacks_.end()) {
+       sink_callbacks_.erase(it);
+@@ -475,6 +543,10 @@
+       std::unique_ptr<webrtc::TransformableFrameInterface> frame) override;
+ 
+  private:
++  void QueueTransform(std::unique_ptr<TransformableFrameInterface> frame);
++  void EmitStrictAudioCompletion(
++      TransformableFrameInterface::Direction direction,
++      ArrayView<const uint8_t> authenticated_output);
+   void encryptFrame(std::unique_ptr<webrtc::TransformableFrameInterface> frame);
+   void decryptFrame(std::unique_ptr<webrtc::TransformableFrameInterface> frame);
+   void onFrameCryptionStateChanged(FrameCryptionState error);
+@@ -491,6 +563,9 @@
+   MediaType type_;
+   Algorithm algorithm_;
+   const std::optional<uint8_t> strict_audio_key_index_;
++  const scoped_refptr<StrictAudioCompletionSink> strict_audio_sink_;
++  const TransformableFrameInterface::Direction strict_audio_direction_;
++  const StrictAudioLease strict_audio_lease_;
+   webrtc::scoped_refptr<webrtc::TransformedFrameCallback> sink_callback_;
+   std::map<uint32_t, webrtc::scoped_refptr<webrtc::TransformedFrameCallback>>
+       sink_callbacks_;
+--- a/api/crypto/frame_crypto_transformer_unittest.cc
++++ b/api/crypto/frame_crypto_transformer_unittest.cc
+@@ -7,6 +7,7 @@
+ #include <memory>
+ #include <string>
+ #include <thread>
++#include <type_traits>
+ 
+ #include "api/test/mock_transformable_audio_frame.h"
+ #include "rtc_base/logging.h"
+@@ -19,13 +20,13 @@
+ using Direction = TransformableFrameInterface::Direction;
+ 
+ std::unique_ptr<TransformableFrameInterface> StrictTestAudioFrame(
+-    Direction direction, std::vector<uint8_t> bytes) {
++    Direction direction, std::vector<uint8_t> bytes, uint32_t timestamp = 222u) {
+   auto frame =
+       std::make_unique<testing::NiceMock<MockTransformableAudioFrame>>();
+   auto storage = std::make_shared<std::vector<uint8_t>>(std::move(bytes));
+   ON_CALL(*frame, GetDirection).WillByDefault(testing::Return(direction));
+   ON_CALL(*frame, GetSsrc).WillByDefault(testing::Return(111u));
+-  ON_CALL(*frame, GetTimestamp).WillByDefault(testing::Return(222u));
++  ON_CALL(*frame, GetTimestamp).WillByDefault(testing::Return(timestamp));
+   ON_CALL(*frame, GetData).WillByDefault([storage] {
+     return ArrayView<const uint8_t>(storage->data(), storage->size());
+   });
+@@ -46,17 +47,54 @@
+     ready_.notify_all();
+   }
+ 
+-  std::vector<std::vector<uint8_t>> WaitForFrame() {
+-    std::unique_lock<std::mutex> lock(mutex_);
+-    ready_.wait_for(lock, std::chrono::seconds(3),
+-                    [this] { return !frames_.empty(); });
+-    return frames_;
++  size_t Count() {
++    std::lock_guard<std::mutex> lock(mutex_);
++    return frames_.size();
+   }
+ 
+  private:
+   std::mutex mutex_;
+   std::condition_variable ready_;
+   std::vector<std::vector<uint8_t>> frames_;
++};
++using StrictCompletion = FrameCryptorTransformer::StrictAudioCryptoCompletion;
++using StrictLease = FrameCryptorTransformer::StrictAudioLease;
++static_assert(!std::is_default_constructible_v<StrictCompletion>);
++static_assert(!std::is_copy_constructible_v<StrictCompletion>);
++static_assert(!std::is_move_constructible_v<StrictCompletion>);
++static_assert(!std::is_default_constructible_v<
++              FrameCryptorTransformer::StrictAudioLeaseIdentity>);
++static_assert(!std::is_constructible_v<
++              StrictCompletion, StrictLease, Direction, uint8_t,
++              std::vector<uint8_t>>);
++
++class StrictTestCompletionSink
++    : public FrameCryptorTransformer::StrictAudioCompletionSink {
++ public:
++  void OnStrictAudioCryptoCompletion(
++      std::unique_ptr<const StrictCompletion> completion) override {
++    std::lock_guard<std::mutex> lock(mutex_);
++    completions_.push_back(std::move(completion));
++    ready_.notify_all();
++  }
++
++  std::vector<std::unique_ptr<const StrictCompletion>> WaitForCompletion(
++      size_t sentinel_size) {
++    std::unique_lock<std::mutex> lock(mutex_);
++    // Invalid inputs deliberately differ in size from the final valid
++    // sentinel. Waiting for the sentinel, not just any callback, establishes
++    // completion of the preceding tasks on the same transform queue.
++    ready_.wait_for(lock, std::chrono::seconds(3), [this, sentinel_size] {
++      return !completions_.empty() && completions_.back() &&
++             completions_.back()->payload().size() == sentinel_size;
++    });
++    return std::move(completions_);
++  }
++
++ private:
++  std::mutex mutex_;
++  std::condition_variable ready_;
++  std::vector<std::unique_ptr<const StrictCompletion>> completions_;
+ };
+ }  // namespace
+ 
+@@ -72,14 +110,18 @@
+   ASSERT_TRUE(provider->SetKey("strict-peer", 7, std::vector<uint8_t>(16, 8)));
+   ASSERT_TRUE(provider->SetKey("strict-peer", 8, std::vector<uint8_t>(16, 9)));
+ 
++  auto sender_completion = make_ref_counted<StrictTestCompletionSink>();
++  auto receiver_completion = make_ref_counted<StrictTestCompletionSink>();
+   auto sender = make_ref_counted<FrameCryptorTransformer>(
+       Thread::Current(), "strict-peer",
+       FrameCryptorTransformer::MediaType::kAudioFrame,
+-      FrameCryptorTransformer::Algorithm::kAesGcm, provider, 7);
++      FrameCryptorTransformer::Algorithm::kAesGcm, provider, 7,
++      sender_completion, Direction::kSender);
+   auto receiver = make_ref_counted<FrameCryptorTransformer>(
+       Thread::Current(), "strict-peer",
+       FrameCryptorTransformer::MediaType::kAudioFrame,
+-      FrameCryptorTransformer::Algorithm::kAesGcm, provider, 7);
++      FrameCryptorTransformer::Algorithm::kAesGcm, provider, 7,
++      receiver_completion, Direction::kReceiver);
+   auto sender_sink = make_ref_counted<StrictTestSink>();
+   auto receiver_sink = make_ref_counted<StrictTestSink>();
+   FrameTransformerInterface* sender_api = sender.get();
+@@ -87,39 +129,105 @@
+   sender_api->RegisterTransformedFrameCallback(sender_sink);
+   receiver_api->RegisterTransformedFrameCallback(receiver_sink);
+ 
++  const auto sender_lease = sender->strict_audio_lease();
++  const auto receiver_lease = receiver->strict_audio_lease();
++  ASSERT_TRUE(sender_lease);
++  ASSERT_TRUE(receiver_lease);
++  EXPECT_NE(sender_lease, receiver_lease);
+   const std::vector<uint8_t> audio = {1, 2, 3, 4, 5};
++  const std::vector<uint8_t> rejected_audio = {9, 8, 7};
+   sender->SetKeyIndex(8);
+   EXPECT_EQ(sender->key_index(), 7);
+-  // Transforms are queued internally: positive sentinels behind rejected
+-  // inputs establish that the earlier input was actually processed/dropped.
+-  sender_api->Transform(StrictTestAudioFrame(Direction::kSender, audio));
++
++  sender->TransformStrictAudio(
++      sender_lease, StrictTestAudioFrame(Direction::kSender, rejected_audio));
+   sender->SetEnabled(true);
+-  sender_api->Transform(StrictTestAudioFrame(Direction::kSender, audio));
+-  auto encrypted = sender_sink->WaitForFrame();
+-  ASSERT_EQ(encrypted.size(), 1u);
+-  ASSERT_EQ(encrypted[0].size(), audio.size() + 30);
+-  EXPECT_NE(encrypted[0], audio);
+-
++  // Neither generic API, foreign lease, null lease nor wrong direction may
++  // enqueue a completion. A genuine sentinel follows every rejected input.
++  sender_api->Transform(
++      StrictTestAudioFrame(Direction::kSender, rejected_audio));
++  sender->TransformStrictAudio(
++      receiver_lease,
++      StrictTestAudioFrame(Direction::kSender, rejected_audio));
++  sender->TransformStrictAudio(
++      nullptr, StrictTestAudioFrame(Direction::kSender, rejected_audio));
++  sender->TransformStrictAudio(
++      sender_lease, StrictTestAudioFrame(Direction::kReceiver, rejected_audio));
++  // One valid different-size ciphertext is used only for the receiver's
++  // rejected generic/foreign-lease paths. Distinct timestamp per test frame.
++  sender->TransformStrictAudio(
++      sender_lease, StrictTestAudioFrame(Direction::kSender, rejected_audio));
++  sender->TransformStrictAudio(
++      sender_lease, StrictTestAudioFrame(Direction::kSender, audio, 333u));
++  auto encrypted = sender_completion->WaitForCompletion(audio.size() + 30);
++  ASSERT_EQ(encrypted.size(), 2u);
++  ASSERT_TRUE(encrypted[0]);
++  ASSERT_TRUE(encrypted[1]);
++  EXPECT_EQ(encrypted[1]->lease(), sender_lease);
++  EXPECT_EQ(encrypted[1]->direction(), Direction::kSender);
++  EXPECT_EQ(encrypted[1]->key_index(), 7);
++  const auto rejected_ciphertext = encrypted[0]->payload();
++  ASSERT_EQ(rejected_ciphertext.size(), rejected_audio.size() + 30);
++  const auto ciphertext = encrypted[1]->payload();
++  ASSERT_EQ(ciphertext.size(), audio.size() + 30);
++  EXPECT_NE(ciphertext, audio);
++
++  receiver->TransformStrictAudio(
++      receiver_lease,
++      StrictTestAudioFrame(Direction::kReceiver, rejected_ciphertext));
++  receiver->SetEnabled(true);
+   receiver_api->Transform(
+-      StrictTestAudioFrame(Direction::kReceiver, encrypted[0]));
+-  receiver->SetEnabled(true);
+-  // Long enough to reach the original magic exception; raw data must not
+-  // be emitted despite the configured clear trailer.
++      StrictTestAudioFrame(Direction::kReceiver, rejected_ciphertext));
++  receiver->TransformStrictAudio(
++      sender_lease,
++      StrictTestAudioFrame(Direction::kReceiver, rejected_ciphertext));
+   std::vector<uint8_t> clear(40, 0x42);
+   clear[38] = 0xee;
+   clear[39] = 0xf1;
+-  receiver_api->Transform(StrictTestAudioFrame(Direction::kReceiver, clear));
+-  auto wrong_epoch = encrypted[0];
++  receiver->TransformStrictAudio(
++      receiver_lease, StrictTestAudioFrame(Direction::kReceiver, clear));
++  auto wrong_epoch = rejected_ciphertext;
+   wrong_epoch.back() = 8;
+-  receiver_api->Transform(
+-      StrictTestAudioFrame(Direction::kReceiver, wrong_epoch));
+-  receiver_api->Transform(
+-      StrictTestAudioFrame(Direction::kReceiver, encrypted[0]));
+-  auto decrypted = receiver_sink->WaitForFrame();
++  receiver->TransformStrictAudio(
++      receiver_lease, StrictTestAudioFrame(Direction::kReceiver, wrong_epoch));
++  auto tampered = rejected_ciphertext;
++  tampered[1] ^= 0x80;
++  receiver->TransformStrictAudio(
++      receiver_lease, StrictTestAudioFrame(Direction::kReceiver, tampered));
++  receiver->TransformStrictAudio(
++      receiver_lease, StrictTestAudioFrame(Direction::kReceiver, ciphertext));
++  auto decrypted = receiver_completion->WaitForCompletion(audio.size());
+   ASSERT_EQ(decrypted.size(), 1u);
+-  EXPECT_EQ(decrypted[0], audio);
++  ASSERT_TRUE(decrypted[0]);
++  EXPECT_EQ(decrypted[0]->lease(), receiver_lease);
++  EXPECT_EQ(decrypted[0]->direction(), Direction::kReceiver);
++  EXPECT_EQ(decrypted[0]->key_index(), 7);
++  EXPECT_EQ(decrypted[0]->payload(), audio);
++  EXPECT_EQ(sender_sink->Count(), 0u);
++  EXPECT_EQ(receiver_sink->Count(), 0u);
+   sender_api->UnregisterTransformedFrameCallback();
+   receiver_api->UnregisterTransformedFrameCallback();
++}
++
++TEST(FrameCryptor, StrictAudioNoSinkMeansNoLeaseOrGenericCompletion) {
++  AutoThread main_thread;
++  KeyProviderOptions options;
++  auto provider = make_ref_counted<DefaultKeyProviderImpl>(options);
++  auto generic_sink = make_ref_counted<StrictTestSink>();
++  {
++    auto cryptor = make_ref_counted<FrameCryptorTransformer>(
++        Thread::Current(), "strict-peer",
++        FrameCryptorTransformer::MediaType::kAudioFrame,
++        FrameCryptorTransformer::Algorithm::kAesGcm, provider, 7);
++    EXPECT_FALSE(cryptor->strict_audio_lease());
++    cryptor->SetEnabled(true);
++    FrameTransformerInterface* generic = cryptor.get();
++    generic->RegisterTransformedFrameCallback(generic_sink);
++    generic->Transform(StrictTestAudioFrame(Direction::kSender, {1, 2}));
++    cryptor->TransformStrictAudio(
++        nullptr, StrictTestAudioFrame(Direction::kSender, {1, 2}));
++  }  // Thread joined by cryptor destruction before assertion.
++  EXPECT_EQ(generic_sink->Count(), 0u);
+ }
+ 
+ TEST(FrameCryptor, CopiesExplicitDiscardWhenNotReady) {

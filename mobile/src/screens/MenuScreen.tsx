@@ -86,7 +86,7 @@ function MenuRow({ icon, label, detail, divided = false, active = false, stackDe
 }
 
 /**
- * Opened from the rider's avatar on the map (PWA: #appMenu). Ride and
+ * Opened from the rider's avatar on the map. Ride and
  * Friends go back to the tabs; other destinations can return to the menu.
  */
 export function MenuScreen({ navigation }: Props): React.JSX.Element {
@@ -198,7 +198,7 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
             style={({ pressed }) => [styles.profileIdentity, compactHistory && styles.profileIdentityCompact, pressed && styles.rowPressed]}
           >
             {compactHistory ? (
-              <RiderProfileIdentity avatarId={avatarId} avatarSize={stackMenuContent ? 48 : 56} displayName={displayName}
+              <RiderProfileIdentity avatarId={avatarId} avatarSize={48} displayName={displayName}
                 handle={handle} nameIsHeading={false} testID="menu-profile-identity"
                 action={<Ionicons name="chevron-forward" size={20} color={colors.textMuted} accessible={false} />} />
             ) : (
@@ -219,8 +219,10 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
                     : <Ionicons name={!latest ? 'time-outline' : latest.kind === 'guided' ? 'navigate-outline' : 'people-outline'} size={20} color={colors.accentInk} accessible={false} />}
                 </View>
                 <View style={styles.profileCopy}>
-                  <Text style={styles.sectionTitle}>{latest ? 'Last ride' : 'Recent rides'}</Text>
-                  {latest ? <Text style={styles.rideDate}>{latestKind}</Text> : null}
+                  <View style={styles.lastRideHeading}>
+                    <Text style={styles.sectionTitle}>{latest ? 'Last ride' : 'Recent rides'}</Text>
+                    {latest ? <Text style={styles.rideDate}>{latestKind}</Text> : null}
+                  </View>
                   <Text style={styles.rideDetails}>{latestDistance ? `${latestSummary} · ${latestDistance}` : latestSummary}</Text>
                 </View>
               </View>
@@ -296,13 +298,14 @@ export function MenuScreen({ navigation }: Props): React.JSX.Element {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   topBar: { width: '100%', maxWidth: 560, alignSelf: 'center', minHeight: MIN_TOUCH_TARGET + 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg },
-  pageTitle: { ...type.title, fontSize: 26, lineHeight: 32, color: colors.textPrimary },
+  pageTitle: { ...type.title, lineHeight: 31, letterSpacing: -0.9, color: colors.textPrimary },
   headerPressed: { opacity: 0.68 },
   profile: { marginTop: spacing.sm },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 12, paddingHorizontal: 12, paddingVertical: spacing.xs },
   profileIdentityCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingHorizontal: 12, paddingVertical: spacing.sm },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', flexGrow: 1 },
   historyPreview: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  lastRideHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: spacing.sm, rowGap: spacing.xs },
   lastRideGlyph: { backgroundColor: colors.accentSoft },
   history: { gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: 12, paddingTop: 9, paddingBottom: spacing.xs },
   pastRide: { gap: 3, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
@@ -318,7 +321,7 @@ const styles = StyleSheet.create({
   statValue: { ...type.subheading, color: colors.textPrimary, fontSize: 15, lineHeight: 20, fontWeight: '700' },
   statLabel: { ...type.caption, color: colors.textSecondary, fontSize: 12 },
   navigationSections: { gap: 16, marginTop: 16 },
-  navigationSectionsCompact: { gap: spacing.sm, marginTop: spacing.sm },
+  navigationSectionsCompact: { gap: 12, marginTop: 12 },
   groupTitle: { ...type.subheading, color: colors.textSecondary, fontSize: 14, lineHeight: 20, marginBottom: 6, marginHorizontal: 3 },
   row: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 7 },
   rowDivider: { position: 'absolute', left: 56, right: 12, top: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },

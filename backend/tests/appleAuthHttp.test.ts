@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import type { Server } from 'node:http';
 import { createApp } from '../src/server.ts';
+import { AppleChallengeRejectedError } from '../src/appleSignInChallenge.ts';
 import { AppleIdentityError } from '../src/appleIdentity.ts';
 import type { AppleAuthService } from '../src/routes/appleAuth.ts';
 
@@ -103,4 +104,37 @@ test('Apple notification receives only verified work and returns safe retry or i
     if (payload === 'unverified-fixture') throw new AppleIdentityError('invalid_apple_credential');
     if (payload === 'temporary-fixture') throw new Error('private-fixture-error');
   } });
+});
+
+
+test('Apple route rejects malformed requests and returns generic provider failure messages', async () => {
+  let calls = 0;
+  let complete: AppleAuthService['complete'] = async () => ({ error: 'signup_required' });
+  await withApp({
+    async issue() { return { challengeId, nonce }; },
+    async complete(input) { calls++; return complete(input); },
+  }, async (url) => {
+    const route = url + '/auth/apple/complete';
+    assert.equal((await fetch(route, post({ ...proof, purpose: 'unknown' }))).status, 400);
+    assert.equal((await fetch(route, post({ ...proof, challengeId: '', purpose: 'login' }))).status, 400);
+    assert.equal(calls, 0);
+    const request = () => fetch(route, post({ ...proof, purpose: 'login' }));
+    const conflict = await request();
+    assert.equal(conflict.status, 409);
+    assert.deepEqual(await conflict.json(), { error: 'signup_required' });
+    complete = async () => ({ error: 'account_suspended' });
+    const suspended = await request();
+    assert.equal(suspended.status, 403);
+    assert.deepEqual(await suspended.json(), { error: 'account_suspended' });
+    for (const [error, status, code] of [
+      [new AppleChallengeRejectedError(), 401, 'invalid_apple_credential'],
+      [new AppleIdentityError('apple_unavailable'), 503, 'apple_unavailable'],
+      [new Error('private fixture failure'), 503, 'apple_unavailable'],
+    ] as const) {
+      complete = async () => { throw error; };
+      const response = await request();
+      assert.equal(response.status, status);
+      assert.deepEqual(await response.json(), { error: code });
+    }
+  });
 });

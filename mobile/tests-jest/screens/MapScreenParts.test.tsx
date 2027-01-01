@@ -5,6 +5,9 @@ import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { NavigationBanner, NavigationControls, NavigationRecentreButton, NavigationSpeedBadge, NavigationTripSummary } from '../../src/screens/NavigationOverlay';
 import { ArrivalCard, DestinationCard, RoutePreviewSheet, RoutePreviewTopBar } from '../../src/screens/MapPlaceCards';
 import { mapSheetSurface } from '../../src/screens/mapSheetSurface';
+import { NavigationNightContext } from '../../src/navigationTone';
+import { colors, darkColors } from '../../src/theme';
+import { RiderStatusBanner } from '../../src/components/RiderStatusBanner';
 import { ROUTE_UPDATED_NOTICE } from '../../src/screens/useInAppNavigation';
 
 jest.mock('../../src/screens/useInAppNavigation', () => ({ ROUTE_UPDATED_NOTICE: 'Route updated.' }));
@@ -640,6 +643,60 @@ test('failed external directions use one dismissible banner and keep the destina
   await view.rerender(<DestinationCard {...props} />);
   expect(view.queryByRole('alert')).toBeNull();
   expect(view.queryByTestId('map-directions-glow', { includeHiddenElements: true })).toBeNull();
+});
+
+test('an open destination issue banner follows the map day-night context and returns to adaptive day', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const message = 'Couldn’t open directions on this device.';
+  const props = {
+    bottom: 0, destination: { lat: 51.5, lon: -0.1, label: 'Esso' }, subtitle: 'Holloway Rd',
+    isRegroup: false, eta: null, unitSystem: 'mi' as const, providerLabel: 'Waze',
+    routeAction: 'directions' as const, loading: false, isHost: false, regroupSaving: false, regroupError: false,
+    onDismiss: jest.fn(), onStartRoute: jest.fn(), onToggleRegroup: jest.fn(), onDismissDirectionsIssue: jest.fn(),
+  };
+  const card = (night: boolean) => <>
+    <RiderStatusBanner tone="positive" message="Ordinary screen status" />
+    <NavigationNightContext.Provider value={night}>
+      <DestinationCard {...props} directionsIssue={message} />
+    </NavigationNightContext.Provider>
+  </>;
+  try {
+    const view = await render(card(false));
+    const check = (palette: typeof colors) => {
+      const alert = view.getByRole('alert');
+      expect(alert).toHaveStyle({ color: palette.textPrimary });
+      expect(alert.parent).toHaveStyle({ backgroundColor: palette.surface, borderColor: palette.border, borderLeftColor: palette.danger });
+      expect(view.getByText('Dismiss')).toHaveStyle({ color: palette.textPrimary });
+      expect(view.getAllByRole('alert')).toHaveLength(1);
+      const ordinary = view.getByText('Ordinary screen status');
+      expect(ordinary).toHaveStyle({ color: colors.textPrimary });
+      expect(ordinary.parent).toHaveStyle({ backgroundColor: colors.surface, borderColor: colors.border, borderLeftColor: colors.success });
+    };
+    check(colors);
+    await view.rerender(card(true));
+    check(darkColors);
+    await view.rerender(card(false));
+    check(colors);
+    await fireEvent.press(view.getByRole('button', { name: 'Dismiss directions message' }));
+    expect(props.onDismissDirectionsIssue).toHaveBeenCalledTimes(1);
+  } finally { platform.restore(); }
+});
+
+test.each(['warning', 'positive'] as const)('a scoped %s banner preserves its semantic accent without overriding Android', async (tone) => {
+  const token = tone === 'warning' ? 'warning' : 'success';
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const banner = () => <NavigationNightContext.Provider value>
+    <RiderStatusBanner tone={tone} message="Map notice" />
+  </NavigationNightContext.Provider>;
+  try {
+    const view = await render(banner());
+    const message = view.getByText('Map notice');
+    expect(message).toHaveStyle({ color: darkColors.textPrimary });
+    expect(message.parent).toHaveStyle({ backgroundColor: darkColors.surface, borderLeftColor: darkColors[token] });
+    platform.replaceValue('android');
+    await view.rerender(banner());
+    expect(view.getByText('Map notice').parent).toHaveStyle({ backgroundColor: colors.surface, borderLeftColor: colors[token] });
+  } finally { platform.restore(); }
 });
 
 test('a failed preview stop edit shows a single dismissible banner and highlights only that action', async () => {

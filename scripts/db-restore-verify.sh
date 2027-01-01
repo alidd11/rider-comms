@@ -77,7 +77,6 @@ else
   restore_source="$backup"
 fi
 pg_restore --single-transaction --no-owner --no-privileges --exit-on-error --dbname "$RESTORE_DATABASE_URL" "$restore_source"
-echo "restore ok"
 
 latest_migration="$(query 'SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1')"
 if [[ -z "$latest_migration" ]]; then
@@ -86,5 +85,50 @@ if [[ -z "$latest_migration" ]]; then
 fi
 echo "latest migration: $latest_migration"
 for table in users rider_profiles friendships direct_messages safety_reports rides hazard_reports; do
-  echo "$table: $(query "SELECT count(*) FROM $table") rows"
+  row_count="$(query "SELECT count(*) FROM $table")"
+  echo "$table: $row_count rows"
 done
+
+# Older, pre-migration backups remain verifiable as historical snapshots.
+# A backup which declares either migration must actually include its
+# non-reuse registry; do not confuse a successful scratch restore with
+# authority to restore an old identity/epoch into live service.
+has_group_registry="$(query "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name='0123_private_mls_group_ledger')")"
+[[ "$has_group_registry" == "t" || "$has_group_registry" == "f" ]]
+if [[ "$has_group_registry" == "t" ]]; then
+  group_count="$(query 'SELECT count(*) FROM private_mls_group_ids')"
+  echo "private MLS group registry: $group_count rows"
+fi
+has_rider_registry="$(query "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name='0124_v2_rider_id_nonreuse')")"
+[[ "$has_rider_registry" == "t" || "$has_rider_registry" == "f" ]]
+if [[ "$has_rider_registry" == "t" ]]; then
+  rider_count="$(query 'SELECT count(*) FROM issued_v2_rider_id_digests')"
+  echo "v2 rider ID registry: $rider_count rows"
+fi
+
+# Old archives may contain a nonce that was consumed after the snapshot.
+# Never report those scratch restores as safe for further use. Do not silently
+# delete the archived evidence; the isolated target must be discarded.
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/private-challenge-backup-policy.sh"
+for entry in "${private_challenge_tables[@]}"; do
+  migration="${entry%%:*}"
+  table="${entry#*:}"
+  state="$(query "SELECT CASE WHEN to_regclass('public.$table') IS NOT NULL THEN 'present'
+    WHEN EXISTS(SELECT 1 FROM schema_migrations WHERE name='$migration') THEN 'missing'
+    ELSE 'absent' END")"
+  case "$state" in
+    absent) continue ;;
+    present)
+      empty_challenge="$(query "SELECT NOT EXISTS(SELECT 1 FROM public.$table)")"
+      if [[ "$empty_challenge" != "t" ]]; then
+        echo "transient private challenge data restored ($table); discard isolated target" >&2
+        exit 1
+      fi ;;
+    *)
+      echo "missing or invalid private challenge schema ($table); refusing restore verification" >&2
+      exit 1 ;;
+  esac
+done
+echo "private challenge rows: absent"
+echo "restore ok"

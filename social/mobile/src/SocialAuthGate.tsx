@@ -5,8 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RiderAccountClient, AccountApiError, AccountConnectionError, accountErrorMessage, RESET_SENT_TEXT, SOCIAL_TERMS_URL, SOCIAL_GUIDELINES_URL, SOCIAL_PRIVACY_URL, SOCIAL_SUPPORT_URL } from './authClient';
 import type { AccountIdentity } from './authClient';
 import { accountTokenStorage } from './authStorage';
-import { clearLocalDemo } from './demoStorage';
-import { clearAccountTextDraft } from './textDraftStorage';
+import { forgetDeletedAccountData } from './textDraftStorage';
+import { activateLocalAccount } from './socialLocalCache';
 import { ukPlanningPolicy } from './policy';
 import { SocialPilotGate } from './SocialPilotGate';
 import { C, R } from './styles';
@@ -35,6 +35,24 @@ const muted = C.muted;
 const bg = C.bg;
 const border = C.border;
 const SESSION_CHECK_FAILED = 'Couldn’t check your account. Check your connection and try again.';
+const AGE_ACK_KEY = 'rider_social_age_ack_v1';
+
+function clearWebAgeAcknowledgement(): void {
+  if (Platform.OS !== 'web') return;
+  try { window.sessionStorage.removeItem(AGE_ACK_KEY); }
+  catch { /* Session storage may be unavailable. */ }
+}
+function restoreWebAgeAcknowledgement(identity: AccountIdentity | null): boolean {
+  if (Platform.OS !== 'web') return false;
+  try {
+    if (identity && window.sessionStorage.getItem(AGE_ACK_KEY) === identity.riderId) return true;
+  } catch { /* Protected browser mode requires re-acknowledgement. */ }
+  // A confirmed signed-out or different-account restore cannot retain the
+  // previous session's acknowledgement. An outage never calls this helper.
+  clearWebAgeAcknowledgement();
+  return false;
+}
+
 
 function deviceName() {
   return Platform.OS === 'ios' ? 'Rider Social on iPhone'
@@ -137,7 +155,18 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
   const passwordRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
   const pending = React.useRef(false);
   const client = React.useMemo(() => new RiderAccountClient(accountTokenStorage), []);
-  const [identity, setIdentity] = React.useState<AccountIdentity | null>(null);
+  const [identity, setIdentityState] = React.useState<AccountIdentity | null>(null);
+  const mounted = React.useRef(false);
+  const authEpoch = React.useRef(0);
+  const setIdentity = React.useCallback((next: AccountIdentity | null) => {
+    if (!mounted.current) return;
+    activateLocalAccount(next?.riderId ?? null);
+    setIdentityState(next);
+  }, []);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; authEpoch.current++; activateLocalAccount(null); };
+  }, []);
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [mode, setMode] = React.useState<Mode>('login');
@@ -161,65 +190,74 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
   };
   React.useEffect(() => {
     let alive = true;
+    const restoreEpoch = authEpoch.current;
     client.setSessionExpiredHandler(() => {
       if (alive) {
+        authEpoch.current++;
         setIdentity(null);
         setAgeAcknowledged(false);
         setAgeChecked(false);
-        if (Platform.OS === 'web') {
-          try { window.sessionStorage.removeItem('rider_social_age_ack_v1'); }
-          catch { /* Session storage may be unavailable. */ }
-        }
+        clearWebAgeAcknowledgement();
       }
     });
     void client.restore().then(result => {
-      if (!alive) return;
+      if (!alive || authEpoch.current !== restoreEpoch) return;
       setIdentity(result);
-      if (result && Platform.OS === 'web') {
-        try {
-          setAgeAcknowledged(window.sessionStorage.getItem('rider_social_age_ack_v1') === result.riderId);
-        } catch { /* Protected browser mode requires re-acknowledgement. */ }
-      }
-    }).catch(() => { if (alive) setError(SESSION_CHECK_FAILED); })
+      setAgeAcknowledged(restoreWebAgeAcknowledgement(result));
+    }).catch(() => { if (alive && authEpoch.current === restoreEpoch) setError(SESSION_CHECK_FAILED); })
       .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; client.setSessionExpiredHandler(null); };
-  }, [client]);
+    return () => { alive = false; client.setSessionExpiredHandler(null); activateLocalAccount(null); };
+  }, [client, setIdentity]);
 
-  const signOut = async () => {
-    setError('');
-    let revocationUnconfirmed = false;
-    try { await client.logout(); }
-    catch {
-      // Local credentials are cleared regardless, but a live server session
-      // might survive until the user revokes it from Rider Comms.
-      revocationUnconfirmed = true;
-    }
-    if (Platform.OS === 'web') {
-      try { window.sessionStorage.removeItem('rider_social_age_ack_v1'); } catch { /* no storage */ }
-    }
+  const leaveAccount = () => {
+    authEpoch.current++;
+    activateLocalAccount(null);
     setIdentity(null);
     setAgeAcknowledged(false);
     setAgeChecked(false);
     setPassword('');
+    setMode('login');
     setNotice('');
-    if (revocationUnconfirmed) setError(
-      'Signed out on this device. The server session may still be active. Revoke it from Rider Comms when connected.'
-    );
+    clearWebAgeAcknowledgement();
+  };
+  const signOut = async () => {
+    if (pending.current || !mounted.current || (identity && !sessionClient?.bindAccountSession()())) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    // Hide account UI and revoke local cache authority before awaiting
+    // network/session storage. Keep new login locked until cleanup settles.
+    leaveAccount();
+    try { await client.logout(); }
+    catch {
+      if (mounted.current) setError(
+        'Signed out on this device. Server revocation or device credential cleanup could not be confirmed. Revoke the session from Rider Comms when connected.');
+    } finally {
+      pending.current = false;
+      if (mounted.current) setBusy(false);
+    }
   };
   const deleteAccount = async () => {
-    if (!identity) throw new AccountApiError(401, 'not_signed_in');
+    if (pending.current || !identity || !mounted.current || !sessionClient?.bindAccountSession()())
+      throw new AccountApiError(401, 'not_signed_in');
     const riderId = identity.riderId;
-    // A failed DELETE leaves the session and local drafts untouched; only
-    // a server-acknowledged deletion signs out this and other devices.
-    await client.deleteAccount();
-    const cleared = await Promise.allSettled([
-      clearLocalDemo(riderId), clearAccountTextDraft(riderId),
-    ]);
-    await signOut();
-    const failedLocalClear = cleared.some(result => result.status === 'rejected');
-    setNotice(failedLocalClear
-      ? 'Account deleted. Device-only Social drafts could not be fully cleared; clear this app’s site storage.'
-      : 'Your Rider Comms account was deleted. You have been signed out.');
+    pending.current = true;
+    setBusy(true);
+    try {
+      // A failed DELETE leaves local drafts untouched. A confirmed DELETE
+      // cleans only the account captured above, even if credential removal
+      // failed; never call logout against whatever session happens to be next.
+      const result = await client.deleteAccount();
+      if (mounted.current && !client.identity) leaveAccount();
+      const cleared = await Promise.allSettled([forgetDeletedAccountData(riderId)]);
+      const failedLocalClear = !result.localCredentialsCleared || cleared[0].status === 'rejected';
+      if (mounted.current && !client.identity) setNotice(failedLocalClear
+        ? 'Account deleted. Device-only Social data or credentials could not be fully cleared; clear this app’s local storage.'
+        : 'Your Rider Comms account was deleted. You have been signed out.');
+    } finally {
+      pending.current = false;
+      if (mounted.current) setBusy(false);
+    }
   };
   const submit = async () => {
     if (pending.current) return;
@@ -243,21 +281,26 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
       setFieldErrors({ terms: 'Accept the Terms and Community Guidelines to continue.' }); return;
     }
     pending.current = true;
+    const submitEpoch = authEpoch.current;
     setBusy(true);
     try {
       if (mode === 'recover') {
         await client.requestPasswordReset(email);
+        if (!mounted.current || authEpoch.current !== submitEpoch) return;
         setNotice(RESET_SENT_TEXT);
       } else {
         const account = mode === 'signup'
           ? await client.signup(username, email, password, deviceName(), termsChecked)
           : await client.login(username, password, deviceName());
+        if (!mounted.current || authEpoch.current !== submitEpoch) return;
+        clearWebAgeAcknowledgement();
         setIdentity(account);
         setAgeAcknowledged(false);
         setAgeChecked(false);
         setPassword('');
       }
     } catch (cause) {
+      if (!mounted.current || authEpoch.current !== submitEpoch) return;
       // Browsers expose both CORS denials and offline errors as failed fetches.
       // Keep the message useful without blaming the password or claiming CORS
       // is definitely at fault.
@@ -267,47 +310,57 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
       const field = fieldFor(cause);
       if (field) setFieldErrors({ [field]: message });
       else setError(message);
-    } finally { pending.current = false; setBusy(false); }
+    } finally { pending.current = false; if (mounted.current) setBusy(false); }
   };
   const acknowledgeAge = () => {
-    if (!ageChecked || !identity) return;
+    if (!ageChecked || !identity || !sessionClient?.bindAccountSession()()) return;
     setAgeAcknowledged(true);
     if (Platform.OS === 'web') {
-      try { window.sessionStorage.setItem('rider_social_age_ack_v1', identity.riderId); }
+      try { window.sessionStorage.setItem(AGE_ACK_KEY, identity.riderId); }
       catch { /* Session-only acknowledgment; no age or DOB is persisted. */ }
     }
   };
   const acceptTerms = async () => {
     if (!identity || !termsChecked || pending.current) return;
     pending.current = true; setBusy(true); setError('');
-    try { setIdentity(await client.acceptTerms(identity.termsVersion)); setTermsChecked(false); }
-    catch (cause) { setError(accountErrorMessage(cause)); }
-    finally { pending.current = false; setBusy(false); }
+    const termsEpoch = authEpoch.current;
+    try {
+      const result = await client.acceptTerms(identity.termsVersion);
+      if (!mounted.current || termsEpoch !== authEpoch.current) return;
+      setIdentity(result); setTermsChecked(false);
+    }
+    catch (cause) { if (mounted.current && termsEpoch === authEpoch.current) setError(accountErrorMessage(cause)); }
+    finally { pending.current = false; if (mounted.current) setBusy(false); }
   };
   const retry = () => {
+    if (pending.current || !mounted.current) return;
+    pending.current = true;
+    const retryEpoch = ++authEpoch.current;
     setLoading(true); setError('');
     void client.restore().then(result => {
+      if (!mounted.current || retryEpoch !== authEpoch.current) return;
       setIdentity(result);
       // A transient connection error must not silently discard the prior
       // session's age acknowledgement. Re-check the account-scoped key, just
       // as the initial restoration path does.
-      let acknowledged = false;
-      if (result && Platform.OS === 'web') {
-        try { acknowledged = window.sessionStorage.getItem('rider_social_age_ack_v1') === result.riderId; }
-        catch { /* Browser may disallow session storage. */ }
-      }
-      setAgeAcknowledged(acknowledged);
-    }).catch(() => setError(SESSION_CHECK_FAILED))
-      .finally(() => setLoading(false));
+      setAgeAcknowledged(restoreWebAgeAcknowledgement(result));
+    }).catch(() => { if (mounted.current && retryEpoch === authEpoch.current) setError(SESSION_CHECK_FAILED); })
+      .finally(() => { pending.current = false; if (mounted.current) setLoading(false); });
   };
-  const resendVerification = () => client.resendVerification();
+  const sessionClient = React.useMemo(() =>
+    identity && client.identity?.riderId === identity.riderId ? client.forCurrentAccount() : null,
+  [client, identity]);
+  const resendVerification = () => {
+    if (!sessionClient) return Promise.reject(new AccountApiError(401, 'not_signed_in'));
+    return sessionClient.resendVerification();
+  };
   if (loading) return <View testID="account-loading" style={{
     flex: 1, backgroundColor: bg, alignItems: 'center', justifyContent: 'center',
   }}><ActivityIndicator color={accent} size="large"/></View>;
 
-  if (identity && identity.termsAccepted && ageAcknowledged) {
-    return <Context.Provider value={{ identity, client, logout: signOut, deleteAccount, resendVerification }}>
-      <SocialPilotGate key={identity.riderId} identity={identity} client={client}
+  if (identity && sessionClient && identity.termsAccepted && ageAcknowledged) {
+    return <Context.Provider value={{ identity, client: sessionClient, logout: signOut, deleteAccount, resendVerification }}>
+      <SocialPilotGate key={identity.riderId} identity={identity} client={sessionClient}
         onSignOut={signOut} onDeleteAccount={deleteAccount}>{children}</SocialPilotGate>
     </Context.Provider>;
   }
@@ -387,7 +440,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
             <Text style={{ color: ink, flex: 1 }}>I agree to the current Terms</Text>
           </Pressable>
           <Action label="Continue" disabled={!termsChecked} busy={busy} onPress={() => void acceptTerms()}/>
-          <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={() => void signOut()}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Sign out" disabled={busy} onPress={() => void signOut()}>
             <Text style={{ color: muted, textAlign: 'center' }}>Sign out</Text>
           </Pressable>
         </> : isAgeReview ? <>
@@ -406,7 +459,7 @@ export function SocialAuthGate({ children }: { children: React.ReactNode }) {
             <Text style={{ color: ink, flex: 1 }}>I am at least 16 years old</Text>
           </Pressable>
           <Action label="Continue to Social" disabled={!ageChecked} onPress={acknowledgeAge}/>
-          <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={() => void signOut()}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Sign out" disabled={busy} onPress={() => void signOut()}>
             <Text style={{ color: muted, textAlign: 'center' }}>Sign out</Text>
           </Pressable>
         </> : <>

@@ -1,0 +1,749 @@
+--- a/sdk/objc/components/renderer/opengl/RTCDefaultShader.mm
++++ b/sdk/objc/components/renderer/opengl/RTCDefaultShader.mm
+@@ -63,7 +63,7 @@
+   GLuint _vertexArray;
+   // Store current rotation and only upload new vertex data when rotation
+   // changes.
+-  std::optional<RTCVideoRotation> _currentRotation;
++  std::optional<RTC_OBJC_TYPE(RTCVideoRotation)> _currentRotation;
+ 
+   GLuint _i420Program;
+   GLuint _nv12Program;
+@@ -78,7 +78,7 @@
+ 
+ - (BOOL)createAndSetupI420Program {
+   NSAssert(!_i420Program, @"I420 program already created");
+-  _i420Program = RTCCreateProgramFromFragmentSource(kI420FragmentShaderSource);
++  _i420Program = RTC_OBJC_TYPE(RTCCreateProgramFromFragmentSource)(kI420FragmentShaderSource);
+   if (!_i420Program) {
+     return NO;
+   }
+@@ -103,7 +103,7 @@
+ 
+ - (BOOL)createAndSetupNV12Program {
+   NSAssert(!_nv12Program, @"NV12 program already created");
+-  _nv12Program = RTCCreateProgramFromFragmentSource(kNV12FragmentShaderSource);
++  _nv12Program = RTC_OBJC_TYPE(RTCCreateProgramFromFragmentSource)(kNV12FragmentShaderSource);
+   if (!_nv12Program) {
+     return NO;
+   }
+@@ -124,23 +124,23 @@
+   return YES;
+ }
+ 
+-- (BOOL)prepareVertexBufferWithRotation:(RTCVideoRotation)rotation {
+-  if (!_vertexBuffer && !RTCCreateVertexBuffer(&_vertexBuffer, &_vertexArray)) {
++- (BOOL)prepareVertexBufferWithRotation:(RTC_OBJC_TYPE(RTCVideoRotation))rotation {
++  if (!_vertexBuffer && !RTC_OBJC_TYPE(RTCCreateVertexBuffer)(&_vertexBuffer, &_vertexArray)) {
+     RTCLog(@"Failed to setup vertex buffer");
+     return NO;
+   }
+ 
+   glBindBuffer(GL_ARRAY_BUFFER, _vertexBuffer);
+   if (!_currentRotation || rotation != *_currentRotation) {
+-    _currentRotation = std::optional<RTCVideoRotation>(rotation);
+-    RTCSetVertexData(*_currentRotation);
++    _currentRotation = std::optional<RTC_OBJC_TYPE(RTCVideoRotation)>(rotation);
++    RTC_OBJC_TYPE(RTCSetVertexData)(*_currentRotation);
+   }
+   return YES;
+ }
+ 
+ - (void)applyShadingForFrameWithWidth:(int)width
+                                height:(int)height
+-                             rotation:(RTCVideoRotation)rotation
++                             rotation:(RTC_OBJC_TYPE(RTCVideoRotation))rotation
+                                yPlane:(GLuint)yPlane
+                                uPlane:(GLuint)uPlane
+                                vPlane:(GLuint)vPlane {
+@@ -169,7 +169,7 @@
+ 
+ - (void)applyShadingForFrameWithWidth:(int)width
+                                height:(int)height
+-                             rotation:(RTCVideoRotation)rotation
++                             rotation:(RTC_OBJC_TYPE(RTCVideoRotation))rotation
+                                yPlane:(GLuint)yPlane
+                               uvPlane:(GLuint)uvPlane {
+   if (![self prepareVertexBufferWithRotation:rotation]) {
+--- a/sdk/objc/components/renderer/opengl/RTCEAGLVideoView.m
++++ b/sdk/objc/components/renderer/opengl/RTCEAGLVideoView.m
+@@ -189,7 +189,7 @@
+   if (!frame || frame.timeStampNs == _lastDrawnFrameTimeStampNs) {
+     return;
+   }
+-  RTCVideoRotation rotation = frame.rotation;
++  RTC_OBJC_TYPE(RTCVideoRotation) rotation = frame.rotation;
+   if (_rotationOverride != nil) {
+     [_rotationOverride getValue:&rotation];
+   }
+--- a/sdk/objc/components/renderer/opengl/RTCShader.h
++++ b/sdk/objc/components/renderer/opengl/RTCShader.h
+@@ -18,4 +18,4 @@
+ RTC_OBJC_TYPE(RTCCreateProgramFromFragmentSource)(const char fragmentShaderSource[]);
+ RTC_EXTERN BOOL RTC_OBJC_TYPE(RTCCreateVertexBuffer)(GLuint* vertexBuffer,
+                                       GLuint* vertexArray);
+-RTC_EXTERN void RTC_OBJC_TYPE(RTCSetVertexData)(RTCVideoRotation rotation);
++RTC_EXTERN void RTC_OBJC_TYPE(RTCSetVertexData)(RTC_OBJC_TYPE(RTCVideoRotation) rotation);
+--- a/sdk/objc/components/renderer/opengl/RTCShader.mm
++++ b/sdk/objc/components/renderer/opengl/RTCShader.mm
+@@ -82,12 +82,12 @@
+ // Creates and links a shader program with the given fragment shader source and
+ // a plain vertex shader. Returns the program handle or 0 on error.
+ GLuint RTC_OBJC_TYPE(RTCCreateProgramFromFragmentSource)(const char fragmentShaderSource[]) {
+-  GLuint vertexShader = RTCCreateShader(GL_VERTEX_SHADER, RTC_CONSTANT_TYPE(RTCVertexShaderSource));
++  GLuint vertexShader = RTC_OBJC_TYPE(RTCCreateShader)(GL_VERTEX_SHADER, RTC_CONSTANT_TYPE(RTCVertexShaderSource));
+   RTC_CHECK(vertexShader) << "failed to create vertex shader";
+   GLuint fragmentShader =
+-      RTCCreateShader(GL_FRAGMENT_SHADER, fragmentShaderSource);
++      RTC_OBJC_TYPE(RTCCreateShader)(GL_FRAGMENT_SHADER, fragmentShaderSource);
+   RTC_CHECK(fragmentShader) << "failed to create fragment shader";
+-  GLuint program = RTCCreateProgram(vertexShader, fragmentShader);
++  GLuint program = RTC_OBJC_TYPE(RTCCreateProgram)(vertexShader, fragmentShader);
+   // Shaders are created only to generate program.
+   if (vertexShader) {
+     glDeleteShader(vertexShader);
+@@ -137,7 +137,7 @@
+ }
+ 
+ // Set vertex data to the currently bound vertex buffer.
+-void RTC_OBJC_TYPE(RTCSetVertexData)(RTCVideoRotation rotation) {
++void RTC_OBJC_TYPE(RTCSetVertexData)(RTC_OBJC_TYPE(RTCVideoRotation) rotation) {
+   // When modelview and projection matrices are identity (default) the world is
+   // contained in the square around origin with unit size 2. Drawing to these
+   // coordinates is equivalent to drawing to the entire screen. The texture is
+--- a/sdk/objc/unittests/ObjCVideoTrackSource_xctest.mm
++++ b/sdk/objc/unittests/ObjCVideoTrackSource_xctest.mm
+@@ -74,7 +74,7 @@
+ 
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   webrtc::FakeVideoRenderer *video_renderer = new webrtc::FakeVideoRenderer();
+@@ -111,7 +111,7 @@
+ 
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   webrtc::FakeVideoRenderer *video_renderer = new webrtc::FakeVideoRenderer();
+@@ -147,7 +147,7 @@
+ 
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   webrtc::FakeVideoRenderer *video_renderer = new webrtc::FakeVideoRenderer();
+@@ -193,7 +193,7 @@
+       alloc] initWithPixelBuffer:pixelBufferRef];
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   XCTestExpectation *callbackExpectation =
+@@ -237,7 +237,7 @@
+       alloc] initWithPixelBuffer:pixelBufferRef];
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   XCTestExpectation *callbackExpectation =
+@@ -281,7 +281,7 @@
+       alloc] initWithPixelBuffer:pixelBufferRef];
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   XCTestExpectation *callbackExpectation =
+@@ -332,7 +332,7 @@
+                            cropY:0];
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   XCTestExpectation *callbackExpectation =
+@@ -384,7 +384,7 @@
+                            cropY:0];
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   XCTestExpectation *callbackExpectation =
+@@ -436,7 +436,7 @@
+                            cropY:0];
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   XCTestExpectation *callbackExpectation =
+@@ -476,7 +476,7 @@
+       [[RTC_OBJC_TYPE(RTCI420Buffer) alloc] initWithFrameBuffer:i420Buffer];
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   XCTestExpectation *callbackExpectation =
+@@ -515,7 +515,7 @@
+       [[RTC_OBJC_TYPE(RTCI420Buffer) alloc] initWithFrameBuffer:i420Buffer];
+   RTC_OBJC_TYPE(RTCVideoFrame) *frame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:buffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+ 
+   XCTestExpectation *callbackExpectation =
+--- a/sdk/objc/unittests/RTCCameraVideoCapturerTests.mm
++++ b/sdk/objc/unittests/RTCCameraVideoCapturerTests.mm
+@@ -227,7 +227,7 @@
+       didCaptureVideoFrame:[OCMArg checkWithBlock:^BOOL(
+                                        RTC_OBJC_TYPE(RTCVideoFrame) *
+                                        expectedFrame) {
+-        XCTAssertEqual(expectedFrame.rotation, RTCVideoRotation_270);
++        XCTAssertEqual(expectedFrame.rotation, RTC_OBJC_TYPE(RTCVideoRotation_270));
+         return YES;
+       }]];
+ 
+@@ -279,15 +279,15 @@
+                                        expectedFrame) {
+         if (camera == AVCaptureDevicePositionFront) {
+           if (deviceOrientation == UIDeviceOrientationLandscapeLeft) {
+-            XCTAssertEqual(expectedFrame.rotation, RTCVideoRotation_180);
++            XCTAssertEqual(expectedFrame.rotation, RTC_OBJC_TYPE(RTCVideoRotation_180));
+           } else if (deviceOrientation == UIDeviceOrientationLandscapeRight) {
+-            XCTAssertEqual(expectedFrame.rotation, RTCVideoRotation_0);
++            XCTAssertEqual(expectedFrame.rotation, RTC_OBJC_TYPE(RTCVideoRotation_0));
+           }
+         } else if (camera == AVCaptureDevicePositionBack) {
+           if (deviceOrientation == UIDeviceOrientationLandscapeLeft) {
+-            XCTAssertEqual(expectedFrame.rotation, RTCVideoRotation_0);
++            XCTAssertEqual(expectedFrame.rotation, RTC_OBJC_TYPE(RTCVideoRotation_0));
+           } else if (deviceOrientation == UIDeviceOrientationLandscapeRight) {
+-            XCTAssertEqual(expectedFrame.rotation, RTCVideoRotation_180);
++            XCTAssertEqual(expectedFrame.rotation, RTC_OBJC_TYPE(RTCVideoRotation_180));
+           }
+         }
+         return YES;
+@@ -375,7 +375,7 @@
+         // Front camera and landscape left should return 180. But the frame's
+         // exif we add below says its from the back camera, so rotation should
+         // be 0.
+-        XCTAssertEqual(expectedFrame.rotation, RTCVideoRotation_0);
++        XCTAssertEqual(expectedFrame.rotation, RTC_OBJC_TYPE(RTCVideoRotation_0));
+         return YES;
+       }]];
+ 
+--- a/sdk/objc/unittests/RTCConfigurationTest.mm
++++ b/sdk/objc/unittests/RTCConfigurationTest.mm
+@@ -33,11 +33,11 @@
+   RTC_OBJC_TYPE(RTCConfiguration) *config =
+       [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+   config.iceServers = @[ server ];
+-  config.iceTransportPolicy = RTCIceTransportPolicyRelay;
+-  config.bundlePolicy = RTCBundlePolicyMaxBundle;
+-  config.rtcpMuxPolicy = RTCRtcpMuxPolicyNegotiate;
+-  config.tcpCandidatePolicy = RTCTcpCandidatePolicyDisabled;
+-  config.candidateNetworkPolicy = RTCCandidateNetworkPolicyLowCost;
++  config.iceTransportPolicy = RTC_OBJC_TYPE(RTCIceTransportPolicyRelay);
++  config.bundlePolicy = RTC_OBJC_TYPE(RTCBundlePolicyMaxBundle);
++  config.rtcpMuxPolicy = RTC_OBJC_TYPE(RTCRtcpMuxPolicyNegotiate);
++  config.tcpCandidatePolicy = RTC_OBJC_TYPE(RTCTcpCandidatePolicyDisabled);
++  config.candidateNetworkPolicy = RTC_OBJC_TYPE(RTCCandidateNetworkPolicyLowCost);
+   const int maxPackets = 60;
+   const int timeout = 1;
+   const int interval = 2;
+@@ -46,7 +46,7 @@
+   config.iceConnectionReceivingTimeout = timeout;
+   config.iceBackupCandidatePairPingInterval = interval;
+   config.continualGatheringPolicy =
+-      RTCContinualGatheringPolicyGatherContinually;
++      RTC_OBJC_TYPE(RTCContinualGatheringPolicyGatherContinually);
+   config.shouldPruneTurnPorts = YES;
+   config.cryptoOptions = [[RTC_OBJC_TYPE(RTCCryptoOptions) alloc]
+            initWithSrtpEnableGcmCryptoSuites:YES
+@@ -104,11 +104,11 @@
+   RTC_OBJC_TYPE(RTCConfiguration) *config =
+       [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+   config.iceServers = @[ server ];
+-  config.iceTransportPolicy = RTCIceTransportPolicyRelay;
+-  config.bundlePolicy = RTCBundlePolicyMaxBundle;
+-  config.rtcpMuxPolicy = RTCRtcpMuxPolicyNegotiate;
+-  config.tcpCandidatePolicy = RTCTcpCandidatePolicyDisabled;
+-  config.candidateNetworkPolicy = RTCCandidateNetworkPolicyLowCost;
++  config.iceTransportPolicy = RTC_OBJC_TYPE(RTCIceTransportPolicyRelay);
++  config.bundlePolicy = RTC_OBJC_TYPE(RTCBundlePolicyMaxBundle);
++  config.rtcpMuxPolicy = RTC_OBJC_TYPE(RTCRtcpMuxPolicyNegotiate);
++  config.tcpCandidatePolicy = RTC_OBJC_TYPE(RTCTcpCandidatePolicyDisabled);
++  config.candidateNetworkPolicy = RTC_OBJC_TYPE(RTCCandidateNetworkPolicyLowCost);
+   const int maxPackets = 60;
+   const int timeout = 1;
+   const int interval = 2;
+@@ -117,7 +117,7 @@
+   config.iceConnectionReceivingTimeout = timeout;
+   config.iceBackupCandidatePairPingInterval = interval;
+   config.continualGatheringPolicy =
+-      RTCContinualGatheringPolicyGatherContinually;
++      RTC_OBJC_TYPE(RTCContinualGatheringPolicyGatherContinually);
+   config.shouldPruneTurnPorts = YES;
+   config.cryptoOptions = [[RTC_OBJC_TYPE(RTCCryptoOptions) alloc]
+            initWithSrtpEnableGcmCryptoSuites:YES
+--- a/sdk/objc/unittests/RTCH264ProfileLevelId_xctest.m
++++ b/sdk/objc/unittests/RTCH264ProfileLevelId_xctest.m
+@@ -25,25 +25,25 @@
+   RTC_OBJC_TYPE(RTCH264ProfileLevelId) *profileLevelId =
+       [[RTC_OBJC_TYPE(RTCH264ProfileLevelId) alloc]
+           initWithHexString:level31ConstrainedHigh];
+-  XCTAssertEqual(profileLevelId.profile, RTCH264ProfileConstrainedHigh);
+-  XCTAssertEqual(profileLevelId.level, RTCH264Level3_1);
++  XCTAssertEqual(profileLevelId.profile, RTC_OBJC_TYPE(RTCH264ProfileConstrainedHigh));
++  XCTAssertEqual(profileLevelId.level, RTC_OBJC_TYPE(RTCH264Level3_1));
+ 
+   profileLevelId = [[RTC_OBJC_TYPE(RTCH264ProfileLevelId) alloc]
+       initWithHexString:level31ConstrainedBaseline];
+-  XCTAssertEqual(profileLevelId.profile, RTCH264ProfileConstrainedBaseline);
+-  XCTAssertEqual(profileLevelId.level, RTCH264Level3_1);
++  XCTAssertEqual(profileLevelId.profile, RTC_OBJC_TYPE(RTCH264ProfileConstrainedBaseline));
++  XCTAssertEqual(profileLevelId.level, RTC_OBJC_TYPE(RTCH264Level3_1));
+ }
+ 
+ - (void)testInitWithProfileAndLevel {
+   RTC_OBJC_TYPE(RTCH264ProfileLevelId) *profileLevelId =
+       [[RTC_OBJC_TYPE(RTCH264ProfileLevelId) alloc]
+-          initWithProfile:RTCH264ProfileConstrainedHigh
+-                    level:RTCH264Level3_1];
++          initWithProfile:RTC_OBJC_TYPE(RTCH264ProfileConstrainedHigh)
++                    level:RTC_OBJC_TYPE(RTCH264Level3_1)];
+   XCTAssertEqualObjects(profileLevelId.hexString, level31ConstrainedHigh);
+ 
+   profileLevelId = [[RTC_OBJC_TYPE(RTCH264ProfileLevelId) alloc]
+-      initWithProfile:RTCH264ProfileConstrainedBaseline
+-                level:RTCH264Level3_1];
++      initWithProfile:RTC_OBJC_TYPE(RTCH264ProfileConstrainedBaseline)
++                level:RTC_OBJC_TYPE(RTCH264Level3_1)];
+   XCTAssertEqualObjects(profileLevelId.hexString, level31ConstrainedBaseline);
+ }
+ 
+--- a/sdk/objc/unittests/RTCIceServerTest.mm
++++ b/sdk/objc/unittests/RTCIceServerTest.mm
+@@ -67,7 +67,7 @@
+       initWithURLStrings:@[ @"turn1:turn1.example.net" ]
+                 username:@"username"
+               credential:@"credential"
+-           tlsCertPolicy:RTCTlsCertPolicySecure
++           tlsCertPolicy:RTC_OBJC_TYPE(RTCTlsCertPolicySecure)
+                 hostname:@"hostname"];
+   webrtc::PeerConnectionInterface::IceServer iceStruct = server.nativeServer;
+   EXPECT_EQ(1u, iceStruct.urls.size());
+@@ -82,7 +82,7 @@
+       initWithURLStrings:@[ @"turn1:turn1.example.net" ]
+                 username:@"username"
+               credential:@"credential"
+-           tlsCertPolicy:RTCTlsCertPolicySecure
++           tlsCertPolicy:RTC_OBJC_TYPE(RTCTlsCertPolicySecure)
+                 hostname:@"hostname"
+         tlsAlpnProtocols:@[ @"proto1", @"proto2" ]];
+   webrtc::PeerConnectionInterface::IceServer iceStruct = server.nativeServer;
+@@ -99,7 +99,7 @@
+       initWithURLStrings:@[ @"turn1:turn1.example.net" ]
+                 username:@"username"
+               credential:@"credential"
+-           tlsCertPolicy:RTCTlsCertPolicySecure
++           tlsCertPolicy:RTC_OBJC_TYPE(RTCTlsCertPolicySecure)
+                 hostname:@"hostname"
+         tlsAlpnProtocols:@[ @"proto1", @"proto2" ]
+        tlsEllipticCurves:@[ @"curve1", @"curve2" ]];
+--- a/sdk/objc/unittests/RTCNV12TextureCache_xctest.m
++++ b/sdk/objc/unittests/RTCNV12TextureCache_xctest.m
+@@ -23,7 +23,7 @@
+ 
+ @implementation RTCNV12TextureCacheTests {
+   EAGLContext *_glContext;
+-  RTCNV12TextureCache *_nv12TextureCache;
++  RTC_OBJC_TYPE(RTCNV12TextureCache) *_nv12TextureCache;
+ }
+ 
+ - (void)setUp {
+@@ -32,7 +32,7 @@
+   if (!_glContext) {
+     _glContext = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
+   }
+-  _nv12TextureCache = [[RTCNV12TextureCache alloc] initWithContext:_glContext];
++  _nv12TextureCache = [[RTC_OBJC_TYPE(RTCNV12TextureCache) alloc] initWithContext:_glContext];
+ }
+ 
+ - (void)tearDown {
+@@ -48,7 +48,7 @@
+           initWithPixelBuffer:nullPixelBuffer];
+   RTC_OBJC_TYPE(RTCVideoFrame) *badFrame =
+       [[RTC_OBJC_TYPE(RTCVideoFrame) alloc] initWithBuffer:badFrameBuffer
+-                                                  rotation:RTCVideoRotation_0
++                                                  rotation:RTC_OBJC_TYPE(RTCVideoRotation_0)
+                                                timeStampNs:0];
+   [_nv12TextureCache uploadFrameToTextures:badFrame];
+ }
+--- a/sdk/objc/unittests/RTCPeerConnectionFactory_xctest.m
++++ b/sdk/objc/unittests/RTCPeerConnectionFactory_xctest.m
+@@ -153,7 +153,7 @@
+   @autoreleasepool {
+     RTC_OBJC_TYPE(RTCConfiguration) *config =
+         [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+-    config.sdpSemantics = RTCSdpSemanticsUnifiedPlan;
++    config.sdpSemantics = RTC_OBJC_TYPE(RTCSdpSemanticsUnifiedPlan);
+     RTC_OBJC_TYPE(RTCMediaConstraints) *contraints =
+         [[RTC_OBJC_TYPE(RTCMediaConstraints) alloc]
+             initWithMandatoryConstraints:@{}
+@@ -170,7 +170,7 @@
+       peerConnection = [factory peerConnectionWithConfiguration:config
+                                                     constraints:contraints
+                                                        delegate:nil];
+-      tranceiver = [peerConnection addTransceiverOfType:RTCRtpMediaTypeAudio
++      tranceiver = [peerConnection addTransceiverOfType:RTC_OBJC_TYPE(RTCRtpMediaTypeAudio)
+                                                    init:init];
+       XCTAssertNotNil(tranceiver);
+       [peerConnection close];
+@@ -187,7 +187,7 @@
+   @autoreleasepool {
+     RTC_OBJC_TYPE(RTCConfiguration) *config =
+         [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+-    config.sdpSemantics = RTCSdpSemanticsPlanB;
++    config.sdpSemantics = RTC_OBJC_TYPE(RTCSdpSemanticsPlanB);
+     RTC_OBJC_TYPE(RTCMediaConstraints) *constraints =
+         [[RTC_OBJC_TYPE(RTCMediaConstraints) alloc]
+             initWithMandatoryConstraints:@{}
+@@ -217,7 +217,7 @@
+   @autoreleasepool {
+     RTC_OBJC_TYPE(RTCConfiguration) *config =
+         [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+-    config.sdpSemantics = RTCSdpSemanticsPlanB;
++    config.sdpSemantics = RTC_OBJC_TYPE(RTCSdpSemanticsPlanB);
+     RTC_OBJC_TYPE(RTCMediaConstraints) *constraints =
+         [[RTC_OBJC_TYPE(RTCMediaConstraints) alloc]
+             initWithMandatoryConstraints:@{}
+@@ -243,8 +243,8 @@
+                                withPeerConnection:pc2
+                                negotiationTimeout:negotiationTimeout]);
+ 
+-      XCTAssertEqual(pc1.signalingState, RTCSignalingStateStable);
+-      XCTAssertEqual(pc2.signalingState, RTCSignalingStateStable);
++      XCTAssertEqual(pc1.signalingState, RTC_OBJC_TYPE(RTCSignalingStateStable));
++      XCTAssertEqual(pc2.signalingState, RTC_OBJC_TYPE(RTCSignalingStateStable));
+ 
+       receivers1 = pc1.receivers;
+       receivers2 = pc2.receivers;
+@@ -336,7 +336,7 @@
+   @autoreleasepool {
+     RTC_OBJC_TYPE(RTCConfiguration) *config =
+         [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+-    config.sdpSemantics = RTCSdpSemanticsUnifiedPlan;
++    config.sdpSemantics = RTC_OBJC_TYPE(RTCSdpSemanticsUnifiedPlan);
+     RTC_OBJC_TYPE(RTCMediaConstraints) *constraints =
+         [[RTC_OBJC_TYPE(RTCMediaConstraints) alloc] initWithMandatoryConstraints:@{
+           RTC_CONSTANT_TYPE(RTCMediaConstraintsOfferToReceiveAudio) : RTC_CONSTANT_TYPE(RTCMediaConstraintsValueTrue)
+@@ -347,7 +347,7 @@
+     __block RTC_OBJC_TYPE(RTCPeerConnection) * pc1;
+     RTC_OBJC_TYPE(RTCSessionDescription) *rollback =
+         [[RTC_OBJC_TYPE(RTCSessionDescription) alloc]
+-            initWithType:RTCSdpTypeRollback
++            initWithType:RTC_OBJC_TYPE(RTCSdpTypeRollback)
+                      sdp:@""];
+ 
+     @autoreleasepool {
+@@ -377,7 +377,7 @@
+                    dispatch_time(DISPATCH_TIME_NOW,
+                                  (int64_t)(negotiationTimeout * NSEC_PER_SEC)));
+ 
+-               XCTAssertEqual(pc1.signalingState, RTCSignalingStateStable);
++               XCTAssertEqual(pc1.signalingState, RTC_OBJC_TYPE(RTCSignalingStateStable));
+ 
+                [pc1 close];
+                pc1 = nil;
+@@ -486,7 +486,7 @@
+     peerConnection = [factory peerConnectionWithConfiguration:config
+                                                   constraints:constraints
+                                                      delegate:nil];
+-    tranceiver = [peerConnection addTransceiverOfType:RTCRtpMediaTypeVideo
++    tranceiver = [peerConnection addTransceiverOfType:RTC_OBJC_TYPE(RTCRtpMediaTypeVideo)
+                                                  init:init];
+     XCTAssertNotNil(tranceiver);
+ 
+@@ -568,7 +568,7 @@
+     peerConnection = [factory peerConnectionWithConfiguration:config
+                                                   constraints:constraints
+                                                      delegate:nil];
+-    tranceiver = [peerConnection addTransceiverOfType:RTCRtpMediaTypeVideo
++    tranceiver = [peerConnection addTransceiverOfType:RTC_OBJC_TYPE(RTCRtpMediaTypeVideo)
+                                                  init:init];
+     XCTAssertNotNil(tranceiver);
+ 
+@@ -586,7 +586,7 @@
+                   isEqualToString:@"urn:ietf:params:rtp-hdrext:sdes:mid"]) {
+             targetExtension = extension;
+           } else {
+-            extension.direction = RTCRtpTransceiverDirectionStopped;
++            extension.direction = RTC_OBJC_TYPE(RTCRtpTransceiverDirectionStopped);
+           }
+         }];
+ 
+@@ -657,7 +657,7 @@
+     peerConnection = [factory peerConnectionWithConfiguration:config
+                                                   constraints:constraints
+                                                      delegate:nil];
+-    tranceiver = [peerConnection addTransceiverOfType:RTCRtpMediaTypeVideo
++    tranceiver = [peerConnection addTransceiverOfType:RTC_OBJC_TYPE(RTCRtpMediaTypeVideo)
+                                                  init:init];
+     XCTAssertNotNil(tranceiver);
+ 
+@@ -671,7 +671,7 @@
+             BOOL * stop) {
+           if ([extension.uri
+                   isEqualToString:@"urn:ietf:params:rtp-hdrext:sdes:mid"]) {
+-            extension.direction = RTCRtpTransceiverDirectionStopped;
++            extension.direction = RTC_OBJC_TYPE(RTCRtpTransceiverDirectionStopped);
+           }
+         }];
+ 
+--- a/sdk/objc/unittests/RTCPeerConnectionTest.mm
++++ b/sdk/objc/unittests/RTCPeerConnectionTest.mm
+@@ -40,13 +40,13 @@
+ 
+   RTC_OBJC_TYPE(RTCConfiguration) *config =
+       [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+-  config.sdpSemantics = RTCSdpSemanticsUnifiedPlan;
++  config.sdpSemantics = RTC_OBJC_TYPE(RTCSdpSemanticsUnifiedPlan);
+   config.iceServers = @[ server ];
+-  config.iceTransportPolicy = RTCIceTransportPolicyRelay;
+-  config.bundlePolicy = RTCBundlePolicyMaxBundle;
+-  config.rtcpMuxPolicy = RTCRtcpMuxPolicyNegotiate;
+-  config.tcpCandidatePolicy = RTCTcpCandidatePolicyDisabled;
+-  config.candidateNetworkPolicy = RTCCandidateNetworkPolicyLowCost;
++  config.iceTransportPolicy = RTC_OBJC_TYPE(RTCIceTransportPolicyRelay);
++  config.bundlePolicy = RTC_OBJC_TYPE(RTCBundlePolicyMaxBundle);
++  config.rtcpMuxPolicy = RTC_OBJC_TYPE(RTCRtcpMuxPolicyNegotiate);
++  config.tcpCandidatePolicy = RTC_OBJC_TYPE(RTCTcpCandidatePolicyDisabled);
++  config.candidateNetworkPolicy = RTC_OBJC_TYPE(RTCCandidateNetworkPolicyLowCost);
+   const int maxPackets = 60;
+   const int timeout = 1500;
+   const int interval = 2000;
+@@ -55,7 +55,7 @@
+   config.iceConnectionReceivingTimeout = timeout;
+   config.iceBackupCandidatePairPingInterval = interval;
+   config.continualGatheringPolicy =
+-      RTCContinualGatheringPolicyGatherContinually;
++      RTC_OBJC_TYPE(RTCContinualGatheringPolicyGatherContinually);
+   config.shouldPruneTurnPorts = YES;
+   config.activeResetSrtpParams = YES;
+   config.cryptoOptions = [[RTC_OBJC_TYPE(RTCCryptoOptions) alloc]
+@@ -129,7 +129,7 @@
+ 
+   RTC_OBJC_TYPE(RTCConfiguration) *config =
+       [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+-  config.sdpSemantics = RTCSdpSemanticsUnifiedPlan;
++  config.sdpSemantics = RTC_OBJC_TYPE(RTCSdpSemanticsUnifiedPlan);
+   config.iceServers = @[ server ];
+   RTC_OBJC_TYPE(RTCMediaConstraints) *contraints =
+       [[RTC_OBJC_TYPE(RTCMediaConstraints) alloc]
+@@ -156,7 +156,7 @@
+ 
+   RTC_OBJC_TYPE(RTCConfiguration) *config =
+       [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+-  config.sdpSemantics = RTCSdpSemanticsUnifiedPlan;
++  config.sdpSemantics = RTC_OBJC_TYPE(RTCSdpSemanticsUnifiedPlan);
+   RTC_OBJC_TYPE(RTCMediaConstraints) *contraints =
+       [[RTC_OBJC_TYPE(RTCMediaConstraints) alloc]
+           initWithMandatoryConstraints:@{}
+@@ -168,7 +168,7 @@
+ 
+   dispatch_semaphore_t negotiatedSem = dispatch_semaphore_create(0);
+   [peerConnection setRemoteDescription:[[RTC_OBJC_TYPE(RTCSessionDescription)
+-                                           alloc] initWithType:RTCSdpTypeOffer
++                                           alloc] initWithType:RTC_OBJC_TYPE(RTCSdpTypeOffer)
+                                                            sdp:@"invalid"]
+                      completionHandler:^(NSError *error) {
+                        ASSERT_NE(error, nil);
+@@ -192,7 +192,7 @@
+ 
+   RTC_OBJC_TYPE(RTCConfiguration) *config =
+       [[RTC_OBJC_TYPE(RTCConfiguration) alloc] init];
+-  config.sdpSemantics = RTCSdpSemanticsUnifiedPlan;
++  config.sdpSemantics = RTC_OBJC_TYPE(RTCSdpSemanticsUnifiedPlan);
+   RTC_OBJC_TYPE(RTCMediaConstraints) *contraints =
+       [[RTC_OBJC_TYPE(RTCMediaConstraints) alloc]
+           initWithMandatoryConstraints:@{}
+--- a/sdk/objc/unittests/RTCSessionDescriptionTest.mm
++++ b/sdk/objc/unittests/RTCSessionDescriptionTest.mm
+@@ -31,13 +31,13 @@
+ - (void)testSessionDescriptionConversion {
+   RTC_OBJC_TYPE(RTCSessionDescription) *description =
+       [[RTC_OBJC_TYPE(RTCSessionDescription) alloc]
+-          initWithType:RTCSdpTypeAnswer
++          initWithType:RTC_OBJC_TYPE(RTCSdpTypeAnswer)
+                    sdp:[self sdp]];
+ 
+   std::unique_ptr<webrtc::SessionDescriptionInterface> nativeDescription =
+       description.nativeDescription;
+ 
+-  EXPECT_EQ(RTCSdpTypeAnswer,
++  EXPECT_EQ(RTC_OBJC_TYPE(RTCSdpTypeAnswer),
+             [RTC_OBJC_TYPE(RTCSessionDescription)
+                 typeForSdpType:nativeDescription->GetType()]);
+ 
+--- a/sdk/objc/unittests/RTCTracingTest.mm
++++ b/sdk/objc/unittests/RTCTracingTest.mm
+@@ -35,8 +35,8 @@
+ 
+ - (void)testTracingTestNoInitialization {
+   NSString *filePath = [self documentsFilePathForFileName:@"webrtc-trace.txt"];
+-  EXPECT_EQ(NO, RTCStartInternalCapture(filePath));
+-  RTCStopInternalCapture();
++  EXPECT_EQ(NO, RTC_OBJC_TYPE(RTCStartInternalCapture)(filePath));
++  RTC_OBJC_TYPE(RTCStopInternalCapture)();
+ }
+ 
+ @end
+--- a/sdk/objc/unittests/RTCCallbackLogger_xctest.m
++++ b/sdk/objc/unittests/RTCCallbackLogger_xctest.m
+@@ -31,11 +31,11 @@
+ }
+ 
+ - (void)testDefaultSeverityLevel {
+-  XCTAssertEqual(self.logger.severity, RTCLoggingSeverityInfo);
++  XCTAssertEqual(self.logger.severity, RTC_OBJC_TYPE(RTCLoggingSeverityInfo));
+ }
+ 
+ - (void)testCallbackGetsCalledForAppropriateLevel {
+-  self.logger.severity = RTCLoggingSeverityWarning;
++  self.logger.severity = RTC_OBJC_TYPE(RTCLoggingSeverityWarning);
+ 
+   XCTestExpectation *callbackExpectation =
+       [self expectationWithDescription:@"callbackWarning"];
+@@ -51,15 +51,15 @@
+ }
+ 
+ - (void)testCallbackWithSeverityGetsCalledForAppropriateLevel {
+-  self.logger.severity = RTCLoggingSeverityWarning;
++  self.logger.severity = RTC_OBJC_TYPE(RTCLoggingSeverityWarning);
+ 
+   XCTestExpectation *callbackExpectation =
+       [self expectationWithDescription:@"callbackWarning"];
+ 
+   [self.logger startWithMessageAndSeverityHandler:^(
+-                   NSString *message, RTCLoggingSeverity severity) {
+-    XCTAssertTrue([message hasSuffix:@"Horrible error\n"]);
+-    XCTAssertEqual(severity, RTCLoggingSeverityError);
++                   NSString *message, RTC_OBJC_TYPE(RTCLoggingSeverity) severity) {
++    XCTAssertTrue([message hasSuffix:@"Horrible error\n"]);
++    XCTAssertEqual(severity, RTC_OBJC_TYPE(RTCLoggingSeverityError));
+     [callbackExpectation fulfill];
+   }];
+ 
+@@ -69,7 +69,7 @@
+ }
+ 
+ - (void)testCallbackDoesNotGetCalledForOtherLevels {
+-  self.logger.severity = RTCLoggingSeverityError;
++  self.logger.severity = RTC_OBJC_TYPE(RTCLoggingSeverityError);
+ 
+   XCTestExpectation *callbackExpectation =
+       [self expectationWithDescription:@"callbackError"];
+@@ -87,15 +87,15 @@
+ }
+ 
+ - (void)testCallbackWithSeverityDoesNotGetCalledForOtherLevels {
+-  self.logger.severity = RTCLoggingSeverityError;
++  self.logger.severity = RTC_OBJC_TYPE(RTCLoggingSeverityError);
+ 
+   XCTestExpectation *callbackExpectation =
+       [self expectationWithDescription:@"callbackError"];
+ 
+   [self.logger startWithMessageAndSeverityHandler:^(
+-                   NSString *message, RTCLoggingSeverity severity) {
+-    XCTAssertTrue([message hasSuffix:@"Horrible error\n"]);
+-    XCTAssertEqual(severity, RTCLoggingSeverityError);
++                   NSString *message, RTC_OBJC_TYPE(RTCLoggingSeverity) severity) {
++    XCTAssertTrue([message hasSuffix:@"Horrible error\n"]);
++    XCTAssertEqual(severity, RTC_OBJC_TYPE(RTCLoggingSeverityError));
+     [callbackExpectation fulfill];
+   }];
+ 
+@@ -107,7 +107,7 @@
+ }
+ 
+ - (void)testCallbackDoesNotgetCalledForSeverityNone {
+-  self.logger.severity = RTCLoggingSeverityNone;
++  self.logger.severity = RTC_OBJC_TYPE(RTCLoggingSeverityNone);
+ 
+   XCTestExpectation *callbackExpectation =
+       [self expectationWithDescription:@"unexpectedCallback"];
+@@ -128,13 +128,13 @@
+ }
+ 
+ - (void)testCallbackWithSeverityDoesNotgetCalledForSeverityNone {
+-  self.logger.severity = RTCLoggingSeverityNone;
++  self.logger.severity = RTC_OBJC_TYPE(RTCLoggingSeverityNone);
+ 
+   XCTestExpectation *callbackExpectation =
+       [self expectationWithDescription:@"unexpectedCallback"];
+ 
+   [self.logger startWithMessageAndSeverityHandler:^(
+-                   NSString *message, RTCLoggingSeverity severity) {
++                   NSString *message, RTC_OBJC_TYPE(RTCLoggingSeverity) severity) {
+     [callbackExpectation fulfill];
+     XCTAssertTrue(false);
+   }];
+@@ -184,7 +184,7 @@
+       [self expectationWithDescription:@"stopped"];
+ 
+   [self.logger startWithMessageAndSeverityHandler:^(
+-                   NSString *message, RTCLoggingSeverity loggingServerity) {
++                   NSString *message, RTC_OBJC_TYPE(RTCLoggingSeverity) loggingServerity) {
+     [callbackExpectation fulfill];
+   }];
+ 
+@@ -221,7 +221,7 @@
+       [self expectationWithDescription:@"destroyed"];
+ 
+   [self.logger startWithMessageAndSeverityHandler:^(
+-                   NSString *message, RTCLoggingSeverity loggingServerity) {
++                   NSString *message, RTC_OBJC_TYPE(RTCLoggingSeverity) loggingServerity) {
+     [callbackExpectation fulfill];
+   }];
+ 
+@@ -236,15 +236,15 @@
+ }
+ 
+ - (void)testCallbackWithSeverityLoggerCannotStartTwice {
+-  self.logger.severity = RTCLoggingSeverityWarning;
++  self.logger.severity = RTC_OBJC_TYPE(RTCLoggingSeverityWarning);
+ 
+   XCTestExpectation *callbackExpectation =
+       [self expectationWithDescription:@"callbackWarning"];
+ 
+   [self.logger startWithMessageAndSeverityHandler:^(
+-                   NSString *message, RTCLoggingSeverity loggingServerity) {
+-    XCTAssertTrue([message hasSuffix:@"Horrible error\n"]);
+-    XCTAssertEqual(loggingServerity, RTCLoggingSeverityError);
++                   NSString *message, RTC_OBJC_TYPE(RTCLoggingSeverity) loggingServerity) {
++    XCTAssertTrue([message hasSuffix:@"Horrible error\n"]);
++    XCTAssertEqual(loggingServerity, RTC_OBJC_TYPE(RTCLoggingSeverityError));
+     [callbackExpectation fulfill];
+   }];
+ 

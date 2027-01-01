@@ -148,7 +148,7 @@ assert.match(
 );
 assert.match(
   proximitySource,
-  /<VoiceActivityBridge[^>]*enabled=\{!muted\}[\s\S]*<ProximityPeerRoom[^>]*muted=\{manuallyMuted\}/,
+  /<VoiceActivityBridge[^>]*enabled=\{connect && !muted\}[\s\S]*<ProximityPeerRoom[^>]*muted=\{manuallyMuted\}/,
   'Native public proximity mute must fail closed by disabling VOX transmission in every authorised pair room',
 );
 assert.match(
@@ -173,7 +173,7 @@ assert.match(
 );
 assert.match(
   proximitySource,
-  /<VoiceActivityBridge[^>]*onError=\{onVoiceFailure\}[\s\S]*const handleVoiceFailure = React\.useCallback\(\(message: string\) => \{\s*setAudioSessionError\(message[\s\S]*onVoiceFailure=\{handleVoiceFailure\}/,
+  /<VoiceActivityBridge[^>]*onError=\{runtimeFailure\}[\s\S]*const handleVoiceFailure = React\.useCallback\(\(peerId: string, token: string, message: string\) => \{\s*if \(activeRoomTokens\.current\.get\(peerId\) !== token\) return;\s*setAudioSessionError\(message[\s\S]*onVoiceFailure=\{handleVoiceFailure\}/,
   'Native VOX microphone failures must use the audio recovery path instead of masquerading as a peer-room transport failure',
 );
 assert.match(
@@ -203,7 +203,7 @@ assert.match(
 );
 assert.match(
   proximitySource,
-  /onRemoteSpeaking\(peerId, ids\.includes\(peerId\)\)[\s\S]*<ActiveSpeakerBridge[^>]*onSpeakerIdsChange=\{remoteSpeaking\}/,
+  /onRemoteSpeaking\(peerId, token, ids\.includes\(peerId\)\)[\s\S]*<ActiveSpeakerBridge[^>]*onSpeakerIdsChange=\{remoteSpeaking\}/,
   'Native proximity voice must surface which authorised nearby peer is actively speaking',
 );
 assert.match(

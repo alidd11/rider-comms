@@ -28,6 +28,8 @@ export function log(level: LogLevel, event: string, fields: Record<string, unkno
   else console.log(line);
 }
 
-export function errorFields(error: unknown): { message: string; stack?: string } {
-  return error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) };
+/** Fixed labels only. Arbitrary Error.message, names and stacks can contain
+ * account identifiers, credentials, provider payloads or message text. */
+export function errorFields(error: unknown): { message: string } {
+  return { message: error instanceof Error ? 'Operation failed' : 'Unexpected failure' };
 }

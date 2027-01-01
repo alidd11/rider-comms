@@ -8,6 +8,7 @@
  *
  * It makes no network requests and contains no production road geometries.
  */
+import { parseCalendarDay as parseDay } from './calendarDay.ts';
 import { findEnglishTollInfrastructure } from './ukTollInfrastructure.ts';
 
 export type MatchedRoadSource = 'reviewed_graph' | 'osm_tag_only' | 'gps_geometry_only';
@@ -78,13 +79,6 @@ const validId = (value: unknown): value is string =>
   typeof value === 'string' && ID.test(value);
 const validSha = (value: unknown): value is string =>
   typeof value === 'string' && SHA256.test(value);
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-function parseDay(value: unknown): number | null {
-  if (typeof value !== 'string' || !DAY.test(value)) return null;
-  const ms = Date.parse(value + 'T00:00:00Z');
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value
-    ? ms / 86400000 : null;
-}
 function validHttps(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   try {

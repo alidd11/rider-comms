@@ -1,6 +1,6 @@
 import { noteProviderError, noteProviderOk } from './providerHealth.ts';
 import sharp from 'sharp';
-import { log } from './log.ts';
+import { errorFields, log } from './log.ts';
 
 /**
  * Rider Social's unsafe-content check: every photo, and a Reel's poster plus
@@ -75,7 +75,7 @@ export function googleSafeSearchScanner(apiKey: string, fetchImpl: FetchLike = (
         body: JSON.stringify({ requests }),
       });
     } catch (error) {
-      log('warn', 'media_scan_failed', { message: error instanceof Error ? error.message : String(error) });
+      log('warn', 'media_scan_failed', errorFields(error));
       noteProviderError('google_vision', 'No answer from Google');
       throw new MediaScanUnavailableError();
     }
@@ -86,11 +86,12 @@ export function googleSafeSearchScanner(apiKey: string, fetchImpl: FetchLike = (
       body = {};
     }
     if (!response.ok) {
-      noteProviderError('google_vision', [response.status, body.error?.status, body.error?.message?.slice(0, 200)].filter(Boolean).join(' · '));
+      const known = ['PERMISSION_DENIED', 'INVALID_ARGUMENT', 'RESOURCE_EXHAUSTED', 'UNAUTHENTICATED', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'INTERNAL', 'NOT_FOUND'];
+      const status = typeof body.error?.status === 'string' && known.includes(body.error.status) ? body.error.status : undefined;
+      noteProviderError('google_vision', [response.status, status].filter(Boolean).join(' · '));
       log('warn', 'media_scan_refused', {
         httpStatus: response.status,
-        googleStatus: typeof body.error?.status === 'string' ? body.error.status : undefined,
-        googleMessage: typeof body.error?.message === 'string' ? body.error.message.slice(0, 400) : undefined,
+        googleStatus: status,
       });
       throw new MediaScanUnavailableError();
     }

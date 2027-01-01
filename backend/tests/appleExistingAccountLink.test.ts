@@ -81,6 +81,15 @@ test('existing rider links only from fresh password session and keeps account id
     assert.equal(appleLogin.riderId, a.riderId);
     assert.equal((await pool.query('SELECT email FROM users WHERE id=$1', [a.riderId])).rows[0].email, email);
     assert.equal((await post(appleLogin.token, challenge)).status, 403);
+    const fresh = await post(appleLogin.token, '/auth/apple/step-up/challenge');
+    assert.equal(fresh.status, 200);
+    const freshProof = await fresh.json() as { challengeId: string; nonce: string };
+    const confirmation = await post(appleLogin.token, '/auth/apple/step-up/complete', {
+      challengeId: freshProof.challengeId, identityToken: freshProof.nonce, authorizationCode: 'fixture-apple-subject',
+    });
+    assert.equal(confirmation.status, 200);
+    assert.deepEqual(await confirmation.json(), { reauthenticated: true });
+    assert.equal(confirmation.headers.get('cache-control'), 'no-store');
     await pool.query("UPDATE account_sessions SET reauthenticated_at = now() - interval '6 minutes' WHERE token_hash = $1", [sessionTokenHash(b.token)]);
     assert.equal((await post(b.token, challenge)).status, 403);
     assert.equal((await post(b.token, reauth, { password })).status, 200);

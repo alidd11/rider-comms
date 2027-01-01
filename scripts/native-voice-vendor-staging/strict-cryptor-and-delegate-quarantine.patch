@@ -1,0 +1,566 @@
+diff -ruN strict-base/api/crypto/BUILD.gn strict-patched/api/crypto/BUILD.gn
+--- strict-base/api/crypto/BUILD.gn	2026-12-29 12:09:02.091287199 +0000
++++ strict-patched/api/crypto/BUILD.gn	2026-12-29 12:10:19.649997094 +0000
+@@ -96,6 +96,7 @@
+     deps = [
+       ":crypto",
+       ":frame_crypto_transformer",
++      "..:mock_transformable_audio_frame",
+       "//testing/gtest",
+       "../../test:test_support",
+     ]
+diff -ruN strict-base/api/crypto/frame_crypto_transformer.cc strict-patched/api/crypto/frame_crypto_transformer.cc
+--- strict-base/api/crypto/frame_crypto_transformer.cc	2026-12-29 12:09:02.045941908 +0000
++++ strict-patched/api/crypto/frame_crypto_transformer.cc	2026-12-29 12:09:31.603361292 +0000
+@@ -397,12 +397,15 @@
+     const std::string participant_id,
+     MediaType type,
+     Algorithm algorithm,
+-    webrtc::scoped_refptr<KeyProvider> key_provider)
++    webrtc::scoped_refptr<KeyProvider> key_provider,
++    std::optional<uint8_t> strict_audio_key_index)
+     : signaling_thread_(signaling_thread),
+       thread_(webrtc::Thread::Create()),
+       participant_id_(participant_id),
+       type_(type),
+       algorithm_(algorithm),
++      strict_audio_key_index_(strict_audio_key_index),
++      key_index_(strict_audio_key_index.value_or(0)),
+       key_provider_(key_provider) {
+   RTC_DCHECK(key_provider_ != nullptr);
+   thread_->SetName("FrameCryptorTransformer", this);
+@@ -415,6 +418,12 @@
+ 
+ void FrameCryptorTransformer::Transform(
+     std::unique_ptr<webrtc::TransformableFrameInterface> frame) {
++  if (strict_audio_key_index_ &&
++      (!frame || !enabled() || type_ != MediaType::kAudioFrame ||
++       algorithm_ != Algorithm::kAesGcm || participant_id_.empty() ||
++       !key_provider_ || key_provider_->options().shared_key)) {
++    return;
++  }
+   webrtc::MutexLock lock(&sink_mutex_);
+   if (sink_callback_ == nullptr && sink_callbacks_.size() == 0) {
+     RTC_LOG(LS_WARNING)
+@@ -469,6 +478,13 @@
+   }
+ 
+   webrtc::ArrayView<const uint8_t> data_in = frame->GetData();
++  if (strict_audio_key_index_ &&
++      (!enabled_cryption || type_ != MediaType::kAudioFrame ||
++       algorithm_ != Algorithm::kAesGcm || key_provider_->options().shared_key ||
++       data_in.size() <= 1 ||
++       data_in.size() > 65536)) {
++    return;
++  }
+   if (data_in.size() == 0) {
+     RTC_LOG(LS_VERBOSE)
+         << "FrameCryptorTransformer::encryptFrame() empty frame";
+@@ -486,9 +502,10 @@
+     return;
+   }
+ 
+-  auto key_handler = key_provider_->options().shared_key
+-                         ? key_provider_->GetSharedKey(participant_id_)
+-                         : key_provider_->GetKey(participant_id_);
++  auto key_handler =
++      !strict_audio_key_index_ && key_provider_->options().shared_key
++          ? key_provider_->GetSharedKey(participant_id_)
++          : key_provider_->GetKey(participant_id_);
+ 
+   if (key_handler == nullptr || key_handler->GetKeySet(key_index_) == nullptr) {
+     RTC_LOG(LS_INFO) << "FrameCryptorTransformer::encryptFrame() no keys, or "
+@@ -556,6 +573,9 @@
+       last_enc_error_ = FrameCryptionState::kOk;
+       onFrameCryptionStateChanged(last_enc_error_);
+     }
++    if (strict_audio_key_index_ && !enabled()) {
++      return;
++    }
+     sink_callback->OnTransformedFrame(std::move(frame));
+   } else {
+     if (last_enc_error_ != FrameCryptionState::kEncryptionFailed) {
+@@ -592,6 +612,13 @@
+   }
+ 
+   webrtc::ArrayView<const uint8_t> data_in = frame->GetData();
++  if (strict_audio_key_index_ &&
++      (!enabled_cryption || type_ != MediaType::kAudioFrame ||
++       algorithm_ != Algorithm::kAesGcm || key_provider_->options().shared_key ||
++       data_in.size() <= 31 ||
++       data_in.size() > 65566)) {
++    return;
++  }
+ 
+   if (data_in.size() == 0) {
+     RTC_LOG(LS_VERBOSE)
+@@ -611,7 +638,10 @@
+     return;
+   }
+ 
+-  auto uncrypted_magic_bytes = key_provider_->options().uncrypted_magic_bytes;
++  // Strict audio never reads the configurable cleartext exception.
++  auto uncrypted_magic_bytes =
++      strict_audio_key_index_ ? std::vector<uint8_t>()
++                              : key_provider_->options().uncrypted_magic_bytes;
+   if (uncrypted_magic_bytes.size() > 0 &&
+       data_in.size() >= uncrypted_magic_bytes.size()) {
+     auto tmp = data_in.subview(data_in.size() - (uncrypted_magic_bytes.size()),
+@@ -658,6 +688,9 @@
+   frame_trailer[1] = data_in[data_in.size() - 1];
+   uint8_t ivLength = frame_trailer[0];
+   uint8_t key_index = frame_trailer[1];
++  if (strict_audio_key_index_ && key_index != *strict_audio_key_index_) {
++    return;  // No old-epoch fallback or packet-selected epoch.
++  }
+ 
+   if (ivLength != getIvSize()) {
+     RTC_LOG(LS_WARNING) << "FrameCryptorTransformer::decryptFrame() ivLength["
+@@ -670,9 +703,10 @@
+     return;
+   }
+ 
+-  auto key_handler = key_provider_->options().shared_key
+-                         ? key_provider_->GetSharedKey(participant_id_)
+-                         : key_provider_->GetKey(participant_id_);
++  auto key_handler =
++      !strict_audio_key_index_ && key_provider_->options().shared_key
++          ? key_provider_->GetSharedKey(participant_id_)
++          : key_provider_->GetKey(participant_id_);
+ 
+   if (0 > key_index || key_index >= key_provider_->options().key_ring_size ||
+       key_handler == nullptr || key_handler->GetKeySet(key_index) == nullptr) {
+@@ -737,7 +771,8 @@
+     RTC_LOG(LS_WARNING) << "FrameCryptorTransformer::decryptFrame() failed";
+     webrtc::scoped_refptr<ParticipantKeyHandler::KeySet> ratcheted_key_set;
+     auto currentKeyMaterial = key_set->material;
+-    if (key_provider_->options().ratchet_window_size > 0) {
++    if (!strict_audio_key_index_ &&
++        key_provider_->options().ratchet_window_size > 0) {
+       while (ratchet_count < key_provider_->options().ratchet_window_size) {
+         ratchet_count++;
+ 
+@@ -802,6 +837,9 @@
+     last_dec_error_ = FrameCryptionState::kOk;
+     onFrameCryptionStateChanged(last_dec_error_);
+   }
++  if (strict_audio_key_index_ && !enabled()) {
++    return;
++  }
+   sink_callback->OnTransformedFrame(std::move(frame));
+ }
+ 
+diff -ruN strict-base/api/crypto/frame_crypto_transformer.h strict-patched/api/crypto/frame_crypto_transformer.h
+--- strict-base/api/crypto/frame_crypto_transformer.h	2026-12-29 12:09:02.058127270 +0000
++++ strict-patched/api/crypto/frame_crypto_transformer.h	2026-12-29 12:09:02.315860256 +0000
+@@ -17,6 +17,7 @@
+ #ifndef WEBRTC_FRAME_CRYPTOR_TRANSFORMER_H_
+ #define WEBRTC_FRAME_CRYPTOR_TRANSFORMER_H_
+ 
++#include <optional>
+ #include <unordered_map>
+ 
+ #include "api/frame_transformer_interface.h"
+@@ -409,7 +410,10 @@
+       const std::string participant_id,
+       MediaType type,
+       Algorithm algorithm,
+-      webrtc::scoped_refptr<KeyProvider> key_provider);
++      webrtc::scoped_refptr<KeyProvider> key_provider,
++      // Opt-in native strict audio cryptor, fixed to this epoch's key slot.
++      // Not media authority: the quarantined channel remains CLOSED.
++      std::optional<uint8_t> strict_audio_key_index = std::nullopt);
+   ~FrameCryptorTransformer();
+   virtual void RegisterFrameCryptorTransformerObserver(
+       webrtc::scoped_refptr<FrameCryptorTransformerObserver> observer) {
+@@ -424,6 +428,9 @@
+ 
+   virtual void SetKeyIndex(int index) {
+     webrtc::MutexLock lock(&mutex_);
++    if (strict_audio_key_index_) {
++      return;  // Private key slot is immutable; new epoch requires new cryptor.
++    }
+     key_index_ = index;
+   }
+ 
+@@ -483,6 +490,7 @@
+   bool enabled_cryption_ RTC_GUARDED_BY(mutex_) = false;
+   MediaType type_;
+   Algorithm algorithm_;
++  const std::optional<uint8_t> strict_audio_key_index_;
+   webrtc::scoped_refptr<webrtc::TransformedFrameCallback> sink_callback_;
+   std::map<uint32_t, webrtc::scoped_refptr<webrtc::TransformedFrameCallback>>
+       sink_callbacks_;
+diff -ruN strict-base/api/crypto/frame_crypto_transformer_unittest.cc strict-patched/api/crypto/frame_crypto_transformer_unittest.cc
+--- strict-base/api/crypto/frame_crypto_transformer_unittest.cc	2026-12-29 12:09:02.073942667 +0000
++++ strict-patched/api/crypto/frame_crypto_transformer_unittest.cc	2026-12-29 12:10:19.649588737 +0000
+@@ -1,16 +1,127 @@
+ #include "api/crypto/frame_crypto_transformer.h"
+ 
+ #include <chrono>
++#include <condition_variable>
++#include <mutex>
++#include <vector>
+ #include <memory>
+ #include <string>
+ #include <thread>
+ 
++#include "api/test/mock_transformable_audio_frame.h"
+ #include "rtc_base/logging.h"
+ #include "test/gmock.h"
+ #include "test/gtest.h"
+ 
+ namespace webrtc {
+ 
++namespace {
++using Direction = TransformableFrameInterface::Direction;
++
++std::unique_ptr<TransformableFrameInterface> StrictTestAudioFrame(
++    Direction direction, std::vector<uint8_t> bytes) {
++  auto frame =
++      std::make_unique<testing::NiceMock<MockTransformableAudioFrame>>();
++  auto storage = std::make_shared<std::vector<uint8_t>>(std::move(bytes));
++  ON_CALL(*frame, GetDirection).WillByDefault(testing::Return(direction));
++  ON_CALL(*frame, GetSsrc).WillByDefault(testing::Return(111u));
++  ON_CALL(*frame, GetTimestamp).WillByDefault(testing::Return(222u));
++  ON_CALL(*frame, GetData).WillByDefault([storage] {
++    return ArrayView<const uint8_t>(storage->data(), storage->size());
++  });
++  ON_CALL(*frame, SetData).WillByDefault(
++      [storage](ArrayView<const uint8_t> data) {
++        storage->assign(data.begin(), data.end());
++      });
++  return frame;
++}
++
++class StrictTestSink : public TransformedFrameCallback {
++ public:
++  void OnTransformedFrame(
++      std::unique_ptr<TransformableFrameInterface> frame) override {
++    std::lock_guard<std::mutex> lock(mutex_);
++    auto data = frame->GetData();
++    frames_.emplace_back(data.begin(), data.end());
++    ready_.notify_all();
++  }
++
++  std::vector<std::vector<uint8_t>> WaitForFrame() {
++    std::unique_lock<std::mutex> lock(mutex_);
++    ready_.wait_for(lock, std::chrono::seconds(3),
++                    [this] { return !frames_.empty(); });
++    return frames_;
++  }
++
++ private:
++  std::mutex mutex_;
++  std::condition_variable ready_;
++  std::vector<std::vector<uint8_t>> frames_;
++};
++}  // namespace
++
++TEST(FrameCryptor, StrictAudioRejectsDisabledClearMagicAndWrongEpoch) {
++  AutoThread main_thread;
++  KeyProviderOptions options;
++  options.ratchet_salt = {0, 1, 2, 3, 4, 5, 6, 7};
++  // Compatibility settings deliberately permissive: strict ignores them.
++  options.uncrypted_magic_bytes = {0xee, 0xf1};
++  options.discard_frame_when_cryptor_not_ready = false;
++  options.ratchet_window_size = 4;
++  auto provider = make_ref_counted<DefaultKeyProviderImpl>(options);
++  ASSERT_TRUE(provider->SetKey("strict-peer", 7, std::vector<uint8_t>(16, 8)));
++  ASSERT_TRUE(provider->SetKey("strict-peer", 8, std::vector<uint8_t>(16, 9)));
++
++  auto sender = make_ref_counted<FrameCryptorTransformer>(
++      Thread::Current(), "strict-peer",
++      FrameCryptorTransformer::MediaType::kAudioFrame,
++      FrameCryptorTransformer::Algorithm::kAesGcm, provider, 7);
++  auto receiver = make_ref_counted<FrameCryptorTransformer>(
++      Thread::Current(), "strict-peer",
++      FrameCryptorTransformer::MediaType::kAudioFrame,
++      FrameCryptorTransformer::Algorithm::kAesGcm, provider, 7);
++  auto sender_sink = make_ref_counted<StrictTestSink>();
++  auto receiver_sink = make_ref_counted<StrictTestSink>();
++  FrameTransformerInterface* sender_api = sender.get();
++  FrameTransformerInterface* receiver_api = receiver.get();
++  sender_api->RegisterTransformedFrameCallback(sender_sink);
++  receiver_api->RegisterTransformedFrameCallback(receiver_sink);
++
++  const std::vector<uint8_t> audio = {1, 2, 3, 4, 5};
++  sender->SetKeyIndex(8);
++  EXPECT_EQ(sender->key_index(), 7);
++  // Transforms are queued internally: positive sentinels behind rejected
++  // inputs establish that the earlier input was actually processed/dropped.
++  sender_api->Transform(StrictTestAudioFrame(Direction::kSender, audio));
++  sender->SetEnabled(true);
++  sender_api->Transform(StrictTestAudioFrame(Direction::kSender, audio));
++  auto encrypted = sender_sink->WaitForFrame();
++  ASSERT_EQ(encrypted.size(), 1u);
++  ASSERT_EQ(encrypted[0].size(), audio.size() + 30);
++  EXPECT_NE(encrypted[0], audio);
++
++  receiver_api->Transform(
++      StrictTestAudioFrame(Direction::kReceiver, encrypted[0]));
++  receiver->SetEnabled(true);
++  // Long enough to reach the original magic exception; raw data must not
++  // be emitted despite the configured clear trailer.
++  std::vector<uint8_t> clear(40, 0x42);
++  clear[38] = 0xee;
++  clear[39] = 0xf1;
++  receiver_api->Transform(StrictTestAudioFrame(Direction::kReceiver, clear));
++  auto wrong_epoch = encrypted[0];
++  wrong_epoch.back() = 8;
++  receiver_api->Transform(
++      StrictTestAudioFrame(Direction::kReceiver, wrong_epoch));
++  receiver_api->Transform(
++      StrictTestAudioFrame(Direction::kReceiver, encrypted[0]));
++  auto decrypted = receiver_sink->WaitForFrame();
++  ASSERT_EQ(decrypted.size(), 1u);
++  EXPECT_EQ(decrypted[0], audio);
++  sender_api->UnregisterTransformedFrameCallback();
++  receiver_api->UnregisterTransformedFrameCallback();
++}
++
+ TEST(FrameCryptor, CopiesExplicitDiscardWhenNotReady) {
+   KeyProviderOptions permissive;
+   EXPECT_FALSE(permissive.discard_frame_when_cryptor_not_ready);
+diff -ruN strict-base/audio/channel_receive.cc strict-patched/audio/channel_receive.cc
+--- strict-base/audio/channel_receive.cc	2026-12-29 12:09:02.120807662 +0000
++++ strict-patched/audio/channel_receive.cc	2026-12-29 12:09:14.132753227 +0000
+@@ -406,7 +406,7 @@
+   frame_transformer_delegate_ =
+       make_ref_counted<ChannelReceiveFrameTransformerDelegate>(
+           std::move(receive_audio_callback), std::move(frame_transformer),
+-          worker_thread_);
++          worker_thread_, crypto_options_.strict_audio_quarantine);
+   frame_transformer_delegate_->Init();
+ }
+ 
+diff -ruN strict-base/audio/channel_receive_frame_transformer_delegate.cc strict-patched/audio/channel_receive_frame_transformer_delegate.cc
+--- strict-base/audio/channel_receive_frame_transformer_delegate.cc	2026-12-29 12:09:02.199812096 +0000
++++ strict-patched/audio/channel_receive_frame_transformer_delegate.cc	2026-12-29 12:09:14.132589690 +0000
+@@ -140,10 +140,12 @@
+ ChannelReceiveFrameTransformerDelegate::ChannelReceiveFrameTransformerDelegate(
+     ReceiveFrameCallback receive_frame_callback,
+     scoped_refptr<FrameTransformerInterface> frame_transformer,
+-    TaskQueueBase* channel_receive_thread)
++    TaskQueueBase* channel_receive_thread,
++    bool strict_audio_quarantine)
+     : receive_frame_callback_(receive_frame_callback),
+       frame_transformer_(std::move(frame_transformer)),
+-      channel_receive_thread_(channel_receive_thread) {}
++      channel_receive_thread_(channel_receive_thread),
++      strict_audio_quarantine_(strict_audio_quarantine) {}
+ 
+ void ChannelReceiveFrameTransformerDelegate::Init() {
+   RTC_DCHECK_RUN_ON(&sequence_checker_);
+@@ -164,6 +166,9 @@
+     uint32_t ssrc,
+     const std::string& codec_mime_type,
+     Timestamp receive_time) {
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   RTC_DCHECK_RUN_ON(&sequence_checker_);
+   if (short_circuit_) {
+     receive_frame_callback_(packet, header, receive_time);
+@@ -176,6 +181,9 @@
+ 
+ void ChannelReceiveFrameTransformerDelegate::OnTransformedFrame(
+     std::unique_ptr<TransformableFrameInterface> frame) {
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   scoped_refptr<ChannelReceiveFrameTransformerDelegate> delegate(this);
+   channel_receive_thread_->PostTask(
+       [delegate = std::move(delegate), frame = std::move(frame)]() mutable {
+@@ -184,6 +192,9 @@
+ }
+ 
+ void ChannelReceiveFrameTransformerDelegate::StartShortCircuiting() {
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   scoped_refptr<ChannelReceiveFrameTransformerDelegate> delegate(this);
+   channel_receive_thread_->PostTask([delegate = std::move(delegate)]() mutable {
+     RTC_DCHECK_RUN_ON(&delegate->sequence_checker_);
+@@ -193,6 +204,9 @@
+ 
+ void ChannelReceiveFrameTransformerDelegate::ReceiveFrame(
+     std::unique_ptr<TransformableFrameInterface> frame) const {
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   RTC_DCHECK_RUN_ON(&sequence_checker_);
+   if (!receive_frame_callback_)
+     return;
+diff -ruN strict-base/audio/channel_receive_frame_transformer_delegate.h strict-patched/audio/channel_receive_frame_transformer_delegate.h
+--- strict-base/audio/channel_receive_frame_transformer_delegate.h	2026-12-29 12:09:02.219101798 +0000
++++ strict-patched/audio/channel_receive_frame_transformer_delegate.h	2026-12-29 12:09:14.126961852 +0000
+@@ -40,7 +40,8 @@
+   ChannelReceiveFrameTransformerDelegate(
+       ReceiveFrameCallback receive_frame_callback,
+       scoped_refptr<FrameTransformerInterface> frame_transformer,
+-      TaskQueueBase* channel_receive_thread);
++      TaskQueueBase* channel_receive_thread,
++      bool strict_audio_quarantine = false);
+ 
+   // Registers `this` as callback for `frame_transformer_`, to get the
+   // transformed frames.
+@@ -82,6 +83,7 @@
+   scoped_refptr<FrameTransformerInterface> frame_transformer_
+       RTC_GUARDED_BY(sequence_checker_);
+   TaskQueueBase* const channel_receive_thread_;
++  const bool strict_audio_quarantine_;
+   bool short_circuit_ RTC_GUARDED_BY(sequence_checker_) = false;
+ };
+ 
+diff -ruN strict-base/audio/channel_receive_frame_transformer_delegate_unittest.cc strict-patched/audio/channel_receive_frame_transformer_delegate_unittest.cc
+--- strict-base/audio/channel_receive_frame_transformer_delegate_unittest.cc	2026-12-29 12:09:02.231394834 +0000
++++ strict-patched/audio/channel_receive_frame_transformer_delegate_unittest.cc	2026-12-29 12:09:31.655779576 +0000
+@@ -168,6 +168,28 @@
+ }
+ 
+ TEST(ChannelReceiveFrameTransformerDelegateTest,
++     QuarantineRejectsShortCircuitAndUnprovenCompletions) {
++  AutoThread main_thread;
++  scoped_refptr<MockFrameTransformer> transformer =
++      make_ref_counted<NiceMock<MockFrameTransformer>>();
++  MockChannelReceive channel;
++  auto delegate = make_ref_counted<ChannelReceiveFrameTransformerDelegate>(
++      channel.callback(), transformer, Thread::Current(),
++      /*strict_audio_quarantine=*/true);
++  EXPECT_CALL(*transformer, Transform).Times(0);
++  EXPECT_CALL(channel, ReceiveFrame).Times(0);
++  delegate->StartShortCircuiting();
++  ThreadManager::ProcessAllMessageQueuesForTesting();
++  const uint8_t data[] = {1, 2, 3, 4};
++  RTPHeader header;
++  delegate->Transform(ArrayView<const uint8_t>(data, sizeof(data)), header,
++                      1111, "audio/opus", kFakeReceiveTimestamp);
++  delegate->OnTransformedFrame(
++      std::make_unique<MockTransformableAudioFrame>());
++  ThreadManager::ProcessAllMessageQueuesForTesting();
++}
++
++TEST(ChannelReceiveFrameTransformerDelegateTest,
+      ShortCircuitingSkipsTransform) {
+   AutoThread main_thread;
+   scoped_refptr<MockFrameTransformer> mock_frame_transformer =
+diff -ruN strict-base/audio/channel_send.cc strict-patched/audio/channel_send.cc
+--- strict-base/audio/channel_send.cc	2026-12-29 12:09:02.102022161 +0000
++++ strict-patched/audio/channel_send.cc	2026-12-29 12:09:14.125695160 +0000
+@@ -1003,7 +1003,7 @@
+   frame_transformer_delegate_ =
+       make_ref_counted<ChannelSendFrameTransformerDelegate>(
+           std::move(send_audio_callback), std::move(frame_transformer),
+-          encoder_queue_.get());
++          encoder_queue_.get(), crypto_options_.strict_audio_quarantine);
+   frame_transformer_delegate_->Init();
+ }
+ 
+diff -ruN strict-base/audio/channel_send_frame_transformer_delegate.cc strict-patched/audio/channel_send_frame_transformer_delegate.cc
+--- strict-base/audio/channel_send_frame_transformer_delegate.cc	2026-12-29 12:09:02.133944293 +0000
++++ strict-patched/audio/channel_send_frame_transformer_delegate.cc	2026-12-29 12:09:14.125353975 +0000
+@@ -171,10 +171,12 @@
+ ChannelSendFrameTransformerDelegate::ChannelSendFrameTransformerDelegate(
+     SendFrameCallback send_frame_callback,
+     scoped_refptr<FrameTransformerInterface> frame_transformer,
+-    TaskQueueBase* encoder_queue)
++    TaskQueueBase* encoder_queue,
++    bool strict_audio_quarantine)
+     : send_frame_callback_(send_frame_callback),
+       frame_transformer_(std::move(frame_transformer)),
+-      encoder_queue_(encoder_queue) {}
++      encoder_queue_(encoder_queue),
++      strict_audio_quarantine_(strict_audio_quarantine) {}
+ 
+ void ChannelSendFrameTransformerDelegate::Init() {
+   frame_transformer_->RegisterTransformedFrameCallback(
+@@ -200,6 +202,9 @@
+     const std::string& codec_mime_type,
+     std::optional<uint8_t> audio_level_dbov,
+     const std::vector<uint32_t>& csrcs) {
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   {
+     MutexLock lock(&send_lock_);
+     if (short_circuit_) {
+@@ -219,6 +224,9 @@
+ 
+ void ChannelSendFrameTransformerDelegate::OnTransformedFrame(
+     std::unique_ptr<TransformableFrameInterface> frame) {
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   MutexLock lock(&send_lock_);
+   if (!send_frame_callback_)
+     return;
+@@ -230,12 +238,18 @@
+ }
+ 
+ void ChannelSendFrameTransformerDelegate::StartShortCircuiting() {
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   MutexLock lock(&send_lock_);
+   short_circuit_ = true;
+ }
+ 
+ void ChannelSendFrameTransformerDelegate::SendFrame(
+     std::unique_ptr<TransformableFrameInterface> frame) const {
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   MutexLock lock(&send_lock_);
+   RTC_DCHECK_RUN_ON(encoder_queue_);
+   if (!send_frame_callback_)
+diff -ruN strict-base/audio/channel_send_frame_transformer_delegate.h strict-patched/audio/channel_send_frame_transformer_delegate.h
+--- strict-base/audio/channel_send_frame_transformer_delegate.h	2026-12-29 12:09:02.153511061 +0000
++++ strict-patched/audio/channel_send_frame_transformer_delegate.h	2026-12-29 12:09:14.122082360 +0000
+@@ -47,7 +47,8 @@
+   ChannelSendFrameTransformerDelegate(
+       SendFrameCallback send_frame_callback,
+       scoped_refptr<FrameTransformerInterface> frame_transformer,
+-      TaskQueueBase* encoder_queue);
++      TaskQueueBase* encoder_queue,
++      bool strict_audio_quarantine = false);
+ 
+   // Registers `this` as callback for `frame_transformer_`, to get the
+   // transformed frames.
+@@ -89,6 +90,7 @@
+   SendFrameCallback send_frame_callback_ RTC_GUARDED_BY(send_lock_);
+   scoped_refptr<FrameTransformerInterface> frame_transformer_;
+   TaskQueueBase* const encoder_queue_;
++  const bool strict_audio_quarantine_;
+   bool short_circuit_ RTC_GUARDED_BY(send_lock_) = false;
+ };
+ 
+diff -ruN strict-base/audio/channel_send_frame_transformer_delegate_unittest.cc strict-patched/audio/channel_send_frame_transformer_delegate_unittest.cc
+--- strict-base/audio/channel_send_frame_transformer_delegate_unittest.cc	2026-12-29 12:09:02.172937229 +0000
++++ strict-patched/audio/channel_send_frame_transformer_delegate_unittest.cc	2026-12-29 12:09:31.654902251 +0000
+@@ -273,6 +273,25 @@
+   channel_queue.WaitForPreviouslyPostedTasks();
+ }
+ 
++TEST(ChannelSendFrameTransformerDelegateTest,
++     QuarantineRejectsShortCircuitAndUnprovenCompletions) {
++  TaskQueueForTest channel_queue("channel_queue");
++  scoped_refptr<MockFrameTransformer> transformer =
++      make_ref_counted<NiceMock<MockFrameTransformer>>();
++  MockChannelSend channel;
++  auto delegate = make_ref_counted<ChannelSendFrameTransformerDelegate>(
++      channel.callback(), transformer, channel_queue.Get(),
++      /*strict_audio_quarantine=*/true);
++  EXPECT_CALL(*transformer, Transform).Times(0);
++  EXPECT_CALL(channel, SendFrame).Times(0);
++  delegate->StartShortCircuiting();
++  const uint8_t data[] = {1, 2, 3, 4};
++  delegate->Transform(AudioFrameType::kEmptyFrame, 0, 0, data, sizeof(data), 0,
++                      0, "audio/opus", std::nullopt);
++  delegate->OnTransformedFrame(std::make_unique<MockTransformableAudioFrame>());
++  channel_queue.WaitForPreviouslyPostedTasks();
++}
++
+ TEST(ChannelSendFrameTransformerDelegateTest, ShortCircuitingSkipsTransform) {
+   TaskQueueForTest channel_queue("channel_queue");
+   scoped_refptr<MockFrameTransformer> mock_frame_transformer =

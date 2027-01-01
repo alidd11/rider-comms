@@ -18,6 +18,16 @@ import type { StoreAdapter, StoreProduct, StorePurchase } from './subscriptionFl
 
 const ANDROID_PACKAGE = 'com.ridercomms.app';
 
+// expo-iap exposes one native store connection. The previous mounted
+// provider may still be starting or ending it when a new owner mounts.
+// Serialize just the connection edges, not purchases or product reads.
+let nativeConnectionOperation: Promise<void> = Promise.resolve();
+function serializeNativeConnection<T>(operation: () => Promise<T>): Promise<T> {
+  const result = nativeConnectionOperation.then(operation, operation);
+  nativeConnectionOperation = result.then(() => undefined, () => undefined);
+  return result;
+}
+
 function toStorePurchase(purchase: Purchase): StorePurchase {
   const platform = Platform.OS === 'ios' ? 'apple' : 'google';
   return {
@@ -46,7 +56,16 @@ async function appleTerms(
 
   const groupId = product.subscriptionGroupIdIOS?.trim();
   const unit = product.subscriptionPeriodUnitIOS;
-  const confirmed: StoreProduct['appleTerms'] = unit === 'year' ? { period: unit, groupId } : groupId ? { groupId } : {};
+  // Only compare the ordinary recurring catalog price. Do not interpret
+  // localized strings or the newer commitment-based billing plan terms.
+  const regularPrice = typeof product.price === 'number' && Number.isFinite(product.price) && product.price > 0
+    && typeof product.currency === 'string' && /^[A-Z]{3}$/.test(product.currency)
+    && !product.pricingTermsIOS?.length
+    ? { amount: product.price, currency: product.currency, period: unit } : undefined;
+  const confirmed: StoreProduct['appleTerms'] = {
+    ...(unit === 'year' ? { period: unit, groupId } : groupId ? { groupId } : {}),
+    ...(regularPrice && { regularPrice }),
+  };
   const trial = product.subscriptionOffers?.find((offer) => {
     const period = offer.period;
     const count = offer.periodCount ?? offer.numberOfPeriodsIOS ?? 0;
@@ -71,14 +90,18 @@ export function createStoreAdapter(): StoreAdapter {
     platform,
     async connect() {
       if (!platform) return false;
-      try {
-        return await initConnection();
-      } catch {
-        return false;
-      }
+      return serializeNativeConnection(async () => {
+        try {
+          return await initConnection();
+        } catch {
+          return false;
+        }
+      });
     },
     async disconnect() {
-      if (platform) await endConnection().catch(() => undefined);
+      if (platform) await serializeNativeConnection(async () => {
+        await endConnection().catch(() => undefined);
+      });
     },
     async loadProducts(productIds) {
       const products = await fetchProducts({ skus: productIds, type: 'subs' });

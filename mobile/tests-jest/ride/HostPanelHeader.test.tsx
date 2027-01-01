@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { Platform, StyleSheet } from 'react-native';
+import * as ReactNative from 'react-native';
 import { HostPanel } from '../../src/ride/HostPanel';
 import type { ActiveRide } from '../../src/ride/RideContext';
 import { MIN_TOUCH_TARGET, spacing } from '../../src/theme';
@@ -81,8 +82,9 @@ test('iPhone setup and host lobby share scroll geometry while keeping role-speci
     mockRide = { rideId: 'ride-one', isHost: true, code: 'ABC234' };
     await view.rerender(<HostPanel onBack={jest.fn()} />);
     expect(StyleSheet.flatten(getScroll().props.contentContainerStyle)).toEqual(content);
-    expect(screen.getByRole('button', { name: 'Share invite' })).toBeTruthy();
-    expect(screen.getByLabelText('Share my location with this ride')).toBeTruthy();
+    const details = within(screen.getByTestId('active-ride-details'));
+    expect(details.getByRole('button', { name: 'Share invite' })).toBeTruthy();
+    expect(details.getByLabelText('Share my location with this ride')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Join ride' })).toBeNull();
   } finally {
     mockRide = null;
@@ -126,6 +128,50 @@ test('an iPhone guest can see a shared path on the map and only the host can cle
     expect(mockSetSharedRideRoute).toHaveBeenCalledWith(null);
   } finally {
     mockRide = null;
+    platform.restore();
+  }
+});
+
+test('iPhone separates join and host, with a real text field and explicit consent at large text sizes', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const dimensions = jest.spyOn(jest.requireActual<typeof ReactNative>('react-native'), 'useWindowDimensions').mockReturnValue({ width: 320, height: 650, scale: 2, fontScale: 1.8 });
+  mockRide = null;
+  mockClient.joinRide.mockResolvedValueOnce({ rideId: 'large-text' });
+  try {
+    await render(<HostPanel />);
+    const join = screen.getByTestId('join-ride-card');
+    const host = screen.getByTestId('host-ride-card');
+    expect(within(join).getByRole('button', { name: 'Join ride' })).toBeDisabled();
+    expect(within(host).getByRole('button', { name: 'Start a ride' })).toBeEnabled();
+    expect(screen.queryByTestId('ride-code-slots')).toBeNull();
+    const input = screen.getByLabelText('Ride invite code');
+    expect(StyleSheet.flatten(input.props.style).opacity).toBeUndefined();
+    await fireEvent.changeText(input, 'ABC 234');
+    expect(input).toHaveProp('value', 'ABC234');
+    expect(screen.getByLabelText('Share my live location with this ride')).toHaveProp('value', false);
+    await fireEvent.press(within(join).getByRole('button', { name: 'Join ride' }));
+    expect(mockStartRide).toHaveBeenLastCalledWith({ rideId: 'large-text', code: 'ABC234', isHost: false }, false);
+  } finally {
+    dimensions.mockRestore();
+    platform.restore();
+  }
+});
+
+test('normal iPhone width retains six code slots and the host shortcut', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const dimensions = jest.spyOn(jest.requireActual<typeof ReactNative>('react-native'), 'useWindowDimensions').mockReturnValue({ width: 393, height: 852, scale: 3, fontScale: 1 });
+  mockRide = null;
+  try {
+    await render(<HostPanel />);
+    const slots = screen.getByTestId('ride-code-slots');
+    expect(within(slots).getAllByText('·')).toHaveLength(6);
+    await fireEvent.changeText(screen.getByLabelText('Ride invite code'), 'ABC234');
+    expect(within(slots).queryAllByText('·')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Join ride' })).toBeEnabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Start a ride' }));
+    expect(mockNavigate).toHaveBeenLastCalledWith('CreateRide');
+  } finally {
+    dimensions.mockRestore();
     platform.restore();
   }
 });

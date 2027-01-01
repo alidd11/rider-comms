@@ -63,6 +63,14 @@ assert.ok(welcomeGate, 'The iOS onboarding wait must have an iOS-only recovery l
 assert.match(welcomeGate, /maxRetries: 2\n {10}commands:/, 'Bound late credential-sheet recovery');
 assert.match(welcomeGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n {16}commands:\n {18}- tapOn: '\^Not Now\(,\.\*\)\?\$'\n {12}- extendedWaitUntil:\n {16}visible:\n {18}id: \^onboarding-get-started\$/,
   'Recheck and dismiss the system prompt before every required welcome assertion');
+// The inaccessible Apple Passwords sheet on the map page gets only a
+// visually verified disposable-simulator dismissal, not a generic tap.
+const mapPasswordFallback = maestroSmoke.match(/# Apple Passwords can obscure[\s\S]*?id: onboarding-map-next\n +timeout: 5000/)?.[0] ?? '';
+assert.match(mapPasswordFallback, /notVisible:\n +id: \^onboarding-map-next\$[\s\S]*?assertScreenshot:\n +path: fixtures\/ios-map-save-password\.png\n +thresholdPercentage: 99\.5\n +- tapOn:\n +point: '31%,63%'\n +retryTapIfNoChange: false[\s\S]*?extendedWaitUntil:\n +visible:\n +id: onboarding-map-next/);
+assert.doesNotMatch(mapPasswordFallback, /optional: true/);
+const passwordSheetReference = await readFile(new URL('../mobile/maestro/fixtures/ios-map-save-password.png', import.meta.url));
+assert.equal(passwordSheetReference.readUInt32BE(16), 1206);
+assert.equal(passwordSheetReference.readUInt32BE(20), 2622);
 // A credential sheet appearing after the location tap must not masquerade
 // as completed onboarding. Keep the bounded iOS-only strict Map recovery.
 const locationMapGate = maestroSmoke.match(/# On iOS the system Save Password sheet[\s\S]*?(?=# Keep the common strict Map gate)/)?.[0] ?? '';
@@ -118,4 +126,23 @@ assert.match(graph,/actions\/cache\/restore@/);
 assert.match(graph,/actions\/cache\/save@/);
 assert.match(graph,/--prepare-data/);
 assert.match(graph,/hashFiles\('map-lab\/london-dataset-pin\.json'\)/);
-assert.match(ci,/needs: \[checks, native-bundles, visual\]/);
+assert.match(ci,/needs: \[checks, private-mls, private-mls-apple, native-bundles, visual\]/);
+
+// The staged cryptographic core must be checked on every ordinary CI run.
+const mls = ci.slice(ci.indexOf('  private-mls:'),ci.indexOf('\n  private-mls-apple:'));
+assert.match(mls, /persist-credentials: false/);
+assert.doesNotMatch(mls, /continue-on-error|\|\| true|\bsecrets\.|eas build/);
+for (const lock of ['mobile/native-private-mls/Cargo.lock','mobile/native-private-mls/sqlcipher-source/Cargo.lock','mobile/native-private-mls-ffi/Cargo.lock']) {
+  assert.ok(mls.includes(lock), 'Missing private MLS security audit: ' + lock);
+}
+assert.match(mls, /bash scripts\/test-private-mls-host\.sh/);
+assert.match(mls, /tests\/privateDeviceKeyPackages\.test\.ts/);
+
+assert.match(mls, /debug\/examples\/synthetic_fixture_with_seed/);
+const appleMls = ci.slice(ci.indexOf('  private-mls-apple:'),ci.indexOf('\n  native-bundles:'));
+assert.match(appleMls, /needs: private-mls/);
+assert.match(appleMls, /runs-on: macos-26/);
+assert.match(appleMls, /bash scripts\/test-private-mls-apple\.sh/);
+assert.match(appleMls, /simctl create/);
+assert.match(appleMls, /simctl delete/);
+assert.doesNotMatch(appleMls, /continue-on-error|\bsecrets\.|eas build/);

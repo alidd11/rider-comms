@@ -1,0 +1,197 @@
+diff --git a/api/audio/audio_frame.cc b/api/audio/audio_frame.cc
+--- a/api/audio/audio_frame.cc
++++ b/api/audio/audio_frame.cc
+@@ -60,6 +60,7 @@
+   vad_activity_ = kVadUnknown;
+   packet_infos_ = RtpPacketInfos();
+   absolute_capture_timestamp_ms_ = std::nullopt;
++  capture_sender_generation_.reset();
+ }
+ 
+ void AudioFrame::UpdateFrame(uint32_t timestamp,
+@@ -117,6 +118,7 @@
+   num_channels_ = src.num_channels_;
+   channel_layout_ = src.channel_layout_;
+   absolute_capture_timestamp_ms_ = src.absolute_capture_timestamp_ms();
++  capture_sender_generation_ = src.capture_sender_generation_;
+ 
+   auto data = src.data_view();
+   RTC_CHECK_LE(data.size(), data_.size());
+diff --git a/api/audio/audio_frame.h b/api/audio/audio_frame.h
+--- a/api/audio/audio_frame.h
++++ b/api/audio/audio_frame.h
+@@ -15,6 +15,7 @@
+ #include <stdint.h>
+ 
+ #include <array>
++#include <memory>
+ #include <optional>
+ 
+ #include "api/array_view.h"
+@@ -196,6 +197,12 @@
+   RtpPacketInfos packet_infos_;
+ 
+  private:
++  friend class AudioTransportImpl;
++  // Process-local capture provenance, not authenticated media authority.
++  // Only AudioTransportImpl can assign it; CopyFrom preserves it and Reset
++  // invalidates it. Never serialized or exposed as RTP metadata.
++  std::shared_ptr<const void> capture_sender_generation_;
++
+   // A permanently zeroed out buffer to represent muted frames. This is a
+   // header-only class, so the only way to avoid creating a separate zeroed
+   // buffer per translation unit is to wrap a static in an inline function.
+diff --git a/audio/audio_state_unittest.cc b/audio/audio_state_unittest.cc
+--- a/audio/audio_state_unittest.cc
++++ b/audio/audio_state_unittest.cc
+@@ -38,6 +38,7 @@
+ #include "modules/audio_device/include/mock_audio_device.h"
+ #include "modules/audio_mixer/audio_mixer_impl.h"
+ #include "modules/audio_processing/include/mock_audio_processing.h"
++#include "rtc_base/checks.h"
+ #include "rtc_base/task_queue_for_test.h"
+ #include "rtc_base/thread.h"
+ #include "test/gmock.h"
+@@ -93,6 +94,20 @@
+ 
+     void Process(std::unique_ptr<AudioFrame> frame) override {
+       ProcessCalled();
++      if (defer_) {
++        pending_ = std::move(frame);
++      } else {
++        sink_callback_(std::move(frame));
++      }
++    }
++
++    void Defer(bool defer) { defer_ = defer; }
++    void DeliverPending() {
++      RTC_CHECK(pending_);
++      sink_callback_(std::move(pending_));
++    }
++    void DeliverUnrelated() {
++      auto frame = std::make_unique<AudioFrame>(16000, 1);
+       sink_callback_(std::move(frame));
+     }
+ 
+@@ -105,6 +120,8 @@
+     }
+ 
+    private:
++    bool defer_ = false;
++    std::unique_ptr<AudioFrame> pending_;
+     OnAudioFrameCallback sink_callback_;
+   };
+ 
+@@ -324,6 +341,55 @@
+   audio_state->RemoveSendingStream(&stream_2);
+ }
+ 
++// This exercises the real AudioTransportImpl through the async processor's
++// delayed callback, rather than a model of the capture destination.
++TEST(AudioCaptureGenerationTest, DelayedFrameDoesNotCrossSenderReplacement) {
++  ConfigHelper helper({true, true});
++  auto state = make_ref_counted<internal::AudioState>(helper.config());
++  MockAudioSendStream old_stream;
++  MockAudioSendStream new_stream;
++  auto& processor = helper.mock_audio_frame_processor();
++  auto samples = Create10msTestData(kSampleRate, 1);
++  uint32_t mic = 0;
++  auto capture = [&] {
++    state->audio_transport()->RecordedDataIsAvailable(
++        samples.data(), kSampleRate / 100, 2, 1, kSampleRate,
++        0, 0, 0, false, mic);
++  };
++  state->AddSendingStream(&old_stream, kSampleRate, 1);
++  processor.Defer(true);
++  capture();
++  state->RemoveSendingStream(&old_stream);
++  state->AddSendingStream(&new_stream, kSampleRate, 1);
++  EXPECT_CALL(new_stream, SendAudioDataForMock(_)).Times(0);
++  processor.DeliverPending();
++  processor.DeliverUnrelated();
++  ::testing::Mock::VerifyAndClearExpectations(&new_stream);
++  processor.Defer(false);
++  EXPECT_CALL(new_stream, SendAudioDataForMock(_)).Times(1);
++  capture();
++  state->RemoveSendingStream(&new_stream);
++}
++
++TEST(AudioCaptureGenerationTest, DelayedFrameDoesNotCrossSameSenderReattach) {
++  ConfigHelper helper({true, true});
++  auto state = make_ref_counted<internal::AudioState>(helper.config());
++  MockAudioSendStream stream;
++  auto& processor = helper.mock_audio_frame_processor();
++  auto samples = Create10msTestData(kSampleRate, 1);
++  uint32_t mic = 0;
++  state->AddSendingStream(&stream, kSampleRate, 1);
++  processor.Defer(true);
++  state->audio_transport()->RecordedDataIsAvailable(
++      samples.data(), kSampleRate / 100, 2, 1, kSampleRate,
++      0, 0, 0, false, mic);
++  state->RemoveSendingStream(&stream);
++  state->AddSendingStream(&stream, kSampleRate, 1);
++  EXPECT_CALL(stream, SendAudioDataForMock(_)).Times(0);
++  processor.DeliverPending();
++  state->RemoveSendingStream(&stream);
++}
++
+ TEST_P(AudioStateTest, EnableChannelSwap) {
+   constexpr size_t kNumChannels = 2;
+ 
+diff --git a/audio/audio_transport_impl.cc b/audio/audio_transport_impl.cc
+--- a/audio/audio_transport_impl.cc
++++ b/audio/audio_transport_impl.cc
+@@ -161,9 +161,11 @@
+   int send_sample_rate_hz = 0;
+   size_t send_num_channels = 0;
+   bool swap_stereo_channels = false;
++  std::shared_ptr<const void> generation;
+   {
+     MutexLock lock(&capture_lock_);
+     bool has_senders = !audio_senders_.empty();
++    generation = capture_sender_generation_;
+     // If no senders attached, use the provided sample rate and channel count to
+     // initialize the AudioFrame so ProcessCaptureFrame will have correct sample
+     // rate.
+@@ -187,6 +189,7 @@
+   }
+ 
+   RTC_DCHECK_GT(audio_frame->samples_per_channel_, 0);
++  audio_frame->capture_sender_generation_ = std::move(generation);
+   if (async_audio_processing_)
+     async_audio_processing_->Process(std::move(audio_frame));
+   else
+@@ -200,7 +203,8 @@
+   TRACE_EVENT0("webrtc", "AudioTransportImpl::SendProcessedData");
+   RTC_DCHECK_GT(audio_frame->samples_per_channel_, 0);
+   MutexLock lock(&capture_lock_);
+-  if (audio_senders_.empty())
++  if (audio_senders_.empty() || !audio_frame->capture_sender_generation_ ||
++      audio_frame->capture_sender_generation_ != capture_sender_generation_)
+     return;
+ 
+   auto it = audio_senders_.begin();
+@@ -287,6 +291,10 @@
+                                             int send_sample_rate_hz,
+                                             size_t send_num_channels) {
+   MutexLock lock(&capture_lock_);
++  if (audio_senders_ != senders || send_sample_rate_hz_ != send_sample_rate_hz ||
++      send_num_channels_ != send_num_channels) {
++    capture_sender_generation_ = std::make_shared<const uint8_t>(0);
++  }
+   audio_senders_ = std::move(senders);
+   send_sample_rate_hz_ = send_sample_rate_hz;
+   send_num_channels_ = send_num_channels;
+diff --git a/audio/audio_transport_impl.h b/audio/audio_transport_impl.h
+--- a/audio/audio_transport_impl.h
++++ b/audio/audio_transport_impl.h
+@@ -102,6 +102,9 @@
+   const std::unique_ptr<AsyncAudioProcessing> async_audio_processing_;
+ 
+   mutable Mutex capture_lock_;
++  // Fresh identity on any capture destination/format change, including ABA.
++  std::shared_ptr<const void> capture_sender_generation_
++      RTC_GUARDED_BY(capture_lock_) = std::make_shared<const uint8_t>(0);
+   std::vector<AudioSender*> audio_senders_ RTC_GUARDED_BY(capture_lock_);
+   int send_sample_rate_hz_ RTC_GUARDED_BY(capture_lock_) = 8000;
+   size_t send_num_channels_ RTC_GUARDED_BY(capture_lock_) = 1;

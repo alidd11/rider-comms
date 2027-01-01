@@ -6,9 +6,10 @@ import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import { ensureMigrated, getPool, resetDbForTests, withTransaction } from '../src/db.ts';
 import {
-  appealDeadline, decideAppeal, issueAppealToken, markNoticeRead, noticesForRider, scopedAppealNotice, submitAppeal, suspendedNoticeForProof, tokenAllowsNotice,
+  appealDeadline, decideAppeal, issueAppealToken, markNoticeRead, noticesForRider, scopedAppealNotice, submitAppeal, suspendedNoticeForProof, tokenAllowsNotice, staffAppealContext, moderationDecisionForm, parseRiderDecision,
 } from '../src/decisionNoticeStore.ts';
 import { ModerationStore } from '../src/moderationStore.ts';
+import { SocialPostStore } from '../src/socialPostStore.ts';
 import { RiderCommsClient } from '../../mobile/src/api/client.ts';
 import { SuspendedSignIn } from '../../mobile/src/api/suspensionAppeal.ts';
 
@@ -115,6 +116,64 @@ describe('transactional moderation notices', { skip: !process.env.DATABASE_URL }
     assert.ok(Number(rows.find((row) => row.item === 'Statements of reasons issued')?.value) >= 1);
   });
 
+  it('validates review input and preserves an unrelated newer suspension', async () => {
+    const [moderator, subject, reviewer, assigned] = await Promise.all([rider(), rider(), rider(), rider()]);
+    await store.suspendRider(subject, moderator, 'Fixture suspension', now + 60_000, now, details);
+    const [notice] = await noticesForRider(subject);
+    await submitAppeal(subject, notice.id, 'Review fixture suspension', now + 1);
+    const { rows: [appeal] } = await getPool().query('SELECT case_id FROM decision_appeals WHERE notice_id = $1', [notice.id]);
+    const input = { caseId: appeal.case_id, actorId: reviewer, actorRole: 'moderator' as const, expectedVersion: 1,
+      outcome: 'reversed' as const, riderMessage: 'Fixture decision', auditNote: 'Fixture note', now: now + 2 };
+    assert.deepEqual(await decideAppeal({ ...input, riderMessage: '' }), { ok: false, error: 'invalid_outcome' });
+    assert.deepEqual(await decideAppeal({ ...input, caseId: randomUUID() }), { ok: false, error: 'not_found' });
+    await getPool().query('UPDATE company_cases SET assigned_to = $2 WHERE id = $1', [appeal.case_id, assigned]);
+    assert.deepEqual(await decideAppeal(input), { ok: false, error: 'assigned_to_other' });
+    await getPool().query('UPDATE company_cases SET assigned_to = NULL WHERE id = $1', [appeal.case_id]);
+    assert.deepEqual(await decideAppeal({ ...input, outcome: 'partly_reversed', shortenedUntil: now + 120_000 }), { ok: false, error: 'invalid_outcome' });
+    const previous = process.env.RIDER_DECISIONS_ENABLED;
+    process.env.RIDER_DECISIONS_ENABLED = 'true';
+    try {
+      assert.ok(Object.keys(moderationDecisionForm()?.guidelines ?? {}).length);
+      assert.deepEqual(await staffAppealContext(appeal.case_id, moderator), { kind: 'account_suspended', outcome: null, independentReviewerNeeded: true });
+      assert.deepEqual(await staffAppealContext(appeal.case_id, reviewer), { kind: 'account_suspended', outcome: null, independentReviewerNeeded: false });
+      assert.equal(await staffAppealContext(randomUUID(), reviewer), null);
+    } finally {
+      if (previous === undefined) delete process.env.RIDER_DECISIONS_ENABLED; else process.env.RIDER_DECISIONS_ENABLED = previous;
+    }
+    assert.equal((await store.unsuspend(subject, moderator, 'Fixture restriction ended', now + 3)).ok, true);
+    assert.equal((await store.suspendRider(subject, moderator, 'New fixture suspension', now + 120_000, now + 4, details)).ok, true);
+    const after = await noticesForRider(subject);
+    const newer = after.find(item => item.kind === 'account_suspended' && item.id !== notice.id);
+    assert.ok(newer);
+    assert.deepEqual(await decideAppeal({ ...input, now: now + 5 }), { ok: true });
+    const { rows: [active] } = await getPool().query('SELECT active_suspension_notice_id FROM users WHERE id=$1', [subject]);
+    assert.equal(active.active_suspension_notice_id, newer.id);
+  });
+
+  it('explains a reversed Social post decision without promising restoration of deleted media', async () => {
+    const [moderator, subject, reviewer] = await Promise.all([rider(), rider(), rider()]);
+    const posts = new SocialPostStore();
+    const postId = randomUUID();
+    await getPool().query('INSERT INTO social_posts(id,author_id,kind,caption,created_at) VALUES($1,$2,$3,$4,$5)',
+      [postId, subject, 'photo', 'Fixture post', now]);
+    assert.equal(await posts.moderate(postId, 'remove', moderator, 'Fixture removal', now, details), true);
+    const removed = (await noticesForRider(subject)).find(item => item.kind === 'post_removed');
+    assert.ok(removed);
+    assert.equal((await submitAppeal(subject, removed.id, 'Please review my removed post.', now + 1)).ok, true);
+    const { rows: [appeal] } = await getPool().query('SELECT case_id FROM decision_appeals WHERE notice_id=$1', [removed.id]);
+    const input = {
+      caseId: appeal.case_id, actorId: reviewer, actorRole: 'moderator' as const, expectedVersion: 1,
+      riderMessage: 'We reversed this decision.', auditNote: 'Fixture review', now: now + 2,
+    };
+    assert.deepEqual(await decideAppeal({ ...input, outcome: 'partly_reversed', shortenedUntil: now + 1000 }),
+      { ok: false, error: 'invalid_outcome' });
+    assert.deepEqual(await decideAppeal({ ...input, outcome: 'reversed' }), { ok: true });
+    const outcome = (await noticesForRider(subject)).find(item => item.kind === 'appeal_outcome');
+    assert.ok(outcome);
+    assert.match(outcome.message ?? '', /original post was deleted and cannot be restored/i);
+    assert.equal((await getPool().query('SELECT 1 FROM social_posts WHERE id=$1', [postId])).rowCount, 0);
+  });
+
   it('shows the current end time after an appeal shortens a suspension without changing its original notice', async () => {
     const [moderator, subject, reviewer] = await Promise.all([rider(), rider(), rider()]);
     const originalUntil = now + 60_000;
@@ -169,6 +228,8 @@ describe('transactional moderation notices', { skip: !process.env.DATABASE_URL }
       assert.equal(proof.token, undefined);
       const headers = { Authorization: `Appeal ${proof.appealToken}` };
       const url = `${server.baseUrl()}/auth/appeals/${notice.id}`;
+      const wrongMethod = await fetch(url, { method: 'POST', headers });
+      assert.equal(wrongMethod.status, 404);
       const read = await fetch(url, { headers });
       assert.equal(read.status, 200);
       assert.equal(read.headers.get('cache-control'), 'no-store');
@@ -222,6 +283,12 @@ describe('transactional moderation notices', { skip: !process.env.DATABASE_URL }
       assert.ok(notices?.[0]);
       await reporterClient.markDecisionRead(notices[0].id, signal);
       assert.equal(typeof (await reporterClient.getDecisionNotices(signal))?.[0]?.readAt, 'number');
+      const reporterSession = server.authStore.createTestSession(reporter);
+      const notAppealable = await fetch(server.baseUrl() + '/account/decisions/' + notices[0].id + '/appeal', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + reporterSession.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ statement: 'Fixture reporter outcome is not a restriction' }),
+      });
+      assert.equal(notAppealable.status, 404);
 
       const suspended = new RiderCommsClient(server.baseUrl());
       let appeal: SuspendedSignIn | undefined;
@@ -243,4 +310,12 @@ describe('transactional moderation notices', { skip: !process.env.DATABASE_URL }
     }
   });
 
+});
+
+it('validates the rider-facing decision copy without leaking unreviewed legal claims', () => {
+  assert.equal(parseRiderDecision(null), null);
+  assert.equal(parseRiderDecision({ guidelineKey: 'invalid', message: 'Fixture' }), null);
+  assert.equal(parseRiderDecision({ guidelineKey: 'ride_safely', message: '' }), null);
+  assert.deepEqual(parseRiderDecision({ guidelineKey: 'ride_safely', message: ' Fixture reason ', legalGround: ' Fixture ground ' }),
+    { guidelineKey: 'ride_safely', message: 'Fixture reason', legalGround: 'Fixture ground' });
 });

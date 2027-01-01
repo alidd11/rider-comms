@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-type ExpoConfig = { plugins: unknown[]; extra?: { eas?: { projectId?: string } } };
+type ExpoConfig = { plugins: unknown[]; extra?: { eas?: { projectId?: string }; riderPrivateDiagnostics?: unknown } };
 const { loadModuleSync } = createRequire(import.meta.url)('@expo/require-utils') as {
   loadModuleSync: (path: string) => (params: { config: ExpoConfig }) => ExpoConfig;
 };
@@ -77,4 +77,35 @@ test('preview and Android config are unaffected by the iOS guard', () => {
   withBuildEnvironment({ ...iosProduction, EAS_BUILD_PLATFORM: 'android' }, () => {
     assert.throws(() => config(), /GOOGLE_MAPS_ANDROID_API_KEY must be set/);
   });
+});
+
+test('private diagnostics config is only active for its explicitly selected iOS build profile', () => {
+  const dsn = 'https://' + 'a'.repeat(32) + '@o1.ingest.sentry.io/4512588589826128';
+  const commit = 'b'.repeat(40);
+  const env = {
+    EAS_BUILD: 'true', EAS_BUILD_PLATFORM: 'ios', EAS_BUILD_PROFILE: 'testflight-diagnostics',
+    RIDER_IOS_PRIVATE_DIAGNOSTICS: '1', RIDER_IOS_DIAGNOSTICS_DSN: dsn,
+    EAS_BUILD_GIT_COMMIT_HASH: commit, EAS_BUILD_PROJECT_ID: projectId,
+  };
+  withBuildEnvironment(env, () => {
+    assert.deepEqual(config().extra?.riderPrivateDiagnostics, { profile: 'testflight-diagnostics', dsn, commit });
+  });
+  withBuildEnvironment({ ...env, RIDER_IOS_DIAGNOSTICS_PROBE: '0123abcd' }, () => {
+    assert.deepEqual(config().extra?.riderPrivateDiagnostics, { profile: 'testflight-diagnostics', dsn, commit, probe: '0123abcd' });
+  });
+  for (const change of [
+    { RIDER_IOS_PRIVATE_DIAGNOSTICS: '0' },
+    { EAS_BUILD_PROFILE: 'production' },
+    { EAS_BUILD: 'false' },
+  ]) {
+    withBuildEnvironment({ ...env, ...change }, () => assert.equal(config().extra?.riderPrivateDiagnostics, undefined));
+  }
+  const invalidChanges: Record<string, string>[] = [
+    { RIDER_IOS_DIAGNOSTICS_DSN: '' },
+    { EAS_BUILD_GIT_COMMIT_HASH: '' },
+    { RIDER_IOS_DIAGNOSTICS_PROBE: 'not-a-probe' },
+  ];
+  for (const change of invalidChanges) {
+    withBuildEnvironment({ ...env, ...change }, () => assert.throws(config, /Private TestFlight diagnostics need/));
+  }
 });

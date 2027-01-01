@@ -1,10 +1,18 @@
 import { Alert, Share } from 'react-native';
 
+// Native sharing is one system presentation, not a per-row action. All
+// self-ID, list and profile entry points share ownership until it settles.
+// Store no rider identity or message: a later deliberate press uses its own input.
+let nativeSharePending = false;
 export async function shareRiderId(displayName: string, riderId: string): Promise<void> {
+  if (nativeSharePending) return;
+  nativeSharePending = true;
   try {
     await Share.share({ message: `${displayName} on Rider Comms: ${riderId}` });
   } catch {
     Alert.alert('Couldn’t open sharing', 'Try sharing the Rider ID again.');
+  } finally {
+    nativeSharePending = false;
   }
 }
 

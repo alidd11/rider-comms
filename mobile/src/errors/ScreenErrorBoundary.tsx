@@ -78,5 +78,5 @@ const styles = StyleSheet.create({
   button: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', paddingHorizontal: spacing.xl, borderRadius: radii.lg, backgroundColor: colors.accent },
   buttonText: { ...type.subheading, color: colors.accentText },
   secondary: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', paddingHorizontal: spacing.xl },
-  secondaryText: { ...type.subheading, color: colors.accent },
+  secondaryText: { ...type.subheading, color: colors.accentInk },
 });

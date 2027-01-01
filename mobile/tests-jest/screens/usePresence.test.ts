@@ -487,3 +487,15 @@ test('Android still uses the native Nearby alert even if a banner callback is pa
   expect(beginActionIssue).not.toHaveBeenCalled();
   expect(Alert.alert).toHaveBeenCalledWith('Verify your email', expect.any(String));
 });
+
+test('a periodic location miss displays the waiting message and recovers on the next fix', async () => {
+  const requestCurrentLocation = jest.fn(async () => FIX).mockResolvedValueOnce(FIX);
+  const { result, props } = await renderPresence({ requestCurrentLocation });
+  await act(async () => { await result.current.handleNearbyToggle(); });
+  expect(result.current.publicLive).toBe(true);
+  requestCurrentLocation.mockResolvedValueOnce(null as unknown as typeof FIX);
+  await act(async () => { await jest.advanceTimersByTimeAsync(8_000); });
+  expect(props.setError).toHaveBeenLastCalledWith('Waiting for a fresh location. Trying again shortly.');
+  await act(async () => { await jest.advanceTimersByTimeAsync(8_000); });
+  expect(props.setError).toHaveBeenLastCalledWith(null);
+});

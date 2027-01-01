@@ -11,7 +11,7 @@ export interface VoiceSearch {
 
 /**
  * Voice search: what the rider says
- * lands in the search box (PWA: startVoiceSearch). The caller hides it while
+ * lands in the search box. The caller hides it while
  * a voice room is connected, so recognition never takes the microphone or the
  * audio session from group or Nearby Voice.
  */

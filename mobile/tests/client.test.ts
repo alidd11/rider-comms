@@ -304,7 +304,7 @@ describe('RiderCommsClient social profiles and messages', () => {
         assert.equal(init.method, 'POST');
         assert.deepEqual(JSON.parse(init.body as string), { toRiderId: 'friend-1', text: 'Meet at seven?' });
         return { status: 201, body: { id: 'm1', fromRiderId: 'me', toRiderId: 'friend-1', text: 'Meet at seven?', createdAt: 1 } };
-      })
+      }), 'token', undefined, undefined, { riderId: 'me', mode: 'legacy' }
     );
 
     assert.equal((await client.sendMessage('friend-1', 'Meet at seven?')).id, 'm1');
@@ -314,7 +314,7 @@ describe('RiderCommsClient social profiles and messages', () => {
     const client = new RiderCommsClient('http://example.test', fakeFetch((_url, init) => {
       assert.deepEqual(JSON.parse(init.body as string), { toRiderId: 'friend-1', text: 'Here', clientMessageId: 'local-1-abc123' });
       return { status: 200, body: { id: 'm1', fromRiderId: 'me', toRiderId: 'friend-1', text: 'Here', createdAt: 1 } };
-    }));
+    }), 'token', undefined, undefined, { riderId: 'me', mode: 'legacy' });
     assert.equal((await client.sendMessage('friend-1', 'Here', 'local-1-abc123')).id, 'm1');
   });
 
@@ -322,8 +322,8 @@ describe('RiderCommsClient social profiles and messages', () => {
     const client = new RiderCommsClient('http://example.test', fakeFetch((url) => {
       assert.equal(url, 'http://example.test/messages?withRiderId=bob&before=cursor_123&limit=25');
       return { status: 200, body: { messages: [], nextCursor: null } };
-    }), 'token');
-    assert.deepEqual(await client.getMessages('bob', { before: 'cursor_123', limit: 25 }), { messages: [], nextCursor: null });
+    }), 'token', undefined, undefined, { riderId: 'me', mode: 'legacy' });
+    assert.deepEqual(await client.getMessages('bob', { before: 'cursor_123', limit: 25 }), { messages: [], nextCursor: null, peerReadThroughMessageId: null });
   });
 
   it('uses the durable social event feed and message read-state endpoints', async () => {
@@ -335,7 +335,7 @@ describe('RiderCommsClient social profiles and messages', () => {
       if (url.endsWith('/messages/read')) return { status: 200, body: { readThroughSeq: 42 } };
       if (url.includes('/conversations')) return { status: 200, body: { conversations: [], nextCursor: null } };
       return { status: 200, body: {} };
-    }), 'token');
+    }), 'token', undefined, undefined, { riderId: 'me', mode: 'legacy' });
 
     assert.equal((await client.getSocialEvents({ after: 'MA', waitMs: 0, limit: 25 })).cursor, 'MQ');
     assert.equal((await client.getUnreadMessageCount()).unreadCount, 3);
@@ -650,5 +650,26 @@ describe('RiderCommsClient recent ride sync', () => {
       return { status: 200, body: { entries } };
     }), 'test-token');
     assert.deepEqual(await client.syncRecentRides(entries), { entries });
+  });
+});
+
+describe('RiderCommsClient shared ride route', () => {
+  it('sets and clears a route with the encoded ride identifier and exact payload', async () => {
+    const route = {
+      points: [{ lat: 51.5, lon: -0.12 }, { lat: 51.51, lon: -0.13 }],
+      destination: { lat: 51.51, lon: -0.13, label: 'Meeting point' },
+    };
+    const saved = { ...route, setAt: 123 };
+    const requests: Array<{ method: string | undefined; url: string; body: unknown }> = [];
+    const client = new RiderCommsClient('https://example.test', fakeFetch((url, init) => {
+      requests.push({ method: init.method, url, body: init.body ? JSON.parse(init.body as string) : undefined });
+      return { status: 200, body: { sharedRoute: init.method === 'PUT' ? saved : null } };
+    }), 'fixture-session');
+    assert.deepEqual(await client.setSharedRideRoute('ride/1', route), { sharedRoute: saved });
+    assert.deepEqual(await client.setSharedRideRoute('ride/1', null), { sharedRoute: null });
+    assert.deepEqual(requests, [
+      { method: 'PUT', url: 'https://example.test/rides/ride%2F1/route', body: route },
+      { method: 'DELETE', url: 'https://example.test/rides/ride%2F1/route', body: undefined },
+    ]);
   });
 });

@@ -20,3 +20,11 @@ export function serializeLocalOperation(key: string, operation: () => Promise<vo
 export async function awaitLocalOperations(key: string): Promise<void> {
   await pending.get(key)?.catch(() => {});
 }
+
+/** Confirmed account deletion must drain both independent storage lanes. The
+ * caller has revoked its session, so any newly queued old writes fail their
+ * lease checks. Always acquire the queues in this single order. */
+export function serializeLocalAccountCleanup(draftKey: string, demoKey: string,
+  cleanup: () => Promise<void>): Promise<void> {
+  return serializeLocalOperation(draftKey, () => serializeLocalOperation(demoKey, cleanup));
+}

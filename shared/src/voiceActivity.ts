@@ -148,7 +148,6 @@ export class VoiceActivityGate {
 /**
  * Playback gain for other riders' voices. Wind and helmet speakers bury
  * normal-level speech, so voices play about twice as loud (+6 dB). Native
- * WebRTC accepts gains up to 10; the PWA routes voice through Web Audio
- * so a gain above 1 is possible there too.
+ * WebRTC accepts gains up to 10.
  */
 export const VOICE_PLAYBACK_BOOST = 2;

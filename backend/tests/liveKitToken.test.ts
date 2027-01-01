@@ -31,7 +31,7 @@ describe('liveKitToken', () => {
   });
 
   it('mints a real, well-formed JWT carrying the requested room and identity', async () => {
-    const { token, url } = await mintVoiceToken(FAKE_CREDS, 'rider_alice', 'ride:abc123');
+    const { token, url } = await mintVoiceToken(FAKE_CREDS, 'rider_alice', 'ride:abc123', 60);
     assert.equal(url, FAKE_CREDS.url);
     const parts = token.split('.');
     assert.equal(parts.length, 3); // header.payload.signature
@@ -44,5 +44,16 @@ describe('liveKitToken', () => {
     assert.deepEqual(payload.video.canPublishSources, ['microphone']);
     assert.equal(payload.video.canPublishData, false);
     assert.equal(payload.video.canSubscribe, true);
+    assert.ok(payload.exp - payload.nbf <= 60);
+    assert.ok(payload.exp - payload.nbf >= 59);
   });
+  it('rejects missing, unbounded and invalid TTL rather than falling back to the SDK six-hour default', async () => {
+    for (const ttl of [undefined, 0, -1, 1.5, 61, 21600, NaN, Infinity, '6h']) {
+      await assert.rejects(
+        mintVoiceToken(FAKE_CREDS, 'rider_alice', 'ride:abc123', ttl as number),
+        /Voice token TTL must be between 1 and 60 seconds/,
+      );
+    }
+  });
+
 });

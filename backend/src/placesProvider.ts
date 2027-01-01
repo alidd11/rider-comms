@@ -144,19 +144,19 @@ function isValidRequest(request: PlaceSearchRequest): boolean {
 
 /** Google's reason for refusing a request (e.g. PERMISSION_DENIED "Places API
  * (New) has not been used in project …", or a key restriction), logged so a
- * misconfigured key is diagnosable from the logs. The key is never logged. */
+ * misconfigured key is diagnosable from the logs. Only allowlisted status is retained. */
 async function logGoogleRefusal(response: Response): Promise<void> {
   let status: string | undefined;
-  let message: string | undefined;
+
   try {
     const body = await response.json() as { error?: { status?: unknown; message?: unknown } };
-    if (typeof body?.error?.status === 'string') status = body.error.status;
-    if (typeof body?.error?.message === 'string') message = body.error.message.slice(0, 400);
+    const known = ['PERMISSION_DENIED', 'INVALID_ARGUMENT', 'RESOURCE_EXHAUSTED', 'UNAUTHENTICATED', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'INTERNAL', 'NOT_FOUND'];
+    if (typeof body?.error?.status === 'string' && known.includes(body.error.status)) status = body.error.status;
   } catch {
     // Not JSON: the HTTP status alone is still worth logging.
   }
-  log('warn', 'places_provider_refused', { httpStatus: response.status, googleStatus: status, googleMessage: message });
-  noteProviderError('google_places', [response.status, status, message].filter(Boolean).join(' · '));
+  log('warn', 'places_provider_refused', { httpStatus: response.status, googleStatus: status });
+  noteProviderError('google_places', [response.status, status].filter(Boolean).join(' · '));
 }
 
 export async function fetchGooglePlaces(
@@ -212,8 +212,8 @@ export async function fetchGooglePlaces(
 }
 
 // --- Autocomplete, then details for the chosen place -----------------------
-// Search as you type uses Places (New) Autocomplete with a session token, as
-// the web app does with the Maps JavaScript API: suggestions are cheap and
+// Search as you type uses Places (New) Autocomplete with a session token:
+// suggestions are cheap and
 // fast, and the session closes with one Place Details call for the place the
 // rider picks. Text Search stays for a typed query with no pick.
 

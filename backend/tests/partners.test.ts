@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { authenticatedFetch, postJson, startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
-import { parsePartnerApplication } from '../src/partnerStore.ts';
+import { parsePartnerApplication, parsePartnerSubmissionIdentity } from '../src/partnerStore.ts';
+import { randomUUID } from 'node:crypto';
 import { permissionsFor, roleCan } from '../src/staffRoles.ts';
 
 const hasDatabase = Boolean(process.env.DATABASE_URL);
@@ -38,6 +39,31 @@ describe('partner application validation and roles', () => {
     assert.deepEqual(parsePartnerApplication(application({ category: 'x' })), { error: 'invalid_category' });
     assert.deepEqual(parsePartnerApplication(application({ description: 'too short' })), { error: 'invalid_description' });
     assert.ok(!('error' in parsePartnerApplication(application({ website: '' }))));
+  });
+
+  it('requires a valid optional request UUID and binds every exact submitted field', () => {
+    assert.equal(parsePartnerSubmissionIdentity(application()), null);
+    for (const requestId of [null, '', 1, 'invalid', '00000000-0000-1000-8000-000000000000'])
+      assert.deepEqual(parsePartnerSubmissionIdentity(application({ requestId })), { error: 'invalid_request_id' });
+    const requestId = randomUUID();
+    const original = application({ requestId, company: '' });
+    const identity = parsePartnerSubmissionIdentity(original);
+    assert.ok(identity && !('error' in identity));
+    assert.equal(identity.requestId, requestId);
+    const differentOrder = Object.fromEntries(Object.entries(original).reverse());
+    assert.deepEqual(parsePartnerSubmissionIdentity(differentOrder), identity);
+    for (const fields of [{ contactEmail: 'sam@example.com' }, { description: ' Independent shop selling helmets, gloves and jackets.' },
+      { company: undefined }, { country: 'GB' }]) {
+      const changed = { ...original, ...fields } as Record<string, unknown>;
+      if ('company' in fields && fields.company === undefined) delete changed.company;
+      const other = parsePartnerSubmissionIdentity(changed);
+      assert.ok(other && !('error' in other));
+      assert.notDeepEqual(other.payloadDigest, identity.payloadDigest);
+    }
+    assert.deepEqual(parsePartnerSubmissionIdentity(application({ requestId, additional: 'ignored by legacy' })),
+      { error: 'invalid_partner_request' });
+    assert.deepEqual(parsePartnerSubmissionIdentity(application({ requestId, website: {} })),
+      { error: 'invalid_partner_request' });
   });
 
   it('gives the partnerships role applications only', () => {
@@ -109,6 +135,67 @@ describe('partner onboarding API', { skip: !hasDatabase && 'DATABASE_URL not set
     await submit();
   });
 
+  it('simultaneous identical submissions and a lost receipt replay one application and one audit event', async () => {
+    const requestId = randomUUID();
+    const body = application({ requestId, company: '' });
+    const results = await Promise.all([apply(body), apply(body)]);
+    assert.deepEqual(results.map(result => result.status), [201, 201]);
+    const receipts = await Promise.all(results.map(result => result.json()));
+    assert.deepEqual(receipts[0], receipts[1]);
+    assert.match(receipts[0].reference, /^RC-[2-9A-HJ-NP-Z]{6}$/);
+    // Discard the network outcome and retry the same request as a client would.
+    const retry = await apply(body);
+    assert.equal(retry.status, 201);
+    assert.deepEqual(await retry.json(), receipts[0]);
+    const conflict = await apply({ ...body, description: 'A different valid fictional application.' });
+    assert.equal(conflict.status, 409);
+    assert.deepEqual(await conflict.json(), { error: 'submission_request_conflict' });
+    assert.equal((await apply(body)).status, 201);
+    // Replayed requests still consume exactly the same shared abuse quota.
+    assert.equal((await apply(body)).status, 429);
+    const { rows: saved } = await getPool().query(
+      'SELECT id, reference, description FROM partner_applications WHERE submission_request_id = $1', [requestId]);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].reference, receipts[0].reference);
+    assert.equal(saved[0].description, body.description);
+    const { rows: events } = await getPool().query('SELECT event FROM partner_application_events WHERE application_id = $1', [saved[0].id]);
+    assert.deepEqual(events, [{ event: 'submitted' }]);
+  });
+
+  it('competing different payloads on the same request key cannot create two applications or disclose the winner', async () => {
+    const requestId = randomUUID();
+    const first = application({ requestId, description: 'Fictional application Alpha description.' });
+    const second = application({ requestId, description: 'Fictional application Bravo description.' });
+    const [a, b] = await Promise.all([apply(first), apply(second)]);
+    assert.deepEqual([a.status, b.status].sort(), [201, 409]);
+    const refused = a.status === 409 ? a : b;
+    assert.deepEqual(await refused.json(), { error: 'submission_request_conflict' });
+    const { rows: saved } = await getPool().query(
+      'SELECT id, description FROM partner_applications WHERE submission_request_id = $1', [requestId]);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].description, a.status === 201 ? first.description : second.description);
+    const { rows: events } = await getPool().query('SELECT event FROM partner_application_events WHERE application_id = $1', [saved[0].id]);
+    assert.deepEqual(events, [{ event: 'submitted' }]);
+  });
+
+  it('invalid request keys and malformed keyed fields stay rejected without creating applications', async () => {
+    for (const fields of [{ requestId: 'not-a-uuid' }, { requestId: randomUUID(), website: {} },
+      { requestId: randomUUID(), unexpected: 'never an application field' }]) {
+      assert.equal((await apply(application(fields))).status, 400);
+    }
+    const { rows } = await getPool().query("SELECT id FROM partner_applications WHERE contact_email = 'sam@example.com'");
+    assert.equal(rows.length, 0);
+  });
+
+  it('legacy clients without request IDs retain separate submissions and no idempotency metadata', async () => {
+    const first = await apply(application()), second = await apply(application());
+    assert.equal(first.status, 201); assert.equal(second.status, 201);
+    assert.notEqual((await first.json()).reference, (await second.json()).reference);
+    const { rows } = await getPool().query(
+      "SELECT submission_request_id, submission_payload_digest FROM partner_applications WHERE contact_email = 'sam@example.com'");
+    assert.deepEqual(rows, [{ submission_request_id: null, submission_payload_digest: null }, { submission_request_id: null, submission_payload_digest: null }]);
+  });
+
   it('limits public applications per address', async () => {
     for (let i = 0; i < 4; i += 1) assert.equal((await apply(application({ acceptTerms: false }))).status, 400);
     assert.equal((await apply(application())).status, 201);
@@ -137,6 +224,9 @@ describe('partner onboarding API', { skip: !hasDatabase && 'DATABASE_URL not set
     const step = (actor: string, action: string, body: Record<string, unknown>) =>
       postJson(ctx, actor, url + '/' + action, body);
 
+    const missingVersion = await step(PARTNERS, 'status', { status: 'in_review', note: 'Review' });
+    assert.equal(missingVersion.status, 400);
+    assert.deepEqual(await missingVersion.json(), { error: 'expected_version_required' });
     assert.equal((await step(PARTNERS, 'status', { status: 'in_review', expectedVersion: 1 })).status, 400);
     assert.equal((await step(PARTNERS, 'status', { status: 'in_review', note: 'x', expectedVersion: 9 })).status, 409);
     assert.equal((await step(PARTNERS, 'status', { status: 'nope', note: 'x', expectedVersion: 1 })).status, 400);

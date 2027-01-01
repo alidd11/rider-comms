@@ -11,7 +11,7 @@ import type { PlaceAlongRoute } from '../api/client';
 import { colors as adaptiveColors, darkColors, radii, spacing, MIN_TOUCH_TARGET } from '../theme';
 import { styles as placeSearchStyles } from './PlaceSearchBar.styles';
 
-/** What can be searched for along the route (PWA: STOP_KINDS). */
+/** What can be searched for along the route. */
 export const STOP_KINDS = [
   { key: 'petrol', label: 'Petrol', query: 'petrol station', icon: 'gas-station' },
   { key: 'cafes', label: 'Cafés', query: 'cafe', icon: 'coffee' },
@@ -195,7 +195,7 @@ export function StopsOnTheWaySheet({
             );
           })}
         </View>
-        {hasSearch && status === 'loading' ? <ActivityIndicator style={styles.state} color={colors.accent} accessibilityLabel={custom ? "Searching for a stop" : "Searching along the route"} /> : null}
+        {hasSearch && status === 'loading' ? <ActivityIndicator style={styles.state} color={colors.accentInk} accessibilityLabel={custom ? "Searching for a stop" : "Searching along the route"} /> : null}
         {hasSearch && status === 'error' ? (
           <View accessibilityLiveRegion="polite">
             <Text style={styles.state}>{custom ? 'Couldn’t search for a stop.' : 'Couldn’t search along the route.'}</Text>

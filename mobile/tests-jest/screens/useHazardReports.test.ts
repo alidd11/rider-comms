@@ -1,3 +1,11 @@
+import { riderPrivateCache } from '../../src/security/privateCache';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-crypto', () => require('../fixtures/privateCacheCrypto.cjs'));
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-secure-store', () => require('../fixtures/privateCacheSecureStore.cjs'));
+beforeEach(() => {
+  jest.requireMock('expo-secure-store').__resetPrivateCacheFixture();
+});
 import { Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
@@ -55,7 +63,9 @@ async function renderHazards(overrides: Partial<Props> = {}) {
   ) };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear();
+  riderPrivateCache.activate('me');
   jest.useFakeTimers();
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 });
@@ -363,7 +373,7 @@ describe('a report made with no signal', () => {
       client: { getNearbyHazards: jest.fn(async () => ({ hazards: [] })), createHazard } as Partial<RiderCommsClient>,
     };
     const view = await renderHook(() => useHazardReports(
-      props.client as RiderCommsClient, props.hasCurrentLocation, props.currentLocationRef, props.requestCurrentLocation, announce,
+      props.client as RiderCommsClient, props.hasCurrentLocation, props.currentLocationRef, props.requestCurrentLocation, announce, 'me',
     ));
     await act(async () => { await view.result.current.openReportSheet(); });
     await act(async () => { await view.result.current.handleReport('police'); });
@@ -462,10 +472,11 @@ describe('waiting reports are kept on the device', () => {
     await waitFor(() => expect(AsyncStorage.getItem).toHaveBeenCalledWith(queuedReportsStorageKey('me')));
     await act(async () => { await view.result.current.openReportSheet(); });
     await act(async () => { await view.result.current.handleReport('police'); });
-    await waitFor(async () => expect(parseQueuedReports(await AsyncStorage.getItem(queuedReportsStorageKey('me')))).toEqual([
+    await waitFor(async () => expect(parseQueuedReports(await riderPrivateCache.read(riderPrivateCache.lease('me'), queuedReportsStorageKey('me')))).toEqual([
       expect.objectContaining({ hazardType: 'police', lat: 51.5, lon: -0.1 }),
     ]));
     // Another rider signing in on this phone doesn't inherit it.
+    riderPrivateCache.activate('someone-else');
     await view.rerender({ id: 'someone-else' });
     await waitFor(() => expect(view.result.current.queuedReportCount).toBe(0));
     await view.rerender({ id: null });
@@ -555,4 +566,65 @@ test('Android keeps its native hazard fallback even when an action issue sink is
   await act(async () => result.current.openReportSheet());
   expect(beginActionIssue).not.toHaveBeenCalled();
   expect(Alert.alert).toHaveBeenCalledWith('Location needed', expect.any(String));
+});
+
+test.each(['ios', 'android'] as const)('a rider without an authorised cache never gets a false queued confirmation on %s', async os => {
+  jest.replaceProperty(Platform, 'OS', os);
+  const issue = jest.fn();
+  const beginActionIssue = jest.fn(() => issue);
+  const createHazard = jest.fn().mockRejectedValue(new TypeError('offline'));
+  const { result } = await renderHazards({ client: { createHazard }, beginActionIssue });
+  await act(async () => { await result.current.openReportSheet(); });
+  await act(async () => { await result.current.handleReport('police'); });
+  expect(result.current.queuedReportCount).toBe(0);
+  expect(await AsyncStorage.getItem(queuedReportsStorageKey('me'))).toBeNull();
+  const message = 'Couldn’t save that road report offline. Try again when connected.';
+  if (os === 'ios') expect(issue).toHaveBeenCalledWith({ tone: 'error', message });
+  else expect(Alert.alert).toHaveBeenCalledWith('Couldn’t report hazard', message);
+});
+
+test.each(['ios', 'android'] as const)('an offline hazard whose encrypted disk write fails reports failure on %s', async os => {
+  jest.replaceProperty(Platform, 'OS', os);
+  const account = 'me', key = queuedReportsStorageKey(account);
+  const lease = riderPrivateCache.lease(account);
+  const original = jest.mocked(AsyncStorage.setItem).getMockImplementation()!;
+  jest.mocked(AsyncStorage.setItem).mockImplementation((k, v, callback) =>
+    k === key ? Promise.reject(new Error('disk unavailable')) : original(k, v, callback));
+  const issue = jest.fn(), announce = jest.fn();
+  const client = { getNearbyHazards: jest.fn(async () => ({ hazards: [] })), createHazard: jest.fn().mockRejectedValue(new TypeError('offline')) };
+  try {
+    const view = await renderHook(() => useHazardReports(client as unknown as RiderCommsClient, true,
+      { current: { lat: 51.5, lon: -0.1 } }, jest.fn(async () => ({ lat: 51.5, lon: -0.1 })), announce, account, () => issue));
+    await act(async () => { await view.result.current.openReportSheet(); });
+    await act(async () => { await view.result.current.handleReport('police'); });
+    expect(view.result.current.queuedReportCount).toBe(0);
+    expect(await riderPrivateCache.read(lease, key)).toBeNull();
+    expect(announce).not.toHaveBeenCalledWith(expect.stringContaining('waiting to send'));
+    const message = 'Couldn’t save that road report offline. Try again when connected.';
+    if (os === 'ios') expect(issue).toHaveBeenCalledWith({ tone: 'error', message });
+    else expect(Alert.alert).toHaveBeenCalledWith('Couldn’t report hazard', message);
+  } finally { jest.mocked(AsyncStorage.setItem).mockImplementation(original); }
+});
+
+test('a server-accepted report whose encrypted queue removal fails keeps the durable record until a later retry', async () => {
+  const account = 'me', lease = riderPrivateCache.lease(account), key = queuedReportsStorageKey(account);
+  const pending = { hazardType: 'accident', lat: 51.5, lon: -0.1, queuedAt: Date.now() };
+  await riderPrivateCache.write(lease, key, JSON.stringify([pending]));
+  const client = { getNearbyHazards: jest.fn(async () => ({ hazards: [] })), createHazard: jest.fn(async () => fakeHazard('accepted', 'accident')) };
+  const view = await renderHook(() => useHazardReports(client as unknown as RiderCommsClient, true,
+    { current: { lat: 51.5, lon: -0.1 } }, jest.fn(), jest.fn(), account));
+  await waitFor(() => expect(view.result.current.queuedReportCount).toBe(1));
+  const original = jest.mocked(AsyncStorage.removeItem).getMockImplementation()!;
+  jest.mocked(AsyncStorage.removeItem).mockImplementation((k, callback) =>
+    k === key ? Promise.reject(new Error('disk unavailable')) : original(k, callback));
+  try {
+    await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_RETRY_MS); });
+    expect(client.createHazard).toHaveBeenCalledTimes(1);
+    expect(view.result.current.queuedReportCount).toBe(1);
+    expect(await AsyncStorage.getItem(key)).toMatch(/^vault:1:/);
+    expect(parseQueuedReports(await riderPrivateCache.read(lease, key))).toEqual([pending]);
+  } finally { jest.mocked(AsyncStorage.removeItem).mockImplementation(original); }
+  await act(async () => { await jest.advanceTimersByTimeAsync(QUEUED_REPORT_RETRY_MS); });
+  expect(view.result.current.queuedReportCount).toBe(0);
+  expect(await AsyncStorage.getItem(key)).toBeNull();
 });

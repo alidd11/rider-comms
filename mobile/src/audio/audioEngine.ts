@@ -13,8 +13,6 @@
 import { computeAudioGains } from '@rider-comms/shared';
 import type { AudioGainLevels, AudioSourceState } from '@rider-comms/shared';
 
-const LEGACY_CHAT_SOURCE = 'legacy';
-
 export class AudioEngine {
   private state: AudioSourceState = {
     navPromptActive: false,
@@ -38,14 +36,6 @@ export class AudioEngine {
     this.recomputeGains();
   }
 
-  /**
-   * Backwards-compatible single-source setter. New LiveKit integrations
-   * should use setChatSourceActive() with a stable room/source identifier.
-   */
-  setChatActive(active: boolean): void {
-    this.setChatSourceActive(LEGACY_CHAT_SOURCE, active);
-  }
-
   setChatSourceActive(sourceId: string, active: boolean): void {
     const id = sourceId.trim();
     if (!id) return;
@@ -64,12 +54,6 @@ export class AudioEngine {
 
   clearChatSource(sourceId: string): void {
     this.setChatSourceActive(sourceId, false);
-  }
-
-  setMusicPlaying(playing: boolean): void {
-    if (this.state.musicPlaying === playing) return;
-    this.state = { ...this.state, musicPlaying: playing };
-    this.recomputeGains();
   }
 
   getGains(): AudioGainLevels {

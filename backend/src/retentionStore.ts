@@ -58,6 +58,21 @@ export interface RetentionSweepCounts {
   /** Read markers for conversations that no longer have any messages. */
   messageReadMarkers: number;
   securityEvents: number;
+  privateDeviceChallenges: number;
+  privateDeviceDirectoryChallenges: number;
+  privateKeyPackageChallenges: number;
+  privateKeyPackageReservations: number;
+  privateKeyPackageDigests: number;
+  privateMlsGroupChallenges: number;
+  privateMlsEpochPlans: number;
+  privateMlsClaimReceipts: number;
+  privateMlsCandidates: number;
+  privateMlsCandidateChallenges: number;
+  privateMlsAcceptedTransitions: number;
+  privateMlsPromotionChallenges: number;
+  privateMlsReceiptChallenges: number;
+  privateNativeOpenChallenges: number;
+  privateCommittedScopeChallenges: number;
   pushSubscriptions: number;
   safetyReports: number;
   moderationActions: number;
@@ -122,6 +137,35 @@ export class RetentionStore {
         'DELETE FROM security_events WHERE created_at < $1',
         [now - SECURITY_EVENT_RETENTION_MS],
       );
+      // The two-minute challenge is already unusable after expiry. The
+      // scheduled sweep removes its row; identity tombstones are not swept.
+      const privateDeviceChallenges = await client.query(
+        'DELETE FROM private_device_challenges WHERE expires_at <= $1',
+        [new Date(now)],
+      );
+      const privateDeviceDirectoryChallenges = await client.query(
+        'DELETE FROM private_device_directory_challenges WHERE expires_at <= $1',
+        [new Date(now)],
+      );
+      const privateKeyPackageChallenges = await client.query(
+        'DELETE FROM private_key_package_challenges WHERE expires_at <= $1',[new Date(now)]);
+      const privateKeyPackageReservations = await client.query(
+        'DELETE FROM private_key_package_reservations WHERE expires_at <= $1',[new Date(now)]);
+      const privateMlsAcceptedTransitions=await client.query('DELETE FROM private_mls_accepted_transitions WHERE expires_at<=$1',[new Date(now)]);
+      const privateMlsPromotionChallenges=await client.query('DELETE FROM private_mls_promotion_challenges WHERE expires_at<=$1',[new Date(now)]);
+      const privateCommittedScopeChallenges=await client.query('DELETE FROM private_committed_scope_challenges WHERE expires_at<=$1',[new Date(now)]);
+      const privateNativeOpenChallenges=await client.query('DELETE FROM private_native_open_challenges WHERE expires_at<=$1',[new Date(now)]);
+      const privateMlsReceiptChallenges=await client.query('DELETE FROM private_mls_receipt_challenges WHERE expires_at<=$1',[new Date(now)]);
+      const privateMlsCandidates=await client.query('DELETE FROM private_mls_candidates WHERE expires_at<=$1',[new Date(now)]);
+      const privateMlsCandidateChallenges=await client.query('DELETE FROM private_mls_candidate_challenges WHERE expires_at<=$1',[new Date(now)]);
+      const privateMlsClaimReceipts=await client.query('DELETE FROM private_mls_claim_receipts WHERE expires_at<=$1',[new Date(now)]);
+      // Unlinked public-byte digest only, retained until its cryptographic
+      // lifetime plus skew has expired, to reject replay after payload deletion.
+      const privateKeyPackageDigests = await client.query(
+        'DELETE FROM private_key_package_digests WHERE forget_at <= $1',[new Date(now)]);
+      const privateMlsGroupChallenges=await client.query('DELETE FROM private_mls_group_challenges WHERE expires_at<=$1',[new Date(now)]);
+      const privateMlsEpochPlans=await client.query(`DELETE FROM private_mls_epoch_plans p WHERE p.expires_at<=$1 OR NOT EXISTS
+        (SELECT 1 FROM account_sessions s WHERE s.token_hash=p.sponsor_session_hash AND s.expires_at>$1)`,[new Date(now)]);
       const pushSubscriptions = await client.query(
         'DELETE FROM push_subscriptions WHERE updated_at < $1',
         [now - PUSH_SUBSCRIPTION_IDLE_MS],
@@ -157,6 +201,21 @@ export class RetentionStore {
         directMessages: directMessages.rowCount ?? 0,
         messageReadMarkers: messageReadMarkers.rowCount ?? 0,
         securityEvents: securityEvents.rowCount ?? 0,
+        privateDeviceChallenges: privateDeviceChallenges.rowCount ?? 0,
+        privateDeviceDirectoryChallenges: privateDeviceDirectoryChallenges.rowCount ?? 0,
+        privateKeyPackageChallenges: privateKeyPackageChallenges.rowCount ?? 0,
+        privateKeyPackageReservations: privateKeyPackageReservations.rowCount ?? 0,
+        privateKeyPackageDigests: privateKeyPackageDigests.rowCount ?? 0,
+        privateMlsGroupChallenges: privateMlsGroupChallenges.rowCount ?? 0,
+        privateMlsEpochPlans: privateMlsEpochPlans.rowCount ?? 0,
+        privateMlsClaimReceipts: privateMlsClaimReceipts.rowCount ?? 0,
+        privateMlsCandidates: privateMlsCandidates.rowCount ?? 0,
+        privateMlsCandidateChallenges: privateMlsCandidateChallenges.rowCount ?? 0,
+        privateMlsAcceptedTransitions: privateMlsAcceptedTransitions.rowCount ?? 0,
+        privateMlsPromotionChallenges: privateMlsPromotionChallenges.rowCount ?? 0,
+        privateMlsReceiptChallenges: privateMlsReceiptChallenges.rowCount ?? 0,
+        privateNativeOpenChallenges: privateNativeOpenChallenges.rowCount ?? 0,
+        privateCommittedScopeChallenges: privateCommittedScopeChallenges.rowCount ?? 0,
         pushSubscriptions: pushSubscriptions.rowCount ?? 0,
         safetyReports: safetyReports.rowCount ?? 0,
         moderationActions: moderationActions.rowCount ?? 0,

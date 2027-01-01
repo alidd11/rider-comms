@@ -70,13 +70,14 @@ export class PushNotifier {
   }
 
   async notify(riderId: string, event: PushEvent, content: PushContent): Promise<void> {
+    if (event === 'message') content = { ...content, title: 'New message', body: 'Open Rider Comms to read your message.' };
     try {
       const preference = PREFERENCE[event];
       if (preference && (await this.options.getProfile(riderId))[preference] === false) return;
       const devices = await this.options.store.listForRider(riderId);
       if (devices.length === 0) return;
       const { gone } = await this.deliver(devices, event, content);
-      await this.options.store.removeAddresses(gone);
+      await this.options.store.removeAddresses(gone, devices);
     } catch {
       // A rejected request may include the device token or provider response.
       log('error', 'push_failed', { kind: event });
@@ -96,7 +97,7 @@ export class PushNotifier {
       try {
         const { gone, accepted } = await this.deliver(batch, 'announcement', content, Boolean(onlyRiderId));
         delivered += accepted;
-        await this.options.store.removeAddresses(gone);
+        await this.options.store.removeAddresses(gone, batch);
       } catch {
         log('error', 'push_broadcast_batch_failed');
       }

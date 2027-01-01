@@ -1,8 +1,6 @@
 import type { VehicleCategory } from '@rider-comms/shared';
 
 // Device preferences from Settings → Voice and sound and Vehicle details.
-// The PWA keeps the same values in its local state (spokenDirections,
-// vehicleCategory).
 
 export const DEFAULT_SPOKEN_DIRECTIONS = true;
 export function spokenDirectionsStorageKey(riderId: string): string {
@@ -17,7 +15,7 @@ export type IosRiderVehicle = 'car' | 'van' | 'motorhome' | 'motorcycle' | 'scoo
 export type RiderVehicle = VehicleCategory | IosRiderVehicle;
 export const DEFAULT_RIDER_VEHICLE: RiderVehicle = 'motorcycle_large';
 export type RiderVehicleGroup = 'Motorcycles' | 'Cars and vans';
-/** Every choice with its group, in Settings order (PWA: RIDER_VEHICLE_OPTIONS). */
+/** Every choice with its group, in Settings order. */
 export const RIDER_VEHICLE_OPTIONS: ReadonlyArray<readonly [VehicleCategory, string, RiderVehicleGroup]> = [
   ['motorcycle_large', 'Motorcycle', 'Motorcycles'],
   ['motorcycle_small', 'Small motorcycle (up to 125cc)', 'Motorcycles'],

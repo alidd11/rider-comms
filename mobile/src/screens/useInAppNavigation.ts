@@ -324,7 +324,7 @@ export function useInAppNavigation(
   const [navigationFollowing, setNavigationFollowing] = React.useState(true);
   const [navigationSpeedMps, setNavigationSpeedMps] = React.useState<number | null>(null);
   const [navigationPuck, setNavigationPuck] = React.useState<NavigationPuckPlacement | null>(null);
-  /** The route still to ride (PWA: trimNavigationRouteLine); null draws all of it. */
+  /** The route still to ride; null draws all of it. */
   const [routeLineAhead, setRouteLineAhead] = React.useState<{ lat: number; lon: number }[] | null>(null);
   // How far along the route the drawn line now starts (the ridden part is
   // dropped), so the traffic colours drop away with it.

@@ -1,3 +1,5 @@
+import { staffMfa } from '../staffMfa.ts';
+import { PUBLIC_MAILBOX_TEMPLATES, type PublicSupportMailbox } from '../publicSupportMailbox.ts';
 import type { PrivateSupportWorkflow } from '../privateSupportWorkflow.ts';
 import { decideAppeal, riderDecisionsEnabled, staffAppealContext } from '../decisionNoticeStore.ts';
 import { bearerToken, consumeRateLimit, rateLimitSubject, readJsonBody, sendJson } from '../serverHttp.ts';
@@ -27,7 +29,7 @@ const validNote = (v: unknown) => typeof v === 'string' && v.trim().length >= 1 
 export type FixtureStaffReadFollowUps = NonNullable<ReturnType<typeof createRiderSupportMessageStore>>['staffReadFollowUps'];
 
 export async function handleCompanyCaseRoutes(
-  ctx: RouteContext, role: StaffRole, fixtureStaffReadFollowUps?: FixtureStaffReadFollowUps, workflow?: PrivateSupportWorkflow,
+  ctx: RouteContext, role: StaffRole, fixtureStaffReadFollowUps?: FixtureStaffReadFollowUps, workflow?: PrivateSupportWorkflow, publicMailbox?: PublicSupportMailbox,
 ): Promise<unknown> {
   const { req, res, url, s, actorId } = ctx;
   const lacks = (permission: StaffPermission) => sendJson(res, 403, { error: 'permission_required', permission });
@@ -97,6 +99,35 @@ export async function handleCompanyCaseRoutes(
     return sendJson(res, 404, { error: 'not_found' });
   }
   const id = s[2];
+  if (s.length===4 && ['public-mailbox-status','public-mailbox-preview','public-mailbox-publish','public-mailbox-revoke'].includes(s[3])) {
+    const notFound=()=>sendJson(res,404,{error:'not_found'});
+    res.setHeader('Cache-Control','no-store');
+    if(!publicMailbox || (role!=='support'&&role!=='admin'))return notFound();
+    if(!(await staffMfa.status(actorId)).enabled)return sendJson(res,403,{error:'mfa_setup_required'});
+    if(await refuseWithoutRecentReauth(ctx))return;
+    const actor={id:actorId,role,sessionToken:bearerToken(req)};
+    if(s[3]==='public-mailbox-status' && req.method==='GET'){
+      const status=await publicMailbox.status(id,actor);
+      return status?sendJson(res,200,{...status,templates:Object.keys(PUBLIC_MAILBOX_TEMPLATES)}):notFound();
+    }
+    if(req.method!=='POST')return notFound();
+    const body=await readJsonBody(req);
+    if(s[3]==='public-mailbox-preview'){
+      const preview=await publicMailbox.preview(id,actor,body.expectedVersion,body.template);
+      return preview?sendJson(res,200,preview):notFound();
+    }
+    if(s[3]==='public-mailbox-publish'){
+      if(body.confirmed!==true || body.publicChannelOnly!==true)return sendJson(res,400,{error:'explicit_review_required'});
+      if(!(await consumeRateLimit(res,ctx.rateLimitStore,rateLimitSubject('rider',actorId),'staff_support_publish')))return;
+      const result=await publicMailbox.publish(id,actor,body.expectedVersion,body.template,body.reviewToken);
+      return result?sendJson(res,200,result):notFound();
+    }
+    if(s[3]==='public-mailbox-revoke'){
+      if(body.confirmed!==true)return sendJson(res,400,{error:'explicit_review_required'});
+      return await publicMailbox.revoke(id,actor)?sendJson(res,200,{state:'revoked'}):notFound();
+    }
+    return notFound();
+  }
   if (req.method === 'GET' && s.length === 4 && s[3] === 'rider-follow-ups') {
     const readFollowUps = workflow?.messages.staffReadFollowUps ?? fixtureStaffReadFollowUps;
     if (!readFollowUps || (role !== 'admin' && role !== 'support')) {
@@ -121,7 +152,10 @@ export async function handleCompanyCaseRoutes(
     const sharingStatus = workflow && detail.item.kind === 'support' && (role === 'admin' || role === 'support')
       && (!detail.item.assignedTo || detail.item.assignedTo === actorId) && detail.item.subjectRiderId
       ? await workflow.sharingStatus(id, detail.item.subjectRiderId) : undefined;
-    return sendJson(res, 200, { ...detail, ...(appeal ? { decisionAppeal: appeal } : {}),
+    const publicMailboxAvailable=publicMailbox && detail.item.kind==='support' && !detail.item.subjectRiderId
+      && detail.item.createdBy==='system:public_support_form' && (role==='admin'||role==='support')
+      && (!detail.item.assignedTo||detail.item.assignedTo===actorId) && await publicMailbox.exists(id);
+    return sendJson(res, 200, { ...detail, ...(publicMailboxAvailable ? { publicMailboxAvailable:true } : {}), ...(appeal ? { decisionAppeal: appeal } : {}),
       ...(sharingStatus ? { privateSharingStatus: sharingStatus } : {}),
       ...(sharingStatus === 'shared' ? { privateFollowUpAvailable: true } : {}) });
   }

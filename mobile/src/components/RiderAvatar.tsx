@@ -2,6 +2,7 @@ import * as React from 'react';
 import { View, StyleSheet } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 import {
+  mixColour,
   MAP_TAIL_PATH,
   HELMET_SHELL_PATH,
   HELMET_VISOR_PATH,
@@ -26,16 +27,11 @@ interface RiderAvatarProps {
   mapMarker?: boolean;
   selected?: boolean;
   status?: RiderAvatarStatus;
-  /** Group-ride members wear a violet ring on the map (PWA: groupRing). */
+  /** Group-ride members wear a violet ring on the map. */
   groupRing?: boolean;
 }
 
-export function mixColour(hex: string, toward: string, amount: number): string {
-  const a = parseInt(hex.slice(1), 16);
-  const b = parseInt(toward.slice(1), 16);
-  const channel = (shift: number) => Math.round(((a >> shift) & 255) * (1 - amount) + ((b >> shift) & 255) * amount);
-  return `#${((1 << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)).toString(16).slice(1).toUpperCase()}`;
-}
+export { mixColour };
 
 function Wheel({ cx, radius }: { cx: number; radius: number }): React.JSX.Element {
   const cy = GROUND_Y - radius;
@@ -106,8 +102,7 @@ function CarArtwork({ preset, uid }: { preset: AvatarPreset; uid: string }): Rea
 /**
  * Canonical native renderer for every Rider Comms avatar family.
  *
- * PWA riderAvatarSvg() mirrors these exact viewBox coordinates, layers and
- * path constants. The selected/live/stale decoration is outside the master
+ * The selected/live/stale decoration is outside the master
  * artwork so the rider identity remains the same in Settings, social surfaces
  * and map markers.
  */

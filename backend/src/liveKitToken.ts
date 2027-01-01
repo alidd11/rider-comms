@@ -15,7 +15,8 @@ export interface LiveKitCredentials {
   url: string;
 }
 
-export const RIDE_VOICE_TOKEN_TTL_SECONDS = 60;
+export const VOICE_TOKEN_MAX_TTL_SECONDS = 60;
+export const RIDE_VOICE_TOKEN_TTL_SECONDS = VOICE_TOKEN_MAX_TTL_SECONDS;
 
 export interface LiveKitRoomAdmin {
   revokeRideParticipant(rideId: string, identity: string, revokedAt?: number): Promise<void>;
@@ -110,8 +111,13 @@ export async function mintVoiceToken(
   credentials: LiveKitCredentials,
   identity: string,
   roomName: string,
-  ttl: string | number = '6h'
+  ttl: number
 ): Promise<VoiceToken> {
+  // Both product routes renew 60-second authorization. Never allow a
+  // forgotten or falsy TTL to fall back to the SDK's six-hour token.
+  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > VOICE_TOKEN_MAX_TTL_SECONDS) {
+    throw new Error(`Voice token TTL must be between 1 and ${VOICE_TOKEN_MAX_TTL_SECONDS} seconds`);
+  }
   const accessToken = new AccessToken(credentials.apiKey, credentials.apiSecret, {
     identity,
     ttl,

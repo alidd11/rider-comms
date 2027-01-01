@@ -38,6 +38,7 @@ test('waits for explicit permission, then passes playback instructions to the ph
   expect(mockSnapshot).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole('button', { name: 'Apple Music' }));
   expect(mockAuthorize).not.toHaveBeenCalled();
+  expect(await screen.findByText('Allow music controls')).toHaveStyle({ color: colors.accentInk });
   await fireEvent.press(await screen.findByRole('button', { name: 'Allow music controls' }));
   expect(await screen.findByText('Track one')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Next track' }));

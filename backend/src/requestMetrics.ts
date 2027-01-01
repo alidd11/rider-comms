@@ -21,7 +21,7 @@ const MINUTE_MS = 60_000;
  */
 export function routeKey(method: string, path: string): string {
   const parts = path.split('/').filter(Boolean).slice(0, 6).map((part) => {
-    if (/^rider_[a-z0-9]+$/i.test(part)) return ':rider';
+    if (/^rider_[a-z0-9_-]+$/i.test(part)) return ':rider';
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(part)) return ':id';
     if (/^\d+$/.test(part)) return ':n';
     if (/^[A-Za-z0-9_-]{16,}$/.test(part) || /\d/.test(part) || part.includes('%') || part.startsWith('@')) return ':id';

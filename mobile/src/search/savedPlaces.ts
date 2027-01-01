@@ -8,7 +8,7 @@ export type SavedPlaces = Partial<Record<SavedPlaceSlot, PlaceResult>>;
 export const SAVED_PLACE_SLOTS: readonly SavedPlaceSlot[] = ['home', 'work'];
 export const SAVED_PLACE_LABELS: Record<SavedPlaceSlot, string> = { home: 'Home', work: 'Work' };
 
-/** Kept on this device for this rider, like recent places (PWA: riderComms.savedPlaces). */
+/** Kept on this device for this rider, like recent places. */
 export function savedPlacesStorageKey(riderId: string): string {
   return `@rider-comms/saved-places/${riderId}`;
 }

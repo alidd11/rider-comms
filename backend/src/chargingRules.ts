@@ -4,6 +4,7 @@
  * we deliberately ship NO production boundaries, tariffs or schedules here.
  * Never turn client-declared passes into verified exemptions.
  */
+import { isCalendarDay as validDate } from './calendarDay.ts';
 import { reviewChargeEvidenceFreshness } from './chargeSourceFreshness.ts';
 import { parseChargeInstant } from './chargeInstant.ts';
 
@@ -86,7 +87,6 @@ const LONDON_PARTS = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London', weekday: 'short', year: 'numeric', month: '2-digit',
   day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const WEEKDAYS: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const VEHICLES = new Set<ChargeVehicleClass>(['motorcycle', 'car', 'van', 'heavy', 'other']);
 const WAIVERS = new Set(['exempt', 'compliant']);
@@ -105,11 +105,6 @@ export function validChargingZoneId(schemeId: ChargingSchemeId, zoneId: string |
     : zoneId === undefined;
 }
 
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !ISO_DATE.test(value)) return false;
-  const d = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
-}
 function parseInstant(value: unknown): Date | null {
   const instant = parseChargeInstant(value);
   return instant === null ? null : new Date(instant);

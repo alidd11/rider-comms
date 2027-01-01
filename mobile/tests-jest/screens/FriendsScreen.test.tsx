@@ -95,6 +95,8 @@ test('finds a rider by exact visible identity, keeps presence current, and opens
   const view = await render(<FriendsScreen />);
   expect(mockPresence).toHaveBeenCalledWith(true);
   expect(screen.getByText('Online (1)')).toBeTruthy();
+  expect(within(screen.getByTestId('friends-online-group')).getByRole('button', { name: /Ivy Lane, Online now.*101 unread messages.*Open rider profile/ })).toBeTruthy();
+  expect(within(screen.getByTestId('friends-offline-group')).getByRole('button', { name: /Jo Hill, Last seen 2d ago.*4 unread messages.*Open rider profile/ })).toBeTruthy();
   expect(screen.getByText('Last seen 2d ago')).toBeTruthy();
   expect(screen.getByText('99+')).toBeTruthy();
   expect(screen.getByText('4')).toBeTruthy();
@@ -150,6 +152,7 @@ test('shows initial loading, retries a failed friends fetch, and returns to the 
   mockModel.error = 'Couldn’t load friends';
   await view.rerender(<FriendsScreen />);
   expect(screen.getByText('Couldn’t load friends')).toBeTruthy();
+  expect(screen.queryByText('No friends yet')).toBeNull();
   await fireEvent.press(button('Retry loading friends'));
   expect(mockRefresh).toHaveBeenCalledTimes(1);
   await fireEvent.press(button('Back to menu'));
@@ -173,11 +176,79 @@ test('handles profile refresh failure without retaining links that were previous
   mockGetProfile.mockRejectedValueOnce(new Error('offline'));
   await view.rerender(<FriendsScreen />);
   expect(await screen.findByText('Couldn’t refresh this profile.')).toBeTruthy();
+  expect(screen.getByText('Couldn’t check shared profiles')).toBeTruthy();
+  expect(screen.queryByText('None shared')).toBeNull();
   expect(screen.queryByText('@ivy_ride')).toBeNull();
   expect(screen.queryByText('@ivy-ride')).toBeNull();
   mockModel.friends = [other];
   await view.rerender(<FriendsScreen />);
   expect(screen.queryByLabelText('Close profile')).toBeNull();
+});
+
+test('the sheet distinguishes unknown sharing status from an authoritative empty profile', async () => {
+  let finish!: (profile: Profile) => void;
+  mockGetProfile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await render(<FriendsScreen />);
+  await openProfile();
+  expect(screen.getByText('Checking shared profiles…')).toBeTruthy();
+  expect(screen.queryByText('None shared')).toBeNull();
+  expect(screen.queryByRole('link', { name: /Instagram/ })).toBeNull();
+  await act(async () => { finish(friend); });
+  expect(screen.getByText('None shared')).toBeTruthy();
+  expect(screen.queryByText('Checking shared profiles…')).toBeNull();
+  expect(screen.queryByRole('link', { name: /Instagram/ })).toBeNull();
+});
+
+test('large text on a narrow iPhone keeps copy/share and the profile header and actions reachable', async () => {
+  const reactNative = jest.requireActual<typeof import('react-native')>('react-native');
+  const dimensions = jest.spyOn(reactNative, 'useWindowDimensions').mockReturnValue({ width: 320, height: 560, scale: 2, fontScale: 1.8 });
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    await render(<FriendsScreen />);
+    await fireEvent.press(button('Add Rider'));
+    expect(screen.getByTestId('friends-own-handle')).toHaveStyle({ flexDirection: 'column' });
+    expect(screen.getByTestId('friends-own-rider-id')).toHaveStyle({ flexDirection: 'column' });
+    expect(button('Copy handle')).toHaveStyle({ width: 48, height: 48 });
+    expect(button('Copy rider ID')).toHaveStyle({ width: 48, height: 48 });
+    expect(button('Share my Rider ID')).toHaveStyle({ width: 48, height: 48 });
+    await fireEvent.press(button('Close Add Rider'));
+    await openProfile();
+    const header = within(screen.getByTestId('friend-profile-fixed-header'));
+    const sheetScroll = screen.getByTestId('friend-profile-scroll');
+    const content = within(sheetScroll);
+    expect(sheetScroll.props).toMatchObject({ alwaysBounceVertical: false, alwaysBounceHorizontal: false, overScrollMode: 'auto' });
+    expect(header.getByRole('button', { name: 'Close profile' })).toHaveStyle({ width: 48, height: 48 });
+    expect(content.queryByRole('button', { name: 'Close profile' })).toBeNull();
+    expect(content.getByRole('button', { name: 'Message rider' })).toHaveStyle({ minHeight: 56 });
+    expect(content.getByRole('button', { name: 'Rider location not shared' })).toBeDisabled();
+    expect(content.getByRole('button', { name: 'More rider actions' })).toBeTruthy();
+    expect(content.queryByText('Message')).toBeNull();
+    expect(content.queryByText('Map')).toBeNull();
+    expect(content.queryByText('More')).toBeNull();
+    await fireEvent.press(header.getByRole('button', { name: 'Close profile' }));
+    expect(screen.queryByTestId('friend-profile-scroll')).toBeNull();
+  } finally {
+    dimensions.mockRestore();
+    platform.restore();
+  }
+});
+
+test('large text on Android keeps group sharing labelled and wraps the action controls', async () => {
+  const reactNative = jest.requireActual<typeof import('react-native')>('react-native');
+  const dimensions = jest.spyOn(reactNative, 'useWindowDimensions').mockReturnValue({ width: 320, height: 560, scale: 2, fontScale: 1.8 });
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    await render(<FriendsScreen />);
+    await openProfile();
+    const content = within(screen.getByTestId('friend-profile-scroll'));
+    expect(content.getByRole('button', { name: 'Message rider' })).toHaveStyle({ flexBasis: '44%' });
+    expect(content.getByRole('button', { name: 'Share location unavailable outside a shared group ride' })).toBeDisabled();
+    expect(content.getByText('Share location')).toBeTruthy();
+    expect(mockSharing).not.toHaveBeenCalled();
+  } finally {
+    dimensions.mockRestore();
+    platform.restore();
+  }
 });
 
 test('Android uses recent ride-only location, respects expiry, and toggles the consent of the current group ride', async () => {
@@ -338,4 +409,99 @@ test('iPhone keeps requests visible and puts copy and share in the single Add Ri
   } finally {
     platform.restore();
   }
+});
+
+test('row overflow presents actions without opening the profile', async () => {
+  await render(<FriendsScreen />);
+  await fireEvent.press(button('More actions for Ivy Lane'));
+  expect(alert).toHaveBeenLastCalledWith('More actions', 'Ivy Lane', expect.any(Array));
+  expect(mockGetProfile).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText('Close profile')).toBeNull();
+});
+
+test('a pending list report is not submitted again from the profile', async () => {
+  let done!: () => void;
+  mockReport.mockImplementationOnce(() => new Promise<void>(resolve => { done = resolve; }));
+  await render(<FriendsScreen />);
+  await fireEvent.press(button('More actions for Ivy Lane'));
+  await dialog('Report rider');
+  await dialog('Harassment');
+  expect(mockReport).toHaveBeenCalledTimes(1);
+  await openProfile();
+  await screen.findByText('Weekend rider');
+  await fireEvent.press(button('More rider actions'));
+  await dialog('Report rider');
+  await dialog('Harassment');
+  expect(mockReport).toHaveBeenCalledTimes(1);
+  await act(async () => { done(); });
+});
+
+test('list overflow binds actions to the selected rider, confirms destructive changes, and releases failed action locks', async () => {
+  await render(<FriendsScreen />);
+  const more = () => fireEvent.press(button('More actions for Ivy Lane'));
+  await more();
+  await dialog('Share Rider ID');
+  expect(mockShareId).toHaveBeenCalledWith('Ivy Lane', friend.riderId);
+  await more();
+  await dialog('Remove friend');
+  await dialog('Cancel');
+  expect(mockRemove).not.toHaveBeenCalled();
+  await more();
+  await dialog('Remove friend');
+  mockRemove.mockRejectedValueOnce(new Error('offline'));
+  await dialog('Remove');
+  expect(mockRemove).toHaveBeenCalledWith(friend.riderId);
+  expect(alert).toHaveBeenLastCalledWith('Couldn’t remove friend', expect.any(String));
+  await more();
+  await dialog('Report rider');
+  await dialog('Unsafe behaviour');
+  expect(mockReport).toHaveBeenLastCalledWith(friend.riderId, 'unsafe', 'Reported from the friends list');
+  await more();
+  await dialog('Report rider');
+  await dialog('Spam or scam');
+  expect(mockReport).toHaveBeenLastCalledWith(friend.riderId, 'spam', 'Reported from the friends list');
+  await more();
+  await dialog('Block rider');
+  await dialog('Cancel');
+  expect(mockBlock).not.toHaveBeenCalled();
+  await more();
+  await dialog('Block rider');
+  await dialog('Block');
+  expect(mockBlock).toHaveBeenCalledWith(friend.riderId);
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
+  expect(screen.queryByLabelText('Close profile')).toBeNull();
+});
+
+test('Android keeps its separate add-rider and identity cards reachable', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    await render(<FriendsScreen />);
+    await fireEvent.press(button('Add friend'));
+    expect(screen.getByLabelText('Friend handle or Rider ID')).toBeTruthy();
+    await fireEvent.press(button('Copy rider ID'));
+    expect(mockCopy).toHaveBeenCalledWith('rider_fixture');
+  } finally {
+    platform.restore();
+  }
+});
+
+
+test('the populated friends list forwards a pull-to-refresh request to the friends provider', async () => {
+  await render(<FriendsScreen />);
+  mockRefresh.mockClear();
+  const list = screen.getByTestId('friends-list-scroll');
+  await fireEvent(list, 'layout', { nativeEvent: { layout: { height: 300 } } });
+  await fireEvent(list, 'contentSizeChange', 390, 500);
+  await act(async () => { screen.getByTestId('friends-list-scroll').props.refreshControl.props.onRefresh(); });
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
+});
+
+test('tapping inside the open rider profile does not dismiss it', async () => {
+  await render(<FriendsScreen />);
+  await openProfile();
+  const bio = await screen.findByText('Weekend rider');
+  const stopPropagation = jest.fn();
+  await fireEvent.press(bio, { stopPropagation });
+  expect(stopPropagation).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', { name: 'Close profile' })).toBeTruthy();
 });

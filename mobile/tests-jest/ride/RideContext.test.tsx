@@ -1,3 +1,9 @@
+import { riderPrivateCache } from '../../src/security/privateCache';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-crypto', () => require('../fixtures/privateCacheCrypto.cjs'));
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-secure-store', () => require('../fixtures/privateCacheSecureStore.cjs'));
+beforeEach(() => { jest.requireMock('expo-secure-store').__resetPrivateCacheFixture(); });
 import * as React from 'react';
 import { Alert, AppState, Platform, type AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -60,7 +66,9 @@ async function renderRide(client: Partial<RiderCommsClient>) {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear();
+  riderPrivateCache.activate(RIDER_ID);
   jest.useFakeTimers();
   mockUnitSystem = 'mi';
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -523,7 +531,7 @@ test('ending a ride shows how long it lasted, how many rode and how far this rid
   await act(async () => { await result.current.leaveRide(); });
   expect(Alert.alert).toHaveBeenCalledWith('Ride over', expect.stringMatching(/^4[23] min · 3 riders · 1\.1 km$/));
   // Kept for "Recent rides".
-  await waitFor(async () => expect(parseRideHistory(await AsyncStorage.getItem(rideHistoryStorageKey(RIDER_ID)))).toEqual([
+  await waitFor(async () => expect(parseRideHistory(await riderPrivateCache.read(riderPrivateCache.lease(RIDER_ID),rideHistoryStorageKey(RIDER_ID)))).toEqual([
     expect.objectContaining({ riders: 3, distanceMeters: expect.any(Number) }),
   ]));
 });
@@ -578,7 +586,7 @@ test.each([403, 404])('keeps group membership through a network failure and reco
   expect(result.current.activeRide).toBeNull();
   expect(result.current.roster).toEqual([]);
   expect(Alert.alert).toHaveBeenCalledTimes(1);
-  await waitFor(async () => expect(parseRideHistory(await AsyncStorage.getItem(key))).toEqual([
+  await waitFor(async () => expect(parseRideHistory(await riderPrivateCache.read(riderPrivateCache.lease(RIDER_ID),key))).toEqual([
     expect.objectContaining({ riders: 2, distanceMeters: null }),
   ]));
 });
@@ -1018,4 +1026,144 @@ test('a host route acknowledged after switching rides never changes the replacem
   await act(async () => { finishPublish({ sharedRoute: published }); expect(await publishing).toBe(false); });
   expect(result.current.activeRide).toMatchObject({ rideId: 'new' });
   expect(result.current.activeRide?.sharedRoute).toBeUndefined();
+});
+
+test.each([true, false])('an older membership denial cannot end a ride (newer response already applied: %s)', async (newerApplied) => {
+  let deny!: (reason: Error) => void;
+  const ride = fakeRide({ memberIds: [RIDER_ID, 'friend'] });
+  let confirm!: (value: typeof ride) => void;
+  const getRide = jest.fn()
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { deny = reject; }))
+    .mockImplementation(() => new Promise(resolve => { confirm = resolve; }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride }), getRide });
+  await waitFor(() => expect(getRide).toHaveBeenCalledTimes(1));
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  expect(getRide).toHaveBeenCalledTimes(2);
+  if (newerApplied) await act(async () => { confirm(ride); });
+  await act(async () => { deny(new ApiError(404, { error: 'not_found' })); });
+  if (!newerApplied) await act(async () => { confirm(ride); });
+  expect(result.current.activeRide?.rideId).toBe(ride.rideId);
+  expect(result.current.roster).toEqual(ride.memberIds);
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+test('concurrent removal responses and an in-flight roster cannot resurrect removed riders', async () => {
+  const ride = fakeRide({ memberIds: [RIDER_ID, 'a', 'b'] });
+  let rosterResult!: (value: typeof ride) => void;
+  let removeA!: (value: typeof ride) => void;
+  let removeB!: (value: typeof ride) => void;
+  const getRide = jest.fn(() => new Promise<typeof ride>(resolve => { rosterResult = resolve; }));
+  const removeRideMember = jest.fn((_rid: string, member: string) => new Promise<typeof ride>(resolve => {
+    if (member === 'a') removeA = resolve;
+    else removeB = resolve;
+  }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride }), getRide, removeRideMember });
+  await waitFor(() => expect(getRide).toHaveBeenCalledTimes(1));
+  const a = result.current.removeRider('a');
+  const b = result.current.removeRider('b');
+  await act(async () => { removeB(fakeRide({ memberIds: [RIDER_ID, 'a'] })); await b; });
+  await act(async () => { removeA(fakeRide({ memberIds: [RIDER_ID, 'b'] })); await a; rosterResult(ride); });
+  expect(result.current.roster).toEqual([RIDER_ID]);
+});
+
+test('a replaced membership can publish its own route before the old route settles', async () => {
+  const oldRoute = { ...hostRoute, setAt: 1 };
+  const newRoute = { ...hostRoute, setAt: 2 };
+  let oldResult!: (response: { sharedRoute: typeof oldRoute }) => void;
+  let newResult!: (response: { sharedRoute: typeof newRoute }) => void;
+  const setSharedRideRoute = jest.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { oldResult = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { newResult = resolve; }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride: null }), setSharedRideRoute });
+  await act(async () => { await result.current.startRide({ rideId: 'old', isHost: true }); });
+  const old = result.current.setSharedRideRoute(hostRoute);
+  await act(async () => { await result.current.startRide({ rideId: 'new', isHost: true }); });
+  const next = result.current.setSharedRideRoute(hostRoute);
+  expect(setSharedRideRoute).toHaveBeenCalledTimes(2);
+  await act(async () => { oldResult({ sharedRoute: oldRoute }); expect(await old).toBe(false); });
+  await act(async () => { expect(await result.current.setSharedRideRoute(null)).toBe(false); });
+  await act(async () => { newResult({ sharedRoute: newRoute }); expect(await next).toBe(true); });
+  expect(result.current.activeRide?.sharedRoute).toEqual(newRoute);
+});
+
+test('a new membership in the same ride can choose location sharing while an older request is pending', async () => {
+  let oldResult!: (value: { enabled: boolean }) => void;
+  let newResult!: (value: { enabled: boolean }) => void;
+  const setRideLocationSharing = jest.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { oldResult = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { newResult = resolve; }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride: fakeRide() }), setRideLocationSharing });
+  await waitFor(() => expect(result.current.activeRide?.rideId).toBe('ride-1'));
+  const previousToggle = result.current.setRideLocationSharing;
+  const old = previousToggle(false);
+  await act(async () => { await result.current.startRide({ rideId: 'ride-1', isHost: true }); });
+  await act(async () => { expect(await previousToggle(false)).toBe(false); });
+  const next = result.current.setRideLocationSharing(true);
+  await waitFor(() => expect(setRideLocationSharing).toHaveBeenCalledTimes(2));
+  await act(async () => { oldResult({ enabled: false }); expect(await old).toBe(false); });
+  await act(async () => { expect(await result.current.setRideLocationSharing(false)).toBe(false); });
+  await act(async () => { newResult({ enabled: true }); expect(await next).toBe(true); });
+  expect(result.current.shareRideLocation).toBe(true);
+  expect(setRideLocationSharing.mock.calls).toEqual([['ride-1', false], ['ride-1', true]]);
+});
+
+test('regroup writes serialize for a membership and older work cannot lock or overwrite its replacement', async () => {
+  const point = { lat: 51.6, lon: -0.2, label: 'Old' };
+  const oldRegroup = { ...point, setAt: 1 };
+  const nextPoint = { ...point, label: 'New' };
+  const newRegroup = { ...nextPoint, setAt: 2 };
+  let oldResult!: (value: { regroup: typeof oldRegroup }) => void;
+  let newResult!: (value: { regroup: typeof newRegroup }) => void;
+  const setRideRegroup = jest.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { oldResult = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { newResult = resolve; }));
+  const clearRideRegroup = jest.fn(async () => ({ regroup: null }));
+  const { result } = await renderRide({ getCurrentRide: async () => ({ ride: fakeRide() }), setRideRegroup, clearRideRegroup });
+  await waitFor(() => expect(result.current.activeRide?.isHost).toBe(true));
+  const old = result.current.setRegroupPoint(point);
+  await act(async () => { expect(await result.current.setRegroupPoint(null)).toBe(false); });
+  expect(clearRideRegroup).not.toHaveBeenCalled();
+  await act(async () => { await result.current.startRide({ rideId: 'ride-1', isHost: true }); });
+  const next = result.current.setRegroupPoint(nextPoint);
+  expect(setRideRegroup).toHaveBeenCalledTimes(2);
+  await act(async () => { oldResult({ regroup: oldRegroup }); expect(await old).toBe(false); });
+  await act(async () => { expect(await result.current.setRegroupPoint(null)).toBe(false); });
+  await act(async () => { newResult({ regroup: newRegroup }); expect(await next).toBe(true); });
+  expect(result.current.activeRide?.regroup).toEqual(newRegroup);
+  await act(async () => { expect(await result.current.setRegroupPoint(null)).toBe(true); });
+  expect(result.current.activeRide?.regroup).toBeNull();
+});
+
+test('a confirmed iPhone opt-in resumes sharing after a deliberate opt-out', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const client = {
+      getCurrentRide: jest.fn(async () => ({ ride: fakeRide({ shareRideLocation: true }) })),
+      setRideLocationSharing: jest.fn(async (_id: string, enabled: boolean) => ({ enabled })),
+      updateRideLocation: jest.fn(async () => ({ locations: [] })),
+    };
+    const { result } = await renderRide(client);
+    await waitFor(() => expect(result.current.shareRideLocation).toBe(true));
+    await act(async () => { expect(await result.current.setRideLocationSharing(false)).toBe(true); });
+    expect(result.current.shareRideLocation).toBe(false);
+    await act(async () => { expect(await result.current.setRideLocationSharing(true)).toBe(true); });
+    expect(result.current.shareRideLocation).toBe(true);
+    expect(client.setRideLocationSharing.mock.calls).toEqual([['ride-1', false], ['ride-1', true]]);
+  } finally { platform.restore(); }
+});
+
+test('a stale leave action cannot end a replacement ride', async () => {
+  const client = {
+    getCurrentRide: jest.fn(async () => ({ ride: fakeRide() })),
+    endRide: jest.fn(async () => ({})),
+    leaveRide: jest.fn(async () => ({})),
+  };
+  const { result } = await renderRide(client);
+  await waitFor(() => expect(result.current.activeRide?.rideId).toBe('ride-1'));
+  const staleLeave = result.current.leaveRide;
+  await act(async () => { await result.current.startRide({ rideId: 'replacement', isHost: true }); });
+  expect(await staleLeave()).toBe(false);
+  expect(client.endRide).not.toHaveBeenCalled();
+  expect(client.leaveRide).not.toHaveBeenCalled();
+  expect(result.current.activeRide?.rideId).toBe('replacement');
 });

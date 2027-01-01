@@ -1,3 +1,5 @@
+import { riderPrivateCache } from '../security/privateCache';
+import { riderPeerTrust } from '../security/peerTrustNative';
 import { forgetRideHistory } from '../ride/rideHistory';
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -509,7 +511,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   onChangeText={setPassword}
                   placeholder="Password"
                   placeholderTextColor={AUTH_MUTED}
-                  style={styles.passwordInput}
+                  style={styles.input}
                 />
                 <Pressable
                   accessibilityRole="button"
@@ -536,7 +538,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                     <Text style={styles.rememberText}>Remember me</Text>
                   </Pressable>
                   <Pressable accessibilityRole="button" onPress={() => switchMode('recover')} style={({ pressed }) => [styles.forgotButton, pressed && pressedFeedback]}>
-                    <Text style={styles.forgotText}>{BRAND_COPY.forgotPassword}</Text>
+                    <Text style={styles.authLinkText}>{BRAND_COPY.forgotPassword}</Text>
                   </Pressable>
                 </View>
               ) : (
@@ -581,18 +583,18 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               {passkeysEnabled && mode === 'login' && <Pressable accessibilityRole="button" disabled={busy}
                 accessibilityState={{ disabled: busy }} onPress={() => void submitPasskey()}
                 style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
-                <Text style={styles.createAccountText}>Sign in with a passkey</Text>
+                <Text style={styles.authLinkText}>Sign in with a passkey</Text>
               </Pressable>}
               <AppleAuthButton purpose={isSignup ? 'signup' : 'login'} enabled={appleEnabled} busy={busy} onPress={() => void submitApple()} />
 
               {isSignup ? (
                 <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
-                  <Text style={styles.createAccountText}>{BRAND_COPY.backToSignIn}</Text>
+                  <Text style={styles.authLinkText}>{BRAND_COPY.backToSignIn}</Text>
                 </Pressable>
               ) : (
                 <>
                   <Pressable accessibilityRole="button" onPress={() => switchMode('signup')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
-                    <Text style={styles.createAccountText}>{BRAND_COPY.createAccount}</Text>
+                    <Text style={styles.authLinkText}>{BRAND_COPY.createAccount}</Text>
                   </Pressable>
                 </>
               )}
@@ -621,7 +623,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
                 {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Send reset link</Text>}
               </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}><Text style={styles.createAccountText}>{BRAND_COPY.backToSignIn}</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}><Text style={styles.authLinkText}>{BRAND_COPY.backToSignIn}</Text></Pressable>
             </View>
           ) : (
             <View style={styles.form}>
@@ -652,7 +654,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
                   onChangeText={setPassword}
                   placeholder="New password"
                   placeholderTextColor={AUTH_MUTED}
-                  style={styles.passwordInput}
+                  style={styles.input}
                 />
                 <Pressable
                   accessibilityRole="button"
@@ -668,7 +670,7 @@ function AuthScreen({ onAuthenticated, restoreError, onRetryRestore, signedOutNo
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.primaryButton, pressed && pressedFeedback]}>
                 {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>Reset password</Text>}
               </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}><Text style={styles.createAccountText}>{BRAND_COPY.backToSignIn}</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => switchMode('login')} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}><Text style={styles.authLinkText}>{BRAND_COPY.backToSignIn}</Text></Pressable>
             </View>
           )}
 
@@ -699,28 +701,51 @@ export function AuthSplash({ testID }: { testID?: string }): React.JSX.Element {
 function TermsAgreementScreen({ client, knownVersion, onAccepted, onLogOut }: {
   client: RiderCommsClient;
   knownVersion: string | null;
-  onAccepted: () => void;
+  onAccepted: (isCurrent: () => boolean) => Promise<void>;
   onLogOut: () => void;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = React.useState(false);
+  const [signingOut, setSigningOut] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const visitRef = React.useRef({ retired: false, agreeing: false });
+  React.useLayoutEffect(() => {
+    const visit = { retired: false, agreeing: false };
+    visitRef.current = visit;
+    return () => { visit.retired = true; };
+  }, []);
   const agree = async () => {
+    const visit = visitRef.current;
+    if (visit.retired || visit.agreeing) return;
+    visit.agreeing = true;
     setBusy(true);
     setError(null);
     try {
       const version = knownVersion ?? (await client.getMe()).termsVersion;
+      if (visit.retired) return;
       if (!version) throw new Error('missing terms version');
       await client.acceptTerms(version);
-      onAccepted();
+      if (!visit.retired) await onAccepted(() => !visit.retired);
     } catch {
-      setError('Couldn’t save your agreement. Check your connection and try again.');
+      if (!visit.retired) setError('Couldn’t save your agreement. Check your connection and try again.');
     } finally {
-      setBusy(false);
+      if (!visit.retired) {
+        visit.agreeing = false;
+        setBusy(false);
+      }
     }
+  };
+  const signOut = () => {
+    if (visitRef.current.retired) return;
+    // Retire this agreement before starting the network logout; an already
+    // submitted agreement may succeed later, but cannot reopen the session.
+    visitRef.current.retired = true;
+    setSigningOut(true);
+    onLogOut();
   };
   return (
     <View style={[styles.termsGate, { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 24 }]}>
+      <StatusBar barStyle="light-content" />
       <Text style={styles.title}>Updated terms</Text>
       <Text style={styles.subtitle}>
         To keep riding with others on Rider Comms, read and agree to our Terms of Service and Community Guidelines.
@@ -732,11 +757,11 @@ function TermsAgreementScreen({ client, knownVersion, onAccepted, onLogOut }: {
         <Text accessibilityRole="link" style={styles.termsLink} onPress={() => void Linking.openURL(LEGAL_LINKS.privacy)}>Privacy Policy</Text>
       </View>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-      <Pressable accessibilityRole="button" disabled={busy} onPress={() => void agree()} style={[styles.primaryButton, busy && styles.buttonDisabled]}>
+      <Pressable accessibilityRole="button" disabled={busy || signingOut} onPress={() => void agree()} style={[styles.primaryButton, (busy || signingOut) && styles.buttonDisabled]}>
         {busy ? <ActivityIndicator color={AUTH_BUTTON_INK} /> : <Text style={styles.primaryButtonText}>I agree</Text>}
       </Pressable>
-      <Pressable accessibilityRole="button" onPress={onLogOut} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
-        <Text style={styles.createAccountText}>Sign out</Text>
+      <Pressable accessibilityRole="button" disabled={signingOut} onPress={signOut} style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
+        <Text style={styles.authLinkText}>{signingOut ? 'Signing out…' : 'Sign out'}</Text>
       </Pressable>
     </View>
   );
@@ -744,9 +769,18 @@ function TermsAgreementScreen({ client, knownVersion, onAccepted, onLogOut }: {
 
 /** A deleted account leaves nothing of its rider on this phone: Home and
  * Work, recent rides, reports waiting for signal (every key that ends in
- * the rider's ID). PWA: deleteCurrentAccount does the same. */
+ * the rider's ID). */
 export async function forgetRiderOnDevice(riderId: string): Promise<void> {
+  // Invalidate all already queued operations before the first awaited cleanup.
+  const forgettingPeerTrust = riderPeerTrust.forgetDeletedAccount(riderId).catch(() => {});
+  const forgetting = riderPrivateCache.forget(riderId, [
+    `riderComms.rideHistory.${riderId}`, `@rider-comms/saved-places/${riderId}`,
+    `@rider-comms/search-recents/${riderId}`, `@rider-comms/search-queries/${riderId}`,
+    `riderComms.queuedHazardReports.${riderId}`,
+    `@rider-comms/settings/profile/${riderId}`,
+  ]).catch(() => {});
   try { await forgetRideHistory(riderId); } catch { /* still clear the other account keys */ }
+  await Promise.all([forgetting, forgettingPeerTrust]);
   try {
     const keys = await AsyncStorage.getAllKeys();
     const mine = keys.filter((key) => [`.${riderId}`, `:${riderId}`, `/${riderId}`].some((end) => key.endsWith(end)));
@@ -767,11 +801,18 @@ export function sessionCheckUnreachable(error: unknown): boolean {
 export function AuthProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const [session, setSession] = React.useState<StoredSession | null>(null);
   const sessionToken = session?.token;
+  const cacheAccount = session?.riderId;
   const activeSessionToken = React.useRef<string | undefined>(undefined);
+  const activeMessageAccount = React.useRef<string | undefined>(undefined);
+  const activeCacheLease = React.useRef<ReturnType<typeof riderPrivateCache.activate> | null>(null);
   React.useLayoutEffect(() => {
     activeSessionToken.current = sessionToken;
-    return () => { activeSessionToken.current = undefined; };
-  }, [sessionToken]);
+    activeMessageAccount.current = cacheAccount;
+    let lease: ReturnType<typeof riderPrivateCache.activate> | null = null;
+    try { lease = cacheAccount ? riderPrivateCache.activate(cacheAccount) : null; } catch { /* A denied cache never prevents authentication. */ }
+    activeCacheLease.current = lease;
+    return () => { activeSessionToken.current = undefined; activeMessageAccount.current = undefined; riderPrivateCache.deactivate(lease); activeCacheLease.current = null; };
+  }, [sessionToken, cacheAccount]);
   const [loading, setLoading] = React.useState(true);
   const [restoreError, setRestoreError] = React.useState<string | null>(null);
   const [signedOutNotice, setSignedOutNotice] = React.useState<string | null>(null);
@@ -863,9 +904,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     return () => { cancelled = true; };
   }, [restoreAttempt]);
 
-  const onAuthenticated = React.useCallback(async (nextSession: StoredSession, remember: boolean) => {
+  const onAuthenticated = React.useCallback(async (nextSession: StoredSession, remember: boolean, canCommit?: () => boolean) => {
+    if (canCommit && !canCommit()) return;
     rememberSession.current = remember;
-    await savedSession(() => (remember ? SecureStore.setItemAsync(KEY, JSON.stringify(nextSession)) : SecureStore.deleteItemAsync(KEY)));
+    await savedSession(() => canCommit && !canCommit() ? Promise.resolve() :
+      (remember ? SecureStore.setItemAsync(KEY, JSON.stringify(nextSession)) : SecureStore.deleteItemAsync(KEY)));
+    // The Terms screen may have been retired while SecureStore was writing.
+    // The existing storage queue still orders that write before logout deletion.
+    if (canCommit && !canCommit()) return;
     setSession(nextSession);
     setRestoreError(null);
     setSignedOutNotice(null);
@@ -875,6 +921,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     // A pending request from before logout must not clear a replacement session.
     if (activeSessionToken.current !== expectedToken) return;
     activeSessionToken.current = undefined;
+    activeMessageAccount.current = undefined;
+    riderPrivateCache.deactivate(activeCacheLease.current);
     // Export JSON is private to the rider. Clear locally retained copies
     // whenever this session exits, even when server logout is offline.
     // A locked OS viewer must never prevent local sign-out.
@@ -895,7 +943,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       expired = true;
       setSignedOutNotice(SESSION_ENDED_NOTICE);
       void clearLocalSession(session.token);
-    }, Platform.OS === 'ios' ? getNativeMapKitPlaces() : undefined);
+    }, Platform.OS === 'ios' ? getNativeMapKitPlaces() : undefined, {
+      riderId: session.riderId, mode: 'legacy', isCurrent: () => activeSessionToken.current === session.token && activeMessageAccount.current === session.riderId,
+    });
     return {
       riderId: session.riderId,
       emailVerified: session.emailVerified,
@@ -963,8 +1013,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       <TermsAgreementScreen
         client={value.client}
         knownVersion={termsVersion}
-        onAccepted={() => void onAuthenticated({ ...session, termsAccepted: true }, rememberSession.current)}
-        onLogOut={() => void value.logOut()}
+        onAccepted={(isCurrent) => onAuthenticated({ ...session, termsAccepted: true }, rememberSession.current,
+          () => isCurrent() && activeSessionToken.current === session.token)}
+        onLogOut={() => { void value.logOut().catch(() => undefined); }}
       />
     );
   }

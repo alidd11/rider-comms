@@ -7,6 +7,7 @@
  * road restriction, discount or exemption. Licence approval is separately
  * required before distributing any operator geometry or tariff tables.
  */
+import { parseCalendarDay as day } from './calendarDay.ts';
 export type TollInfrastructureKind =
   | 'motorway' | 'motorway_crossing' | 'bridge' | 'tunnel' | 'combined';
 export type TollAssessmentModel =
@@ -77,12 +78,6 @@ export const ENGLISH_TOLL_INFRASTRUCTURE: readonly UKTollInfrastructure[] = Obje
 
 /** The 8 July parliamentary list is a reference, not a current complete UK inventory. */
 export function isEnglishTollInventoryFresh(asOfDay: string): boolean {
-  const day = (value: string): number | null => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-    const parsed = new Date(value + 'T00:00:00Z');
-    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
-      ? parsed.getTime() / 86400000 : null;
-  };
   if (typeof asOfDay !== 'string') return false;
   const today = day(asOfDay), published = day(PARLIAMENT_TOLL_INVENTORY_ANSWER_DATE);
   return today !== null && published !== null

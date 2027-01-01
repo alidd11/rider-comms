@@ -51,11 +51,18 @@ export function PrivateSupportInboxDetail({ client, reference }: { client: Clien
         if (!current.signal.aborted) setBusy(false);
       }
     };
-    void load();
+    // Focus can occur while the app is already backgrounded. Only a known
+    // foreground visit may read or display private support content.
+    let foreground = AppState.currentState === 'active';
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void load();
+      const next = state === 'active';
+      if (next === foreground) return;
+      foreground = next;
+      if (foreground) void load();
       else close();
     });
+    if (foreground) void load();
+    else close();
     return () => { subscription.remove(); close(); };
   }, [client, close, reference]));
 
@@ -120,5 +127,5 @@ const styles = StyleSheet.create({
   copy: { ...type.body, color: colors.textPrimary },
   input: { ...type.body, color: colors.textPrimary, padding: spacing.sm, borderWidth: 1, borderColor: colors.border, minHeight: 72 },
   action: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' },
-  actionText: { ...type.body, color: colors.accent },
+  actionText: { ...type.body, color: colors.accentInk },
 });

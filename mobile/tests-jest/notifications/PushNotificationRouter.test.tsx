@@ -271,3 +271,20 @@ test('recovers push registration after an offline launch without retrying after 
     listener.mockRestore();
   }
 });
+
+test('a failed initial notification read leaves live notification routing operational', async () => {
+  let onTap: ((response: never) => void) | undefined;
+  const appState = jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() } as ReturnType<typeof AppState.addEventListener>);
+  mocked.getLastNotificationResponseAsync.mockRejectedValueOnce(new Error('fixture notification history unavailable'));
+  mocked.addNotificationResponseReceivedListener.mockImplementation((listener) => {
+    onTap = listener as never;
+    return { remove: jest.fn() } as never;
+  });
+  const navigation = fakeNavigation();
+  const view = await render(<PushNotificationRouter navigationRef={navigation as never} />);
+  expect(navigation.navigate).not.toHaveBeenCalled();
+  await act(async () => { onTap?.(tapResponse('#friends')); });
+  expect(navigation.navigate).toHaveBeenCalledWith('Tabs', { screen: 'Friends' });
+  await view.unmount();
+  appState.mockRestore();
+});

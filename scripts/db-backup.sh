@@ -29,7 +29,12 @@ fi
 
 plain="$(mktemp "${TMPDIR:-/tmp}/rider-comms-dump.XXXXXX")"
 trap 'rm -f "$plain"' EXIT
-pg_dump --format=custom --no-owner --no-privileges --file "$plain" "$DATABASE_URL"
+source "$script_dir/private-challenge-backup-policy.sh"
+exclude_challenge_data=()
+for entry in "${private_challenge_tables[@]}"; do
+  exclude_challenge_data+=("--exclude-table-data=public.${entry#*:}")
+done
+pg_dump --format=custom --no-owner --no-privileges "${exclude_challenge_data[@]}" --file "$plain" "$DATABASE_URL"
 
 if [[ -n "${BACKUP_VERIFY_DATABASE_URL:-}" ]]; then
   # Verification output goes to stderr so stdout stays just the backup path.

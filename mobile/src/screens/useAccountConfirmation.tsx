@@ -70,6 +70,14 @@ export function useAccountConfirmation(
     setSensitiveBusy(true);
     setSensitiveError(null);
     let pendingFile: File | null = null;
+    const discardPendingExport = () => {
+      // Only this operation's temporary file belongs to this cleanup.
+      const file = pendingFile;
+      pendingFile = null;
+      if (file) {
+        try { file.delete(); } catch { /* Best-effort cleanup of a temporary cache file. */ }
+      }
+    };
     try {
       if (confirmationMethod === 'apple') {
         const flow = createAppleAuthorizationFlow<{ reauthenticated: true }, 'step_up'>({
@@ -98,23 +106,33 @@ export function useAccountConfirmation(
         if (request !== confirmationRequest.current) return;
         const file = await createTemporaryAccountExport(data);
         pendingFile = file;
+        if (request !== confirmationRequest.current) {
+          discardPendingExport();
+          return;
+        }
         // Android may not have a JSON viewer; a plain-text viewer can display
         // the same .json contents without changing their encoding.
         const mimeType = await file.canPreview({ mimeType: 'application/json' })
           ? 'application/json' : 'text/plain';
         if (request !== confirmationRequest.current) {
-          try { pendingFile.delete(); } catch { /* It is only a temporary cache file. */ }
+          discardPendingExport();
           return;
         }
-        if (!(await file.canPreview({ mimeType }))) throw new Error('file_preview_unavailable');
+        const supported = await file.canPreview({ mimeType });
+        // The final native capability check also suspends JS. Recheck the
+        // operation immediately before handing private data to the viewer.
+        if (request !== confirmationRequest.current) {
+          discardPendingExport();
+          return;
+        }
+        if (!supported) throw new Error('file_preview_unavailable');
         await file.preview({ title: 'Rider Comms account data', mimeType });
-        pendingFile = null; // The next app launch prunes exports older than 24h.
+        pendingFile = null; // A successfully opened viewer keeps its existing retention policy.
       }
-      setSensitiveAction(null);
+      // A late delete/preview result belongs only to the initiating request.
+      if (request === confirmationRequest.current) setSensitiveAction(null);
     } catch (error) {
-      if (pendingFile) {
-        try { pendingFile.delete(); } catch { /* Best-effort cleanup after a failed export. */ }
-      }
+      discardPendingExport();
       if (request !== confirmationRequest.current) return;
       const wrong = error instanceof ApiError && (error.body as { error?: string } | null)?.error === 'invalid_credentials';
       setSensitiveError(wrong

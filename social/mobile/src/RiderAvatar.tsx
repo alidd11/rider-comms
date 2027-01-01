@@ -2,7 +2,7 @@ import React from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 import {
-  FRONT_WHEEL_X, getAvatarPreset, GROUND_Y, HELMET_GLOSS_PATH, HELMET_MOTIF_TRANSFORM, HELMET_SHELL_PATH,
+  FRONT_WHEEL_X, getAvatarPreset, GROUND_Y, mixColour, HELMET_GLOSS_PATH, HELMET_MOTIF_TRANSFORM, HELMET_SHELL_PATH,
   HELMET_TRIM_PATH, HELMET_VENT_PATH, HELMET_VISOR_GLINT_PATH, HELMET_VISOR_PATH, REAR_WHEEL_X,
 } from '../../../shared/src/avatars.ts';
 import type { AvatarPreset } from '../../../shared/src/avatars.ts';
@@ -13,12 +13,7 @@ import type { AvatarPreset } from '../../../shared/src/avatars.ts';
  * PWA: docs/avatar-system.js). Same layers and coordinates, so a rider looks
  * the same in both apps.
  */
-export function mixColour(hex: string, toward: string, amount: number): string {
-  const a = parseInt(hex.slice(1), 16);
-  const b = parseInt(toward.slice(1), 16);
-  const channel = (shift: number) => Math.round(((a >> shift) & 255) * (1 - amount) + ((b >> shift) & 255) * amount);
-  return `#${((1 << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)).toString(16).slice(1).toUpperCase()}`;
-}
+export { mixColour };
 
 function Wheel({ cx, radius }: { cx: number; radius: number }) {
   const cy = GROUND_Y - radius;

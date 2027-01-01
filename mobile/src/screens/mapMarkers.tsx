@@ -299,7 +299,7 @@ export function SmoothRideMemberMarker({
   status: RiderAvatarStatus;
   /** "2 min ago" once their updates stop (shared rideMemberLastSeenAgo). */
   lastSeen?: string | null;
-  /** Their phone says its battery is nearly flat (PWA: the same label). */
+  /** Their phone says its battery is nearly flat. */
   batteryLow?: boolean;
 }): React.JSX.Element {
   const markerRef = React.useRef<React.ElementRef<typeof Marker> | null>(null);
@@ -339,7 +339,7 @@ export function SmoothRideMemberMarker({
   );
 }
 
-/** The name under a ride member's map marker (PWA: riderMapLabel). */
+/** The name under a ride member's map marker. */
 export function riderMapLabel(displayName: string): string {
   const first = String(displayName || '').trim().split(/\s+/)[0] || 'Rider';
   return first.length > 12 ? `${first.slice(0, 11)}…` : first;

@@ -11,8 +11,9 @@ checks already evidenced for the same build.
   the acceptance on the next signed candidate.
 - Privacy, Terms and Support are served on the branded BTS Labs website;
   verify current text and support/moderation ownership before submission.
-- Store answers drafted: App Store listing, privacy labels, age rating,
-  review notes, and Google Play Data safety (`APP_REVIEW.md`).
+- Store answers drafted: App Store listing, privacy labels, age rating
+  and review notes (`APP_REVIEW.md`); Google Play Data safety is for
+  the separately paused Android release.
 - Production monitoring: the backend checks branded product and privacy
   pages every five minutes. GitHub uptime checks are scheduled every ten
   minutes. Error alerts, request tracing and database-aware readiness are
@@ -23,13 +24,13 @@ checks already evidenced for the same build.
   UTC). Each copy is verified by a test restore before upload and kept for
   30 days. The owner holds the decryption key, `rider-comms-backup.agekey`.
 - Both apps show "No connection" when a rider loses signal (#398).
-- Both native apps compile and launch (iPhone simulator, Android emulator)
-  on every mobile change and weekly, including after the LiveKit 3.0
-  upgrade. Voice itself still needs the device check below.
-- Store technical checks run on those builds: the iPhone app has a purpose
-  string for every privacy-sensitive framework it links and bundles its
-  privacy manifest. The Android APK targets API 36, supports 16 KB memory
-  pages, and requests only the permissions the store answers describe.
+- Historical automation has checked iPhone simulator and Android emulator
+  builds, including after the LiveKit 3.0 upgrade. Do not treat historical
+  jobs, a JavaScript export or a simulator build as current native or signed
+  proof. Android remains a separate paused release scope.
+- Verify purpose strings and the privacy manifest in the exact signed iPhone
+  app. Android API target, page-size compatibility and permissions must be
+  rechecked when its separate release resumes.
 
 ## 0. Google Cloud API key (verify current evidence first)
 
@@ -115,23 +116,24 @@ Do not dispatch against production or transfer secrets without authorization.
 
 ## 3. Apple (a few days, mostly Apple's review time)
 
-1. Join the Apple Developer Program and register the bundle ID
+1. Verify the existing Apple Developer membership and registered bundle ID
    `com.ridercomms.app`.
-2. Decide the encryption export answer with your lawyer or export adviser
-   before the first upload (`APP_REVIEW.md`, "Known judgement calls"). It
-   decides one line in `mobile/app.json` and whether France needs a
-   declaration.
-3. Build and upload:
-   `cd mobile && npx eas-cli build --platform ios --profile production`,
-   then `npx eas-cli submit --platform ios`. Build numbers increment
-   automatically. Or from GitHub, without a computer: Actions → **Release
-   apps** → Run workflow (platform `ios`, profile `production`, tick
-   *submit*). It needs the repository secret `EXPO_TOKEN` (an Expo access
-   token) and the repository variable `EAS_PROJECT_ID` (from step 4's
-   `eas init`), and says which is missing if either isn't set. The
-   `preview` profile gives an install link for testing instead.
-4. Push notifications (friend requests and messages) for the native
-   iOS and Android apps:
+2. Determine the encryption export answer with appropriate advice for the
+   exact implementation before upload (`APP_REVIEW.md`, "Known judgement
+   calls"). Do not declare exemption or product E2EE from local tests
+   or a staged native component alone.
+3. Follow the **Private TestFlight release sequence** in `APP_REVIEW.md`.
+   Complete the native and private-encryption prerequisites first. Freeze
+   the source and obtain approval for the coordinated native build. Use the
+   iOS production profile with automatic submission off, including if
+   using the **Release apps** workflow. Record the actual source SHA, build
+   ID, version/build number and IPA checksum. Inspect the exact signed IPA
+   and confirm its export classification before requesting separate upload
+   approval. Submit only the reviewed build ID, not the latest build or a
+   preview artefact. Check the processed build in the intended private
+   TestFlight group. Store submission and public release are separate
+   decisions.
+4. Push notifications (friend requests and messages) for the iOS app:
    - Link the app to an Expo project: `cd mobile && npx eas-cli init`,
      then set its project id as the EAS environment variable
      `EAS_PROJECT_ID` (or leave the `extra.eas.projectId` that `eas init`
@@ -143,10 +145,7 @@ Do not dispatch against production or transfer secrets without authorization.
      check verifies the APNs credentials or proves delivery.
    - iOS: `npx eas-cli credentials`, choose iOS, and let it create a push
      key (APNs). Build again so the app has the push entitlement.
-   - Android: create a Firebase project for `com.ridercomms.app`, upload its
-     FCM v1 service account key with `npx eas-cli credentials` (Android →
-     Google Service Account → push notifications), and add
-     `google-services.json` to the app config.
+   - Android FCM setup and acceptance are deferred to its separate release.
    - Optional: if you turn on "enhanced push security" in Expo, set
      `EXPO_ACCESS_TOKEN` on the server (Railway).
    - Test on a real phone: Settings → Notifications → turn it on. Use
@@ -159,7 +158,7 @@ Do not dispatch against production or transfer secrets without authorization.
      receipt IDs to `node --experimental-strip-types scripts/check-expo-push-receipts.mjs`
      on stdin in the authorised environment. Do not paste provider IDs or
      credentials into chat, issues or command arguments. The tool only reads
-     receipts and prints counts. Handoff to Apple or Google is still not
+     receipts and prints counts. Handoff to Apple is still not
      proof that the phone received or showed it. [Expo push receipt guide](https://docs.expo.dev/push-notifications/sending-notifications/#check-push-receipts-for-errors).
 5. Create two demo accounts with verified email that are friends with each
    other, for App Review.
@@ -189,29 +188,40 @@ Do not dispatch against production or transfer secrets without authorization.
 5. Record the two short videos Play asks for to justify the foreground
    services: voice keeps going after the screen locks, and navigation keeps
    speaking turns after the screen locks (`APP_REVIEW.md`).
+6. For the later Android release, recheck the Android navigation notification,
+   FCM receipt on the device, permission and retired screen-lock behaviour,
+   voice and music mixing, and system day/night appearance. These are not
+   iPhone release acceptance gates.
 
 ## 5. Device checks before submitting
 
-On a real iPhone, with location and microphone allowed:
+On the exact signed iPhone build, follow the complete **Signed iPhone
+acceptance** and **Private encryption acceptance** gates in `APP_REVIEW.md`.
+Record each as pass, fail or blocked with sanitised evidence from the actual
+candidate. This shorter checklist does not replace those gates.
 
-- Navigation with turn prompts while riding, including losing GPS in a
-  tunnel.
-- Navigation with the phone locked: start a route, lock the phone, and
-  check the next turn is spoken, with and without voice chat and music
-  playing. iPhone shows the blue location pill; Android shows a "Rider Comms
-  navigation" notification. Both disappear when navigation ends.
-- On both platforms, verify the retired automatic screen lock is absent and location permissions and navigation still work.
+- Check spoken navigation turns and loss of GPS on a safely conducted route;
+  handle settings and test interactions while parked.
+- Check spoken turns with the phone locked, with and without voice chat
+  and music. Verify the iPhone location indicator ends when navigation ends.
+- Verify the retired automatic screen lock is absent and location
+  permissions and navigation still work.
 - VoiceOver on sign-in, map, ride and chat, and the largest Dynamic Type
   size (`ACCESSIBILITY.md`).
-- Account deletion from Settings.
-- Voice on the first native build after the LiveKit React Native 3.0
-  upgrade (#391): a group ride and Nearby, on iPhone and Android.
-- Music from the rider's own app during a ride: it keeps playing, quieter,
-  under voice chat and turn prompts, on iPhone and Android.
-- Dark and light mode on Android follow the phone's setting.
+- Account deletion from Settings, including the subscription cancellation
+  guidance when applicable.
+- Parked two-iPhone tests for Group Ride and Nearby, both directions,
+  separate helmet microphones/output, disconnection, network handoff,
+  screen lock and manual mute. Private encryption authority and transport
+  verification are separate from audible voice.
+- Music from the rider's own app continues under voice and turn prompts.
+- All iPhone screens follow the selected day/night appearance together.
+- Android is paused and checked separately when its release resumes.
 
 ## 6. Submit
 
-Submit for review in App Store Connect. If App Review asks for sign-in-free
-browsing, the planned answer is in `APP_REVIEW.md` ("Known judgement
-calls").
+Only after the signed acceptance gates pass and the exact build, screenshots,
+reviewer access, first subscription review items and privacy/export answers
+are checked, request approval for App Review. Use that exact candidate in
+App Store Connect. Public release is a separate decision. If App Review asks
+for sign-in-free browsing, see `APP_REVIEW.md` ("Known judgement calls").
