@@ -63,6 +63,14 @@ assert.ok(welcomeGate, 'The iOS onboarding wait must have an iOS-only recovery l
 assert.match(welcomeGate, /maxRetries: 2\n {10}commands:/, 'Bound late credential-sheet recovery');
 assert.match(welcomeGate, /visible: '\^Save Password\[\?\]\(,\.\*\)\?\$'\n {16}commands:\n {18}- tapOn: '\^Not Now\(,\.\*\)\?\$'\n {12}- extendedWaitUntil:\n {16}visible:\n {18}id: \^onboarding-get-started\$/,
   'Recheck and dismiss the system prompt before every required welcome assertion');
+// The inaccessible Apple Passwords sheet on the map page gets only a
+// visually verified disposable-simulator dismissal, not a generic tap.
+const mapPasswordFallback = maestroSmoke.match(/# Apple Passwords can obscure[\s\S]*?id: onboarding-map-next\n +timeout: 5000/)?.[0] ?? '';
+assert.match(mapPasswordFallback, /notVisible:\n +id: \^onboarding-map-next\$[\s\S]*?assertScreenshot:\n +path: fixtures\/ios-map-save-password\.png\n +thresholdPercentage: 99\.5\n +- tapOn:\n +point: '31%,63%'\n +retryTapIfNoChange: false[\s\S]*?extendedWaitUntil:\n +visible:\n +id: onboarding-map-next/);
+assert.doesNotMatch(mapPasswordFallback, /optional: true/);
+const passwordSheetReference = await readFile(new URL('../mobile/maestro/fixtures/ios-map-save-password.png', import.meta.url));
+assert.equal(passwordSheetReference.readUInt32BE(16), 1206);
+assert.equal(passwordSheetReference.readUInt32BE(20), 2622);
 // A credential sheet appearing after the location tap must not masquerade
 // as completed onboarding. Keep the bounded iOS-only strict Map recovery.
 const locationMapGate = maestroSmoke.match(/# On iOS the system Save Password sheet[\s\S]*?(?=# Keep the common strict Map gate)/)?.[0] ?? '';

@@ -175,6 +175,24 @@ appId: com.ridercomms.app
           when:
             platform: iOS
           commands:
+            # Apple Passwords can obscure the map onboarding page while
+            # exposing neither the sheet nor the app controls in XCTest.
+            # Only match the recorded disposable-simulator sheet before
+            # selecting Not Now. Do not use an unguarded coordinate; an
+            # unknown screen must fail rather than skip onboarding.
+            - runFlow:
+                when:
+                  notVisible:
+                    id: ^onboarding-map-next$
+                commands:
+                  - waitForAnimationToEnd
+                  - assertScreenshot:
+                      path: fixtures/ios-map-save-password.png
+                      thresholdPercentage: 99.5
+                  - tapOn:
+                      point: '31%,63%'
+                      retryTapIfNoChange: false
+                  - waitForAnimationToEnd
             - extendedWaitUntil:
                 visible:
                   id: onboarding-map-next
