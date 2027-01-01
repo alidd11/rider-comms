@@ -74,7 +74,7 @@ function WelcomeContent(): React.JSX.Element {
   return (
     <>
       <View style={styles.iconBadge}>
-        <MaterialCommunityIcons name="motorbike" size={40} color={colors.accent} accessible={false} />
+        <MaterialCommunityIcons name="motorbike" size={40} color={colors.accentInk} accessible={false} />
       </View>
       <View style={styles.copyBlock}>
         <Text style={styles.title} accessibilityRole="header" testID="onboarding-welcome-title">Rider Comms</Text>
@@ -129,7 +129,7 @@ function IPhoneTourContent({ step }: { step: typeof IPHONE_TOUR[number] }): Reac
   return (
     <>
       <View style={styles.iconBadge} accessible={false}>
-        <Ionicons name={step.icon} size={34} color={colors.accent} accessible={false} />
+        <Ionicons name={step.icon} size={34} color={colors.accentInk} accessible={false} />
       </View>
       <Text accessibilityRole="header" testID={step.pageId + '-title'} style={styles.title}>{step.title}</Text>
       <View style={styles.tourCard}>
@@ -148,7 +148,7 @@ function IPhoneLocationContent(): React.JSX.Element {
   return (
     <>
       <View style={styles.iconBadge} accessible={false}>
-        <Ionicons name="location-outline" size={34} color={colors.accent} accessible={false} />
+        <Ionicons name="location-outline" size={34} color={colors.accentInk} accessible={false} />
       </View>
       <View style={styles.copyBlock}>
         <Text accessibilityRole="header" testID="onboarding-location-title" style={styles.title}>Your location</Text>
@@ -164,7 +164,7 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
   return (
     <View style={[styles.step, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.lg }]}>
       <View style={styles.iconBadge}>
-        <Ionicons name="location" size={40} color={colors.accent} />
+        <Ionicons name="location" size={40} color={colors.accentInk} />
       </View>
       <View style={styles.copyBlock}>
         <Text style={styles.title}>Your location</Text>
@@ -183,13 +183,31 @@ function LocationPrimingStep({ onContinue }: { onContinue: () => Promise<void> }
 }
 
 export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.Element {
-  const [step, setStep] = React.useState(0);
+  const [androidStep, setAndroidStep] = React.useState(0);
+  const [iphonePage, setIPhonePage] = React.useState({ step: 0 });
+  const activeIPhonePage = React.useRef(iphonePage);
+  const tourMounted = React.useRef(false);
   const ios = Platform.OS === 'ios';
+  const step = ios ? iphonePage.step : androidStep;
   const stepCount = 2;
   const tourStep = ios ? IPHONE_TOUR[step - 1] : undefined;
   const continuing = React.useRef(false);
-  const advanceFrom = (expected: number) => {
-    setStep(current => current === expected ? current + 1 : current);
+
+  React.useLayoutEffect(() => {
+    tourMounted.current = true;
+    return () => { tourMounted.current = false; };
+  }, []);
+
+  // Each rendered iPhone page owns its actions only while it is current.
+  // Use a fresh page identity even when returning to the same numbered step,
+  // and retire it before scheduling the render so queued taps cannot move
+  // it a second time or finish onboarding after the rider has gone Back.
+  const moveIPhone = (direction: -1 | 1) => {
+    if (!tourMounted.current || continuing.current || activeIPhonePage.current !== iphonePage) return;
+    const next = { step: iphonePage.step + direction };
+    if (next.step < 0 || next.step > 3) return;
+    activeIPhonePage.current = next;
+    setIPhonePage(next);
   };
 
   const handleContinue = React.useCallback(async () => {
@@ -217,8 +235,10 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.
         {/* Remount the scroll viewport and accessibility nodes when the page changes. */}
         <IPhoneOnboardingPage key={pageId} pageId={pageId} step={step + 1} nextId={nextId}
           nextLabel={step === 0 ? 'Get started' : tourStep ? 'Continue' : 'Open map'}
-          onBack={step > 0 ? () => setStep(current => current === step ? current - 1 : current) : undefined}
-          onNext={step === 3 ? () => { void handleContinue(); } : () => advanceFrom(step)}>
+          onBack={step > 0 ? () => moveIPhone(-1) : undefined}
+          onNext={step === 3 ? () => {
+            if (tourMounted.current && activeIPhonePage.current === iphonePage) void handleContinue();
+          } : () => moveIPhone(1)}>
           {step === 0 ? <WelcomeContent /> : tourStep ? <IPhoneTourContent step={tourStep} /> : <IPhoneLocationContent />}
         </IPhoneOnboardingPage>
       </View>
@@ -227,7 +247,7 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }): React.JSX.
 
   return (
     <View style={styles.container}>
-      {step === 0 ? <ValuePropStep onNext={() => advanceFrom(0)} /> : <LocationPrimingStep onContinue={handleContinue} />}
+      {step === 0 ? <ValuePropStep onNext={() => setAndroidStep(current => current === 0 ? 1 : current)} /> : <LocationPrimingStep onContinue={handleContinue} />}
       <View accessible accessibilityLabel={`Step ${step + 1} of ${stepCount}`} style={styles.dots}>
         {Array.from({ length: stepCount }, (_, index) => (
           <View key={index} style={[styles.dot, step === index && styles.dotActive]} />

@@ -1,6 +1,7 @@
 /** Offline-only daily-zone edge candidate screen. A passage ETA is NOT an
  * in-zone driving interval. Never convert these candidates into verified
  * occupancy, charge assessments, exemptions or a toll-free verdict. */
+import { isCalendarDay as validDay } from './calendarDay.ts';
 import { reviewGraphChargeTraversal, type GraphChargeTraversal, type GraphTraversalRejection,
   type GraphChargeGate } from './graphChargeGates.ts';
 import type { ChargeRouteSnapshotIdentity } from './chargeRouteSnapshot.ts';
@@ -41,10 +42,6 @@ const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const token = (v: unknown): v is string => typeof v === 'string' && TOKEN.test(v);
 const daily = new Set<ChargingSchemeId>(['london_congestion','london_ulez','london_lez','uk_caz','oxford_zez']);
 const edgeKey = (id: string, direction: string) => JSON.stringify([id,direction]);
-function validDay(v: unknown): v is string {
-  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
-    && Number.isFinite(Date.parse(v+'T00:00:00Z')) && new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
-}
 function validSource(v: unknown): boolean {
   if (typeof v !== 'string' || v.length>2048) return false;
   try { const u=new URL(v); return u.protocol==='https:' && !!u.hostname && !u.username && !u.password; } catch { return false; }

@@ -5,6 +5,13 @@ import type { RiderProfile } from '@rider-comms/shared';
 import { ApiError } from '../../src/api/client';
 import type { RiderCommsClient } from '../../src/api/client';
 import { SettingsProvider, useSettings } from '../../src/settings/SettingsContext';
+import { riderPrivateCache } from '../../src/security/privateCache';
+
+// Jest must load the isolated host fixture inside the hoisted factory.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('expo-secure-store', () => require('../fixtures/privateCacheSecureStore.cjs'));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('expo-crypto', () => require('../fixtures/privateCacheCrypto.cjs'));
 
 // This suite drives both platform settings through the same provider.
 
@@ -54,11 +61,15 @@ async function seedCache(profile: Partial<RiderProfile>): Promise<void> {
   await AsyncStorage.setItem(`@rider-comms/settings/profile/${RIDER_ID}`, JSON.stringify(value));
 }
 
-beforeEach(() => {
-});
+let lease: ReturnType<typeof riderPrivateCache.activate>;
+const profileCacheKey = `@rider-comms/settings/profile/${RIDER_ID}`;
+beforeEach(() => { lease = riderPrivateCache.activate(RIDER_ID); });
 
 afterEach(async () => {
+  await riderPrivateCache.read(lease, profileCacheKey).catch(() => undefined);
+  riderPrivateCache.deactivate(lease);
   await AsyncStorage.clear();
+  jest.requireMock('expo-secure-store').__resetPrivateCacheFixture();
 });
 
 test('loads the profile from the server and caches it locally', async () => {
@@ -72,8 +83,10 @@ test('loads the profile from the server and caches it locally', async () => {
   expect(result.current.displayName).toBe('Alex');
   expect(result.current.handle).toBe('@alex');
 
-  const cached = await AsyncStorage.getItem(`@rider-comms/settings/profile/${RIDER_ID}`);
-  expect(JSON.parse(cached!).displayName).toBe('Alex');
+  await waitFor(async () => expect(await AsyncStorage.getItem(profileCacheKey)).toMatch(/^vault:1:/));
+  const cipher = await AsyncStorage.getItem(profileCacheKey);
+  expect(cipher).not.toContain('Alex');
+  expect(JSON.parse((await riderPrivateCache.read(lease, profileCacheKey))!).displayName).toBe('Alex');
 });
 
 test('falls back to a cached profile when the server fetch fails', async () => {
@@ -195,7 +208,7 @@ test('resetAll clears local state and the server profile', async () => {
   await waitFor(() => expect(client.updateProfile).toHaveBeenCalled());
   expect(client.updateProfile).not.toHaveBeenCalledWith(RIDER_ID, expect.objectContaining({ handle: expect.anything() }));
   expect(client.updateProfile).not.toHaveBeenCalledWith(RIDER_ID, expect.objectContaining({ zoneTier: expect.anything() }));
-  expect(await AsyncStorage.getItem(`@rider-comms/settings/profile/${RIDER_ID}`)).toBeNull();
+  await waitFor(async () => expect(await AsyncStorage.getItem(profileCacheKey)).toBeNull());
 });
 
 test('migrates non-Apple iOS navigation choices, preserves Apple Maps and ignores unknown values', async () => {
@@ -264,7 +277,7 @@ test('refreshProfile applies the server snapshot and updates the cache', async (
   getProfile.mockResolvedValueOnce(fakeProfile({ displayName: 'Alex (edited on another device)' }));
   await act(async () => { await result.current.refreshProfile(); });
   expect(result.current.displayName).toBe('Alex (edited on another device)');
-  expect(JSON.parse((await AsyncStorage.getItem(`@rider-comms/settings/profile/${RIDER_ID}`)) ?? '{}').displayName)
+  expect(JSON.parse((await riderPrivateCache.read(lease, profileCacheKey)) ?? '{}').displayName)
     .toBe('Alex (edited on another device)');
 });
 
@@ -464,4 +477,97 @@ test('an upgrade clears only the signed-in rider’s old automatic-lock preferen
   await renderSettings({ getProfile: jest.fn(async () => fakeProfile()) });
   await waitFor(async () => expect(await AsyncStorage.getItem(retired)).toBeNull());
   expect(await AsyncStorage.getItem(other)).toBe('true');
+});
+
+test('an initial remote response cannot overwrite a newer local edit', async () => {
+  await seedCache({ displayName: 'Original' });
+  let resolve!: (value: RiderProfile) => void;
+  const client = {
+    getProfile: jest.fn(() => new Promise<RiderProfile>(r => { resolve = r; })),
+    updateProfile: jest.fn(async () => fakeProfile({ displayName: 'Edited' })),
+  };
+  const { result } = await renderSettings(client);
+  await waitFor(() => expect(result.current.displayName).toBe('Original'));
+  await act(async () => { result.current.setDisplayName('Edited'); });
+  await act(async () => { resolve(fakeProfile({ displayName: 'Original' })); });
+  expect(result.current.displayName).toBe('Edited');
+});
+
+test('two failed optimistic writes roll back to the last acknowledged value', async () => {
+  const client = {
+    getProfile: jest.fn(async () => fakeProfile({ displayName: 'Original' })),
+    updateProfile: jest.fn(async () => { throw new Error('offline'); }),
+  };
+  const { result } = await renderSettings(client);
+  await waitFor(() => expect(result.current.displayName).toBe('Original'));
+  await act(async () => {
+    result.current.setDisplayName('First');
+    result.current.setDisplayName('Second');
+  });
+  await waitFor(() => expect(result.current.saving).toBe(false));
+  expect(result.current.displayName).toBe('Original');
+});
+
+test('does not restore plaintext injected into a previously protected profile record', async () => {
+  await riderPrivateCache.write(lease, profileCacheKey, JSON.stringify({ displayName: 'Protected Rider' }));
+  await AsyncStorage.setItem(profileCacheKey, JSON.stringify({ displayName: 'Stale plaintext' }));
+  const { result } = await renderSettings({ getProfile: jest.fn(async () => { throw new Error('offline'); }) });
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  expect(result.current.displayName).not.toBe('Stale plaintext');
+  expect(await riderPrivateCache.read(lease, profileCacheKey).catch(() => null)).toBeNull();
+});
+
+test('a failed reset rolls only unchanged account fields back, preserves newer edits, and never recreates local preferences', async () => {
+  let rejectReset!: (error: unknown) => void;
+  const reset = new Promise<RiderProfile>((_resolve, reject) => { rejectReset = reject; });
+  const client = {
+    getProfile: jest.fn(async () => fakeProfile({ displayName: 'Custom', bio: 'Current bio', notifyChat: true })),
+    updateProfile: jest.fn()
+      .mockImplementationOnce(() => reset)
+      .mockResolvedValueOnce(fakeProfile({ displayName: 'Newer edit', bio: 'Current bio', notifyChat: true })),
+  };
+  const { result } = await renderSettings(client);
+  await waitFor(() => expect(result.current.displayName).toBe('Custom'));
+  await act(async () => { result.current.setSpokenDirections(false); });
+  const spokenKey = `@rider-comms/settings/spoken-directions/${RIDER_ID}`;
+  await waitFor(async () => expect(await AsyncStorage.getItem(spokenKey)).toBe('false'));
+  await act(() => result.current.resetAll());
+  expect(result.current.displayName).toBe('Rider');
+  expect(result.current.bio).toBe('');
+  await act(() => result.current.setDisplayName('Newer edit'));
+  await act(async () => { rejectReset(new Error('offline')); await reset.catch(() => undefined); });
+  await waitFor(() => expect(result.current.saving).toBe(false));
+  expect(result.current.profileError).toBe('Couldn’t reset your settings. Check your connection and try again.');
+  expect(result.current.displayName).toBe('Newer edit');
+  expect(result.current.bio).toBe('Current bio');
+  await waitFor(async () => expect(await AsyncStorage.getItem(spokenKey)).toBeNull());
+});
+
+test('a device preference write failure releases the storage queue and allows a newer preference to persist', async () => {
+  const { result } = await renderSettings({ getProfile: async () => fakeProfile() });
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  const key = `@rider-comms/settings/spoken-directions/${RIDER_ID}`;
+  const original = jest.mocked(AsyncStorage.setItem).getMockImplementation()!;
+  const setItem = jest.spyOn(AsyncStorage, 'setItem').mockImplementation((storageKey, value) => {
+    if (storageKey === key && value === 'false') return Promise.reject(new Error('storage unavailable'));
+    return original(storageKey, value);
+  });
+  try {
+    await act(async () => { result.current.setSpokenDirections(false); result.current.setSpokenDirections(true); });
+    expect(result.current.spokenDirections).toBe(true);
+    await waitFor(async () => expect(await AsyncStorage.getItem(key)).toBe('true'));
+  } finally {
+    setItem.mockImplementation(original);
+  }
+});
+
+test('forgetting an isolated account removes its encrypted cache and prevents reactivation', async () => {
+  const account = 'forgotten-fixture-account';
+  const record = 'profile/' + account;
+  const temporaryLease = riderPrivateCache.activate(account);
+  await riderPrivateCache.write(temporaryLease, record, '{"name":"Fixture"}');
+  expect(await AsyncStorage.getItem(record)).toMatch(/^vault:1:/);
+  await riderPrivateCache.forget(account, [record]);
+  expect(await AsyncStorage.getItem(record)).toBeNull();
+  expect(() => riderPrivateCache.activate(account)).toThrow();
 });

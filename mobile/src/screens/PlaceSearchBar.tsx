@@ -22,7 +22,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { ApplePlaceResultsMap } from './ApplePlaceResultsMap';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { riderPrivateCache } from '../security/privateCache';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { spacing, elevation, pressedFeedback } from '../theme';
 import { styles as defaultStyles, nightStyles } from './PlaceSearchBar.styles';
@@ -50,11 +50,11 @@ const cachedSearchNearbyPlaces = wrapPlacesSearchWithCache(searchNearbyPlaces, p
 export type SearchCategoryLabel = 'Petrol' | 'Bike parking' | 'Bike shops' | 'EV charging' | 'Parking' | 'Restaurants' | 'Coffee' | 'Repair';
 
 // Google has no place type for motorcycle parking or shops, so those search
-// by name and are sorted by distance over a wider area (PWA: POI_CATEGORIES).
-const CATEGORIES: readonly { label: SearchCategoryLabel; types: readonly string[]; query?: string; icon: 'gas-station' | 'motorbike' | 'ev-station' | 'parking' | 'silverware-fork-knife' | 'coffee' | 'wrench'; badge: PlaceBadgeKind }[] = [
+// by name and are sorted by distance over a wider area.
+const CATEGORIES: readonly { label: SearchCategoryLabel; types: readonly string[]; query?: string; icon: 'gas-station' | 'motorbike' | 'ev-station' | 'parking' | 'silverware-fork-knife' | 'coffee' | 'wrench' | 'storefront'; badge: PlaceBadgeKind }[] = [
   { label: 'Petrol', types: ['gas_station'], icon: 'gas-station', badge: 'fuel' },
   { label: 'Bike parking', types: [], query: 'motorcycle parking', icon: 'motorbike', badge: 'moto' },
-  { label: 'Bike shops', types: [], query: 'motorcycle shop', icon: 'motorbike', badge: 'moto' },
+  { label: 'Bike shops', types: [], query: 'motorcycle shop', icon: 'storefront', badge: 'bikeShop' },
   { label: 'EV charging', types: ['electric_vehicle_charging_station'], icon: 'ev-station', badge: 'ev' },
   { label: 'Parking', types: ['parking'], icon: 'parking', badge: 'parking' },
   { label: 'Restaurants', types: ['restaurant'], icon: 'silverware-fork-knife', badge: 'food' },
@@ -91,7 +91,6 @@ export function NearbyDiscovery({ onChoose }: { onChoose: (label: SearchCategory
             ]}
           >
             <View style={styles.discoveryArtwork} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none">
-              <View style={[styles.discoveryAccent, { borderColor: PLACE_BADGES[category.badge].color }]} />
               <PlaceBadge kind={category.badge} size={32} />
             </View>
             <Text style={styles.discoveryCategoryText}>{category.label}</Text>
@@ -99,6 +98,28 @@ export function NearbyDiscovery({ onChoose }: { onChoose: (label: SearchCategory
         ))}
       </View>
     </View>
+  );
+}
+
+/** One recent-row presentation in both the map drawer and typed search. */
+export function RecentSearchRow({ name, address, accessibilityLabel, onPress }: {
+  name: string; address?: string; accessibilityLabel: string; onPress: () => void;
+}): React.JSX.Element {
+  const { night, palette } = useNavigationPalette();
+  const styles = night ? nightStyles : defaultStyles;
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
+      style={({ pressed }) => [styles.resultRow, styles.recentRow, pressed && styles.resultRowPressed]}
+    >
+      <PlaceBadge kind="recent" />
+      <View style={styles.resultInfo}>
+        <Text style={styles.resultName} numberOfLines={2}>{name}</Text>
+        {address ? <Text style={styles.resultAddress} numberOfLines={2}>{address}</Text> : null}
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+    </Pressable>
   );
 }
 
@@ -154,6 +175,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   // Bumped when search closes, so a lookup still in flight then is ignored.
   const pickRef = React.useRef(0);
   const [recentQueries, setRecentQueries] = React.useState<string[]>([]);
+  const recentLease = React.useRef<ReturnType<typeof riderPrivateCache.lease>>(null);
+  const recentRevision = React.useRef(0);
   const [recentPlaces, setRecentPlaces] = React.useState<PlaceResult[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [mapPreviewOpen, setMapPreviewOpen] = React.useState(false);
@@ -184,43 +207,54 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
 
   React.useEffect(() => {
     let cancelled = false;
+    const lease = riderPrivateCache.lease(riderId);
+    recentLease.current = lease;
+    const revision = ++recentRevision.current;
     setRecentPlaces([]);
-    AsyncStorage.getItem(recentPlacesStorageKey(riderId))
+    riderPrivateCache.read(lease, recentPlacesStorageKey(riderId))
       .then((raw) => {
-        if (!cancelled) setRecentPlaces(parseRecentPlaces(raw));
+        if (!cancelled && recentRevision.current === revision) setRecentPlaces(parseRecentPlaces(raw));
       })
       .catch(() => {
-        if (!cancelled) setRecentPlaces([]);
+        if (!cancelled && recentRevision.current === revision) setRecentPlaces([]);
       });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; if (recentLease.current === lease) recentLease.current = null; };
   }, [riderId]);
 
   React.useEffect(() => {
     if (!appleSearch) return;
     let current = true;
     setRecentQueries([]);
-    AsyncStorage.getItem(recentSearchQueriesStorageKey(riderId))
+    riderPrivateCache.read(riderPrivateCache.lease(riderId), recentSearchQueriesStorageKey(riderId))
       .then((raw) => { if (current) setRecentQueries(parseRecentSearchQueries(raw)); })
       .catch(() => {});
     return () => { current = false; };
   }, [appleSearch, riderId]);
 
   async function rememberQuery(value: string): Promise<void> {
-    const next = addRecentSearchQuery(recentQueries, value);
-    setRecentQueries(next);
-    await AsyncStorage.setItem(recentSearchQueriesStorageKey(riderId), JSON.stringify(next)).catch(() => {});
+    const lease = recentLease.current;
+    if (!lease || lease.account !== riderId) return;
+    recentRevision.current++;
+    try {
+      const raw = await riderPrivateCache.update(lease, recentSearchQueriesStorageKey(riderId), current => JSON.stringify(addRecentSearchQuery(parseRecentSearchQueries(current), value)));
+      if (recentLease.current === lease && riderPrivateCache.lease(riderId) === lease) setRecentQueries(parseRecentSearchQueries(raw));
+    } catch { /* Keep search usable even with an unavailable cache. */ }
   }
 
   async function clearRecentQueries(): Promise<void> {
-    setRecentQueries([]);
-    await AsyncStorage.removeItem(recentSearchQueriesStorageKey(riderId)).catch(() => {});
+    const lease = recentLease.current;
+    if (!lease || lease.account !== riderId) return;
+    recentRevision.current++;
+    try { await riderPrivateCache.remove(lease, recentSearchQueriesStorageKey(riderId)); if (recentLease.current === lease) setRecentQueries([]); } catch { /* Preserve durable state when removal fails. */ }
   }
 
   async function rememberPlace(place: PlaceResult): Promise<void> {
-    const next = addRecentPlace(recentPlaces, place);
-    setRecentPlaces(next);
+    const lease = recentLease.current;
+    if (!lease || lease.account !== riderId) return;
+    recentRevision.current++;
     try {
-      await AsyncStorage.setItem(recentPlacesStorageKey(riderId), JSON.stringify(next));
+      const raw = await riderPrivateCache.update(lease, recentPlacesStorageKey(riderId), current => JSON.stringify(addRecentPlace(parseRecentPlaces(current), place)));
+      if (recentLease.current === lease && riderPrivateCache.lease(riderId) === lease) setRecentPlaces(parseRecentPlaces(raw));
     } catch {
       // Recent places are a convenience; selection must still work if local
       // storage is temporarily unavailable.
@@ -228,9 +262,12 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
   }
 
   async function clearRecentPlaces(): Promise<void> {
-    setRecentPlaces([]);
+    const lease = recentLease.current;
+    if (!lease || lease.account !== riderId) return;
+    recentRevision.current++;
     try {
-      await AsyncStorage.removeItem(recentPlacesStorageKey(riderId));
+      await riderPrivateCache.remove(lease, recentPlacesStorageKey(riderId));
+      if (recentLease.current === lease) setRecentPlaces([]);
     } catch {
       // In-memory history is already cleared for this session.
     }
@@ -437,26 +474,14 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
     <View style={styles.resultsHeader}>
       <Text accessibilityRole="header" style={styles.resultsTitle}>Recent places</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Clear recent places" hitSlop={8}
-        onPress={() => void clearRecentPlaces()}>
+        style={styles.headerAction} onPress={() => void clearRecentPlaces()}>
         <Text style={styles.clearRecent}>Clear</Text>
       </Pressable>
     </View>
   );
   const recentPlaceRow = (item: PlaceResult) => (
-    <Pressable key={item.id} accessibilityRole="button"
-      style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
-      onPress={() => choose(item)}
-      accessibilityLabel={`Recent place: ${item.name}, ${item.address}`}
-    >
-      <PlaceBadge kind="recent" />
-      <View style={styles.resultInfo}>
-        <Text style={styles.resultName} numberOfLines={2}>{item.name}</Text>
-        {item.address ? <Text style={styles.resultAddress} numberOfLines={2}>{item.address}</Text> : null}
-      </View>
-      <View style={styles.resultTrailing}>
-        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-      </View>
-    </Pressable>
+    <RecentSearchRow key={item.id} name={item.name} address={item.address}
+      accessibilityLabel={`Recent place: ${item.name}, ${item.address}`} onPress={() => choose(item)} />
   );
 
   return (
@@ -474,7 +499,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             ? discoveryInDrawer ? 'Search for a place or address' : 'Find nearby places or search by address'
             : undefined}
         >
-          <Ionicons name="search" size={19} color={colors.textMuted} />
+          <Ionicons name="search" size={19} color={colors.textSecondary} />
           <Text style={styles.collapsedText}>Where to?</Text>
         </Pressable>
       ) : null}
@@ -543,7 +568,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                   clearButtonMode="while-editing"
                 />
               )}
-              {loading ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+              {loading ? <ActivityIndicator size="small" color={colors.accentInk} /> : null}
               {Platform.OS !== 'ios' && query ? (
                 <Pressable accessibilityRole="button" onPress={() => updateQuery('')} hitSlop={8} accessibilityLabel="Clear search">
                   <Ionicons name="close-circle" size={20} color={colors.textMuted} />
@@ -587,7 +612,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
           ) : null}
           {!idleDiscovery && !saveAs && categoryViewportWidth > 0 && categoryContentWidth > categoryViewportWidth + 1 ? (
             <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.categoryBrowseHint}>
-              Swipe to browse categories
+              Swipe for more
             </Text>
           ) : null}
           {!idleDiscovery && <ScrollView
@@ -603,7 +628,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
             contentContainerStyle={styles.categories}
             style={saveAs ? styles.hidden : styles.categoryStrip}
           >
-            {CATEGORIES.map((category) => {
+            {DISCOVERY_CATEGORIES.map((category) => {
               const active = category.label === activeCategory;
               return (
                 <Pressable
@@ -636,7 +661,7 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                   <View style={styles.resultsHeader}>
                     <Text accessibilityRole="header" style={styles.resultsTitle}>Recent searches</Text>
                     <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches" hitSlop={8}
-                      onPress={() => void clearRecentQueries()}>
+                      style={styles.headerAction} onPress={() => void clearRecentQueries()}>
                       <Text style={styles.clearRecent}>Clear</Text>
                     </Pressable>
                   </View>
@@ -646,13 +671,8 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                 <View>{recentPlacesHeader}{recentPlaces.map(recentPlaceRow)}</View>
               ) : undefined}
               renderItem={({ item }) => (
-                <Pressable accessibilityRole="button" accessibilityLabel={`Search again: ${item}`}
-                  style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
-                  onPress={() => updateQuery(item)}>
-                  <PlaceBadge kind="recent" />
-                  <View style={styles.resultInfo}><Text style={styles.resultName} numberOfLines={2}>{item}</Text></View>
-                  <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-                </Pressable>
+                <RecentSearchRow name={item} accessibilityLabel={`Search again: ${item}`}
+                  onPress={() => updateQuery(item)} />
               )}
             />
           ) : !query && recentPlaces.length > 0 ? (
@@ -704,17 +724,17 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                 <>
                   <View style={styles.resultsHeader}>
                     <View style={styles.resultInfo}>
-                      <Text style={styles.resultsEyebrow}>{activeCategory ? 'Nearby' : 'Search results'}</Text>
-                      <Text style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
+                      <View style={styles.resultsMeta}>
+                        <Text style={styles.resultsEyebrow}>{activeCategory ? 'Nearby' : 'Search results'}</Text>
+                        {visibleResults.length ? <Text style={styles.resultsCount}>{showUnconfirmed ? 'Unconfirmed' : `${visibleResults.length} ${visibleResults.length === 1 ? 'match' : 'matches'}`}</Text> : null}
+                      </View>
+                      <Text accessibilityRole="header" style={styles.resultsTitle}>{activeCategory ?? 'Places and addresses'}</Text>
                     </View>
-                    <View>
-                      {visibleResults.length ? <Text style={styles.resultsCount}>{showUnconfirmed ? 'Unconfirmed' : `${visibleResults.length} ${visibleResults.length === 1 ? 'match' : 'matches'}`}</Text> : null}
-                      {canShowResultsMap ? (
-                        <Pressable accessibilityRole="button" accessibilityState={{ expanded: mapPreviewOpen }} onPress={() => setMapPreviewOpen((value) => !value)}>
-                          <Text style={styles.clearRecent}>{mapPreviewOpen ? 'Hide map' : 'Show map'}</Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
+                    {canShowResultsMap ? (
+                      <Pressable accessibilityRole="button" style={styles.headerAction} accessibilityState={{ expanded: mapPreviewOpen }} onPress={() => setMapPreviewOpen((value) => !value)}>
+                        <Text style={styles.clearRecent}>{mapPreviewOpen ? 'Hide map' : 'Show map'}</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                   {canShowResultsMap && mapPreviewOpen ? <ApplePlaceResultsMap places={visibleResults} /> : null}
                 </>
@@ -760,13 +780,13 @@ export const PlaceSearchBar = React.forwardRef<PlaceSearchHandle, {
                     accessibilityState={{ busy: picking, disabled: Boolean(pickingId) && !picking }}
                     accessibilityLabel={`${item.name}${item.address ? `, ${item.address}` : ''}`}
                   >
-                    <PlaceBadge kind="pin" />
+                    <PlaceBadge kind={DISCOVERY_CATEGORIES.find((category) => category.label === activeCategory)?.badge ?? 'pin'} />
                     <View style={styles.resultInfo}>
                       <Text style={styles.resultName} numberOfLines={2}>{item.name}</Text>
                       {item.address ? <Text style={styles.resultAddress} numberOfLines={2}>{item.address}</Text> : null}
                     </View>
                     <View style={styles.resultTrailing}>
-                      {picking ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+                      {picking ? <ActivityIndicator size="small" color={colors.accentInk} /> : null}
                       <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
                     </View>
                   </Pressable>

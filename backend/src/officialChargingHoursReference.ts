@@ -6,6 +6,7 @@
  * eligibility require separate authoritative checks; never use this guide to
  * calculate a payable fee or assert that a route is free of charge.
  */
+import { parseCalendarDay as dateDay } from './calendarDay.ts';
 import type { ChargingRule, ChargingSchemeId, ChargeUnit, ChargeWindow } from './chargingRules.ts';
 
 export interface ChargingHoursReference {
@@ -67,12 +68,6 @@ export const CHARGING_HOURS_REFERENCES: Readonly<Record<ChargingSchemeId, Chargi
       'Non-zero-emission two- and three-wheelers may pay; zero-emission status and discounts require official checks.'),
   } satisfies Record<ChargingSchemeId, ChargingHoursReference>);
 
-function dateDay(value: unknown): number | null {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const date = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
-    ? date.getTime() / 86400000 : null;
-}
 export type HoursAuditResult = {
   status: 'matches_reference' | 'differs_from_reference' | 'review_required';
   /** Never confirms holiday exceptions, amount payable or road eligibility. */

@@ -1,0 +1,233 @@
+--- a/modules/pacing/task_queue_paced_sender.cc
++++ b/modules/pacing/task_queue_paced_sender.cc
+@@ -143,36 +143,61 @@
+ }
+ 
+ 
+-TaskQueuePacedSender::ExecutedPurgeReceipt::ExecutedPurgeReceipt(
++TaskQueuePacedSender::PreparedPurge::PreparedPurge(
++    std::shared_ptr<const PurgeQueueIdentity> owner,
+     uint64_t retirement_id,
+     std::vector<uint32_t> ssrcs)
+-    : retirement_id_(retirement_id), ssrcs_(std::move(ssrcs)) {}
+-
+-bool TaskQueuePacedSender::PostPurgeWithReceipt(
++    : owner_(std::move(owner)),
++      retirement_id_(retirement_id),
++      ssrcs_(std::move(ssrcs)) {}
++
++TaskQueuePacedSender::ExecutedPurgeReceipt::ExecutedPurgeReceipt(
++    PurgeTicket ticket)
++    : ticket_(std::move(ticket)) {}
++
++bool TaskQueuePacedSender::ExecutedPurgeReceipt::ConsumeFor(
++    const PurgeTicket& expected) {
++  if (!ticket_ || ticket_ != expected) {
++    return false;
++  }
++  ticket_.reset();
++  return true;
++}
++
++TaskQueuePacedSender::PurgeTicket TaskQueuePacedSender::PreparePurge(
+     uint64_t retirement_id,
+-    std::vector<uint32_t> ssrcs,
+-    std::function<void(ExecutedPurgeReceipt)> completed) {
+-  if (!retirement_id || ssrcs.empty() || ssrcs.size() > 3 || !completed) {
+-    return false;
++    std::vector<uint32_t> ssrcs) const {
++  if (!retirement_id || ssrcs.empty() || ssrcs.size() > 3) {
++    return nullptr;
+   }
+   std::sort(ssrcs.begin(), ssrcs.end());
+   if (ssrcs.front() == 0 ||
+       std::adjacent_find(ssrcs.begin(), ssrcs.end()) != ssrcs.end()) {
++    return nullptr;
++  }
++  return PurgeTicket(
++      new PreparedPurge(purge_queue_identity_, retirement_id, std::move(ssrcs)));
++}
++
++bool TaskQueuePacedSender::PostPurgeWithReceipt(
++    const PurgeTicket& ticket,
++    std::function<void(ExecutedPurgeReceipt)> completed) {
++  if (!ticket || ticket->owner_ != purge_queue_identity_ || !completed ||
++      ticket->posted_.exchange(true)) {
+     return false;
+   }
+   task_queue_->PostTask(SafeTask(
+-      safety_.flag(), [this, retirement_id, ssrcs = std::move(ssrcs),
+-                       completed = std::move(completed)]() mutable {
++      safety_.flag(), [this, ticket, completed = std::move(completed)]() mutable {
+         RTC_DCHECK_RUN_ON(task_queue_);
+         if (is_shutdown_) {
+           return;
+         }
+-        for (uint32_t ssrc : ssrcs) {
++        for (uint32_t ssrc : ticket->ssrcs()) {
+           pacing_controller_.RemovePacketsForSsrc(ssrc);
+         }
+         MaybeProcessPackets(Timestamp::MinusInfinity());
+         // No access to the pacer after invoking external completion.
+-        completed(ExecutedPurgeReceipt(retirement_id, std::move(ssrcs)));
++        completed(ExecutedPurgeReceipt(std::move(ticket)));
+       }));
+   return true;
+ }
+--- a/modules/pacing/task_queue_paced_sender.h
++++ b/modules/pacing/task_queue_paced_sender.h
+@@ -14,6 +14,7 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
++#include <atomic>
+ #include <functional>
+ #include <memory>
+ #include <optional>
+@@ -73,36 +74,57 @@
+   // Remove any pending packets matching this SSRC from the packet queue.
+   void RemovePacketsForSsrc(uint32_t ssrc) override;
+ 
++  // Process-local queue identity, not membership or media authorization.
++ private:
++  struct PurgeQueueIdentity final {};
++ public:
++  class PreparedPurge final {
++   public:
++    uint64_t retirement_id() const { return retirement_id_; }
++    const std::vector<uint32_t>& ssrcs() const { return ssrcs_; }
++    PreparedPurge(const PreparedPurge&) = delete;
++    PreparedPurge& operator=(const PreparedPurge&) = delete;
++
++   private:
++    friend class TaskQueuePacedSender;
++    PreparedPurge(std::shared_ptr<const PurgeQueueIdentity> owner,
++                  uint64_t retirement_id,
++                  std::vector<uint32_t> ssrcs);
++    const std::shared_ptr<const PurgeQueueIdentity> owner_;
++    const uint64_t retirement_id_;
++    const std::vector<uint32_t> ssrcs_;
++    mutable std::atomic<bool> posted_{false};
++  };
++  using PurgeTicket = std::shared_ptr<const PreparedPurge>;
++
+   // Receipt of one executed pacer purge, NOT a transport retirement or
+-  // authorization. The caller must separately fence producers, history,
+-  // final egress and render; packets enqueued later are not covered.
+-  class ExecutedPurgeReceipt {
++  // authorization. Caller must separately fence every other media boundary.
++  class ExecutedPurgeReceipt final {
+    public:
+     ExecutedPurgeReceipt(const ExecutedPurgeReceipt&) = delete;
+     ExecutedPurgeReceipt& operator=(const ExecutedPurgeReceipt&) = delete;
+     ExecutedPurgeReceipt(ExecutedPurgeReceipt&&) = default;
+     ExecutedPurgeReceipt& operator=(ExecutedPurgeReceipt&&) = delete;
+-    uint64_t retirement_id() const { return retirement_id_; }
+-    const std::vector<uint32_t>& ssrcs() const { return ssrcs_; }
++    // Match the actual prepared ticket identity, not just a numeric ID or
++    // SSRC list. A moved-from/consumed/foreign receipt can never acknowledge.
++    bool ConsumeFor(const PurgeTicket& expected);
+ 
+    private:
+     friend class TaskQueuePacedSender;
+-    ExecutedPurgeReceipt(uint64_t retirement_id,
+-                         std::vector<uint32_t> ssrcs);
+-    const uint64_t retirement_id_;
+-    std::vector<uint32_t> ssrcs_;
++    explicit ExecutedPurgeReceipt(PurgeTicket ticket);
++    PurgeTicket ticket_;
+   };
+ 
+-  // Accepted means scheduled, not completed. Completion is delivered on
+-  // the pacer queue after removal; cancellation/destruction emits no receipt.
+-  // IDs are opaque caller correlations, not grants. Accept one to three
+-  // distinct nonzero SSRCs (media, RTX, FEC), sorted for canonical receipt.
+-  // Callback must post to its owner and must not synchronously wait for it.
++  // Prepare first and record the exact ticket on the retirement owner queue
++  // before posting. One to three distinct nonzero SSRCs, sorted canonically.
++  PurgeTicket PreparePurge(uint64_t retirement_id,
++                           std::vector<uint32_t> ssrcs) const;
++  // Accepted means scheduled, never completed. Valid tickets may be posted
++  // once to their original queue only. Destruction/shutdown emits no receipt.
++  // Callback must post to its owner and not synchronously wait on that queue.
+   bool PostPurgeWithReceipt(
+-      uint64_t retirement_id,
+-      std::vector<uint32_t> ssrcs,
++      const PurgeTicket& ticket,
+       std::function<void(ExecutedPurgeReceipt)> completed);
+-
+ 
+   // Methods implementing RtpPacketPacer.
+ 
+@@ -209,6 +231,8 @@
+   // Protects against ProcessPackets reentry from packet sent receipts.
+   bool processing_packets_ RTC_GUARDED_BY(task_queue_) = false;
+ 
++  const std::shared_ptr<const PurgeQueueIdentity> purge_queue_identity_ =
++      std::make_shared<const PurgeQueueIdentity>();
+   ScopedTaskSafety safety_;
+   TaskQueueBase* task_queue_;
+ };
+--- a/modules/pacing/task_queue_paced_sender_unittest.cc
++++ b/modules/pacing/task_queue_paced_sender_unittest.cc
+@@ -682,14 +682,21 @@
+   pacer.EnqueuePackets(GeneratePackets(RtpPacketMediaType::kVideo, 1));
+   time_controller.AdvanceTime(TimeDelta::Zero());
+   int receipts = 0;
+-  EXPECT_TRUE(pacer.PostPurgeWithReceipt(
+-      207, {kVideoRtxSsrc, kAudioSsrc},
+-      [&](TaskQueuePacedSender::ExecutedPurgeReceipt receipt) {
+-        EXPECT_EQ(receipt.retirement_id(), 207u);
+-        EXPECT_EQ(receipt.ssrcs(),
+-                  (std::vector<uint32_t>{kAudioSsrc, kVideoRtxSsrc}));
+-        ++receipts;
+-      }));
++  const auto ticket = pacer.PreparePurge(207, {kVideoRtxSsrc, kAudioSsrc});
++  const auto same_values = pacer.PreparePurge(207, {kVideoRtxSsrc, kAudioSsrc});
++  ASSERT_TRUE(ticket);
++  ASSERT_TRUE(same_values);
++  EXPECT_EQ(ticket->retirement_id(), 207u);
++  EXPECT_EQ(ticket->ssrcs(),
++            (std::vector<uint32_t>{kAudioSsrc, kVideoRtxSsrc}));
++  auto callback = [&](TaskQueuePacedSender::ExecutedPurgeReceipt receipt) {
++    EXPECT_FALSE(receipt.ConsumeFor(same_values));
++    EXPECT_TRUE(receipt.ConsumeFor(ticket));
++    EXPECT_FALSE(receipt.ConsumeFor(ticket));
++    ++receipts;
++  };
++  EXPECT_TRUE(pacer.PostPurgeWithReceipt(ticket, callback));
++  EXPECT_FALSE(pacer.PostPurgeWithReceipt(ticket, callback));
+   EXPECT_EQ(receipts, 0);
+   time_controller.AdvanceTime(TimeDelta::Zero());
+   EXPECT_EQ(receipts, 1);
+@@ -716,14 +723,22 @@
+     TaskQueuePacedSender pacer(time_controller.GetClock(), &packet_router,
+                                trials, PacingController::kMinSleepTime,
+                                TaskQueuePacedSender::kNoPacketHoldback);
+-    EXPECT_FALSE(pacer.PostPurgeWithReceipt(0, {kAudioSsrc}, completed));
+-    EXPECT_FALSE(pacer.PostPurgeWithReceipt(1, {}, completed));
+-    EXPECT_FALSE(pacer.PostPurgeWithReceipt(1, {0}, completed));
+-    EXPECT_FALSE(pacer.PostPurgeWithReceipt(
+-        1, {kAudioSsrc, kAudioSsrc}, completed));
+-    EXPECT_FALSE(pacer.PostPurgeWithReceipt(1, {1, 2, 3, 4}, completed));
+-    EXPECT_FALSE(pacer.PostPurgeWithReceipt(1, {kAudioSsrc}, {}));
+-    EXPECT_TRUE(pacer.PostPurgeWithReceipt(2, {kAudioSsrc}, completed));
++    EXPECT_FALSE(pacer.PreparePurge(0, {kAudioSsrc}));
++    EXPECT_FALSE(pacer.PreparePurge(1, {}));
++    EXPECT_FALSE(pacer.PreparePurge(1, {0}));
++    EXPECT_FALSE(pacer.PreparePurge(1, {kAudioSsrc, kAudioSsrc}));
++    EXPECT_FALSE(pacer.PreparePurge(1, {1, 2, 3, 4}));
++    const auto ticket = pacer.PreparePurge(2, {kAudioSsrc});
++    ASSERT_TRUE(ticket);
++    EXPECT_FALSE(pacer.PostPurgeWithReceipt(ticket, {}));
++    {
++      TaskQueuePacedSender foreign(time_controller.GetClock(), &packet_router,
++                                  trials, PacingController::kMinSleepTime,
++                                  TaskQueuePacedSender::kNoPacketHoldback);
++      EXPECT_FALSE(foreign.PostPurgeWithReceipt(ticket, completed));
++    }
++    EXPECT_TRUE(pacer.PostPurgeWithReceipt(ticket, completed));
++    EXPECT_FALSE(pacer.PostPurgeWithReceipt(ticket, completed));
+     EXPECT_EQ(receipts, 0);
+   }
+   time_controller.AdvanceTime(TimeDelta::Zero());

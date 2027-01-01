@@ -4,7 +4,7 @@ import { startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
 import {
-  base32Decode, base32Encode, matchTotp, openSecret, otpauthUri, sealSecret, totpAt, TOTP_STEP_SECONDS,
+  base32Decode, base32Encode, matchTotp, openSecret, otpauthUri, sealSecret, totpAt, TOTP_STEP_SECONDS, StaffMfaStore,
 } from '../src/staffMfa.ts';
 import { ModerationStore } from '../src/moderationStore.ts';
 
@@ -64,7 +64,7 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
   const password = 'Correct-horse-battery-2026';
   before(async () => {
     await ensureMigrated();
-    ctx = startTestServer();
+    ctx = startTestServer({ allowedOrigins: ['https://staff.btslabs.co.uk', 'https://alidd11.github.io'] });
     await ctx.ready;
   });
   after(async () => {
@@ -109,6 +109,41 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
     return { token, secret: setup.secret, recoveryCodes, step };
   };
 
+  it('staff passkey management requires the feature, branded origin, and a confirmed staff session', async () => {
+    const staff = await makeStaff('admin');
+    const { token } = await enrol(staff.username);
+    const previous = process.env.STAFF_PASSKEYS_ENABLED;
+    const route = (path = '', body?: unknown, origin = 'https://staff.btslabs.co.uk', currentToken = token) => fetch(ctx.baseUrl() + '/admin/passkeys' + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Authorization: 'Bearer ' + currentToken, Origin: origin, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    try {
+      delete process.env.STAFF_PASSKEYS_ENABLED;
+      assert.equal((await route()).status, 404);
+      process.env.STAFF_PASSKEYS_ENABLED = 'true';
+      assert.equal((await route('', undefined, 'https://alidd11.github.io')).status, 404);
+      const unregistered = await makeStaff('admin');
+      const notEnrolled = ctx.authStore.createTestSession(unregistered.riderId);
+      const requiresMfa = await route('', undefined, 'https://staff.btslabs.co.uk', notEnrolled.token);
+      assert.equal(requiresMfa.status, 403);
+      assert.deepEqual(await requiresMfa.json(), { error: 'mfa_setup_required' });
+      const listed = await route();
+      assert.equal(listed.status, 200);
+      assert.deepEqual(await listed.json(), { passkeys: [] });
+      assert.equal((await route('/unknown')).status, 404);
+      const begun = await route('/begin', {});
+      assert.equal(begun.status, 200);
+      const options = (await begun.json()).options;
+      assert.equal(options.rp.id, 'staff.btslabs.co.uk');
+      assert.equal(options.authenticatorSelection.userVerification, 'required');
+      assert.equal((await route('/verify', { credential: null })).status, 400);
+      assert.equal((await route('/remove', { id: 'fixture-missing-id' })).status, 404);
+    } finally {
+      if (previous === undefined) delete process.env.STAFF_PASSKEYS_ENABLED; else process.env.STAFF_PASSKEYS_ENABLED = previous;
+    }
+  });
+
   it('enrols, then requires a code at sign-in and on other sessions, refusing replays', async () => {
     const admin = await makeStaff('admin');
     const { token: enrolledSession, secret, recoveryCodes, step } = await enrol(admin.username);
@@ -132,6 +167,10 @@ describe('staff two-step sign-in', { skip: !hasDatabase && 'DATABASE_URL not set
     // A rider-app session of the same account must pass a code before any staff request.
     const app = await ctx.authStore.logIn(admin.username, password);
     assert.ok('token' in app);
+    // A fresh store/replica must preserve only the exact session's persisted MFA result.
+    const restarted = new StaffMfaStore();
+    assert.equal(await restarted.sessionNeedsCode(admin.riderId, fresh), false);
+    assert.equal(await restarted.sessionNeedsCode(admin.riderId, app.token), true);
     const blocked = await call(app.token, '/admin/overview');
     assert.equal(blocked.status, 403);
     assert.deepEqual(await blocked.json(), { error: 'mfa_required' });

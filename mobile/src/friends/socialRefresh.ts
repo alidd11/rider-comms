@@ -25,7 +25,7 @@ export async function refreshAuthoritativeSocialSnapshot(
 }
 
 /**
- * One sentence for the Friends screen (PWA: friendsLoadErrorMessage): what
+ * One sentence for the Friends screen: what
  * didn't load, then what to do. A request that never got an answer (no
  * signal, timeout, server error) points at the connection; never raw error text.
  */

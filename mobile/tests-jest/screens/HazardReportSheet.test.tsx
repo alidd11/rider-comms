@@ -64,6 +64,10 @@ describe('HazardReportSheet', () => {
       </SafeAreaProvider>,
     );
     expect(screen.getAllByRole('button')).toHaveLength(7);
+    const stopPropagation = jest.fn();
+    await fireEvent.press(screen.getByTestId('hazard-report-surface'), { stopPropagation });
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByText('Mobile speed camera'));
     expect(onReport).toHaveBeenCalledTimes(1);
     expect(onReport).toHaveBeenCalledWith('camera');

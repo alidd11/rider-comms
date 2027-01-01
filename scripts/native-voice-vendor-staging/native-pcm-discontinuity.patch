@@ -1,0 +1,163 @@
+--- a/modules/audio_device/audio_device_buffer.cc
++++ b/modules/audio_device/audio_device_buffer.cc
+@@ -360,6 +360,9 @@
+   // transport object. Leads to warning and silence.
+   if (!audio_transport_cb_) {
+     RTC_LOG(LS_WARNING) << "Invalid audio transport";
++    if (total_samples != 0) {
++      std::memset(play_buffer_.data(), 0, total_samples * sizeof(int16_t));
++    }
+     return 0;
+   }
+ 
+@@ -370,8 +373,14 @@
+   uint32_t res = audio_transport_cb_->NeedMorePlayData(
+       samples_per_channel, bytes_per_frame, play_channels_, play_sample_rate_,
+       play_buffer_.data(), num_samples_out, &elapsed_time_ms, &ntp_time_ms);
+-  if (res != 0) {
+-    RTC_LOG(LS_ERROR) << "NeedMorePlayData() failed";
++  if (res != 0 || num_samples_out != total_samples || play_channels_ == 0) {
++    // A failed or incomplete callback is a discontinuity, even if it claims
++    // a full sample count. Never expose the old buffer through GetPlayoutData.
++    RTC_LOG(LS_ERROR) << "NeedMorePlayData() failed or incomplete";
++    if (total_samples != 0) {
++      std::memset(play_buffer_.data(), 0, total_samples * sizeof(int16_t));
++    }
++    return 0;
+   }
+ 
+   // Derive a new level value twice per second.
+--- a/modules/audio_device/fine_audio_buffer.cc
++++ b/modules/audio_device/fine_audio_buffer.cc
+@@ -82,18 +82,23 @@
+           playout_channels_ * playout_samples_per_channel_10ms_;
+       const size_t written_elements = playout_buffer_.AppendData(
+           num_elements_10ms, [&](ArrayView<int16_t> buf) {
+-            const size_t samples_per_channel_10ms =
++            const int32_t samples_per_channel_10ms =
+                 audio_device_buffer_->GetPlayoutData(buf.data());
+-            return playout_channels_ * samples_per_channel_10ms;
++            return samples_per_channel_10ms ==
++                           static_cast<int32_t>(playout_samples_per_channel_10ms_)
++                       ? num_elements_10ms
++                       : size_t{0};
+           });
+-      RTC_DCHECK_EQ(num_elements_10ms, written_elements);
+-    } else {
+-      // Provide silence if AudioDeviceBuffer::RequestPlayoutData() fails.
+-      // Can e.g. happen when an AudioTransport has not been registered.
+-      const size_t num_bytes = audio_buffer.size() * sizeof(int16_t);
+-      std::memset(audio_buffer.data(), 0, num_bytes);
+-      return;
++      if (written_elements == num_elements_10ms) {
++        continue;
++      }
+     }
++    // A failed or incomplete pull breaks continuity. Do not retain material
++    // from before the gap and replay it when the transport recovers.
++    ResetPlayout();
++    const size_t num_bytes = audio_buffer.size() * sizeof(int16_t);
++    std::memset(audio_buffer.data(), 0, num_bytes);
++    return;
+   }
+ 
+   // Provide the requested number of bytes to the consumer.
+--- a/modules/audio_device/fine_audio_buffer_unittest.cc
++++ b/modules/audio_device/fine_audio_buffer_unittest.cc
+@@ -10,11 +10,14 @@
+ 
+ #include "modules/audio_device/fine_audio_buffer.h"
+ 
++#include <algorithm>
++#include <array>
+ #include <climits>
+ #include <cstdint>
+ #include <memory>
+ 
+ #include "api/array_view.h"
++#include "modules/audio_device/include/mock_audio_transport.h"
+ #include "modules/audio_device/mock_audio_device_buffer.h"
+ #include "test/create_test_environment.h"
+ #include "test/gmock.h"
+@@ -147,6 +150,81 @@
+   RunFineBufferTest(kFrameSizeSamples);
+ }
+ 
++TEST(FineBufferTest, FailedPullDiscardsPreGapPartialPlayout) {
++  MockAudioDeviceBuffer device(CreateTestEnvironment());
++  device.SetPlayoutSampleRate(8000);
++  device.SetPlayoutChannels(1);
++  FineAudioBuffer fine_buffer(&device);
++  std::array<int16_t, 40> half;
++  std::array<int16_t, 80> whole;
++  {
++    InSequence seq;
++    EXPECT_CALL(device, RequestPlayoutData(80)).WillOnce(Return(80));
++    EXPECT_CALL(device, GetPlayoutData(_))
++        .WillOnce([](void* output) {
++          std::fill_n(static_cast<int16_t*>(output), 80, 123);
++          return 80;
++        });
++    EXPECT_CALL(device, RequestPlayoutData(80)).WillOnce(Return(0));
++    EXPECT_CALL(device, RequestPlayoutData(80)).WillOnce(Return(80));
++    EXPECT_CALL(device, GetPlayoutData(_))
++        .WillOnce([](void* output) {
++          std::fill_n(static_cast<int16_t*>(output), 80, 456);
++          return 80;
++        });
++  }
++  fine_buffer.GetPlayoutData(ArrayView<int16_t>(half.data(), half.size()), 0);
++  EXPECT_TRUE(std::all_of(half.begin(), half.end(), [](int16_t n) {return n == 123;}));
++  fine_buffer.GetPlayoutData(ArrayView<int16_t>(whole.data(), whole.size()), 0);
++  EXPECT_TRUE(std::all_of(whole.begin(), whole.end(), [](int16_t n) {return n == 0;}));
++  fine_buffer.GetPlayoutData(ArrayView<int16_t>(whole.data(), whole.size()), 0);
++  EXPECT_TRUE(std::all_of(whole.begin(), whole.end(), [](int16_t n) {return n == 456;}));
++}
++
++TEST(FineBufferTest, TransportErrorNeverReturnsStalePcm) {
++  test::MockAudioTransport transport;
++  AudioDeviceBuffer device(CreateTestEnvironment());
++  device.SetPlayoutSampleRate(8000);
++  device.SetPlayoutChannels(1);
++  ASSERT_EQ(device.RegisterAudioCallback(&transport), 0);
++  {
++    InSequence seq;
++    EXPECT_CALL(transport, NeedMorePlayData(80, 2, 1, 8000, _, _, _, _))
++        .WillOnce([](size_t, size_t, size_t, uint32_t, void* output,
++                     size_t& count, int64_t*, int64_t*) {
++          std::fill_n(static_cast<int16_t*>(output), 80, 123);
++          count = 80;
++          return 0;
++        });
++    EXPECT_CALL(transport, NeedMorePlayData(80, 2, 1, 8000, _, _, _, _))
++        .WillOnce([](size_t, size_t, size_t, uint32_t, void*,
++                     size_t& count, int64_t*, int64_t*) {
++          count = 80;  // A claimed full count cannot mask the error.
++          return -1;
++        });
++    EXPECT_CALL(transport, NeedMorePlayData(80, 2, 1, 8000, _, _, _, _))
++        .WillOnce([](size_t, size_t, size_t, uint32_t, void* output,
++                     size_t& count, int64_t*, int64_t*) {
++          std::fill_n(static_cast<int16_t*>(output), 40, 789);
++          count = 40;
++          return 0;
++        });
++  }
++  std::array<int16_t, 80> output;
++  EXPECT_EQ(device.RequestPlayoutData(80), 80);
++  device.GetPlayoutData(output.data());
++  EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](int16_t n) {return n == 123;}));
++  for (int i = 0; i < 2; ++i) {
++    EXPECT_EQ(device.RequestPlayoutData(80), 0);
++    device.GetPlayoutData(output.data());
++    EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](int16_t n) {return n == 0;}));
++  }
++  ASSERT_EQ(device.RegisterAudioCallback(nullptr), 0);
++  EXPECT_EQ(device.RequestPlayoutData(80), 0);
++  device.GetPlayoutData(output.data());
++  EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](int16_t n) {return n == 0;}));
++}
++
+ TEST(FineBufferTest, GreaterThan10ms) {
+   const int kFrameSizeSamples = kSamplesPer10Ms + 50;
+   RunFineBufferTest(kFrameSizeSamples);

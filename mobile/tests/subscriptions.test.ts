@@ -281,3 +281,13 @@ it('keeps unsupported transactions out of the shared server-verification queue',
   assert.deepEqual(api.requests, []);
   assert.deepEqual(store.finished, []);
 });
+
+it('restores a duplicate store receipt only once', async () => {
+  const receipt = purchase();
+  const store = fakeStore([receipt, { ...receipt }]);
+  const api = fakeApi(() => PREMIUM);
+  const result = await restorePurchases(store, api);
+  assert.equal(result.restored, 1);
+  assert.equal(api.requests.length, 1);
+  assert.equal(store.finished.length, 1);
+});

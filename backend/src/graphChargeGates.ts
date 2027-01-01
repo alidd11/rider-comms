@@ -1,5 +1,6 @@
 /** Offline graph-bound charge crossing candidates. An edge ID is local to
  * one graph build; a match does not authenticate its geometry or authority. */
+import { isCalendarDay as day } from './calendarDay.ts';
 import { parseChargeInstant } from './chargeInstant.ts';
 import { londonChargingDate, validChargingZoneId, type ChargingSchemeId } from './chargingRules.ts';
 import { reviewChargeEvidenceFreshness } from './chargeSourceFreshness.ts';
@@ -60,8 +61,6 @@ const SHA = /^[a-f0-9]{64}$/;
 const token = (v: unknown): v is string => typeof v === 'string' && TOKEN.test(v);
 const hash = (v: unknown): v is string => typeof v === 'string' && SHA.test(v);
 const direction = (v: unknown): boolean => v === 'forward' || v === 'reverse';
-const day = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
-  && Number.isFinite(Date.parse(v+'T00:00:00Z')) && new Date(v+'T00:00:00Z').toISOString().slice(0,10) === v;
 function https(v: unknown): boolean {
   if (typeof v !== 'string' || v.length>2048) return false;
   try { const u=new URL(v); return u.protocol==='https:' && !!u.hostname && !u.username && !u.password; } catch { return false; }

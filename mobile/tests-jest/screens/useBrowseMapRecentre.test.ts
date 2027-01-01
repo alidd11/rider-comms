@@ -243,3 +243,25 @@ test('guidance Re-centre checks permission, then waits for a fresh accurate fix 
   expect(view.centre.mock.calls).toEqual([[point(51.5, begin + 1_000)]]);
   expect(view.result.current.pending).toBe(false);
 });
+
+test('a fresh watch fix received while permission is pending avoids a redundant one-shot', async () => {
+  let grant!: (value: Location.LocationPermissionResponse) => void;
+  permission.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+  const view = await harness(null, 30);
+  let pending!: Promise<void>;
+  await act(async () => { pending = view.result.current.recentre(); });
+  const live = point(51.5, begin);
+  await view.rerender({ enabled: true, live });
+  await act(async () => { grant({ granted: true } as Location.LocationPermissionResponse); await pending; });
+  expect(view.centre).toHaveBeenCalledWith(live);
+  expect(position).not.toHaveBeenCalled();
+});
+
+test('permission API failure is reported without changing the camera', async () => {
+  permission.mockRejectedValueOnce(new Error('fixture native permission error'));
+  const view = await harness();
+  await act(async () => { await view.result.current.recentre(); });
+  expect(view.failure).toHaveBeenCalledWith('location');
+  expect(view.centre).not.toHaveBeenCalled();
+  expect(view.result.current.pending).toBe(false);
+});

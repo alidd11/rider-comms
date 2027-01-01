@@ -6,6 +6,7 @@
  * booth. This catalogue is NOT used by live navigation or the exemption
  * evaluator and does not infer road access, road matches or amounts payable.
  */
+import { isCalendarDay as isDay } from './calendarDay.ts';
 export type LocalRoadControlId =
   | 'oxford_temporary_congestion'
   | 'oxford_traffic_filters'
@@ -35,11 +36,6 @@ export interface LocalRoadControlResearch {
 }
 
 export const LOCAL_ROAD_CONTROL_REVIEWED_ON = '2026-11-22';
-const isDay = (value: unknown): value is string => {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const when = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(when.getTime()) && when.toISOString().slice(0, 10) === value;
-};
 
 export const LOCAL_ROAD_CONTROL_RESEARCH: readonly LocalRoadControlResearch[] =
   Object.freeze([

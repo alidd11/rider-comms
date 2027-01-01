@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AVATAR_FAMILIES, AVATAR_PRESETS, getAvatarFamily, getAvatarPreset } from '../src/avatars.ts';
+import { AVATAR_FAMILIES, AVATAR_PRESETS, getAvatarFamily, getAvatarPreset, mixColour } from '../src/avatars.ts';
 
 test('avatar collection keeps the approved 8/12/12 family split', () => {
   assert.deepEqual(AVATAR_FAMILIES.map((family) => family.id), ['helmet', 'motorbike', 'car']);
@@ -22,4 +22,11 @@ test('avatar ids remain unique and vehicle families are addressable', () => {
 
 test('unknown avatar ids still fail safe to Ember', () => {
   assert.equal(getAvatarPreset('not-a-real-avatar').id, 'ember');
+});
+
+test('shared avatar paint preserves exact colour interpolation and endpoints', () => {
+  assert.equal(mixColour('#000000', '#FFFFFF', 0.5), '#808080');
+  assert.equal(mixColour('#123456', '#FEDCBA', 0), '#123456');
+  assert.equal(mixColour('#123456', '#FEDCBA', 1), '#FEDCBA');
+  assert.equal(mixColour('#FF0000', '#0000FF', 0.25), '#BF0040');
 });

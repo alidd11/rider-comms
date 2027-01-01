@@ -369,3 +369,477 @@ test('late password proof cannot carry a confirmed deletion to a new session', a
   assert.equal(token, 'next-synthetic-token');
   assert.equal(client.identity?.riderId, next.riderId);
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(complete => { resolve = complete; });
+  return { promise, resolve };
+}
+
+test('old successful identity restoration never overwrites a new signed-in account', async () => {
+  let stored: string | null = 'old-token';
+  const old = identity(), next = identity();
+  const oldMe = deferred<Response>(), started = deferred<void>();
+  const client = new RiderAccountClient({
+    read: async () => stored, write: async token => { stored = token; }, clear: async () => { stored = null; },
+  }, async (url, init) => {
+    const path = new URL(url).pathname, token = (init.headers as Record<string,string>).Authorization;
+    if (path === '/auth/me' && token === 'Bearer old-token') { started.resolve(); return oldMe.promise; }
+    if (path === '/auth/login') return response(200, { riderId: next.riderId, token: 'new-token' });
+    if (path === '/auth/me' && token === 'Bearer new-token') return response(200, next);
+    if (path === '/auth/logout') return response(204, null);
+    throw Error('Unexpected fixture request ' + path);
+  });
+  const restore = client.restore();
+  await started.promise;
+  await client.logout();
+  await client.login('next-rider', 'test-password', 'fixture');
+  oldMe.resolve(response(200, old));
+  await assert.rejects(restore, (error: unknown) => error instanceof AccountApiError && error.code === 'session_changed');
+  assert.equal(client.identity?.riderId, next.riderId);
+  assert.equal(stored, 'new-token');
+});
+
+test('a delayed old logout cannot clear credentials committed by a newer login', async () => {
+  let stored: string | null = 'old-token';
+  const old = identity(), next = identity();
+  const logout = deferred<Response>(), started = deferred<void>();
+  const client = new RiderAccountClient({
+    read: async () => stored, write: async token => { stored = token; }, clear: async () => { stored = null; },
+  }, async (url, init) => {
+    const path = new URL(url).pathname, token = (init.headers as Record<string,string>).Authorization;
+    if (path === '/auth/me') return response(200, token === 'Bearer old-token' ? old : next);
+    if (path === '/auth/login') return response(200, { riderId: next.riderId, token: 'new-token' });
+    if (path === '/auth/logout') { started.resolve(); return logout.promise; }
+    throw Error('Unexpected fixture request ' + path);
+  });
+  await client.restore();
+  const leaving = client.logout();
+  await started.promise;
+  await client.login('next-rider', 'test-password', 'fixture');
+  logout.resolve(response(204, null));
+  await leaving;
+  assert.equal(client.identity?.riderId, next.riderId);
+  assert.equal(stored, 'new-token');
+});
+
+test('protected responses started by the old session cannot be returned after account change', async () => {
+  let stored: string | null = 'old-token';
+  const old = identity(), next = identity();
+  const result = deferred<Response>(), started = deferred<void>();
+  const client = new RiderAccountClient({
+    read: async () => stored, write: async token => { stored = token; }, clear: async () => { stored = null; },
+  }, async (url, init) => {
+    const path = new URL(url).pathname, token = (init.headers as Record<string,string>).Authorization;
+    if (path === '/auth/me') return response(200, token === 'Bearer old-token' ? old : next);
+    if (path === '/auth/login') return response(200, { riderId: next.riderId, token: 'new-token' });
+    if (path === '/auth/logout') return response(204, null);
+    if (path === '/social/posts/private-post') { started.resolve(); return result.promise; }
+    throw Error('Unexpected fixture request ' + path);
+  });
+  await client.restore();
+  const read = client.socialPost('private-post');
+  await started.promise;
+  await client.logout();
+  await client.login('next-rider', 'test-password', 'fixture');
+  result.resolve(response(200, { post: { id: 'private-post', authorId: old.riderId } }));
+  await assert.rejects(read, (error: unknown) => error instanceof AccountApiError && error.code === 'session_changed');
+  assert.equal(client.identity?.riderId, next.riderId);
+});
+
+test('a gate remount shares token-store authority and rejects an older instance result', async () => {
+  let stored: string | null = 'old-token';
+  const old = identity(), next = identity();
+  const held = deferred<Response>(), started = deferred<void>();
+  const storage: TokenStorage = { read: async () => stored, write: async t => { stored = t; }, clear: async () => { stored = null; } };
+  const oldClient = new RiderAccountClient(storage, async () => { started.resolve(); return held.promise; });
+  const newClient = new RiderAccountClient(storage, async url => {
+    if (new URL(url).pathname === '/auth/login') return response(200, { riderId: next.riderId, token: 'new-token' });
+    if (new URL(url).pathname === '/auth/me') return response(200, next);
+    throw Error('Unexpected new-client request');
+  });
+  const restoring = oldClient.restore();
+  await started.promise;
+  await newClient.login('rider', 'password', 'fixture');
+  held.resolve(response(200, old));
+  await assert.rejects(restoring, (error: unknown) => error instanceof AccountApiError && error.code === 'session_changed');
+  await oldClient.logout(); // obsolete client must not clear current storage
+  assert.equal(oldClient.identity, null);
+  assert.equal(newClient.identity?.riderId, next.riderId);
+  assert.equal(stored, 'new-token');
+});
+
+test('a superseded issued login bearer is revoked explicitly, never assigned to the current client', async () => {
+  let stored: string | null = null;
+  const old = identity(), next = identity();
+  const issued = deferred<Response>(), started = deferred<void>();
+  const logoutTokens: string[] = [];
+  const client = new RiderAccountClient({
+    read: async () => stored, write: async token => { stored = token; }, clear: async () => { stored = null; },
+  }, async (url, init) => {
+    const path = new URL(url).pathname, token = (init.headers as Record<string,string>).Authorization;
+    if (path === '/auth/login') {
+      const { username } = JSON.parse(String(init.body));
+      if (username === 'old') { started.resolve(); return issued.promise; }
+      return response(200, { riderId: next.riderId, token: 'new-token' });
+    }
+    if (path === '/auth/me') { assert.equal(token, 'Bearer new-token'); return response(200, next); }
+    if (path === '/auth/logout') { logoutTokens.push(token); return response(204, null); }
+    throw Error('Unexpected fixture request ' + path);
+  });
+  const stale = client.login('old', 'password', 'fixture');
+  await started.promise;
+  await client.login('new', 'password', 'fixture');
+  issued.resolve(response(200, { riderId: old.riderId, token: 'old-token' }));
+  await assert.rejects(stale, (error: unknown) => error instanceof AccountApiError && error.code === 'session_changed');
+  assert.deepEqual(logoutTokens, ['Bearer old-token']);
+  assert.equal(stored, 'new-token');
+  assert.equal(client.identity?.riderId, next.riderId);
+});
+
+test('a keychain write already in flight cannot persist an uncommitted old token over a new login', async () => {
+  let stored: string | null = null;
+  const old = identity(), next = identity();
+  const writeStarted = deferred<void>(), releaseWrite = deferred<void>();
+  const writes: string[] = [], revokes: string[] = [];
+  const storage: TokenStorage = {
+    read: async () => stored, clear: async () => { writes.push('clear'); stored = null; },
+    write: async token => {
+      if (token === 'old-token') { writeStarted.resolve(); await releaseWrite.promise; }
+      writes.push(token);
+      stored = token;
+    },
+  };
+  const client = new RiderAccountClient(storage, async (url, init) => {
+    const path = new URL(url).pathname, token = (init.headers as Record<string,string>).Authorization;
+    if (path === '/auth/login') {
+      const { username } = JSON.parse(String(init.body));
+      return response(200, { riderId: username === 'old' ? old.riderId : next.riderId, token: username + '-token' });
+    }
+    if (path === '/auth/me') return response(200, token === 'Bearer old-token' ? old : next);
+    if (path === '/auth/logout') { revokes.push(token); return response(204, null); }
+    throw Error('Unexpected fixture request ' + path);
+  });
+  const first = client.login('old', 'password', 'fixture');
+  await writeStarted.promise;
+  const rejection = assert.rejects(first, (error: unknown) => error instanceof AccountApiError && error.code === 'session_changed');
+  const second = client.login('new', 'password', 'fixture');
+  releaseWrite.resolve();
+  await second;
+  await rejection;
+  assert.deepEqual(writes, ['old-token', 'clear', 'new-token']);
+  assert.deepEqual(revokes, ['Bearer old-token']);
+  assert.equal(stored, 'new-token');
+  assert.equal(client.identity?.riderId, next.riderId);
+});
+
+test('server-confirmed deletion reports failed local keychain clear without losing the confirmation', async () => {
+  const user = identity();
+  let expired = 0;
+  const client = new RiderAccountClient({
+    read: async () => 'old-token', write: async () => {}, clear: async () => { throw Error('keychain locked'); },
+  }, async (url, init) => {
+    assert.equal(new URL(url).pathname, '/auth/me');
+    return init.method === 'DELETE' ? response(204, null) : response(200, user);
+  });
+  client.setSessionExpiredHandler(() => { expired++; });
+  await client.restore();
+  assert.deepEqual(await client.deleteAccount(), { localCredentialsCleared: false });
+  assert.equal(client.identity, null);
+  assert.equal(expired, 1);
+});
+
+test('old confirmed deletion leaves the new account authenticated', async () => {
+  let stored: string | null = 'old-token';
+  const old = identity(), next = identity();
+  const held = deferred<Response>(), started = deferred<void>();
+  const client = new RiderAccountClient({
+    read: async () => stored, write: async token => { stored = token; }, clear: async () => { stored = null; },
+  }, async (url, init) => {
+    const path = new URL(url).pathname, token = (init.headers as Record<string,string>).Authorization;
+    if (path === '/auth/me' && init.method === 'DELETE') { started.resolve(); return held.promise; }
+    if (path === '/auth/me') return response(200, token === 'Bearer old-token' ? old : next);
+    if (path === '/auth/login') return response(200, { riderId: next.riderId, token: 'new-token' });
+    throw Error('Unexpected fixture request ' + path);
+  });
+  await client.restore();
+  const deleting = client.deleteAccount();
+  await started.promise;
+  await client.login('new', 'password', 'fixture');
+  held.resolve(response(204, null));
+  assert.deepEqual(await deleting, { localCredentialsCleared: true });
+  assert.equal(client.identity?.riderId, next.riderId);
+  assert.equal(stored, 'new-token');
+});
+
+test('an old screen cannot start a new protected request using the subsequent account bearer', async () => {
+  let stored: string | null = 'old-token';
+  const old = identity(), next = identity(), sentTokens: string[] = [];
+  const client = new RiderAccountClient({
+    read: async () => stored, write: async token => { stored = token; }, clear: async () => { stored = null; },
+  }, async (url, init) => {
+    const path = new URL(url).pathname, token = (init.headers as Record<string,string>).Authorization;
+    if (path === '/auth/me') return response(200, token === 'Bearer old-token' ? old : next);
+    if (path === '/auth/login') return response(200, { riderId: next.riderId, token: 'new-token' });
+    if (path === '/auth/logout') return response(204, null);
+    sentTokens.push(token);
+    return response(200, { post: { id: 'synthetic' } });
+  });
+  await client.restore();
+  const oldScreen = client.forCurrentAccount();
+  await client.logout();
+  await client.login('new', 'test-password', 'fixture');
+  await assert.rejects(oldScreen.socialPost('old-screen-request'),
+    (error: unknown) => error instanceof AccountApiError && error.status === 401);
+  assert.equal(oldScreen.identity, null);
+  assert.deepEqual(sentTokens, []);
+  await client.forCurrentAccount().socialPost('new-screen-request');
+  assert.deepEqual(sentTokens, ['Bearer new-token']);
+});
+
+test('scoped screen 401 revokes shared authority and notifies gate once', async () => {
+  const env = environment('old-token');
+  env.queue.push(response(200, identity()));
+  let expired = 0;
+  env.client.setSessionExpiredHandler(() => { expired++; });
+  await env.client.restore();
+  const screen = env.client.forCurrentAccount();
+  env.queue.push(response(401, { error: 'invalid_session' }));
+  await assert.rejects(screen.socialPost('expired'), (error: unknown) => error instanceof AccountApiError && error.status === 401);
+  assert.equal(env.client.identity, null);
+  assert.equal(screen.identity, null);
+  assert.equal(env.stored, null);
+  assert.equal(expired,1);
+});
+
+test('a failed saved-token cleanup cannot silently restore a possibly revoked token', async () => {
+  let stored: string | null = 'old-token';
+  let clearFails = true, identityReads = 0;
+  const client = new RiderAccountClient({
+    read: async () => stored,
+    write: async token => { stored = token; },
+    clear: async () => {
+      if (clearFails) throw Error('keychain locked');
+      stored = null;
+    },
+  }, async url => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/me') { identityReads++; return response(200, identity()); }
+    if (path === '/auth/logout') return response(204, null);
+    throw Error('Unexpected fixture request');
+  });
+  await client.restore();
+  await assert.rejects(client.logout(), /locked/);
+  await assert.rejects(client.restore(), /locked/);
+  assert.equal(identityReads,1);
+  clearFails = false;
+  assert.equal(await client.restore(),null);
+  assert.equal(stored,null);
+  assert.equal(identityReads,1);
+});
+
+test('account view cannot advance session authority by trying to restore or login', async () => {
+  const env = environment('old-token');
+  env.queue.push(response(200, identity()));
+  await env.client.restore();
+  const screen = env.client.forCurrentAccount();
+  await assert.rejects(screen.restore(), (error: unknown) => error instanceof AccountApiError && error.code === 'session_changed');
+  await assert.rejects(screen.login('old','password','fixture'), (error: unknown) => error instanceof AccountApiError && error.code === 'session_changed');
+  assert.equal(env.calls.length,1);
+  assert.equal(env.stored,'old-token');
+  assert.equal(screen.bindAccountSession()(),true);
+});
+
+test('Social legacy message boundary accepts only the current rider and requested peer', async () => {
+  const env = environment(randomUUID());
+  const user = identity({ emailVerified: true });
+  const peer = randomUUID(), outsider = randomUUID();
+  const valid = { id: 'm1', fromRiderId: peer, toRiderId: user.riderId, text: 'hello', createdAt: 123 };
+  env.queue.push(response(200, user));
+  await env.client.restore();
+  const rejected = (error: unknown) => error instanceof AccountApiError && error.code === 'message_scope_mismatch';
+  env.queue.push(response(200, { messages: [valid], nextCursor: null }));
+  assert.deepEqual(await env.client.messageThread(peer), { messages: [valid], nextCursor: null });
+  for (const invalid of [
+    { ...valid, fromRiderId: outsider }, { ...valid, toRiderId: outsider },
+    { ...valid, text: { ciphertext: 'not-a-legacy-message' } }, { ...valid, createdAt: '123' },
+    { ...valid, id: '' },
+  ]) {
+    env.queue.push(response(200, { messages: [valid, invalid], nextCursor: null }));
+    await assert.rejects(env.client.messageThread(peer, 'older'), rejected);
+  }
+  env.queue.push(response(200, { messages: [valid, valid], nextCursor: null }));
+  await assert.rejects(env.client.messageThread(peer), rejected);
+  env.queue.push(response(200, { messages: [valid], nextCursor: {} }));
+  await assert.rejects(env.client.messageThread(peer), rejected);
+  const ownMessage = { ...valid, fromRiderId: user.riderId, toRiderId: peer, text: 'reply' };
+  env.queue.push(response(200, ownMessage));
+  assert.deepEqual(await env.client.sendMessage(peer, 'reply'), ownMessage);
+  for (const ack of [valid, { ...ownMessage, toRiderId: outsider }]) {
+    env.queue.push(response(200, ack));
+    await assert.rejects(env.client.sendMessage(peer, 'reply'), rejected);
+  }
+  // An invalid reply is not a server 401 or grounds to erase valid credentials.
+  assert.equal(env.client.identity?.riderId, user.riderId);
+  assert.notEqual(env.stored, null);
+});
+
+test('Social inbox rejects mismatched preview identity, malformed pages and duplicate peers atomically', async () => {
+  const env = environment(randomUUID());
+  const user = identity({ emailVerified: true });
+  const peer = randomUUID(), outsider = randomUUID();
+  const valid = {
+    friend: { riderId: peer, displayName: 'Friend', handle: 'friend' },
+    lastMessage: { id: 'msg-1', fromRiderId: user.riderId, toRiderId: peer, text: 'hello', createdAt: 123 },
+    unreadCount: 0,
+  };
+  env.queue.push(response(200, user));
+  await env.client.restore();
+  env.queue.push(response(200, { conversations: [valid], nextCursor: null }));
+  assert.deepEqual(await env.client.conversations(), { conversations: [valid], nextCursor: null });
+  for (const bad of [
+    { conversations: [valid, { ...valid, friend: { ...valid.friend, riderId: outsider } }], nextCursor: null },
+    { conversations: [valid, { ...valid, lastMessage: { ...valid.lastMessage, fromRiderId: outsider } }], nextCursor: null },
+    { conversations: [valid, valid], nextCursor: null },
+    { conversations: [valid], nextCursor: false },
+    { conversations: [ { ...valid, unreadCount: -1 } ], nextCursor: null },
+    { conversations: null },
+  ]) {
+    env.queue.push(response(200, bad));
+    await assert.rejects(env.client.conversations('older'), (error: unknown) =>
+      error instanceof AccountApiError && error.code === 'message_scope_mismatch');
+  }
+  assert.equal(env.client.identity?.riderId, user.riderId);
+});
+
+test('native-required Social policy never falls back to legacy HTTPS, even on missing capability or remount', async () => {
+  const user = identity({ emailVerified: true });
+  const peer = randomUUID();
+  const storage: TokenStorage = { read: async () => 'synthetic', clear: async () => {}, write: async () => {} };
+  const paths: string[] = [];
+  const fetcher = async (url: string) => {
+    paths.push(new URL(url).pathname);
+    return response(200, user);
+  };
+  const client = new RiderAccountClient(storage, fetcher, undefined, undefined, { mode: 'native-required' });
+  await client.restore();
+  const scoped = client.forCurrentAccount();
+  const unavailable = (error: unknown) => error instanceof AccountApiError && error.code === 'private_message_transport_unavailable';
+  await assert.rejects(scoped.conversations(), unavailable);
+  await assert.rejects(scoped.messageThread(peer), unavailable);
+  await assert.rejects(scoped.sendMessage(peer, 'hello'), unavailable);
+  await assert.rejects(scoped.markMessagesRead(peer), unavailable);
+  const remount = new RiderAccountClient(storage, fetcher);
+  await remount.restore();
+  await assert.rejects(remount.forCurrentAccount().messageThread(peer), unavailable);
+  assert.deepEqual(paths, ['/auth/me', '/auth/me']);
+});
+
+test('native-required session binds all four operations and rejects wrong or unavailable native receipts without HTTPS', async () => {
+  const user = identity({ emailVerified: true });
+  const peer = randomUUID();
+  const storage: TokenStorage = { read: async () => 'synthetic', clear: async () => {}, write: async () => {} };
+  const paths: string[] = [];
+  const calls: import('../src/authClient.ts').NativePrivateMessageRequest[] = [];
+  const sent = { id: 'm1', fromRiderId: user.riderId, toRiderId: peer, text: 'reply', createdAt: 123 };
+  let fail = false;
+  let corrupt: Record<string, unknown> = {};
+  const port: import('../src/authClient.ts').NativePrivateMessagePort = {
+    invalidate() { return true; },
+    async invoke(request) {
+      calls.push(request);
+      if (fail) throw new Error('test-only native failure');
+      const kind = request.operation.kind;
+      return { ...request.scope, requestId: request.requestId, kind,
+        peer: 'peer' in request.operation ? request.operation.peer : null,
+        result: kind === 'conversations' ? { conversations: [], nextCursor: null }
+          : kind === 'thread' ? { messages: [sent], nextCursor: null }
+          : kind === 'send' ? sent : null, ...corrupt };
+    },
+  };
+  const client = new RiderAccountClient(storage, async url => {
+    paths.push(new URL(url).pathname);
+    return response(200, user);
+  }, undefined, undefined, { mode: 'native-required', port });
+  await client.restore();
+  const scoped = client.forCurrentAccount();
+  await scoped.conversations();
+  assert.deepEqual((await scoped.messageThread(peer)).messages, [sent]);
+  assert.deepEqual(await scoped.sendMessage(peer, 'reply'), sent);
+  await scoped.markMessagesRead(peer);
+  assert.deepEqual(calls.map(call => call.operation.kind), ['conversations', 'thread', 'send', 'read']);
+  assert.ok(calls.every(call => call.scope.riderId === user.riderId && call.scope.product === 'social'));
+  assert.equal(new Set(calls.map(call => call.requestId)).size, 4);
+  assert.ok(!JSON.stringify(calls).includes('synthetic'));
+  for (const invalid of [{ peer: randomUUID() }, { requestId: calls[2].requestId }, { kind: 'thread' },
+    { generation: calls[2].scope.generation - 1 }, { riderId: randomUUID() }, { product: 'rider' },
+    { result: { ...sent, toRiderId: randomUUID() } }]) {
+    corrupt = invalid;
+    await assert.rejects(scoped.sendMessage(peer, 'reply'), (e: unknown) =>
+      e instanceof AccountApiError && e.code === 'message_scope_mismatch');
+  }
+  corrupt = { result: 'unverified-read-ack' };
+  await assert.rejects(scoped.markMessagesRead(peer), (e: unknown) =>
+    e instanceof AccountApiError && e.code === 'message_scope_mismatch');
+  fail = true;
+  await assert.rejects(scoped.messageThread(peer), (e: unknown) =>
+    e instanceof AccountApiError && e.code === 'private_message_transport_unavailable');
+  assert.deepEqual(paths, ['/auth/me']);
+});
+
+test('native-required account switch invalidates old generation; stale result cannot enter the new account', async () => {
+  const first = identity({ emailVerified: true }), second = identity({ emailVerified: true });
+  let active = first;
+  const peer = randomUUID();
+  const storage: TokenStorage = { read: async () => 'synthetic', clear: async () => {}, write: async () => {} };
+  const paths: string[] = [];
+  const invalidated: import('../src/authClient.ts').NativePrivateMessageScope[] = [];
+  let complete!: (value: unknown) => void;
+  let pendingRequest!: import('../src/authClient.ts').NativePrivateMessageRequest;
+  const result = new Promise<unknown>(resolve => { complete = resolve; });
+  const port: import('../src/authClient.ts').NativePrivateMessagePort = {
+    invalidate(scope) { invalidated.push(scope); return true; },
+    invoke(request) { pendingRequest = request; return result; },
+  };
+  const fetcher = async (url: string) => { paths.push(new URL(url).pathname); return response(200, active); };
+  const client = new RiderAccountClient(storage, fetcher, undefined, undefined, { mode: 'native-required', port });
+  await client.restore();
+  const old = client.forCurrentAccount();
+  const pending = old.messageThread(peer);
+  active = second;
+  const remount = new RiderAccountClient(storage, fetcher);
+  await remount.restore();
+  assert.deepEqual(invalidated, [pendingRequest.scope]);
+  complete({ ...pendingRequest.scope, requestId: pendingRequest.requestId, kind: 'thread', peer,
+    result: { messages: [{ id: 'old', fromRiderId: first.riderId, toRiderId: peer, text: 'old body', createdAt: 123 }], nextCursor: null } });
+  await assert.rejects(pending, (e: unknown) => e instanceof AccountApiError && e.code === 'session_changed');
+  await assert.rejects(old.sendMessage(peer, 'old draft'), (e: unknown) => e instanceof AccountApiError);
+  assert.equal(remount.identity?.riderId, second.riderId);
+  assert.deepEqual(paths, ['/auth/me', '/auth/me']);
+});
+
+test('native admission closure failure locks private transport rather than downgrading on subsequent sessions', async () => {
+  let active = identity({ emailVerified: true });
+  const peer = randomUUID();
+  const storage: TokenStorage = { read: async () => 'synthetic', clear: async () => {}, write: async () => {} };
+  let invokes = 0;
+  const paths: string[] = [];
+  const port: import('../src/authClient.ts').NativePrivateMessagePort = {
+    invalidate() { throw new Error('closure failed'); },
+    async invoke(request) {
+      invokes++;
+      return { ...request.scope, requestId: request.requestId, kind: request.operation.kind, peer,
+        result: { messages: [], nextCursor: null } };
+    },
+  };
+  const fetcher = async (url: string) => { paths.push(new URL(url).pathname); return response(200, active); };
+  const client = new RiderAccountClient(storage, fetcher, undefined, undefined, { mode: 'native-required', port });
+  await client.restore();
+  await client.messageThread(peer);
+  active = identity({ emailVerified: true });
+  await client.restore();
+  await assert.rejects(client.messageThread(peer), (e: unknown) =>
+    e instanceof AccountApiError && e.code === 'private_message_transport_unavailable');
+  assert.equal(invokes, 1);
+  assert.deepEqual(paths, ['/auth/me', '/auth/me']);
+});

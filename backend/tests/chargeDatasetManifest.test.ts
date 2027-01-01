@@ -45,6 +45,14 @@ describe('offline UK charging dataset manifest (metadata only)', () => {
       productionApproved: false,
     });
   });
+  it('rejects non-object manifest inputs without approving production use', () => {
+    for (const input of [null, [], 123, 'not a manifest']) {
+      const result = check(input);
+      assert.equal(result.status, 'blocked');
+      assert.ok(result.reasons.includes('invalid_manifest'));
+      assert.equal(result.productionApproved, false);
+    }
+  });
   it('rejects lane-access content, unapproved contract versions and unknown fields', () => {
     for (const input of [
       { ...manifest, scope: 'bus_lane_access' },

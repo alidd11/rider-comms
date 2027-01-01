@@ -143,14 +143,16 @@ function GainBar({ value }: { value: number }): React.JSX.Element {
  */
 function VoiceActivityBridge({
   enabled,
+  openMic,
   onSpeakingChange,
   onError,
 }: {
   enabled: boolean;
+  openMic: boolean;
   onSpeakingChange: (speaking: boolean) => void;
   onError: (message: string) => void;
 }): null {
-  const isSpeaking = useVoiceActivity(enabled, onError, 'group');
+  const isSpeaking = useVoiceActivity(enabled, onError, 'group', openMic);
   React.useEffect(() => {
     onSpeakingChange(isSpeaking);
   }, [isSpeaking, onSpeakingChange]);
@@ -197,7 +199,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   const [talking, setTalking] = React.useState(false);
   const [remoteSpeakerIds, setRemoteSpeakerIds] = React.useState<Set<string>>(new Set());
   const [memberNames, setMemberNames] = React.useState<Map<string, string>>(new Map());
-  const { muted: manuallyMuted, setMuted: setManuallyMuted, reportConnected } = useVoiceMute();
+  const { muted: manuallyMuted, setMuted: setManuallyMuted, reportConnected, openMicSource, setOpenMic } = useVoiceMute();
   const [locationShareBusy, setLocationShareBusy] = React.useState(false);
   const [locationShareError, setLocationShareError] = React.useState<string | null>(null);
   const [codeCopied, setCodeCopied] = React.useState(false);
@@ -249,31 +251,40 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   const voice = useRideVoiceToken(connectVoice ? activeRide?.rideId : undefined, voiceRetryVersion);
   const audioSession = useVoiceAudioSession(connectVoice, audioSessionRetryVersion);
   const audioSessionError = audioSession.error;
-  const [roomStatus, setRoomStatus] = React.useState<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
-  const [roomError, setRoomError] = React.useState<string | null>(null);
-  const voiceConnected = connectVoice && Boolean(voice.token && voice.url && audioSession.ready);
+  // Token and native routing readiness are prerequisites, not a connected
+  // transport. Scope SDK status to the attempt that actually emitted it.
+  const roomConnectRequested = connectVoice && Boolean(voice.token && voice.url && audioSession.ready);
   const roomAttempt = React.useMemo(() => ({ token: voice.token, url: voice.url, version: voiceRetryVersion }), [voice.token, voice.url, voiceRetryVersion]);
+  const [roomState, setRoomState] = React.useState<{ attempt: typeof roomAttempt; status: 'connected' | 'disconnected' | 'error'; error?: string } | null>(null);
+  const currentRoomState = roomState?.attempt === roomAttempt ? roomState : null;
+  const roomStatus = currentRoomState?.status ?? 'connecting';
+  const roomError = identityConflict
+    ? 'Voice is connected elsewhere for this account. Retry once the other connection is closed.'
+    : currentRoomState?.error ?? null;
   const currentRoomAttempt = React.useRef<object | null>(null);
   const [reconnectingAttempt, setReconnectingAttempt] = React.useState<object | null>(null);
-  currentRoomAttempt.current = voiceConnected ? roomAttempt : null;
+  currentRoomAttempt.current = roomConnectRequested ? roomAttempt : null;
   const isCurrentRoom = React.useCallback(() => mounted.current && currentRoomAttempt.current === roomAttempt, [roomAttempt]);
+  const transportReconnecting = roomConnectRequested && reconnectingAttempt === roomAttempt && roomStatus === 'connected';
+  const roomIsConnected = roomConnectRequested && roomStatus === 'connected' && !transportReconnecting;
   React.useEffect(() => {
     if (!ownsVoice) return;
-    reportConnected('ride', voiceConnected);
+    reportConnected('ride', roomIsConnected);
     return () => reportConnected('ride', false);
-  }, [ownsVoice, reportConnected, voiceConnected]);
+  }, [ownsVoice, reportConnected, roomIsConnected]);
   const handleSpeakingChange = React.useCallback((speaking: boolean) => {
     // This is the local rider's VOX state. Remote speaking state comes from
     // LiveKit's room-level ActiveSpeakersChanged event below.
-    setTalking(speaking);
-  }, []);
+    if (isCurrentRoom()) setTalking(speaking);
+  }, [isCurrentRoom]);
   const handleActiveSpeakerIds = React.useCallback((speakerIds: string[]) => {
+    if (!isCurrentRoom()) return;
     const next = new Set(speakerIds.filter((identity) => identity && identity !== riderId));
     setRemoteSpeakerIds((current) => {
       if (next.size === current.size && [...next].every((id) => current.has(id))) return current;
       return next;
     });
-  }, [riderId]);
+  }, [riderId, isCurrentRoom]);
   // Reconnects back off (voiceRetry.ts); a connection resets the count.
   const voiceRetryAttempts = React.useRef(0);
   const scheduleVoiceRetry = React.useCallback(() => {
@@ -299,25 +310,32 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   }, []);
 
   const handleVoiceRuntimeError = React.useCallback((message: string) => {
-    setRoomStatus('error');
-    setRoomError(message || 'Microphone is unavailable.');
-  }, []);
+    if (!isCurrentRoom()) return;
+    setRoomState({ attempt: roomAttempt, status: 'error', error: message || 'Microphone is unavailable.' });
+    setTalking(false);
+    setRemoteSpeakerIds(new Set());
+    setOpenMic?.('ride', false);
+  }, [isCurrentRoom, roomAttempt, setOpenMic]);
 
   // LiveKit keys its connection effect on onError and its room listeners
   // on all of these handlers. Keep them stable for the life of this attempt.
   const handleTransportStatus = React.useCallback((reconnecting: boolean) => {
     if (!isCurrentRoom()) return;
     setReconnectingAttempt(reconnecting ? roomAttempt : null);
-  }, [isCurrentRoom, roomAttempt]);
-  const transportReconnecting = voiceConnected && reconnectingAttempt === roomAttempt && roomStatus === 'connected';
+    if (reconnecting) {
+      setTalking(false);
+      setRemoteSpeakerIds(new Set());
+      setOpenMic?.('ride', false);
+    }
+  }, [isCurrentRoom, roomAttempt, setOpenMic]);
   const wasTransportReconnecting = React.useRef(false);
   React.useEffect(() => {
     if (transportReconnecting) traceVoiceTransport('group', 'sdk-reconnecting');
-    else if (wasTransportReconnecting.current && roomStatus === 'connected' && voiceConnected) {
+    else if (wasTransportReconnecting.current && roomStatus === 'connected' && roomConnectRequested) {
       traceVoiceTransport('group', 'sdk-recovered');
     }
     wasTransportReconnecting.current = transportReconnecting;
-  }, [roomStatus, transportReconnecting, voiceConnected]);
+  }, [roomStatus, transportReconnecting, roomConnectRequested]);
 
   const handleRoomConnected = React.useCallback(() => {
     if (!isCurrentRoom()) return;
@@ -326,13 +344,14 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
       voiceRetryTimer.current = undefined;
     }
     voiceRetryAttempts.current = 0;
-    setRoomStatus('connected');
-    setRoomError(null);
-  }, [isCurrentRoom]);
+    setRoomState({ attempt: roomAttempt, status: 'connected' });
+  }, [isCurrentRoom, roomAttempt]);
   const handleRoomDisconnected = React.useCallback((reason?: DisconnectReason) => {
     if (!isCurrentRoom()) return;
     traceVoiceTransport('group', 'sdk-disconnected', reason);
-    setRoomStatus('disconnected');
+    setRoomState({ attempt: roomAttempt, status: 'disconnected' });
+    setTalking(false);
+    setOpenMic?.('ride', false);
     setRemoteSpeakerIds(new Set());
     if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
       // LiveKit expelled this connection because the same rider joined
@@ -344,12 +363,11 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
       if (voiceRetryTimer.current) clearTimeout(voiceRetryTimer.current);
       voiceRetryTimer.current = undefined;
       setTalking(false);
-      setRoomError('Voice is connected elsewhere for this account. Retry once the other connection is closed.');
       setIdentityConflict(true);
       return;
     }
     scheduleVoiceRetry();
-  }, [isCurrentRoom, scheduleVoiceRetry]);
+  }, [isCurrentRoom, roomAttempt, scheduleVoiceRetry, setOpenMic]);
   const handleRoomError = React.useCallback(() => {
     if (!isCurrentRoom()) return;
     traceVoiceTransport('group', 'sdk-connect-error');
@@ -378,8 +396,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
     }
     setTalking(false);
     setRemoteSpeakerIds(new Set());
-    setRoomStatus('connecting');
-    setRoomError(null);
+    setRoomState(null);
     // Retry only the connection; only the explicit Unmute control opens the mic.
     if (audioSessionError) setAudioSessionRetryVersion((version) => version + 1);
     setVoiceRetryVersion((version) => version + 1);
@@ -403,8 +420,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
   }, []);
 
   React.useEffect(() => {
-    setRoomStatus('connecting');
-    setRoomError(null);
+    setRoomState(null);
     setRemoteSpeakerIds(new Set());
   }, [activeRide?.rideId]);
 
@@ -504,7 +520,6 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
     : remoteSpeakerNames.length === 1
       ? remoteSpeakerNames[0]
       : `${remoteSpeakerNames[0]} + ${remoteSpeakerNames.length - 1}`;
-  const roomIsConnected = voiceConnected && roomStatus === 'connected';
   const localSpeaking = roomIsConnected && !manuallyMuted && talking;
   const remoteSpeakerLabel = roomIsConnected && remoteSpeakerSummary ? `${remoteSpeakerSummary} speaking` : null;
   const voiceLabel = !voiceEnabled
@@ -524,7 +539,9 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
                 : 'Voice connected';
   // Keep speaker activity visible in the persistent ride UI without
   // disguising the rider's own mute state or stale local VOX.
-  const activeSpeakerLabel = voiceLabel === 'Mic muted' && remoteSpeakerLabel
+  const activeSpeakerLabel = roomIsConnected && !manuallyMuted && openMicSource === 'ride'
+    ? 'Open mic · ' + (remoteSpeakerLabel ?? 'Voice connected')
+    : voiceLabel === 'Mic muted' && remoteSpeakerLabel
     ? `${voiceLabel} · ${remoteSpeakerLabel}`
     : voiceLabel === 'Voice connected'
       ? remoteSpeakerLabel ?? (localSpeaking ? 'You speaking' : null)
@@ -535,7 +552,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
       key={`${activeRide.rideId}:${voice.token ?? 'pending'}`}
       serverUrl={voice.url}
       token={voice.token}
-      connect={voiceConnected}
+      connect={roomConnectRequested}
       onConnected={handleRoomConnected}
       onDisconnected={handleRoomDisconnected}
       onError={handleRoomError}
@@ -543,9 +560,10 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
     >
       {connectVoice && (
         <>
-          {Platform.OS === 'ios' && voiceConnected ? <GroupVoiceTransport onReconnecting={handleTransportStatus} /> : null}
+          {Platform.OS === 'ios' && roomConnectRequested ? <GroupVoiceTransport onReconnecting={handleTransportStatus} /> : null}
           <VoiceActivityBridge
-            enabled={voiceConnected && !manuallyMuted}
+            enabled={roomConnectRequested && !manuallyMuted}
+            openMic={roomIsConnected && openMicSource === 'ride'}
             onSpeakingChange={handleSpeakingChange}
             onError={handleVoiceRuntimeError}
           />
@@ -590,7 +608,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
             onPress={() => { if (canTurnOnVoice.current) setExpanded(true); }}
           >
             <View style={[styles.liveDot, voiceFailure && styles.errorDot]} />
-            <MaterialCommunityIcons name="motorbike" size={18} color={colors.accent} />
+            <MaterialCommunityIcons name="motorbike" size={18} color={colors.accentInk} />
             <View style={styles.barCopy}>
               <Text numberOfLines={1} style={styles.barText}>{rideDetailsVisible ? 'Ride voice' : `In ride${activeRide.code ? ` · ${activeRide.code}` : ''}`}</Text>
               {!expanded && (
@@ -646,7 +664,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
                             accessibilityRole="button"
                             accessibilityLabel="Copy ride code"
                           >
-                            <Ionicons name={codeCopied ? 'checkmark' : 'copy-outline'} size={18} color={codeCopied ? colors.success : colors.accent} />
+                            <Ionicons name={codeCopied ? 'checkmark' : 'copy-outline'} size={18} color={codeCopied ? colors.success : colors.accentInk} />
                           </Pressable>
                           <Pressable
                             style={({ pressed }) => [styles.codeCardAction, pressed && pressedFeedback]}
@@ -654,7 +672,7 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
                             accessibilityRole="button"
                             accessibilityLabel="Share ride code"
                           >
-                            <Ionicons name="share-outline" size={18} color={colors.accent} />
+                            <Ionicons name="share-outline" size={18} color={colors.accentInk} />
                           </Pressable>
                         </View>
                       </View>
@@ -690,6 +708,12 @@ function ActiveRideBar({ controlsVisible, rideDetailsVisible, initiallyVoiceEnab
                     </>
                   )}
 
+                  {roomIsConnected && setOpenMic && (
+                    <Pressable accessibilityRole="switch" accessibilityLabel="Open mic" accessibilityState={{ checked: openMicSource === 'ride', disabled: manuallyMuted }} disabled={manuallyMuted}
+                      style={styles.talkButton} onPress={() => setOpenMic('ride', openMicSource !== 'ride')}>
+                      <Text style={styles.talkButtonText}>{openMicSource === 'ride' ? 'Open mic · Transmits until muted' : 'Speech activation · Tap for Open mic'}</Text>
+                    </Pressable>
+                  )}
                   <View style={styles.mixerCard}>
                     <Text style={styles.mixerLabel}>Directions play over voice chat</Text>
                     {CHANNELS.map(({ key, label, icon }) => (

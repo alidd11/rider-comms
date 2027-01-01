@@ -1,3 +1,4 @@
+import { PUBLIC_MAILBOX_TEMPLATES, type PublicMailboxTransport } from './publicSupportMailboxPolicy.ts';
 import { SUPPORT_INBOX_NOTICE_SUBJECT, supportInboxNoticeText } from '@rider-comms/shared';
 /**
  * Sends the "verify your email" message via Resend (https://resend.com).
@@ -29,13 +30,16 @@ export interface SendVerificationEmailOptions {
   timeoutMs?: number;
 }
 
-// Resend's error body explains a refusal ("verify a domain", "invalid
-// address") but can quote email addresses, which must not reach the logs.
+// Provider errors may reflect secret values and message data. Keep only
+// known diagnostic categories, not arbitrary provider-supplied text.
 async function resendErrorReason(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { name?: unknown; message?: unknown };
-    const parts = [body?.name, body?.message].filter((part): part is string => typeof part === 'string' && part.length > 0);
-    return parts.join(': ').replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]').slice(0, 300);
+    if (response.status === 403 && typeof body?.message === 'string' && /verify a domain/i.test(body.message)) {
+      return 'Please verify a domain';
+    }
+    const known = ['validation_error', 'missing_api_key', 'invalid_api_key', 'restricted_api_key', 'rate_limit_exceeded'];
+    return typeof body?.name === 'string' && known.includes(body.name) ? body.name : '';
   } catch {
     return '';
   }
@@ -265,6 +269,63 @@ export function createPrivateSupportNoticeTransport(
       return data && typeof data === 'object' && 'id' in data && typeof data.id === 'string' &&
         SUPPORT_PROVIDER_ID.test(data.id) ? 'accepted' : 'unknown';
     } catch {
+      return 'unknown';
+    }
+  };
+}
+
+/** Separate public-enquiry channel; never substitutes for signed member replies.
+ * Production bootstrap intentionally does not construct this transport.
+ * Only the caller holding the persisted attempt claim may invoke it. */
+const PUBLIC_MAILBOX_ADDRESS = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const publicMailboxAddress = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 254 && PUBLIC_MAILBOX_ADDRESS.test(value);
+const publicMailboxSender = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length > 340 || /[\r\n]/.test(value)) return false;
+  // Resend also accepts the configured display-name form, not mailbox lists.
+  const named = /^[^<>,]{1,80} <([^<>]+)>$/.exec(value);
+  return publicMailboxAddress(value) || Boolean(named && publicMailboxAddress(named[1]));
+};
+
+export function createPublicSupportMailboxTransport(
+  config: Readonly<{ apiKey:string; from:string; replyTo:string; timeoutMs?:number }> | undefined,
+  fetchImpl: typeof fetch,
+): PublicMailboxTransport {
+  // Copy the explicitly injected configuration once. A changed caller-owned
+  // object must never change the payload for an existing idempotency key.
+  const { apiKey, from, replyTo, timeoutMs = RESEND_TIMEOUT_MS } = config ?? {};
+  if (typeof fetchImpl !== 'function' || typeof apiKey !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(apiKey) ||
+      !publicMailboxSender(from) || typeof replyTo !== 'string' ||
+      !/^[a-z0-9._+-]+@btslabs\.co\.uk$/i.test(replyTo) || /^no-?reply[+@]/i.test(replyTo) ||
+      !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 15_000) return async () => 'refused';
+  return async mail => {
+    if (!mail || typeof mail !== 'object' || Object.keys(mail).length !== 5 ||
+      typeof mail.attempt !== 'string' || !SUPPORT_PROVIDER_ID.test(mail.attempt) ||
+      typeof mail.caseId !== 'string' || !SUPPORT_PROVIDER_ID.test(mail.caseId) ||
+      !publicMailboxAddress(mail.recipient) || isUndeliverableAddress(mail.recipient)) return 'refused';
+    let subject: string;
+    let text: string;
+    if (mail.kind === 'verify' && typeof mail.proof === 'string' && /^[A-Za-z0-9_-]{43}$/.test(mail.proof)) {
+      subject = 'Confirm your BTS Labs enquiry email';
+      text = 'A public enquiry requested email verification. If you made this request, enter this reference and code in the enquiry form within 30 minutes:\n\nReference: '+mail.caseId+'\nCode: '+mail.proof+'\n\nIf you did not request this, ignore this message. We have not verified your address.';
+    } else if (mail.kind === 'reply' && typeof mail.template === 'string' && Object.hasOwn(PUBLIC_MAILBOX_TEMPLATES,mail.template)) {
+      subject = 'BTS Labs public enquiry';
+      text = PUBLIC_MAILBOX_TEMPLATES[mail.template];
+    } else return 'refused';
+    try {
+      const response=await fetchImpl(RESEND_API_URL,{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+apiKey,
+          'Idempotency-Key':'public-support-'+mail.kind+'/'+mail.attempt},
+        body:JSON.stringify({from,to:mail.recipient,subject,text,html:'<p style="white-space:pre-wrap">'+escapeHtml(text)+'</p>',
+          ...(mail.kind === 'verify'?{}:{reply_to:replyTo})}),
+        signal:AbortSignal.timeout(timeoutMs),redirect:'error',credentials:'omit',cache:'no-store',
+      });
+      if(!response.ok)return SUPPORT_PROVIDER_REFUSAL_STATUSES.has(response.status)?'refused':'unknown';
+      const data:unknown=await response.json();
+      return data&&typeof data==='object'&&'id' in data&&typeof data.id==='string'&&SUPPORT_PROVIDER_ID.test(data.id)?'accepted':'unknown';
+    } catch {
+      // Unknown or malformed provider outcome does not prove non-delivery.
+      // Do not retry or log request, receipt, exception or recipient details.
       return 'unknown';
     }
   };

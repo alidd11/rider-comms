@@ -1,7 +1,15 @@
+import { riderPrivateCache } from '../../src/security/privateCache';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-crypto', () => require('../fixtures/privateCacheCrypto.cjs'));
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-secure-store', () => require('../fixtures/privateCacheSecureStore.cjs'));
+beforeEach(() => {
+  jest.requireMock('expo-secure-store').__resetPrivateCacheFixture();
+});
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, Dimensions, Keyboard, Platform, StyleSheet, TextInput } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiError } from '../../src/api/client';
 import type { PlaceSuggestionSummary, PlaceSummary } from '../../src/api/client';
@@ -87,6 +95,7 @@ beforeEach(async () => {
   mockClient.suggestPlaces.mockReset();
   mockClient.placeDetails.mockReset();
   await AsyncStorage.clear();
+  riderPrivateCache.activate(RIDER_ID);
 });
 
 afterEach(() => {
@@ -129,7 +138,7 @@ test('picking a suggestion looks it up in the same session, hands it to the map 
   const token = mockClient.suggestPlaces.mock.calls[0]![2];
   expect(mockClient.placeDetails).toHaveBeenCalledWith('p2', token);
   expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'p2', name: 'Fuel Stop', lat: 51.501 }));
-  const stored = JSON.parse((await AsyncStorage.getItem(recentPlacesStorageKey(RIDER_ID)))!) as PlaceResult[];
+  const stored = JSON.parse((await riderPrivateCache.read(riderPrivateCache.lease(RIDER_ID), recentPlacesStorageKey(RIDER_ID)))!) as PlaceResult[];
   expect(stored.map((item) => item.id)).toEqual(['p2']);
 
   // The pick ended that session: the next search starts a new one.
@@ -172,7 +181,7 @@ test('the category strip shows the swipe cue only when the chips outgrow it', as
   await openSearch();
   await startTyping();
   const strip = screen.getByTestId('search-category-strip');
-  const cue = 'Swipe to browse categories';
+  const cue = 'Swipe for more';
 
   expect(screen.queryByText(cue, { includeHiddenElements: true })).toBeNull();
   await fireEvent(strip, 'contentSizeChange', 500, 55);
@@ -198,6 +207,8 @@ test('category chips run a nearby type search', async () => {
   expect(mockClient.suggestPlaces).not.toHaveBeenCalled();
   expect(await screen.findByText('Corner Coffee')).toBeTruthy();
   expect(screen.getByText('Nearby')).toBeTruthy();
+  expect(screen.getByTestId('place-badge-coffee', { includeHiddenElements: true })).toBeTruthy();
+  expect(screen.getByText('1 match')).toBeTruthy();
 });
 
 test('shows a busy state when the backend rate-limits, and retries on demand', async () => {
@@ -406,6 +417,10 @@ test('iOS opens Discover without a keyboard until the rider taps the field', asy
     expect(screen.getByRole('header', { name: 'Discover nearby' })).toBeTruthy();
     expect(screen.getByTestId('nearby-discovery')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Bike shops' })).toBeTruthy();
+    expect(screen.getByTestId('place-badge-moto', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByTestId('place-badge-bikeShop', { includeHiddenElements: true })).toBeTruthy();
+    const discoveryOrder = within(screen.getByTestId('nearby-discovery')).getAllByRole('button').map(button => button.props.accessibilityLabel);
+    expect(discoveryOrder).toEqual(['Petrol', 'Parking', 'Coffee', 'Restaurants', 'EV charging', 'Repair', 'Bike parking', 'Bike shops']);
     expect(screen.queryByTestId('search-category-strip')).toBeNull();
     expect(mockClient.searchNearbyPlaces).not.toHaveBeenCalled();
     expect(mockClient.suggestPlaces).not.toHaveBeenCalled();
@@ -413,6 +428,7 @@ test('iOS opens Discover without a keyboard until the rider taps the field', asy
     expect(screen.queryByPlaceholderText('Search for a place')).toBeNull();
     await startTyping();
     expect(screen.getByPlaceholderText('Search for a place').props.autoFocus).toBe(true);
+    expect(within(screen.getByTestId('search-category-strip')).getAllByRole('button').map(button => button.props.accessibilityLabel)).toEqual(discoveryOrder);
   } finally {
     focus.mockRestore();
   }
@@ -569,7 +585,7 @@ test('does not store the raw Apple search result in Recents after choosing it', 
   await fireEvent.press(await screen.findByLabelText('Temporary Apple place, Temporary Apple place address'));
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: result.id }));
   expect(await AsyncStorage.getItem(recentPlacesStorageKey(RIDER_ID))).toBeNull();
-  expect(JSON.parse((await AsyncStorage.getItem(recentSearchQueriesStorageKey(RIDER_ID)))!)).toEqual(['temporary apple place']);
+  expect(JSON.parse((await riderPrivateCache.read(riderPrivateCache.lease(RIDER_ID), recentSearchQueriesStorageKey(RIDER_ID)))!)).toEqual(['temporary apple place']);
   await openSearch();
   await fireEvent.press(screen.getByLabelText('Search again: temporary apple place'));
   await act(async () => { jest.advanceTimersByTime(PLACE_SUGGEST_DEBOUNCE_MS); });

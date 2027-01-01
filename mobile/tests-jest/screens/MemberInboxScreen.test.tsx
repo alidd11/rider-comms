@@ -103,12 +103,15 @@ test('offers are managed in Settings, start off and only reflect saved changes',
   mockClient.setMemberInboxOffers.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
   await render(<MemberInboxOffersSettings />);
   const toggle = await screen.findByLabelText('Show offers');
+  expect(screen.getByText(/Offers only appear in your inbox, not as push alerts/)).toBeTruthy();
   expect(toggle.props.value).toBe(false);
   await fireEvent(toggle, 'valueChange', true);
   expect(screen.getByLabelText('Show offers').props.value).toBe(false);
   expect(screen.getByLabelText('Show offers').props.disabled).toBe(true);
+  expect(screen.getByText('Saving inbox preference…')).toBeTruthy();
   await act(async () => { finish({ offersEnabled: true }); });
   expect(screen.getByLabelText('Show offers').props.value).toBe(true);
+  expect(screen.queryByText('Saving inbox preference…')).toBeNull();
   await fireEvent(screen.getByLabelText('Show offers'), 'valueChange', false);
   expect(screen.getByLabelText('Show offers').props.value).toBe(false);
   expect(mockClient.setMemberInboxOffers.mock.calls).toEqual([[true], [false]]);
@@ -415,18 +418,61 @@ test('a network rejection does not erase the appeal or report success', async ()
   expect(screen.queryByText('Appeal submitted.')).toBeNull();
 });
 
+test('the empty inbox has a purposeful, accessible state only after its sources load', async () => {
+  let finish!: (snapshot: MemberInboxSnapshot) => void;
+  mockClient.getMemberInbox.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await render(<MemberInboxScreen {...props()} />);
+  expect(screen.queryByTestId('member-inbox-empty')).toBeNull();
+  expect(screen.getByLabelText('Loading inbox')).toBeTruthy();
+  await act(async () => { finish({ items: [], offersEnabled: false }); });
+  const empty = screen.getByTestId('member-inbox-empty');
+  expect(within(empty).getByRole('header', { name: 'No messages yet.' })).toBeTruthy();
+  expect(within(empty).getByText('Updates and account messages will appear here.')).toBeTruthy();
+  expect(within(empty).queryByRole('button')).toBeNull();
+  expect(empty).toHaveStyle({ flexGrow: 1, alignItems: 'center', justifyContent: 'center' });
+  expect(screen.getByTestId('member-inbox-scroll').props.scrollEnabled).toBe(true);
+  expect(screen.queryByLabelText('Loading inbox')).toBeNull();
+});
+
+test('a delayed initial private-support source never briefly shows a false empty inbox', async () => {
+  const key = 'EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED';
+  const previous = process.env[key];
+  process.env[key] = 'true';
+  let finish!: (cases: Array<{ reference: string; updatedAt: number }>) => void;
+  mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: false });
+  mockClient.getPrivateSupportCases.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  try {
+    await render(<MemberInboxScreen {...props()} />);
+    expect(screen.getByLabelText('Loading inbox')).toBeTruthy();
+    expect(screen.queryByTestId('member-inbox-empty')).toBeNull();
+    expect(screen.queryByText('No messages yet.')).toBeNull();
+    await act(async () => { finish([{ reference: '10000000-0000-4000-8000-000000000001', updatedAt: referenceTime }]); });
+    expect(await screen.findByRole('button', { name: /Support update, Private support/ })).toBeTruthy();
+    expect(screen.queryByLabelText('Loading inbox')).toBeNull();
+    expect(screen.queryByText('No messages yet.')).toBeNull();
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+    mockClient.getPrivateSupportCases.mockReset();
+  }
+});
+
 test('pull refresh works before an empty inbox fills with messages, but not within message details', async () => {
   mockClient.getMemberInbox
     .mockResolvedValueOnce({ items: [], offersEnabled: false })
     .mockResolvedValueOnce({ items: [update], offersEnabled: false });
   await render(<MemberInboxScreen {...props()} />);
   expect(screen.getByText('No messages yet.')).toBeTruthy();
+  expect(screen.getByTestId('member-inbox-empty')).toBeTruthy();
   const view = () => screen.getByTestId('member-inbox-scroll');
   expect(view().props.alwaysBounceVertical).toBe(true);
   expect(view().props.scrollEnabled).toBe(true);
   expect(screen.queryByRole('button', { name: 'Refresh inbox' })).toBeNull();
   await act(() => view().props.refreshControl.props.onRefresh());
-  await fireEvent.press(await screen.findByRole('button', { name: /App update,.*Unread/ }));
+  const refreshed = await screen.findByRole('button', { name: /App update,.*Unread/ });
+  expect(screen.queryByTestId('member-inbox-empty')).toBeNull();
+  await fireEvent.press(refreshed);
+  expect(screen.getByText(update.body)).toBeTruthy();
   expect(view().props.refreshControl).toBeUndefined();
   expect(view().props.alwaysBounceVertical).toBe(false);
 });
@@ -443,6 +489,8 @@ test('a legacy decisions endpoint does not make an otherwise empty Inbox report 
 
 test('private support is feature-gated, shows only signed-in cases, and safely retries an unchanged follow-up', async () => {
   const flag = process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED;
+  const appState = Object.getOwnPropertyDescriptor(AppState, 'currentState')!;
+  Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
   const reference = '10000000-0000-4000-8000-000000000001';
   const message = 'Only shown in the private case <b>literal</b>.';
   mockClient.getMemberInbox.mockResolvedValue({ items: [], offersEnabled: false });
@@ -476,6 +524,7 @@ test('private support is feature-gated, shows only signed-in cases, and safely r
     await fireEvent.press(screen.getByRole('button', { name: 'Back to inbox' }));
     expect(screen.queryByText(message)).toBeNull();
   } finally {
+    Object.defineProperty(AppState, 'currentState', appState);
     if (flag === undefined) delete process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED;
     else process.env.EXPO_PUBLIC_PRIVATE_SUPPORT_INBOX_ENABLED = flag;
     mockClient.getPrivateSupportCases.mockReset();

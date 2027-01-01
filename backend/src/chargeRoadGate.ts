@@ -6,6 +6,7 @@
  * chargeable direction all need separately verified road-level evidence.
  * This module never emits 'confirmed_crossing' or a payable fee.
  */
+import { isCalendarDay as validDay } from './calendarDay.ts';
 import { londonChargingDate, validChargingZoneId, type ChargingSchemeId } from './chargingRules.ts';
 import type { RoutePosition } from './chargeZoneGeometry.ts';
 import { reviewChargeEvidenceFreshness } from './chargeSourceFreshness.ts';
@@ -44,7 +45,6 @@ export interface GateScreeningResult {
   reason?: 'invalid_route_or_date' | 'invalid_gate_data' | 'ambiguous_contact' | 'too_many_candidates';
 }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_GATE_COUNT = 128;
 const MAX_ROUTE_POINTS = 10_000;
 const MAX_CANDIDATES = 256;
@@ -58,11 +58,6 @@ function validHttps(value: unknown): boolean {
     const url = new URL(value);
     return url.protocol === 'https:' && Boolean(url.hostname);
   } catch { return false; }
-}
-function validDay(value: unknown): value is string {
-  if (typeof value !== 'string' || !DAY.test(value)) return false;
-  const timestamp = Date.parse(value + 'T00:00:00Z');
-  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
 }
 function validPosition(value: unknown): value is RoutePosition {
   if (!value || typeof value !== 'object') return false;

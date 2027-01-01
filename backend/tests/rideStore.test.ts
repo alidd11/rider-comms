@@ -20,7 +20,7 @@ describe('RideStore', { skip: !hasDatabase && 'DATABASE_URL not set; skipping Po
   });
 
   beforeEach(async () => {
-    await getPool().query('TRUNCATE rides, ride_members, ride_removed_members, ride_codes, ride_locations');
+    await getPool().query('TRUNCATE private_committed_scope_challenges, private_mls_receipt_challenges, private_mls_accepted_recipients, private_mls_accepted_acks, private_mls_accepted_rosters, private_mls_accepted_transitions, private_mls_promotion_challenges, private_mls_candidate_challenges, private_mls_candidate_acks, private_mls_candidate_deliveries, private_mls_candidate_required_acks, private_mls_candidates, private_mls_claim_receipts, private_key_package_challenges, private_key_package_reservations, private_mls_group_challenges, private_mls_plan_members, private_mls_epoch_plans, private_mls_group_members, private_mls_groups, rides, ride_members, ride_removed_members, ride_codes, ride_locations');
     await getPool().query('UPDATE rider_profiles SET free_ride_host_month = NULL, free_ride_hosts_used = 0');
   });
 

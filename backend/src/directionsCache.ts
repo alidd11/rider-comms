@@ -1,18 +1,11 @@
 import type { DrivingRoute, RouteAvoidance, RouteCoordinate } from './directionsProvider.ts';
 
-// Routes are requested without departure_time, so they are static rather
-// than traffic-aware. Keep a successful route for 15 minutes to avoid
-// repeatedly paying for the same destination while a rider previews,
-// starts, or briefly revisits a route.
-// Routes carry live traffic, so a cached one is reused for 5 minutes only.
+// Routes may carry live traffic, so successful responses have a short
+// bounded lifetime. Rounding endpoints to 4 decimal places (~11m) preserves
+// the existing preview/start deduplication; explicitly selected stops remain
+// exact and ordered so distinct itineraries never share a response.
 const DEFAULT_TTL_MS = 5 * 60_000;
 const DEFAULT_MAX_ENTRIES = 500;
-// Google's Directions API here is called without departure_time, so it
-// returns a static (non-traffic-aware) route -- the same origin/destination
-// pair doesn't meaningfully change over a few minutes. Rounding to 4 decimal
-// places (~11m) collapses repeat requests -- a rider re-tapping the same
-// destination, or the ETA preview immediately followed by "Start route" --
-// into a single upstream (billed) call.
 const COORDINATE_PRECISION = 4;
 
 function roundCoordinate(value: number): number {
@@ -21,11 +14,17 @@ function roundCoordinate(value: number): number {
 }
 
 function cacheKey(origin: RouteCoordinate, destination: RouteCoordinate, avoid: RouteAvoidance = {}): string {
-  return [origin, destination]
-    .map((point) => `${roundCoordinate(point.lat)},${roundCoordinate(point.lon)}`)
-    .concat(`${avoid.highways ? 'h' : ''}${avoid.tolls ? 't' : ''}${avoid.ferries ? 'f' : ''}`)
-    .concat(avoid.via ? [`via:${roundCoordinate(avoid.via.lat)},${roundCoordinate(avoid.via.lon)}`] : [])
-    .join('|');
+  // Both provider adapters normalize the legacy single stop and ordered
+  // waypoints to the same ordered sequence. Encode the whole request as
+  // a tuple to prevent delimiter/sequence collisions and keep safety options
+  // in the key. Stops use exact coordinates, not proximity rounding.
+  const stops = avoid.waypoints ?? (avoid.via ? [avoid.via] : []);
+  return JSON.stringify([
+    [roundCoordinate(origin.lat), roundCoordinate(origin.lon)],
+    [roundCoordinate(destination.lat), roundCoordinate(destination.lon)],
+    avoid.highways === true, avoid.tolls === true, avoid.ferries === true,
+    stops.map(point => [point.lat, point.lon]),
+  ]);
 }
 
 interface CacheEntry {
@@ -43,6 +42,23 @@ export class DirectionsCache {
   private readonly entries = new Map<string, CacheEntry>();
   private readonly ttlMs: number;
   private readonly maxEntries: number;
+  private expiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  private sweep(now: number): void {
+    for (const [key, entry] of this.entries) if (entry.expiresAt <= now) this.entries.delete(key);
+  }
+
+  private scheduleExpiry(): void {
+    if (this.expiryTimer) clearTimeout(this.expiryTimer);
+    this.expiryTimer = undefined;
+    if (!this.entries.size) return;
+    const next = Math.min(...Array.from(this.entries.values(), (entry) => entry.expiresAt));
+    this.expiryTimer = setTimeout(() => {
+      this.sweep(Date.now());
+      this.scheduleExpiry();
+    }, Math.max(1, next - Date.now()));
+    this.expiryTimer.unref();
+  }
 
   constructor(ttlMs = DEFAULT_TTL_MS, maxEntries = DEFAULT_MAX_ENTRIES) {
     this.ttlMs = ttlMs;
@@ -50,6 +66,7 @@ export class DirectionsCache {
   }
 
   get(origin: RouteCoordinate, destination: RouteCoordinate, now = Date.now(), avoid: RouteAvoidance = {}): DrivingRoute | null {
+    this.sweep(now);
     const key = cacheKey(origin, destination, avoid);
     const entry = this.entries.get(key);
     if (!entry) return null;
@@ -64,6 +81,7 @@ export class DirectionsCache {
   }
 
   set(origin: RouteCoordinate, destination: RouteCoordinate, route: DrivingRoute, now = Date.now(), avoid: RouteAvoidance = {}): void {
+    this.sweep(now);
     const key = cacheKey(origin, destination, avoid);
     this.entries.delete(key);
     if (this.entries.size >= this.maxEntries) {
@@ -71,6 +89,7 @@ export class DirectionsCache {
       if (oldestKey !== undefined) this.entries.delete(oldestKey);
     }
     this.entries.set(key, { route, expiresAt: now + this.ttlMs });
+    this.scheduleExpiry();
   }
 }
 

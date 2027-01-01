@@ -1,0 +1,199 @@
+--- a/modules/async_audio_processing/async_audio_processing.cc
++++ b/modules/async_audio_processing/async_audio_processing.cc
+@@ -11,6 +11,7 @@
+ #include "modules/async_audio_processing/async_audio_processing.h"
+ 
+ #include <memory>
++#include <mutex>
+ #include <utility>
+ 
+ #include "api/audio/audio_frame.h"
+@@ -18,6 +19,40 @@
+ #include "api/task_queue/task_queue_factory.h"
+ 
+ namespace webrtc {
++
++// The processor may retain an old callback while atomically replacing its
++// sink. Keep the posting authority independent of the owner's lifetime.
++struct AsyncAudioProcessing::SinkGate {
++  SinkGate(TaskQueueBase* queue,
++           AudioFrameProcessor::OnAudioFrameCallback callback)
++      : queue(queue),
++        completion(std::make_shared<AudioFrameProcessor::OnAudioFrameCallback>(
++            std::move(callback))) {}
++
++  std::mutex mutex;
++  TaskQueueBase* queue;  // Protected by mutex; null permanently closes posting.
++  const std::shared_ptr<AudioFrameProcessor::OnAudioFrameCallback> completion;
++};
++
++void AsyncAudioProcessing::InstallSink() {
++  frame_processor_.SetSink(
++      [weak_gate = std::weak_ptr<SinkGate>(sink_gate_)](
++          std::unique_ptr<AudioFrame> frame) {
++        const auto gate = weak_gate.lock();
++        if (!gate) {
++          return;
++        }
++        std::lock_guard<std::mutex> lock(gate->mutex);
++        if (!gate->queue) {
++          return;
++        }
++        gate->queue->PostTask(
++            [completion = gate->completion, frame = std::move(frame)]() mutable {
++              (*completion)(std::move(frame));
++            });
++      });
++}
++
+ 
+ AsyncAudioProcessing::Factory::~Factory() = default;
+ AsyncAudioProcessing::Factory::Factory(AudioFrameProcessor& frame_processor,
+@@ -47,44 +82,43 @@
+ }
+ 
+ AsyncAudioProcessing::~AsyncAudioProcessing() {
+-  if (owned_frame_processor_) {
+-    owned_frame_processor_->SetSink(nullptr);
+-  } else {
+-    frame_processor_.SetSink(nullptr);
++  // Close posting first. SetSink(nullptr) replaces the callback but is not
++  // specified to wait for copies already held by the processor.
++  {
++    std::lock_guard<std::mutex> lock(sink_gate_->mutex);
++    sink_gate_->queue = nullptr;
+   }
++  frame_processor_.SetSink(nullptr);
++  // TaskQueueBase::Delete guarantees no task is running on return.
++  task_queue_.reset();
++  sink_gate_.reset();
+ }
+ 
+ AsyncAudioProcessing::AsyncAudioProcessing(
+     AudioFrameProcessor& frame_processor,
+     TaskQueueFactory& task_queue_factory,
+     AudioFrameProcessor::OnAudioFrameCallback on_frame_processed_callback)
+-    : on_frame_processed_callback_(std::move(on_frame_processed_callback)),
+-      frame_processor_(frame_processor),
++    : frame_processor_(frame_processor),
+       task_queue_(task_queue_factory.CreateTaskQueue(
+           "AsyncAudioProcessing",
+-          TaskQueueFactory::Priority::NORMAL)) {
+-  frame_processor_.SetSink([this](std::unique_ptr<AudioFrame> frame) {
+-    task_queue_->PostTask([this, frame = std::move(frame)]() mutable {
+-      on_frame_processed_callback_(std::move(frame));
+-    });
+-  });
++          TaskQueueFactory::Priority::NORMAL)),
++      sink_gate_(std::make_shared<SinkGate>(
++          task_queue_.get(), std::move(on_frame_processed_callback))) {
++  InstallSink();
+ }
+ 
+ AsyncAudioProcessing::AsyncAudioProcessing(
+     std::unique_ptr<AudioFrameProcessor> frame_processor,
+     TaskQueueFactory& task_queue_factory,
+     AudioFrameProcessor::OnAudioFrameCallback on_frame_processed_callback)
+-    : on_frame_processed_callback_(std::move(on_frame_processed_callback)),
+-      frame_processor_(*frame_processor),
++    : frame_processor_(*frame_processor),
+       owned_frame_processor_(std::move(frame_processor)),
+       task_queue_(task_queue_factory.CreateTaskQueue(
+           "AsyncAudioProcessing",
+-          TaskQueueFactory::Priority::NORMAL)) {
+-  owned_frame_processor_->SetSink([this](std::unique_ptr<AudioFrame> frame) {
+-    task_queue_->PostTask([this, frame = std::move(frame)]() mutable {
+-      on_frame_processed_callback_(std::move(frame));
+-    });
+-  });
++          TaskQueueFactory::Priority::NORMAL)),
++      sink_gate_(std::make_shared<SinkGate>(
++          task_queue_.get(), std::move(on_frame_processed_callback))) {
++  InstallSink();
+ }
+ 
+ void AsyncAudioProcessing::Process(std::unique_ptr<AudioFrame> frame) {
+--- a/modules/async_audio_processing/async_audio_processing.h
++++ b/modules/async_audio_processing/async_audio_processing.h
+@@ -90,7 +90,8 @@
+   void Process(std::unique_ptr<AudioFrame> frame);
+ 
+  private:
+-  AudioFrameProcessor::OnAudioFrameCallback on_frame_processed_callback_;
++  struct SinkGate;
++  void InstallSink();
+   // TODO(bugs.webrtc.org/15111):
+   //   Remove 'AudioFrameProcessor& frame_processor_' in favour of
+   //   std::unique_ptr in the follow-up.
+@@ -102,6 +103,7 @@
+   AudioFrameProcessor& frame_processor_;
+   std::unique_ptr<AudioFrameProcessor> owned_frame_processor_;
+   std::unique_ptr<TaskQueueBase, TaskQueueDeleter> task_queue_;
++  std::shared_ptr<SinkGate> sink_gate_;
+ };
+ 
+ }  // namespace webrtc
+--- a/audio/audio_transport_impl.h
++++ b/audio/audio_transport_impl.h
+@@ -99,7 +99,7 @@
+   // Capture side.
+ 
+   // Thread-safe.
+-  const std::unique_ptr<AsyncAudioProcessing> async_audio_processing_;
++  std::unique_ptr<AsyncAudioProcessing> async_audio_processing_;
+ 
+   mutable Mutex capture_lock_;
+   // Fresh identity on any capture destination/format change, including ABA.
+--- a/audio/audio_transport_impl.cc
++++ b/audio/audio_transport_impl.cc
+@@ -111,7 +111,12 @@
+   RTC_DCHECK(mixer);
+ }
+ 
+-AudioTransportImpl::~AudioTransportImpl() {}
++AudioTransportImpl::~AudioTransportImpl() {
++  // Retire the asynchronous producer while capture_lock_, generation and
++  // destination storage are still alive. AudioState must already have stopped
++  // the device capture producer before destroying this transport.
++  async_audio_processing_.reset();
++}
+ 
+ int32_t AudioTransportImpl::RecordedDataIsAvailable(
+     const void* audio_data,
+--- a/audio/audio_state_unittest.cc
++++ b/audio/audio_state_unittest.cc
+@@ -109,6 +109,10 @@
+     void DeliverUnrelated() {
+       auto frame = std::make_unique<AudioFrame>(16000, 1);
+       sink_callback_(std::move(frame));
++    }
++
++    OnAudioFrameCallback CopySinkForRetirementTest() const {
++      return sink_callback_;
+     }
+ 
+     void SetSink(OnAudioFrameCallback sink_callback) override {
+@@ -343,6 +347,23 @@
+ 
+ // This exercises the real AudioTransportImpl through the async processor's
+ // delayed callback, rather than a model of the capture destination.
++TEST(AudioAsyncShutdownTest, RetiredCompletionIsIgnored) {
++  FakeAsyncAudioProcessingHelper helper;
++  int delivered = 0;
++  auto processing = std::make_unique<AsyncAudioProcessing>(
++      helper.audio_frame_processor_, helper.task_queue_factory_,
++      [&](std::unique_ptr<AudioFrame>) { ++delivered; });
++  auto retirement_callback =
++      helper.audio_frame_processor_.CopySinkForRetirementTest();
++  ASSERT_TRUE(retirement_callback);
++  processing->Process(std::make_unique<AudioFrame>(16000, 1));
++  EXPECT_EQ(delivered, 1);
++  processing.reset();
++  // Only exercise the staged guarded callback, through synthetic frames.
++  retirement_callback(std::make_unique<AudioFrame>(16000, 1));
++  EXPECT_EQ(delivered, 1);
++}
++
+ TEST(AudioCaptureGenerationTest, DelayedFrameDoesNotCrossSenderReplacement) {
+   ConfigHelper helper({true, true});
+   auto state = make_ref_counted<internal::AudioState>(helper.config());

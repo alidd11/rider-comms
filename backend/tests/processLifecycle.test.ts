@@ -18,9 +18,9 @@ function captureConsole(t: { after: (fn: () => void) => void }) {
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('errorMessage', () => {
-  it('uses an Error message and stringifies anything else', () => {
-    assert.equal(errorMessage(new Error('boom')), 'boom');
-    assert.equal(errorMessage('plain'), 'plain');
+  it('returns fixed labels instead of arbitrary details', () => {
+    assert.equal(errorMessage(new Error('boom')), 'Operation failed');
+    assert.equal(errorMessage('plain'), 'Unexpected failure');
   });
 });
 
@@ -29,7 +29,7 @@ describe('maintenance jobs', () => {
     const logs = captureConsole(t);
     await runMaintenance('job_failed', async () => { throw new Error('db down'); });
     await runMaintenance('job_failed', async () => 'fine');
-    assert.deepEqual(logs(), [{ level: 'error', event: 'job_failed', message: 'db down' }]);
+    assert.deepEqual(logs(), [{ level: 'error', event: 'job_failed', message: 'Operation failed' }]);
   });
 
   it('repeats on its interval without holding the process open', async () => {
@@ -89,8 +89,8 @@ describe('createShutdown', () => {
 
     assert.deepEqual(setExitCode.mock.calls.map((call) => call.arguments[0]), [1, 1]);
     assert.deepEqual(logs().filter((entry) => entry.level === 'error'), [
-      { level: 'error', event: 'shutdown_failed', message: 'not running' },
-      { level: 'error', event: 'database_shutdown_failed', message: 'pool busy' },
+      { level: 'error', event: 'shutdown_failed', message: 'Operation failed' },
+      { level: 'error', event: 'database_shutdown_failed', message: 'Operation failed' },
     ]);
   });
 
@@ -127,8 +127,8 @@ describe('installCrashHandlers', () => {
     target.emit('unhandledRejection', 'bare reason');
 
     assert.deepEqual(report.mock.calls.map((call) => call.arguments), [
-      ['unhandled_rejection', 'lost promise'],
-      ['unhandled_rejection', 'bare reason'],
+      ['unhandled_rejection', 'Operation failed'],
+      ['unhandled_rejection', 'Unexpected failure'],
     ]);
     assert.equal(exit.mock.callCount(), 0);
     assert.equal(logs()[0].event, 'unhandled_rejection');
@@ -144,7 +144,7 @@ describe('installCrashHandlers', () => {
     target.emit('uncaughtException', new Error('broken state'));
     await tick();
 
-    assert.deepEqual(report.mock.calls[0].arguments, ['uncaught_exception', 'broken state']);
+    assert.deepEqual(report.mock.calls[0].arguments, ['uncaught_exception', 'Operation failed']);
     assert.deepEqual(exit.mock.calls.map((call) => call.arguments[0]), [1]);
     assert.equal(logs()[0].level, 'fatal');
   });

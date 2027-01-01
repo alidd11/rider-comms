@@ -20,6 +20,7 @@ type Room = {
 type Sheet = {
   visible: boolean;
   voiceStatus?: React.ReactNode;
+  nearbySummary?: React.ReactNode;
   reportOnly?: boolean;
   peers: ReadonlyMap<string, string>;
   canReport?: (id: string) => boolean;
@@ -41,6 +42,7 @@ const mockSetNearbyMotionTracking = jest.fn();
 let mockMovement: 'stationary' | 'moving' | 'unknown' = 'stationary';
 let mockFreshStop = true;
 let mockSheet: Sheet | null = null;
+let mockRenderSummary = false;
 let mockMicrophoneFailure: ((message: string) => void) | null = null;
 const mockAcquire = jest.fn<Promise<void>, []>();
 const mockRelease = jest.fn<Promise<void>, []>();
@@ -72,7 +74,7 @@ jest.mock('../../src/voice/ActiveSpeakerBridge', () => ({
 jest.mock('../../src/audio/LiveKitAudioPriorityBridge', () => ({ LiveKitAudioPriorityBridge: () => null }));
 jest.mock('../../src/voice/VoicePeopleSheet', () => ({ VoicePeopleSheet: (props: Sheet) => {
   mockSheet = props;
-  return null;
+  return mockRenderSummary && props.visible ? props.nearbySummary : null;
 } }));
 jest.mock('@livekit/react-native', () => ({
   LiveKitRoom: (props: Room) => {
@@ -121,6 +123,7 @@ beforeEach(() => {
   mockSpeaking = false;
   mockMovement = 'stationary';
   mockSheet = null;
+  mockRenderSummary = false;
   mockClient.getChannelVoiceToken.mockReset().mockResolvedValue(fixture([]));
   mockClient.getPublicProfile.mockReset().mockImplementation(async id => ({ displayName: 'Rider ' + id, handle: id }));
   mockAcquire.mockReset().mockResolvedValue(undefined);
@@ -223,6 +226,41 @@ test('muting drops only that pair; unmuting requests a fresh credential and igno
   expect(mockRooms.has('B2')).toBe(false);
   await act(async () => { mockSheet?.onBlocked('B'); });
   expect(mockSheet?.mutedPeers.has('B')).toBe(true);
+  await view.unmount();
+});
+
+test('ignores retired room callbacks when unmuting receives the same authorised token', async () => {
+  mockClient.getChannelVoiceToken.mockResolvedValue(fixture(['A', 'B']));
+  mockParticipants.A = [{ identity: 'A' }];
+  mockParticipants.B = [{ identity: 'B' }];
+  const view = await render(tree({ showHeaderDetails: true }));
+  await flush();
+  await roomConnected('A');
+  await roomConnected('B');
+  await showPeople();
+  const retired = mockRooms.get('A')!;
+  await act(async () => { mockSheet?.onToggleMute('A'); });
+  expect(mockSheet?.mutedPeers.has('A')).toBe(true);
+  await act(async () => { mockSheet?.onToggleMute('A'); });
+  await flush();
+  const replacement = mockRooms.get('A')!;
+  expect(replacement.onError).not.toBe(retired.onError);
+  expect(replacement.connect).toBe(true);
+  await roomConnected('A');
+  await view.rerender(tree());
+  await fireEvent.press(screen.getByRole('button', { name: /tap to mute microphone/i }));
+  const calls = mockClient.getChannelVoiceToken.mock.calls.length;
+  await act(async () => { retired.onConnected(); retired.onMediaDeviceFailure(); retired.onError(); retired.onDisconnected(); });
+  expect(mockClient.getChannelVoiceToken).toHaveBeenCalledTimes(calls);
+  expect(mockRooms.get('A')?.onError).toBe(replacement.onError);
+  expect(mockSheet?.statusOf('A')).toBe('On voice');
+  expect(mockSheet?.statusOf('B')).toBe('On voice');
+  expect(screen.getByRole('button', { name: /tap to unmute microphone/i })).toBeTruthy();
+  expect(mockRelease).not.toHaveBeenCalled();
+  await act(async () => { replacement.onError(); replacement.onDisconnected(); });
+  expect(mockClient.getChannelVoiceToken).toHaveBeenCalledTimes(calls + 1);
+  expect(mockSheet?.statusOf('B')).toBe('On voice');
+  expect(mockRelease).not.toHaveBeenCalled();
   await view.unmount();
 });
 
@@ -440,4 +478,26 @@ test('duplicate-identity pair remains disconnected through routine refresh while
   expect(mockRooms.get('B3')?.connect).toBe(true);
   expect(mockRooms.has('A3')).toBe(false);
   await view.unmount();
+});
+
+test('connected Nearby rider can explicitly select Open mic, but authorization revocation disables the old room and clears consent', async () => {
+  jest.useFakeTimers();
+  mockRenderSummary = true;
+  mockParticipants.A = [{ identity: 'A' }];
+  mockClient.getChannelVoiceToken.mockResolvedValueOnce(fixture(['A'])).mockResolvedValueOnce(fixture([]));
+  const app = await render(tree({ showHeaderDetails: true }));
+  await flush();
+  await roomConnected('A');
+  await showPeople();
+  const openMic = () => screen.getByRole('switch', { name: 'Open mic' });
+  expect(openMic().props.accessibilityState.checked).toBe(false);
+  await fireEvent.press(openMic());
+  expect(openMic().props.accessibilityState.checked).toBe(true);
+  const oldRoom = mockRooms.get('A')!;
+  await act(async () => { await jest.advanceTimersByTimeAsync(30_000); });
+  expect(mockClient.getChannelVoiceToken).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('switch', { name: 'Open mic' })).toBeNull();
+  await act(async () => oldRoom.onConnected());
+  expect(screen.queryByRole('switch', { name: 'Open mic' })).toBeNull();
+  await app.unmount();
 });

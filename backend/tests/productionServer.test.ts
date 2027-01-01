@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import { runMigrations } from '../src/db.ts';
+import { safeStartupDiagnostic } from '../src/server.ts';
 
 // Boots the real production entry point (src/server.ts run as a script) and
 // drives it through startup, a request and graceful shutdown.
@@ -52,6 +56,10 @@ function freePort(): Promise<number> {
 }
 
 describe('production entry point', () => {
+  it('does not reflect arbitrary startup exceptions or non-error reasons', () => {
+    assert.equal(safeStartupDiagnostic(new Error('unexpected-private-marker')), 'Startup failed; check configuration and connectivity');
+    assert.equal(safeStartupDiagnostic('PORT must be an integer from 1 to 65535'), 'Startup failed; check configuration and connectivity');
+  });
   it('logs a startup failure and exits non-zero for an invalid PORT', async () => {
     const run = startServer({ PORT: 'not-a-port' });
     assert.equal(await run.code, 1);
@@ -82,3 +90,71 @@ describe('production entry point', () => {
     assert.equal(await run.code, 0);
   });
 });
+
+// This fault is installed only in a uniquely named disposable schema within
+// the local test database. It never touches the default or production schema.
+const startupFixtureDb = process.env.DATABASE_URL && new URL(process.env.DATABASE_URL);
+const isLocalFixtureDb = Boolean(startupFixtureDb && ['127.0.0.1', 'localhost', '[::1]'].includes(startupFixtureDb.hostname)
+  && startupFixtureDb.pathname === '/rider_comms_test');
+
+async function startupDeadline<T>(promise: Promise<T>, step: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([promise, new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timed out waiting for ${step}`)), 8_000);
+      timer.unref();
+    })]);
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+it('refuses to serve when required retention cleanup fails, records the failure, and retries on a clean restart',
+  { skip: !isLocalFixtureDb && 'Requires the local disposable test database', timeout: 45_000 }, async () => {
+    const schema = 'boot_retention_' + randomUUID().replaceAll('-', '');
+    const scopedUrl = new URL(process.env.DATABASE_URL!);
+    scopedUrl.searchParams.set('options', `-c search_path=${schema},pg_catalog`);
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    const db = await pool.connect();
+    let run: Run | undefined;
+    try {
+      await db.query(`CREATE SCHEMA ${schema}`);
+      await db.query(`SET search_path TO ${schema}, pg_catalog`);
+      await runMigrations(db);
+      await db.query(`CREATE FUNCTION local_retention_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'test-only retention storage failure'; END; $$;
+        CREATE TRIGGER local_retention_failure BEFORE DELETE ON rider_presence
+        FOR EACH STATEMENT EXECUTE FUNCTION local_retention_failure();`);
+      const port = await freePort();
+      const before = Date.now();
+      run = startServer({ DATABASE_URL: scopedUrl.toString(), HOST: '127.0.0.1', PORT: String(port), ADMIN_RIDER_IDS: '' });
+      assert.equal(await startupDeadline(run.code, 'failed-start exit'), 1);
+      assert.equal((await run.waitFor('startup_failed')).message, 'Startup failed; check configuration and connectivity');
+      assert.equal(run.logs.some((entry) => entry.event === 'server_started'), false);
+      assert.equal(run.logs.some((entry) => JSON.stringify(entry).includes('test-only retention storage failure')), false);
+      const status = (await db.query('SELECT last_success_at, last_failure_at FROM retention_sweep_status WHERE job = $1', ['retention_sweep'])).rows[0];
+      assert.equal(status.last_success_at, null);
+      assert.ok(Number(status.last_failure_at) >= before);
+      await assert.rejects(fetch(`http://127.0.0.1:${port}/ready`, { signal: AbortSignal.timeout(1000) }));
+
+      await db.query('DROP TRIGGER local_retention_failure ON rider_presence');
+      run = startServer({ DATABASE_URL: scopedUrl.toString(), HOST: '127.0.0.1', PORT: String(port), ADMIN_RIDER_IDS: '' });
+      await startupDeadline(run.waitFor('server_started'), 'clean restart');
+      assert.equal((await fetch(`http://127.0.0.1:${port}/ready`, { signal: AbortSignal.timeout(3000) })).status, 200);
+      const recovered = (await db.query('SELECT last_success_at, last_failure_at FROM retention_sweep_status WHERE job = $1', ['retention_sweep'])).rows[0];
+      assert.ok(Number(recovered.last_success_at) >= Number(status.last_failure_at));
+      run.kill('SIGTERM');
+      await startupDeadline(run.waitFor('shutdown_complete'), 'shutdown');
+      assert.equal(await startupDeadline(run.code, 'clean exit'), 0);
+    } finally {
+      try {
+        if (run) { run.kill('SIGKILL'); await startupDeadline(run.code, 'forced exit'); }
+      } finally {
+        try {
+          await db.query('RESET search_path');
+          await db.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+        } finally {
+          db.release();
+          await pool.end();
+        }
+      }
+    }
+  });

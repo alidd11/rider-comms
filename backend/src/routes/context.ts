@@ -9,7 +9,7 @@ import type { DirectionsProvider } from '../directionsCache.ts';
 import type { FriendStore } from '../friendStore.ts';
 import type { HazardStore } from '../hazardStore.ts';
 import type { HideoutStore } from '../hideoutStore.ts';
-import type { LiveKitCredentials } from '../liveKitToken.ts';
+import { VOICE_TOKEN_MAX_TTL_SECONDS, type LiveKitCredentials } from '../liveKitToken.ts';
 import type { MessageStore } from '../messageStore.ts';
 import type { ModerationStore } from '../moderationStore.ts';
 import type { AdminStatsStore } from '../adminStatsStore.ts';
@@ -141,7 +141,7 @@ export const MAX_PROFILE_BATCH_SIZE = 50;
 export const MAX_PRESENCE_ACCURACY_METERS = 100;
 export const MAX_PRESENCE_FIX_AGE_MS = 30_000;
 export const MAX_PRESENCE_FUTURE_SKEW_MS = 5_000;
-export const PROXIMITY_VOICE_TOKEN_TTL_SECONDS = 60;
+export const PROXIMITY_VOICE_TOKEN_TTL_SECONDS = VOICE_TOKEN_MAX_TTL_SECONDS;
 /** Nearby Voice calls a rider holds at once: both riders must select each
  * other among their closest eligible peers. Each call is its own pair room. */
 export const MAX_NEARBY_VOICE_PEERS = 8;

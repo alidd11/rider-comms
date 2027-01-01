@@ -202,7 +202,7 @@ function MusicPlayer({ bridge, playbackOnly, playbackDock, onTone, onHeaderIssue
       <Text style={{ color: palette.textSecondary }}>Allow access to see what’s playing and play your library playlists.</Text>
       <Pressable accessibilityRole="button" disabled={working} accessibilityState={{ disabled: working }}
         onPress={() => void refresh(() => bridge.authorize())} style={styles.button}>
-        <Text style={{ color: palette.accent }}>Allow music controls</Text>
+        <Text style={{ color: palette.accentInk }}>Allow music controls</Text>
       </Pressable>
     </View>
   );
@@ -227,7 +227,7 @@ function MusicPlayer({ bridge, playbackOnly, playbackDock, onTone, onHeaderIssue
     <View style={styles.body}>
       <Text accessibilityLiveRegion="polite" style={{ color: palette.textSecondary }}>Music access is off. You can allow it in iPhone Settings.</Text>
       <Pressable accessibilityRole="button" disabled={working} onPress={() => void run(() => Linking.openSettings(), 'Couldn’t open iPhone Settings.')} style={actionStyle}>
-        <Text style={{ color: palette.accent }}>Open Settings</Text>
+        <Text style={{ color: palette.accentInk }}>Open Settings</Text>
       </Pressable>
       {actionError && !onHeaderIssue ? <Text accessibilityLiveRegion="polite" style={{ color: palette.textSecondary }}>{actionError}</Text> : null}
     </View>
@@ -264,8 +264,8 @@ function MusicPlayer({ bridge, playbackOnly, playbackDock, onTone, onHeaderIssue
   const libraryButton = (
     <Pressable accessibilityRole="button" accessibilityLabel="Library playlists" disabled={working} accessibilityState={{ expanded: playlists !== null, disabled: working }}
       onPress={browse} style={compact ? [styles.button, styles.control] : actionStyle}>
-      <Ionicons name="list" size={18} color={palette.accent} />
-      {!compact ? <Text style={{ color: palette.accent }}>Library playlists</Text> : null}
+      <Ionicons name="list" size={18} color={palette.accentInk} />
+      {!compact ? <Text style={{ color: palette.accentInk }}>Library playlists</Text> : null}
     </Pressable>
   );
   return (
@@ -286,8 +286,8 @@ function MusicPlayer({ bridge, playbackOnly, playbackDock, onTone, onHeaderIssue
       ) : null}
       {(!compact || playlists !== null || actionError === 'Couldn’t load your playlists.') ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Open Apple Music" disabled={working} onPress={openMusic} style={actionStyle}>
-          <Ionicons name="open-outline" size={18} color={palette.accent} />
-          <Text style={{ color: palette.accent }}>Open Apple Music</Text>
+          <Ionicons name="open-outline" size={18} color={palette.accentInk} />
+          <Text style={{ color: palette.accentInk }}>Open Apple Music</Text>
         </Pressable>
       ) : null}
       {actionError && !onHeaderIssue ? <Text accessibilityLiveRegion="polite" style={{ color: palette.textSecondary }}>{actionError}</Text> : null}

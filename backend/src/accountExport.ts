@@ -92,6 +92,16 @@ export async function exportRiderData(riderId: string, now = Date.now()): Promis
       `SELECT p.id, p.kind, p.caption, p.created_at, p.hidden_at, (SELECT count(*)::int FROM social_post_media m WHERE m.post_id = p.id) AS media_count
        FROM social_posts p WHERE p.author_id = $1 ORDER BY p.created_at`,
     ),
+    // Social relationships/actions are the rider’s own records only. Do not
+    // join to other riders’ posts, profiles or private account information.
+    socialDiscovery: await one('SELECT discoverable, joined_at, updated_at, notice_version FROM social_discovery_members WHERE rider_id = $1'),
+    socialFollowing: await many('SELECT followed_id AS rider_id FROM social_follows WHERE follower_id = $1 ORDER BY followed_id'),
+    socialPostLikes: await many('SELECT post_id FROM social_post_likes WHERE rider_id = $1 ORDER BY post_id'),
+    socialPostSaves: await many('SELECT post_id, created_at FROM social_post_saves WHERE rider_id = $1 ORDER BY created_at, post_id'),
+    // Provide owned media metadata, including unfinished uploads, without
+    // storage object keys, signed URLs, raw bytes, authentication session IDs or job leases.
+    socialMedia: await many('SELECT id, post_id, kind, width, height, duration_ms, bytes, created_at FROM social_media WHERE owner_id = $1 ORDER BY created_at, id'),
+    socialUploadSessions: await many('SELECT id, mime, total_bytes, received_bytes, expires_at, cancelled, finalized_at, finalized_media_id FROM social_upload_sessions WHERE owner_id = $1 ORDER BY expires_at, id'),
     socialPostReportsFiled: await many('SELECT post_id, reason, created_at FROM social_post_reports WHERE reporter_id = $1 ORDER BY created_at'),
     safetyReportsFiled: await many('SELECT id, reported_rider_id, reason, details, status, created_at, resolved_at FROM safety_reports WHERE reporter_id = $1 ORDER BY created_at'),
     // Reports about the rider: what and when, never who reported them or the reporter's words.
@@ -109,6 +119,9 @@ export async function exportRiderData(riderId: string, now = Date.now()): Promis
       "SELECT kind, status, created_at, updated_at FROM company_cases WHERE subject_rider_id = $1 AND kind <> 'incident' ORDER BY created_at",
     ),
     devices: await many('SELECT device_name, created_at, last_seen_at, expires_at FROM account_sessions WHERE user_id = $1 ORDER BY created_at'),
+    // Private device metadata only; verification keys, bootstrap challenges
+    // and session hashes are excluded from the self-service copy.
+    privateDeviceIdentities: await many('SELECT id, created_at, revoked_at FROM private_device_identities WHERE rider_id = $1 ORDER BY created_at, id'),
     notificationDevices: await many('SELECT kind, created_at, updated_at FROM push_subscriptions WHERE rider_id = $1 ORDER BY created_at'),
     securityHistory: await many('SELECT event, device, created_at FROM security_events WHERE rider_id = $1 ORDER BY created_at'),
     lastSeenAt: (await one('SELECT last_seen_at FROM rider_activity WHERE rider_id = $1'))?.last_seen_at ?? null,

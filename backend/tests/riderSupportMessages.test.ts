@@ -107,6 +107,7 @@ describe('fixture-only rider-facing published support messages', { skip: !proces
   it('requires fresh exact reviewed content, case version, active audience and staff assignment', async () => {
     const i = await fixture();
     assert.deepEqual(await store.publish({ ...i, confirmed: false }), { error: 'confirmation_required' });
+    assert.deepEqual(await store.publish({ ...i, sessionToken: '' }), { error: 'staff_session_required' });
     assert.deepEqual(await store.publish({ ...i, message: '<changed>' }), { error: 'reply_review_required' });
     assert.deepEqual(await store.publish({ ...i, now: i.now + 10 * 60_000 }), { error: 'reply_review_required' });
     assert.deepEqual(await store.publish({ ...i, version: i.version + 1 }), { error: 'stale_case' });
@@ -206,7 +207,7 @@ describe('fixture-only rider-facing published support messages', { skip: !proces
     const notices = createRiderSupportMessageStore(keys, { approvedCaseOrigin: 'https://case.example.invalid' })!;
     for (const invalid of ['http://case.example.invalid', 'https://user@case.example.invalid',
       'https://case.example.invalid/', 'https://case.example.invalid?redirect=elsewhere',
-      'https://case.example.invalid:8443', 'https://case.example.invalid/#fragment']) {
+      'https://case.example.invalid:8443', 'https://case.example.invalid/#fragment', 'not a URL']) {
       const blocked = createRiderSupportMessageStore(keys, { approvedCaseOrigin: invalid })!;
       assert.deepEqual(await blocked.publishForNotice(i), { error: 'notification_unavailable' });
     }
@@ -266,6 +267,17 @@ describe('fixture-only rider-facing published support messages', { skip: !proces
     await getPool().query("UPDATE support_notification_fixture_outbox SET state = 'claimed' WHERE preparation_id = $1",
       [pending.preparationId]);
     assert.equal(await nextProcess.dispatchFixtureNotice(pending.preparationId, fake), 'unavailable');
+    assert.equal(calls, 1);
+  });
+
+  it('records a thrown fixture delivery as unknown and does not retry it', async () => {
+    const notices = createRiderSupportMessageStore(keys, { approvedCaseOrigin: 'https://case.example.invalid' })!;
+    const input = await fixture();
+    assert.equal((await notices.publishForNotice(input)).state, 'published');
+    let calls = 0;
+    const fake = async () => { calls++; throw new Error('fixture provider unavailable'); };
+    assert.equal(await notices.dispatchFixtureNotice(input.preparationId, fake), 'unknown');
+    assert.equal(await notices.dispatchFixtureNotice(input.preparationId, fake), 'unavailable');
     assert.equal(calls, 1);
   });
 
@@ -519,6 +531,17 @@ describe('fixture-only rider-facing published support messages', { skip: !proces
       assert.deepEqual(await (await call(staffPath + 'reply-publish', sessionToken, command)).json(),
         { state: 'already_published' });
       assert.equal(notices.length, 1);
+      const replyStatus = await call(staffPath + 'reply-status', sessionToken);
+      assert.equal(replyStatus.status, 200);
+      assert.equal(replyStatus.headers.get('cache-control'), 'no-store');
+      const { items: statuses } = await replyStatus.json();
+      assert.equal(statuses.length, 1);
+      assert.equal(statuses[0].state, 'private_published');
+      assert.equal(statuses[0].noticeState, 'unknown');
+      assert.ok(Number.isSafeInteger(statuses[0].publishedAt));
+      assert.deepEqual(Object.keys(statuses[0]).sort(), ['finishedAt', 'id', 'noticeState', 'preparedAt', 'publishedAt', 'state']);
+      assert.doesNotMatch(JSON.stringify(statuses), /synthetic\.example|Internal title|explicitly reviewed|audience_reference|routing_fingerprint|sealed_body/);
+      assert.equal((await call(staffPath + 'reply-status', riderToken)).status, 403);
       const list = await call('/account/support/cases', riderToken);
       assert.equal(list.status, 200);
       const listed = await list.json();

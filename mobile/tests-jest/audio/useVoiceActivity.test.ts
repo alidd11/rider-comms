@@ -47,9 +47,9 @@ function fakeTrack(overrides: Partial<{ mute: jest.Mock; unmute: jest.Mock; stop
   };
 }
 
-function setParticipant(microphoneTrack: { track: ReturnType<typeof fakeTrack> } | undefined, publishTrack = jest.fn(async (): Promise<void> => undefined), getTrackPublication = jest.fn()) {
+function setParticipant(microphoneTrack: { track: ReturnType<typeof fakeTrack> } | undefined, publishTrack = jest.fn(async (): Promise<void> => undefined), getTrackPublication = jest.fn(), unpublishTrack = jest.fn(async (): Promise<void> => undefined)) {
   mockUseLocalParticipant.mockReturnValue({
-    localParticipant: { publishTrack, getTrackPublication },
+    localParticipant: { publishTrack, getTrackPublication, unpublishTrack },
     microphoneTrack,
   });
   return publishTrack;
@@ -58,10 +58,11 @@ function setParticipant(microphoneTrack: { track: ReturnType<typeof fakeTrack> }
 interface Props {
   enabled: boolean;
   onError?: (message: string) => void;
+  openMic?: boolean;
 }
 
 async function renderVoiceActivity(initialProps: Props) {
-  return renderHook((props: Props) => useVoiceActivity(props.enabled, props.onError), { initialProps });
+  return renderHook((props: Props) => useVoiceActivity(props.enabled, props.onError, undefined, props.openMic), { initialProps });
 }
 
 beforeEach(() => {
@@ -518,6 +519,30 @@ test('iPhone reports a silent published mic only while listening for speech', as
   }
 });
 
+test('open mic does not report a failed speech meter it deliberately bypasses', async () => {
+  jest.setSystemTime(Date.now() + 100_000);
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+  const report = jest.mocked(reportPrivateDiagnostic);
+  report.mockClear();
+  const track = fakeTrack();
+  setParticipant({ track });
+  try {
+    await renderHook(() => useVoiceActivity(true, undefined, 'nearby', true));
+    await act(async () => { jest.advanceTimersByTime(35_000); });
+    expect(track.unmute).toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalledWith('voice-input-unavailable', 'nearby');
+    expect(info).toHaveBeenCalledWith('Rider Comms voice check', expect.objectContaining({
+      voiceActivation: 'open-mic',
+      captureSignal: null,
+      transmitOpened: true,
+    }));
+  } finally {
+    info.mockRestore();
+    platform.restore();
+  }
+});
+
 test('iOS native speech wakes the muted microphone even when its volume meter remains zero, then fails closed', async () => {
   const oldPlatform = Platform.OS;
   Platform.OS = 'ios';
@@ -656,4 +681,97 @@ test('native speech end and transport disconnect close the bounded wake', async 
     });
     expect(track.unmute).toHaveBeenCalledTimes(2);
   } finally { Platform.OS = oldPlatform; }
+});
+
+test('explicit open mic bypasses an unavailable meter but manual mute always closes it', async () => {
+  const track = fakeTrack();
+  setParticipant({ track });
+  const { result, rerender } = await renderVoiceActivity({ enabled: true, openMic: true });
+  await act(async () => {});
+  expect(track.unmute).toHaveBeenCalledTimes(1);
+  expect(result.current).toBe(true);
+  await rerender({ enabled: false, openMic: true });
+  await act(async () => {});
+  expect(track.mute).toHaveBeenCalled();
+  expect(result.current).toBe(false);
+});
+
+test('a microphone which publishes after the voice owner unmounts is stopped', async () => {
+  let finishPublish!: () => void;
+  const track = fakeTrack();
+  mockCreateLocalAudioTrack.mockResolvedValue(track);
+  const publishTrack = jest.fn(() => new Promise<void>((resolve) => { finishPublish = resolve; }));
+  setParticipant(undefined, publishTrack);
+  const app = await renderVoiceActivity({ enabled: true });
+  expect(publishTrack).toHaveBeenCalledTimes(1);
+  await app.unmount();
+  await act(async () => { finishPublish(); });
+  expect(track.stop).toHaveBeenCalledTimes(1);
+  expect(track.unmute).not.toHaveBeenCalled();
+});
+
+test('retires the exact microphone publication if publishing completes before reconnect', async () => {
+  let finishPublish!: () => void;
+  const staleTrack = fakeTrack();
+  const freshTrack = fakeTrack();
+  mockCreateLocalAudioTrack.mockResolvedValueOnce(staleTrack).mockResolvedValueOnce(freshTrack);
+  const publishTrack = jest.fn()
+    .mockImplementationOnce(() => new Promise<void>((resolve) => { finishPublish = resolve; }))
+    .mockResolvedValue(undefined);
+  const getTrackPublication = jest.fn();
+  const unpublishTrack = jest.fn(async () => { getTrackPublication.mockReturnValue(undefined); });
+  setParticipant(undefined, publishTrack, getTrackPublication, unpublishTrack);
+  const { rerender } = await renderVoiceActivity({ enabled: true });
+  expect(publishTrack).toHaveBeenCalledTimes(1);
+
+  mockUseConnectionState.mockReturnValue(DISCONNECTED);
+  await rerender({ enabled: true });
+  await act(async () => {
+    getTrackPublication.mockReturnValue({ track: staleTrack });
+    finishPublish();
+  });
+  expect(staleTrack.stop).toHaveBeenCalledTimes(1);
+  expect(unpublishTrack).toHaveBeenCalledWith(staleTrack, false);
+  expect(staleTrack.unmute).not.toHaveBeenCalled();
+
+  mockUseConnectionState.mockReturnValue(CONNECTED);
+  await rerender({ enabled: true });
+  await act(async () => {});
+  expect(publishTrack).toHaveBeenCalledTimes(2);
+  expect(publishTrack).toHaveBeenLastCalledWith(freshTrack);
+  expect(freshTrack.mute).toHaveBeenCalled();
+  expect(freshTrack.unmute).not.toHaveBeenCalled();
+});
+
+test('retries removal of a stopped microphone on reconnect if disconnect blocked unpublish', async () => {
+  let finishPublish!: () => void;
+  const staleTrack = fakeTrack();
+  const freshTrack = fakeTrack();
+  mockCreateLocalAudioTrack.mockResolvedValueOnce(staleTrack).mockResolvedValueOnce(freshTrack);
+  const publishTrack = jest.fn()
+    .mockImplementationOnce(() => new Promise<void>((resolve) => { finishPublish = resolve; }))
+    .mockResolvedValue(undefined);
+  const getTrackPublication = jest.fn();
+  const unpublishTrack = jest.fn()
+    .mockRejectedValueOnce(new Error('transport closed'))
+    .mockImplementationOnce(async () => { getTrackPublication.mockReturnValue(undefined); });
+  setParticipant(undefined, publishTrack, getTrackPublication, unpublishTrack);
+  const { rerender } = await renderVoiceActivity({ enabled: true });
+  mockUseConnectionState.mockReturnValue(DISCONNECTED);
+  await rerender({ enabled: true });
+  await act(async () => {
+    getTrackPublication.mockReturnValue({ track: staleTrack });
+    finishPublish();
+  });
+  expect(staleTrack.stop).toHaveBeenCalledTimes(1);
+  expect(unpublishTrack).toHaveBeenCalledTimes(1);
+
+  mockUseConnectionState.mockReturnValue(CONNECTED);
+  await rerender({ enabled: true });
+  await act(async () => {});
+  expect(unpublishTrack).toHaveBeenCalledTimes(2);
+  expect(unpublishTrack).toHaveBeenLastCalledWith(staleTrack, false);
+  expect(publishTrack).toHaveBeenLastCalledWith(freshTrack);
+  expect(freshTrack.mute).toHaveBeenCalled();
+  expect(staleTrack.unmute).not.toHaveBeenCalled();
 });

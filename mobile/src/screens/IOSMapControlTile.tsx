@@ -11,7 +11,7 @@ export function iosMapTilePosition(bottom: number, side: 'left' | 'right', upper
 }
 
 function iosMapTileSurface(palette: ThemeColors): [ViewStyle, ViewStyle] {
-  return [styles.mapActionButton, { backgroundColor: palette.surfaceRaised, borderColor: palette.border }];
+  return [styles.mapActionButton, { backgroundColor: palette.surfaceRaised, borderColor: palette.border, borderWidth: 1 }];
 }
 
 type Props = Omit<PressableProps, 'children' | 'style' | 'accessibilityLabel'> & {

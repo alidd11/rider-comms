@@ -13,8 +13,12 @@ describe('isolated resumable Social HTTP API', { skip: !process.env.DATABASE_URL
   const owner = 'rider_resume_owner', other = 'rider_resume_other', unverified = 'rider_resume_unverified';
   const base = '/social/upload-sessions';
   const data = new Map<string, Buffer>();
+  let storageUnavailable = false;
   const quarantine: UploadQuarantine = {
-    async write(id, receipt, bytes) { data.set(id + ':' + receipt.offset, Buffer.from(bytes)); },
+    async write(id, receipt, bytes) {
+      if (storageUnavailable) throw Error('fixture storage unavailable');
+      data.set(id + ':' + receipt.offset, Buffer.from(bytes));
+    },
     async read(id, receipt) { return data.get(id + ':' + receipt.offset)!; },
     async purge(id) { for (const key of data.keys()) if (key.startsWith(id + ':')) data.delete(key); },
   };
@@ -130,6 +134,30 @@ describe('isolated resumable Social HTTP API', { skip: !process.env.DATABASE_URL
     assert.deepEqual(await (await authenticatedFetch(ctx, owner, path + '/complete')).json(), { state: 'failed', error: 'not_eligible' });
     assert.equal(puts.length, 1);
     assert.equal((await authenticatedFetch(ctx, owner, path, { method: 'DELETE' })).status, 204);
+  });
+
+  it('leaves upload progress unchanged and permits a retry after a transient storage failure', async () => {
+    const { id } = await start(4);
+    const path = base + '/' + id;
+    const bytes = Buffer.from([255,216,255,1]);
+    storageUnavailable = true;
+    try {
+      const response = await put(id, bytes);
+      assert.equal(response.status, 500);
+      assert.deepEqual(await response.json(), { error: 'internal_error' });
+      const stillPending = await authenticatedFetch(ctx, owner, path);
+      assert.equal(stillPending.status, 200);
+      assert.equal((await stillPending.json() as { receivedBytes: number }).receivedBytes, 0);
+    } finally {
+      storageUnavailable = false;
+    }
+    const recovered = await put(id, bytes);
+    assert.equal(recovered.status, 200);
+    assert.equal((await recovered.json() as { receivedBytes: number }).receivedBytes, 4);
+    assert.equal((await authenticatedFetch(ctx, owner, path, { method: 'DELETE' })).status, 204);
+    // Cancelled manifests deliberately retain quota until their raw bytes are purged.
+    const sweep = await sessions.sweep();
+    assert.ok(sweep.purged >= 1);
   });
 
   it('allows cancellation during a posting pause but denies further chunks and hides cancelled sessions', async () => {

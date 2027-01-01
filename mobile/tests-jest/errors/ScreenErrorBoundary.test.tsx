@@ -1,3 +1,4 @@
+import { colors } from '../../src/theme';
 import * as React from 'react';
 import { Text } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
@@ -50,6 +51,7 @@ test('Try again remounts the screen', async () => {
 
 test('Back to the map goes back when it can, and to the map when it cannot', async () => {
   await render(<Bounded />);
+  expect(screen.getByText('Back to the map')).toHaveStyle({ color: colors.accentInk });
   await fireEvent.press(screen.getByText('Back to the map'));
   expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
 

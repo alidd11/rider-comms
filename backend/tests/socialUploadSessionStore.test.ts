@@ -207,6 +207,37 @@ describe('durable Social upload manifests', { skip: !hasDatabase && 'DATABASE_UR
     assert.equal(data.size, 0);
   });
 
+  it('defers a competing cleanup while another worker holds the session row', async () => {
+    const item = await store.start(owner, 'image/jpeg', 1, now);
+    await store.append(item.id, owner, 0, Buffer.from([7]), now);
+    await store.cancel(item.id, owner);
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let purges = 0;
+    const worker = new SocialUploadSessionStore({
+      ...quarantine,
+      async purge(id) {
+        purges++;
+        enter();
+        await gate;
+        await quarantine.purge(id);
+      },
+    });
+    const first = worker.sweep(now);
+    try {
+      await entered;
+      assert.deepEqual(await store.sweep(now), { purged: 0, deferred: 1 });
+      assert.equal(data.size, 1);
+    } finally {
+      release();
+      assert.deepEqual(await first, { purged: 1, deferred: 0 });
+    }
+    assert.equal(purges, 1);
+    assert.equal(data.size, 0);
+    assert.deepEqual(await store.sweep(now), { purged: 0, deferred: 0 });
+  });
+
   it('finalizes through the shared signature, re-encoding and scanning pipeline with safe retries', async () => {
     await getPool().query('UPDATE users SET email_verified_at = now() WHERE id = $1', [owner]);
     const source = Buffer.from([255, 216, 255, 1]);

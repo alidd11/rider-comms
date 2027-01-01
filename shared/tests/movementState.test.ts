@@ -14,6 +14,16 @@ function stopped(): MovementStateTracker {
   return tracker;
 }
 describe('Nearby Voice stop evidence', () => {
+  it('reports the current state as evidence changes', () => {
+    const tracker = new MovementStateTracker();
+    assert.equal(tracker.currentState, 'unknown');
+    const stationary = stopped();
+    assert.equal(stationary.currentState, 'stationary');
+    stationary.addFix(sample(7, { speedMps: 2 }));
+    assert.equal(stationary.currentState, 'moving');
+    stationary.markUnavailable();
+    assert.equal(stationary.currentState, 'unknown');
+  });
   it('requires sustained near-zero speed and immediately revokes reporting when rolling at 6.7 mph', () => {
     const tracker = stopped();
     assert.equal(tracker.stateAt(start + 6000), 'stationary');

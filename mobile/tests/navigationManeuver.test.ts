@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { navigationManeuverKind } from '../src/navigationManeuver.ts';
+import { iphoneBannerManeuver, navigationManeuverKind } from '../src/navigationManeuver.ts';
 import { MATERIAL_NAVIGATION_PATHS } from '../src/components/materialNavigationPaths.ts';
 
 
@@ -32,6 +32,7 @@ describe('navigation maneuver visual categories', () => {
   });
 
   it('keeps ferry maneuver artwork available on native', () => {
+    assert.match(MATERIAL_NAVIGATION_PATHS.ferry, /^[Mm]/);
   });
 });
 
@@ -71,6 +72,37 @@ describe('Native Google Material Symbols Rounded assets', () => {
     for (const side of ['left', 'right'] as const) {
       const paths = [MATERIAL_NAVIGATION_PATHS[`slight-${side}`], MATERIAL_NAVIGATION_PATHS[side], MATERIAL_NAVIGATION_PATHS[`sharp-${side}`]];
       assert.equal(new Set(paths).size, paths.length);
+    }
+  });
+});
+
+describe('iPhone banner instruction cues', () => {
+  it('selects a single matching arrow for clear turn, fork and straight instructions', () => {
+    for (const [instruction, maneuver, expected] of [
+      ['At the junction, turn left onto High Street', 'turn-left', 'turn-left'],
+      ['Turn sharply right', 'turn-sharp-right', 'turn-sharp-right'],
+      ['At the fork,  keep right', 'fork-right', 'turn-slight-right'],
+      ['Bear left towards the bridge', 'fork-left', 'turn-slight-left'],
+      ['Continue straight', 'straight', 'straight'],
+      ['Turn slightly left', undefined, 'turn-slight-left'],
+    ] as const) {
+      assert.equal(iphoneBannerManeuver({ instruction, maneuver }), expected);
+    }
+  });
+
+  it('avoids misleading arrows for conflicting or compound instructions', () => {
+    for (const [instruction, maneuver] of [
+      ['Take the third exit at the roundabout', 'roundabout-right'],
+      ['Turn left and then turn right', 'turn-left'],
+      ['Turn left onto High Street', 'turn-right'],
+      ['Turn straight', 'straight'],
+      ['Continue left', 'fork-left'],
+      ['Follow the road', 'turn-left'],
+    ] as const) {
+      assert.equal(iphoneBannerManeuver({ instruction, maneuver }), undefined);
+    }
+    for (const maneuver of ['ferry', 'ferry-train', 'merge', 'arrive'] as const) {
+      assert.equal(iphoneBannerManeuver({ instruction: 'Follow the route', maneuver }), maneuver);
     }
   });
 });

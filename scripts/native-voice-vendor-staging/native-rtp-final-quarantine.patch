@@ -1,0 +1,211 @@
+--- a/audio/channel_send.cc
++++ b/audio/channel_send.cc
+@@ -524,6 +524,8 @@
+   configuration.network_link_rtcp_observer =
+       transport_controller->GetRtcpObserver();
+   configuration.audio = true;
++  configuration.strict_audio_quarantine =
++      crypto_options_.strict_audio_quarantine;
+   configuration.outgoing_transport = rtp_transport;
+ 
+   configuration.paced_sender = rtp_packet_pacer_proxy_.get();
+--- a/modules/rtp_rtcp/source/rtp_rtcp_impl2.cc
++++ b/modules/rtp_rtcp/source/rtp_rtcp_impl2.cc
+@@ -80,6 +80,7 @@
+                                        const Configuration& configuration)
+     : env_(env),
+       worker_queue_(TaskQueueBase::Current()),
++      strict_audio_quarantine_(configuration.strict_audio_quarantine),
+       rtcp_sender_(
+           env_,
+           {.audio = configuration.audio,
+@@ -297,7 +298,8 @@
+ }
+ 
+ void ModuleRtpRtcpImpl2::SetSendingMediaStatus(const bool sending) {
+-  rtp_sender_->packet_generator.SetSendingMediaStatus(sending);
++  rtp_sender_->packet_generator.SetSendingMediaStatus(
++      sending && !strict_audio_quarantine_);
+ }
+ 
+ bool ModuleRtpRtcpImpl2::SendingMedia() const {
+@@ -349,6 +351,9 @@
+ }
+ 
+ bool ModuleRtpRtcpImpl2::CanSendPacket(const RtpPacketToSend& packet) const {
++  if (strict_audio_quarantine_) {
++    return false;
++  }
+   RTC_DCHECK(rtp_sender_);
+   RTC_DCHECK_RUN_ON(&rtp_sender_->sequencing_checker);
+   if (!rtp_sender_->packet_generator.SendingMedia()) {
+@@ -376,6 +381,9 @@
+ void ModuleRtpRtcpImpl2::SendPacket(std::unique_ptr<RtpPacketToSend> packet,
+                                     const PacedPacketInfo& pacing_info) {
+   RTC_DCHECK_RUN_ON(&rtp_sender_->sequencing_checker);
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   RTC_DCHECK(CanSendPacket(*packet));
+   rtp_sender_->packet_sender.SendPacket(std::move(packet), pacing_info);
+ }
+--- a/modules/rtp_rtcp/source/rtp_rtcp_impl2.h
++++ b/modules/rtp_rtcp/source/rtp_rtcp_impl2.h
+@@ -303,6 +303,7 @@
+ 
+   const Environment env_;
+   TaskQueueBase* const worker_queue_;
++  const bool strict_audio_quarantine_;
+   RTC_NO_UNIQUE_ADDRESS SequenceChecker rtcp_thread_checker_;
+ 
+   std::unique_ptr<RtpSenderContext> rtp_sender_;
+--- a/modules/rtp_rtcp/source/rtp_rtcp_impl2_unittest.cc
++++ b/modules/rtp_rtcp/source/rtp_rtcp_impl2_unittest.cc
+@@ -246,9 +246,10 @@
+     CreateModuleImpl();
+   }
+ 
+-  void CreateModuleImpl() {
++  void CreateModuleImpl(bool strict_audio_quarantine = false) {
+     RtpRtcpInterface::Configuration config;
+-    config.audio = false;
++    config.audio = strict_audio_quarantine;
++    config.strict_audio_quarantine = strict_audio_quarantine;
+     config.outgoing_transport = &transport_;
+     config.receive_statistics = receive_statistics_.get();
+     config.rtcp_packet_type_counter_observer = this;
+@@ -1159,6 +1160,32 @@
+   EXPECT_EQ(rtx_state.sequence_number, rtx_packet.SequenceNumber() + 1);
+ }
+ 
++TEST_F(RtpRtcpImpl2Test, StrictQuarantineCannotEnableRtpOrSendDirectly) {
++  sender_.CreateModuleImpl(true);
++  sender_.impl_->SetSendingMediaStatus(true);
++  EXPECT_FALSE(sender_.impl_->SendingMedia());
++  RtpHeaderExtensionMap extensions;
++  auto packet = std::make_unique<RtpPacketToSend>(&extensions);
++  packet->SetSsrc(sender_.impl_->SSRC());
++  packet->set_packet_type(RtpPacketMediaType::kAudio);
++  EXPECT_FALSE(sender_.impl_->CanSendPacket(*packet));
++  EXPECT_FALSE(sender_.impl_->TrySendPacket(
++      std::make_unique<RtpPacketToSend>(*packet), PacedPacketInfo()));
++  sender_.impl_->SendPacket(std::move(packet), PacedPacketInfo());
++
++  // A caller reaching the ordinary generator can bypass CanSendPacket.
++  // Its non-paced egress still must not transmit a byte.
++  sender_.impl_->RtpSender()->SetSendingMediaStatus(true);
++  auto direct = sender_.impl_->RtpSender()->AllocatePacket();
++  direct->set_packet_type(RtpPacketMediaType::kAudio);
++  direct->SetPayloadSize(4);
++  std::vector<std::unique_ptr<RtpPacketToSend>> packets;
++  packets.push_back(std::move(direct));
++  sender_.impl_->RtpSender()->EnqueuePackets(std::move(packets));
++  time_controller_.AdvanceTime(TimeDelta::Zero());
++  EXPECT_EQ(sender_.RtpSent(), 0);
++}
++
+ TEST_F(RtpRtcpImpl2Test, CanSendPacketReturnTrueForMediaPacketIfSendingMedia) {
+   RtpHeaderExtensionMap extensions;
+   RtpPacketToSend packet(&extensions);
+--- a/modules/rtp_rtcp/source/rtp_rtcp_interface.h
++++ b/modules/rtp_rtcp/source/rtp_rtcp_interface.h
+@@ -137,6 +137,10 @@
+ 
+     // Enables send packet batching from the egress RTP sender.
+     bool enable_send_packet_batching = false;
++
++    // Native opt-in: immutable closed RTP egress; no opening authority.
++    // RTCP control traffic is not media and is unaffected.
++    bool strict_audio_quarantine = false;
+   };
+ 
+   // Stats for RTCP sender reports (SR) for a specific SSRC.
+--- a/modules/rtp_rtcp/source/rtp_sender_egress.cc
++++ b/modules/rtp_rtcp/source/rtp_sender_egress.cc
+@@ -116,6 +116,7 @@
+       packet_history_(packet_history),
+       transport_(config.outgoing_transport),
+       is_audio_(config.audio),
++      strict_audio_quarantine_(config.strict_audio_quarantine),
+       need_rtp_packet_infos_(config.need_rtp_packet_infos),
+       fec_generator_(config.fec_generator),
+       send_packet_observer_(config.send_packet_observer),
+@@ -149,6 +150,9 @@
+ void RtpSenderEgress::SendPacket(std::unique_ptr<RtpPacketToSend> packet,
+                                  const PacedPacketInfo& pacing_info) {
+   RTC_DCHECK_RUN_ON(worker_queue_);
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   RTC_DCHECK(packet);
+ 
+   if (packet->Ssrc() == ssrc_ &&
+@@ -270,6 +274,9 @@
+ void RtpSenderEgress::CompleteSendPacket(const Packet& compound_packet,
+                                          bool last_in_batch) {
+   RTC_DCHECK_RUN_ON(worker_queue_);
++  if (strict_audio_quarantine_) {
++    return;
++  }
+   auto& [packet, pacing_info, now] = compound_packet;
+   RTC_CHECK(packet);
+ 
+@@ -448,6 +455,9 @@
+                                           const PacketOptions& options,
+                                           const PacedPacketInfo& pacing_info) {
+   RTC_DCHECK_RUN_ON(worker_queue_);
++  if (strict_audio_quarantine_) {
++    return false;
++  }
+   if (transport_ == nullptr || !transport_->SendRtp(packet, options)) {
+     RTC_LOG(LS_WARNING) << "Transport failed to send packet.";
+     return false;
+--- a/modules/rtp_rtcp/source/rtp_sender_egress.h
++++ b/modules/rtp_rtcp/source/rtp_sender_egress.h
+@@ -134,6 +134,7 @@
+   RtpPacketHistory* const packet_history_ RTC_GUARDED_BY(worker_queue_);
+   Transport* const transport_;
+   const bool is_audio_;
++  const bool strict_audio_quarantine_;
+   const bool need_rtp_packet_infos_;
+   VideoFecGenerator* const fec_generator_ RTC_GUARDED_BY(worker_queue_);
+   std::optional<uint16_t> last_sent_seq_ RTC_GUARDED_BY(worker_queue_);
+--- a/modules/rtp_rtcp/source/rtp_sender_egress_unittest.cc
++++ b/modules/rtp_rtcp/source/rtp_sender_egress_unittest.cc
+@@ -189,6 +189,36 @@
+   uint16_t sequence_number_;
+ };
+ 
++TEST_F(RtpSenderEgressTest, StrictQuarantineDropsAtEgressBeforeHistory) {
++  auto config = DefaultConfig();
++  config.audio = true;
++  config.strict_audio_quarantine = true;
++  config.enable_send_packet_batching = true;
++  auto sender =
++      std::make_unique<RtpSenderEgress>(env_, config, &packet_history_);
++  packet_history_.SetStorePacketsStatus(
++      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
++  EXPECT_CALL(transport_, SentRtp(_)).Times(0);
++  EXPECT_CALL(send_packet_observer_, OnSendPacket(_, _, _)).Times(0);
++  for (auto type : {RtpPacketMediaType::kAudio,
++                    RtpPacketMediaType::kVideo,
++                    RtpPacketMediaType::kRetransmission,
++                    RtpPacketMediaType::kPadding,
++                    RtpPacketMediaType::kForwardErrorCorrection}) {
++    auto packet = BuildRtpPacket();
++    packet->set_packet_type(type);
++    packet->set_allow_retransmission(true);
++    const auto sequence_number = packet->SequenceNumber();
++    sender->SendPacket(std::move(packet), PacedPacketInfo());
++    EXPECT_FALSE(packet_history_.GetPacketState(sequence_number));
++  }
++  // A missing packet type is untrusted as well. Don't run ordinary asserts.
++  auto unknown = std::make_unique<RtpPacketToSend>(&header_extensions_);
++  sender->SendPacket(std::move(unknown), PacedPacketInfo());
++  sender->OnBatchComplete();
++  EXPECT_FALSE(transport_.last_packet().has_value());
++}
++
+ TEST_F(RtpSenderEgressTest, SendsPacketsOneByOneWhenNotBatching) {
+   std::unique_ptr<RtpSenderEgress> sender = CreateRtpSenderEgress();
+   EXPECT_CALL(transport_,

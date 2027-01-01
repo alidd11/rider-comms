@@ -29,7 +29,7 @@ async function renderMovementSafety(track = true) {
   return renderHook(() => {
     const value = useMovementSafety();
     const { setNearbyMotionTracking } = value;
-    React.useEffect(() => { if (track) setNearbyMotionTracking(true); }, [track, setNearbyMotionTracking]);
+    React.useEffect(() => { if (track) setNearbyMotionTracking(true); }, [setNearbyMotionTracking]);
     return value;
   }, {
     wrapper: ({ children }) => <MovementSafetyProvider>{children}</MovementSafetyProvider>,
@@ -291,4 +291,19 @@ test('iPhone can check location access without starting a separate motion watch'
   await waitFor(() => expect(result.current.locationAccess).toBe('granted'));
   expect(mockWatchPositionAsync).not.toHaveBeenCalled();
   expect(result.current.movementState).toBe('unknown');
+});
+
+test('stopped reporting is denied without a provider or fresh stationary evidence', async () => {
+  const outside = await renderHook(() => useMovementSafety());
+  expect(outside.result.current.canReportWhileStopped()).toBe(false);
+  const { result } = await renderMovementSafety();
+  await waitFor(() => expect(mockWatchPositionAsync).toHaveBeenCalled());
+  expect(result.current.canReportWhileStopped()).toBe(false);
+  const onPosition = mockWatchPositionAsync.mock.calls[0]![1] as (position: unknown) => void;
+  for (let second = 0; second <= 6; second += 1) {
+    await act(async () => onPosition(fix(51.5, -0.1, 1000 + second * 1000, 0)));
+  }
+  expect(result.current.canReportWhileStopped()).toBe(true);
+  await act(async () => onPosition(fix(51.5, -0.1, 8000, 5)));
+  expect(result.current.canReportWhileStopped()).toBe(false);
 });

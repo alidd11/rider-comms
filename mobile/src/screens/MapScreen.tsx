@@ -7,8 +7,7 @@
 //
 // Public map and private ride hosting share this one mounted screen. The
 // bottom Map and Ride tabs switch the route's segment parameter rather than
-// mounting a second map instance, which keeps map billing/state predictable
-// and matches the PWA's tab-owned interaction model.
+// mounting a second map instance, which keeps map billing/state predictable.
 import * as React from 'react';
 import { ROAD_REPORT_HINT, ROAD_REPORT_LABEL, RoadHazardIcon } from '../components/RoadHazardIcon';
 import { AccessibilityInfo, ActivityIndicator, BackHandler, Platform, View, Text, Pressable, Alert, Linking, Share, StyleSheet, useColorScheme, useWindowDimensions } from 'react-native';
@@ -102,8 +101,7 @@ const FOCUSED_REGION_DELTA = 0.025;
 type Segment = 'public' | 'host';
 
 /** The route line, as Google Maps draws it: the chosen way wide blue on a
- * darker edge, other ways grey, traffic orange and red (PWA: ROUTE_LINE in
- * 17-navigation.js). */
+ * darker edge, other ways grey, traffic orange and red. */
 const ROUTE_LINE = {
   chosen: { fill: '#1A73E8', casing: '#0B4FB3', width: 9, casingWidth: 13 },
   other: { fill: '#A9B4BA', casing: '#7F8C93', width: 7, casingWidth: 10 },
@@ -145,7 +143,7 @@ export function MapScreen(): React.JSX.Element {
   const announcement = useAnnouncement(React.useCallback(() => client.getCurrentAnnouncement(), [client]));
   const { muted: voiceMuted, toggleMuted: toggleVoiceMuted, voiceConnected } = useVoiceMute();
   const [rideBarHeight, setRideBarHeight] = React.useState(0);
-  // The Where to drawer (PWA: #mapDrawer) and its resting height.
+  // The Where to drawer and its resting height.
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const drawerSearchRef = React.useRef<PlaceSearchHandle>(null);
   const [drawerPeek, setDrawerPeek] = React.useState(0);
@@ -1006,8 +1004,7 @@ export function MapScreen(): React.JSX.Element {
   // The drawer steps aside during guidance or while a place/hazard card is open.
   const friendsAttention = incomingRequests.length + unreadMessageCount;
   // The route preview's hazards: the whole of each way, not only the 40
-  // miles round the rider that the map's reports cover (PWA:
-  // loadRoutePreviewHazards).
+  // miles round the rider that the map's reports cover.
   const routeHazardReports = useRoutePreviewHazards(client, routePreview?.routes);
   const previewHazards = React.useMemo(() => {
     const byId = new Map<string, HazardReport>();
@@ -1503,7 +1500,7 @@ export function MapScreen(): React.JSX.Element {
             accessibilityState={{ busy: browseRecentre.pending, disabled: browseRecentre.pending }}
             disabled={browseRecentre.pending}
           >
-            {browseRecentre.pending ? <ActivityIndicator size="small" color={colors.accent} /> : <Ionicons name="navigate" size={22} color={colors.accent} />}
+            {browseRecentre.pending ? <ActivityIndicator size="small" color={colors.accentInk} /> : <Ionicons name="navigate" size={22} color={colors.accentInk} />}
             {inlineMapWarnings ? <MapControlGlow tone={recentreGlow} night={mapNoticeNight} testID="map-centre-glow" /> : null}
           </Pressable>
         </View>
@@ -1842,11 +1839,11 @@ export function MapScreen(): React.JSX.Element {
       {/* Faded, not unmounted, while the drawer is open: the ride bar holds
           the group voice connection. */}
       <View
-        style={showIosGroupTile ? StyleSheet.absoluteFill : [styles.rideBarSlot, segment === 'public' && styles.rideBarSlotFloating, { paddingBottom: bottomInset + spacing.sm }, drawerVisible && drawerOpen && styles.rideBarHidden]}
-        pointerEvents={drawerVisible && drawerOpen ? 'none' : 'box-none'}
+        style={showIosGroupTile ? StyleSheet.absoluteFill : [styles.rideBarSlot, segment === 'public' && styles.rideBarSlotFloating, { paddingBottom: bottomInset + spacing.sm }, segment === 'public' && drawerVisible && drawerOpen && styles.rideBarHidden]}
+        pointerEvents={segment === 'public' && drawerVisible && drawerOpen ? 'none' : 'box-none'}
         onLayout={showIosGroupTile ? undefined : (event) => setRideBarHeight(event.nativeEvent.layout.height)}
       >
-        <RideBar controlsVisible={!activeRoute && !showIosGroupTile} rideDetailsVisible={segment === 'host'}
+        <RideBar controlsVisible={segment === 'host' || (!activeRoute && !showIosGroupTile)} rideDetailsVisible={segment === 'host'}
           mapVoiceTile={showIosGroupTile ? iosMapTilePosition(iosRailBottom, 'left', true, insets.left) : undefined} />
       </View>
       <ProximityVoice
@@ -1871,7 +1868,7 @@ export function MapScreen(): React.JSX.Element {
             accessibilityRole="text"
             accessibilityLabel={`${ridersInZone.length} ${ridersInZone.length === 1 ? 'rider' : 'riders'} nearby. Exact locations are private.`}
           >
-            <MaterialCommunityIcons name="account-multiple" size={16} color={colors.accent} />
+            <MaterialCommunityIcons name="account-multiple" size={16} color={colors.accentInk} />
             <Text style={styles.nearbyCountText}>
               {ridersInZone.length} {ridersInZone.length === 1 ? 'rider' : 'riders'} nearby · exact locations private
             </Text>

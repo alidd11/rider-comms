@@ -1,0 +1,169 @@
+--- a/modules/pacing/task_queue_paced_sender.cc
++++ b/modules/pacing/task_queue_paced_sender.cc
+@@ -142,6 +142,41 @@
+   }));
+ }
+ 
++
++TaskQueuePacedSender::ExecutedPurgeReceipt::ExecutedPurgeReceipt(
++    uint64_t retirement_id,
++    std::vector<uint32_t> ssrcs)
++    : retirement_id_(retirement_id), ssrcs_(std::move(ssrcs)) {}
++
++bool TaskQueuePacedSender::PostPurgeWithReceipt(
++    uint64_t retirement_id,
++    std::vector<uint32_t> ssrcs,
++    std::function<void(ExecutedPurgeReceipt)> completed) {
++  if (!retirement_id || ssrcs.empty() || ssrcs.size() > 3 || !completed) {
++    return false;
++  }
++  std::sort(ssrcs.begin(), ssrcs.end());
++  if (ssrcs.front() == 0 ||
++      std::adjacent_find(ssrcs.begin(), ssrcs.end()) != ssrcs.end()) {
++    return false;
++  }
++  task_queue_->PostTask(SafeTask(
++      safety_.flag(), [this, retirement_id, ssrcs = std::move(ssrcs),
++                       completed = std::move(completed)]() mutable {
++        RTC_DCHECK_RUN_ON(task_queue_);
++        if (is_shutdown_) {
++          return;
++        }
++        for (uint32_t ssrc : ssrcs) {
++          pacing_controller_.RemovePacketsForSsrc(ssrc);
++        }
++        MaybeProcessPackets(Timestamp::MinusInfinity());
++        // No access to the pacer after invoking external completion.
++        completed(ExecutedPurgeReceipt(retirement_id, std::move(ssrcs)));
++      }));
++  return true;
++}
++
+ void TaskQueuePacedSender::SetAccountForAudioPackets(bool account_for_audio) {
+   RTC_DCHECK_RUN_ON(task_queue_);
+   pacing_controller_.SetAccountForAudioPackets(account_for_audio);
+--- a/modules/pacing/task_queue_paced_sender.h
++++ b/modules/pacing/task_queue_paced_sender.h
+@@ -14,6 +14,7 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
++#include <functional>
+ #include <memory>
+ #include <optional>
+ #include <vector>
+@@ -72,6 +73,37 @@
+   // Remove any pending packets matching this SSRC from the packet queue.
+   void RemovePacketsForSsrc(uint32_t ssrc) override;
+ 
++  // Receipt of one executed pacer purge, NOT a transport retirement or
++  // authorization. The caller must separately fence producers, history,
++  // final egress and render; packets enqueued later are not covered.
++  class ExecutedPurgeReceipt {
++   public:
++    ExecutedPurgeReceipt(const ExecutedPurgeReceipt&) = delete;
++    ExecutedPurgeReceipt& operator=(const ExecutedPurgeReceipt&) = delete;
++    ExecutedPurgeReceipt(ExecutedPurgeReceipt&&) = default;
++    ExecutedPurgeReceipt& operator=(ExecutedPurgeReceipt&&) = delete;
++    uint64_t retirement_id() const { return retirement_id_; }
++    const std::vector<uint32_t>& ssrcs() const { return ssrcs_; }
++
++   private:
++    friend class TaskQueuePacedSender;
++    ExecutedPurgeReceipt(uint64_t retirement_id,
++                         std::vector<uint32_t> ssrcs);
++    const uint64_t retirement_id_;
++    std::vector<uint32_t> ssrcs_;
++  };
++
++  // Accepted means scheduled, not completed. Completion is delivered on
++  // the pacer queue after removal; cancellation/destruction emits no receipt.
++  // IDs are opaque caller correlations, not grants. Accept one to three
++  // distinct nonzero SSRCs (media, RTX, FEC), sorted for canonical receipt.
++  // Callback must post to its owner and must not synchronously wait for it.
++  bool PostPurgeWithReceipt(
++      uint64_t retirement_id,
++      std::vector<uint32_t> ssrcs,
++      std::function<void(ExecutedPurgeReceipt)> completed);
++
++
+   // Methods implementing RtpPacketPacer.
+ 
+   void CreateProbeClusters(
+--- a/modules/pacing/task_queue_paced_sender_unittest.cc
++++ b/modules/pacing/task_queue_paced_sender_unittest.cc
+@@ -662,6 +662,74 @@
+   time_controller.AdvanceTime(kPacketsPacedTime + TimeDelta::Millis(1));
+ }
+ 
++
++TEST(TaskQueuePacedSenderTest, PurgeReceiptExecutesOnQueueAndOnlyPurgesSet) {
++  GlobalSimulatedTimeController time_controller(Timestamp::Millis(1234));
++  NiceMock<MockPacketRouter> packet_router;
++  FieldTrials trials = CreateTestFieldTrials();
++  TaskQueuePacedSender pacer(time_controller.GetClock(), &packet_router, trials,
++                             PacingController::kMinSleepTime,
++                             TaskQueuePacedSender::kNoPacketHoldback);
++  pacer.SetConfig(PacerConfig::Create(
++      time_controller.GetClock()->CurrentTime(),
++      DataRate::BytesPerSec(kDefaultPacketSize * 10), DataRate::Zero()));
++  pacer.EnsureStarted();
++  pacer.Pause();
++  EXPECT_CALL(packet_router, SendPacket).Times(0);
++  pacer.EnqueuePackets(GeneratePackets(RtpPacketMediaType::kAudio, 2));
++  pacer.EnqueuePackets(
++      GeneratePackets(RtpPacketMediaType::kRetransmission, 2));
++  pacer.EnqueuePackets(GeneratePackets(RtpPacketMediaType::kVideo, 1));
++  time_controller.AdvanceTime(TimeDelta::Zero());
++  int receipts = 0;
++  EXPECT_TRUE(pacer.PostPurgeWithReceipt(
++      207, {kVideoRtxSsrc, kAudioSsrc},
++      [&](TaskQueuePacedSender::ExecutedPurgeReceipt receipt) {
++        EXPECT_EQ(receipt.retirement_id(), 207u);
++        EXPECT_EQ(receipt.ssrcs(),
++                  (std::vector<uint32_t>{kAudioSsrc, kVideoRtxSsrc}));
++        ++receipts;
++      }));
++  EXPECT_EQ(receipts, 0);
++  time_controller.AdvanceTime(TimeDelta::Zero());
++  EXPECT_EQ(receipts, 1);
++  ::testing::Mock::VerifyAndClearExpectations(&packet_router);
++  EXPECT_CALL(packet_router, SendPacket)
++      .WillOnce([](std::unique_ptr<RtpPacketToSend> packet,
++                   const PacedPacketInfo&) {
++        EXPECT_EQ(packet->Ssrc(), kVideoSsrc);
++      });
++  pacer.Resume();
++  time_controller.AdvanceTime(TimeDelta::Millis(100));
++  EXPECT_EQ(receipts, 1);
++}
++
++TEST(TaskQueuePacedSenderTest, PurgeReceiptRejectsInvalidAndDestroyedRequest) {
++  GlobalSimulatedTimeController time_controller(Timestamp::Millis(1234));
++  NiceMock<MockPacketRouter> packet_router;
++  FieldTrials trials = CreateTestFieldTrials();
++  int receipts = 0;
++  auto completed = [&](TaskQueuePacedSender::ExecutedPurgeReceipt) {
++    ++receipts;
++  };
++  {
++    TaskQueuePacedSender pacer(time_controller.GetClock(), &packet_router,
++                               trials, PacingController::kMinSleepTime,
++                               TaskQueuePacedSender::kNoPacketHoldback);
++    EXPECT_FALSE(pacer.PostPurgeWithReceipt(0, {kAudioSsrc}, completed));
++    EXPECT_FALSE(pacer.PostPurgeWithReceipt(1, {}, completed));
++    EXPECT_FALSE(pacer.PostPurgeWithReceipt(1, {0}, completed));
++    EXPECT_FALSE(pacer.PostPurgeWithReceipt(
++        1, {kAudioSsrc, kAudioSsrc}, completed));
++    EXPECT_FALSE(pacer.PostPurgeWithReceipt(1, {1, 2, 3, 4}, completed));
++    EXPECT_FALSE(pacer.PostPurgeWithReceipt(1, {kAudioSsrc}, {}));
++    EXPECT_TRUE(pacer.PostPurgeWithReceipt(2, {kAudioSsrc}, completed));
++    EXPECT_EQ(receipts, 0);
++  }
++  time_controller.AdvanceTime(TimeDelta::Zero());
++  EXPECT_EQ(receipts, 0);
++}
++
+ TEST(TaskQueuePacedSenderTest, PostedPacketsNotSendFromRemovePacketsForSsrc) {
+   static constexpr Timestamp kStartTime = Timestamp::Millis(1234);
+   GlobalSimulatedTimeController time_controller(kStartTime);

@@ -17,6 +17,37 @@ test.each(['shared', 'dismissed', 'rejected'] as const)('native share sheet can 
   else expect(alert).not.toHaveBeenCalled();
 });
 
+test.each(['shared', 'dismissed', 'rejected'] as const)('a pending %s native Share sheet owns presentation across Friends surfaces', async (outcome) => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  let finish!: (result: Awaited<ReturnType<typeof Share.share>>) => void;
+  let fail!: (error: Error) => void;
+  const nativePresentation = new Promise<Awaited<ReturnType<typeof Share.share>>>((resolve, reject) => { finish = resolve; fail = reject; });
+  const result = { action: outcome === 'dismissed' ? Share.dismissedAction : Share.sharedAction, activityType: undefined };
+  const native = jest.spyOn(Share, 'share').mockReturnValueOnce(nativePresentation).mockResolvedValue(result);
+
+  // Self-ID, friend-profile and list More actions use this same entry point.
+  // A second tap or a new card opening cannot present another native sheet
+  // while the first one still owns the presentation.
+  const first = shareRiderId('Synthetic First', 'synthetic-first');
+  const duplicate = shareRiderId('Synthetic First', 'synthetic-first');
+  const competing = shareRiderId('Synthetic Second', 'synthetic-second');
+  try {
+    expect(native).toHaveBeenCalledTimes(1);
+    expect(native).toHaveBeenCalledWith({ message: 'Synthetic First on Rider Comms: synthetic-first' });
+  } finally {
+    if (outcome === 'rejected') fail(new Error('fixture native share rejection'));
+    else finish(result);
+    await Promise.allSettled([first, duplicate, competing]);
+  }
+
+  expect(alert).toHaveBeenCalledTimes(outcome === 'rejected' ? 1 : 0);
+  // A later deliberate press must use its current input, never previously
+  // captured account/profile identity.
+  await shareRiderId('Synthetic Later', 'synthetic-later');
+  expect(native).toHaveBeenCalledTimes(2);
+  expect(native).toHaveBeenLastCalledWith({ message: 'Synthetic Later on Rider Comms: synthetic-later' });
+});
+
 describe.each([false, true])('sharing currently %s', (sharing) => {
   test.each(['success', 'refused', 'rejected'] as const)('location sharing change %s settles safely', async (outcome) => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);

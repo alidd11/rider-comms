@@ -42,6 +42,14 @@ describe('DirectionsCache', () => {
     assert.equal(cache.get(origin, destination, 60_000), null);
   });
 
+  it('physically purges expired entries without another lookup', async () => {
+    const cache = new DirectionsCache(10);
+    cache.set(origin, destination, route);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Observe the retained entry count before making a lookup.
+    assert.equal((cache as unknown as { entries: Map<string, unknown> }).entries.size, 0);
+  });
+
   it('evicts the oldest entry once at capacity', () => {
     const cache = new DirectionsCache(60_000, 2);
     cache.set({ lat: 1, lon: 1 }, { lat: 1, lon: 1 }, route, 0);
@@ -108,5 +116,51 @@ describe('wrapDirectionsProviderWithCache', () => {
     await assert.rejects(wrapped(origin, destination));
     await assert.rejects(wrapped(origin, destination));
     assert.equal(calls, 2);
+  });
+});
+
+describe('ordered itinerary cache identity', () => {
+  const firstStop = { lat: 51.501234, lon: -0.104321 };
+  const secondStop = { lat: 51.503456, lon: -0.106789 };
+  const nearStop = { lat: firstStop.lat + 0.000001, lon: firstStop.lon };
+
+  it('keeps direct, one-stop, ordered stops, and nearby but distinct explicit stops separate', () => {
+    const cache = new DirectionsCache();
+    const stopped = { ...route, distanceMeters: 1500 };
+    cache.set(origin, destination, route, 0);
+    cache.set(origin, destination, stopped, 0, { waypoints: [firstStop, secondStop] });
+    assert.deepEqual(cache.get(origin, destination, 1), route);
+    assert.deepEqual(cache.get(origin, destination, 1, { waypoints: [firstStop, secondStop] }), stopped);
+    assert.equal(cache.get(origin, destination, 1, { waypoints: [secondStop, firstStop] }), null);
+    assert.equal(cache.get(origin, destination, 1, { waypoints: [nearStop, secondStop] }), null);
+    assert.equal(cache.get(origin, destination, 1, { via: firstStop }), null);
+    assert.equal(cache.get(origin, destination, 1, { waypoints: [firstStop] }), null);
+    cache.set(origin, destination, stopped, 2, { via: firstStop });
+    assert.deepEqual(cache.get(origin, destination, 3, { waypoints: [firstStop] }), stopped);
+    assert.equal(cache.get(origin, destination, 3, { waypoints: [firstStop], tolls: true }), null);
+    assert.equal(cache.get(origin, destination, 3, { waypoints: [firstStop], ferries: true }), null);
+  });
+
+  it('coalesces identical ordered itineraries while isolating in-flight direct and reversed requests', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let calls = 0;
+    const wrapped = wrapDirectionsProviderWithCache(async (_origin, _destination, avoid) => {
+      calls += 1;
+      const distanceMeters = avoid?.waypoints?.[0]?.lat === firstStop.lat ? 1500
+        : avoid?.waypoints?.[0]?.lat === secondStop.lat ? 2000 : 1200;
+      await gate;
+      return { ...route, distanceMeters };
+    }, new DirectionsCache());
+    const direct = wrapped(origin, destination);
+    const ordered = wrapped(origin, destination, { waypoints: [firstStop, secondStop] });
+    const duplicate = wrapped(origin, destination, { waypoints: [firstStop, secondStop] });
+    const reversed = wrapped(origin, destination, { waypoints: [secondStop, firstStop] });
+    assert.equal(calls, 3);
+    release();
+    const results = await Promise.all([direct, ordered, duplicate, reversed]);
+    assert.deepEqual(results.map(result => result.distanceMeters), [1200, 1500, 1500, 2000]);
+    assert.equal((await wrapped(origin, destination, { waypoints: [secondStop, firstStop] })).distanceMeters, 2000);
+    assert.equal(calls, 3);
   });
 });

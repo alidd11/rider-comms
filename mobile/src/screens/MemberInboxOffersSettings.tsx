@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/client';
-import { colors, MIN_TOUCH_TARGET, pressedFeedback, spacing, type } from '../theme';
+import { colors, spacing, type } from '../theme';
 import { SettingsGroup, SwitchRow } from './SettingsListUi';
+import { RiderStatusBanner } from '../components/RiderStatusBanner';
 
 export function MemberInboxOffersSettings(): React.JSX.Element | null {
   const { riderId, client } = useAuth();
@@ -21,6 +22,7 @@ function OfferPreference({ client }: { client: ReturnType<typeof useAuth>['clien
     const current = {};
     operation.current = current;
     setBusy(true);
+    if (next === undefined) setOffersEnabled(null);
     setError(null);
     try {
       const preference = await (next === undefined ? client.getMemberInbox() : client.setMemberInboxOffers(next));
@@ -47,18 +49,19 @@ function OfferPreference({ client }: { client: ReturnType<typeof useAuth>['clien
   }, [saveOrLoad]);
 
   return (
-    <SettingsGroup title="Inbox" note="Offers only appear in your inbox. You’ll still get service updates when offers are off.">
+    <SettingsGroup title="Inbox preferences" note="Offers only appear in your inbox, not as push alerts. You’ll still get service updates when offers are off.">
       {offersEnabled !== null ? (
-        <SwitchRow first title="Show offers" value={offersEnabled} busy={busy} disabled={busy} onValueChange={(value) => void saveOrLoad(value)} />
+        <>
+          <SwitchRow first title="Show offers" value={offersEnabled} busy={busy} disabled={busy} onValueChange={(value) => void saveOrLoad(value)} />
+          {busy ? <Text accessibilityLiveRegion="polite" style={styles.message}>Saving inbox preference…</Text> : null}
+        </>
       ) : error ? (
         <View style={styles.row}>
-          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.message}>{error}</Text>
-          <Pressable accessibilityRole="button" onPress={() => void saveOrLoad()} style={({ pressed }) => [styles.retry, pressed && pressedFeedback]}>
-            <Text style={styles.retryLabel}>Retry inbox preference</Text>
-          </Pressable>
+          <RiderStatusBanner tone="error" message={error}
+            action={{ label: 'Retry inbox preference', text: 'Retry', onPress: () => void saveOrLoad() }} />
         </View>
       ) : (
-        <ActivityIndicator accessibilityLabel="Loading inbox preference" color={colors.accent} style={styles.row} />
+        <ActivityIndicator accessibilityLabel="Loading inbox preference" color={colors.accentInk} style={styles.row} />
       )}
     </SettingsGroup>
   );
@@ -66,7 +69,5 @@ function OfferPreference({ client }: { client: ReturnType<typeof useAuth>['clien
 
 const styles = StyleSheet.create({
   row: { padding: spacing.md },
-  message: { ...type.body, color: colors.textPrimary },
-  retry: { justifyContent: 'center', alignSelf: 'flex-start', minHeight: MIN_TOUCH_TARGET },
-  retryLabel: { ...type.button, color: colors.accentInk },
+  message: { ...type.caption, color: colors.textSecondary, paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
 });

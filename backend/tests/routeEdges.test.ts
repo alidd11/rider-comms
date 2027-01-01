@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { authenticatedFetch, clearSharedTestState, postJson, startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
 import { resetDbForTests } from '../src/db.ts';
+import { RideStore } from '../src/rideStore.ts';
 
 // Account, recovery and housekeeping endpoints plus the server's own failure
 // handling: LiveKit revocation errors and a throwing request logger.
@@ -118,8 +119,24 @@ describe('route edge cases', { skip: !hasDatabase && 'DATABASE_URL not set' }, (
     assert.equal((await postJson(ctx, 'edge-host', '/blocks', { riderId: 'edge-member' })).status, 200);
 
     const events = errors.mock.calls.map((call) => JSON.parse(String(call.arguments[0])) as { event: string; message: string });
-    assert.ok(events.some((entry) => entry.event === 'ride_voice_revocation_failed' && entry.message === 'livekit unreachable'));
-    assert.ok(events.some((entry) => entry.event === 'proximity_voice_revocation_failed' && entry.message === 'livekit timeout'));
+    assert.ok(events.some((entry) => entry.event === 'ride_voice_revocation_failed' && entry.message === 'Operation failed'));
+    assert.ok(events.some((entry) => entry.event === 'proximity_voice_revocation_failed' && entry.message === 'Unexpected failure'));
+  });
+
+  it('reports a generic failure when a ride cannot be created and keeps health available', async (t) => {
+    const rides = new RideStore(Date.now, true);
+    const failure = t.mock.method(rides, 'createRide', async () => { throw Error('fixture database unavailable'); });
+    const isolated = startTestServer({ rideStore: rides });
+    await isolated.ready;
+    try {
+      const result = await postJson(isolated, 'edge-create-unavailable', '/rides', {});
+      assert.equal(result.status, 500);
+      assert.deepEqual(await result.json(), { error: 'internal_error' });
+      assert.equal(failure.mock.callCount(), 1);
+      assert.equal((await fetch(isolated.baseUrl() + '/health')).status, 200);
+    } finally {
+      await isolated.close();
+    }
   });
 
   it('still answers when the request logger throws', async (t) => {

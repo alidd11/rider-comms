@@ -1,3 +1,4 @@
+import { V2_RIDER_ID } from '../src/riderId.ts';
 import assert from 'node:assert/strict';
 import { createSecretKey, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
@@ -21,8 +22,10 @@ test('Apple account, confirmation, revocation and retry with the real Postgres m
   let riderId: string | undefined;
   try {
     assert.deepEqual(await store.complete(grant), { error: 'signup_required' });
+    assert.deepEqual(await store.complete(grant, { ...signup, username: '?' }), { error: 'invalid_username' });
     const first = await store.complete(grant, signup);
     assert.ok('riderId' in first);
+    assert.match(first.riderId, V2_RIDER_ID);
     riderId = first.riderId;
     const returning = await store.complete({ ...grant, verifiedEmail: null });
     assert.ok('riderId' in returning);
@@ -39,17 +42,31 @@ test('Apple account, confirmation, revocation and retry with the real Postgres m
     assert.equal(await store.confirmSensitiveAction(grant, scope), true);
     assert.equal(await store.recentlyConfirmed(scope, 10_000), true);
     assert.equal(await store.recentlyConfirmed({ ...scope, sessionId: 'bad-fixture' }, 10_000), false);
+    const relayMessage = createAppleLifecycle(withTransaction, {
+      async notification() { return { id: 'fixture-relay', subject: grant.subject, type: 'email-disabled', occurredAt: Date.now() }; },
+    }, clientId);
+    await relayMessage.consume('signed-fixture');
+    assert.equal((await pool.query('SELECT relay_enabled FROM apple_account_identities WHERE client_id=$1 AND subject=$2', [clientId, grant.subject])).rows[0].relay_enabled, false);
+    assert.equal(await store.sessionMethod(scope), 'apple');
+    // Freeze the provider event timestamp. Recomputing a synthetic
+    // "old" authorization from wall clock after DB work can accidentally
+    // place it after revocation when the test runner is under load.
+    const revokedAt = Date.now() + 50;
     const lifecycle = createAppleLifecycle(withTransaction, {
-      async notification() { return { id: 'fixture-event', subject: grant.subject, type: 'consent-revoked', occurredAt: Date.now() + 50 }; },
+      async notification() { return { id: 'fixture-event', subject: grant.subject, type: 'consent-revoked', occurredAt: revokedAt }; },
     }, clientId);
     await lifecycle.consume('signed-fixture');
     await lifecycle.consume('signed-fixture');
     assert.equal(await store.sessionMethod(scope), null);
+    assert.deepEqual(await store.complete(grant, undefined, revokedAt - 1), { error: 'account_suspended' });
+    assert.deepEqual(await store.complete(grant, undefined, revokedAt), { error: 'account_suspended' });
     assert.deepEqual(await store.complete({ ...grant, subject: 'different' }, { ...signup, username: 'other_' + tag }), { error: 'email_conflict' });
     await withTransaction(async (db) => {
       await queueAppleRevocation(db, riderId!);
       await db.query('DELETE FROM users WHERE id=$1', [riderId]);
     });
+    assert.equal((await pool.query(`SELECT 1 FROM issued_v2_rider_id_digests WHERE digest=sha256(convert_to($1, 'UTF8'))`, [riderId])).rowCount, 1);
+    await assert.rejects(pool.query('INSERT INTO users(id,username,password_hash) VALUES($1,$2,$3)', [riderId, 'reused_' + tag, '!']), (error: unknown) => (error as { code?: string }).code === '23505');
     const now = Date.now() + 100;
     assert.equal(await runAppleRevocation(pool, { async revoke() { throw new Error('fixture provider offline'); } }, clientId, key, now), 'retry');
     assert.equal(await runAppleRevocation(pool, { async revoke() {} }, clientId, key, now + 10), 'idle');

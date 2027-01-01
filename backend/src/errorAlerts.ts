@@ -86,7 +86,10 @@ export class ErrorAlerter {
 
   private async send(samples: AlertEntry[], counts: Map<AlertKind, number>): Promise<void> {
     try {
-      const recipients = await this.options.recipients();
+      // Configured ALERT_EMAIL may list an address more than once. Dedup
+      // exact trimmed entries per batch only; preserve distinct case/aliases
+      // and never change the recipient set or delivery/retry policy elsewhere.
+      const recipients = [...new Set((await this.options.recipients()).map(address => address.trim()))];
       if (recipients.length === 0) {
         log('warn', 'error_alert_skipped', { reason: 'no_recipients' });
         return;

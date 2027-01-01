@@ -137,3 +137,31 @@ test('cancellation during preparation never sends media', async () => {
   }, undefined, createPublishAttempt(), { signal: controller.signal }), /cancelled/);
   assert.equal(uploads, 0);
 });
+
+test('switching account while preparing old media prevents any upload and releases the prepared file', async () => {
+  let current = true, uploads = 0, releases = 0;
+  const client = {
+    uploadSocialMedia: async () => { uploads++; return { id: 'wrong-account-upload' } as never; },
+    createSocialPost: async () => { throw Error('Unexpected publish'); },
+  };
+  await assert.rejects(publishDraft(client, draft('Post', [photo('old')]), async () => {
+    current = false;
+    return { body: new Blob(['private-old-media']), type: 'image/jpeg', release: async () => { releases++; } };
+  }, undefined, createPublishAttempt(), { isCurrent: () => current }), /account session changed/);
+  assert.equal(uploads, 0);
+  assert.equal(releases, 1);
+});
+
+test('changing session after a previous upload prevents another account receiving final publication', async () => {
+  let current = true, posts = 0;
+  const attempt = createPublishAttempt();
+  const client = {
+    uploadSocialMedia: async () => { current = false; return { id: 'old-account-upload' } as never; },
+    createSocialPost: async () => { posts++; return {} as never; },
+  };
+  await assert.rejects(publishDraft(client, draft('Post', [photo('old')]), async () => ({
+    body: new Blob(['private-media']), type: 'image/jpeg',
+  }), undefined, attempt, { isCurrent: () => current }), /account session changed/);
+  assert.equal(posts, 0);
+  assert.equal(attempt.uploaded.size, 0);
+});

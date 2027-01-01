@@ -7,6 +7,7 @@ import { colors, MIN_TOUCH_TARGET, spacing, type, pressedFeedback } from '../the
 
 type ScreenHeaderProps = {
   title: string;
+  titleTestID?: string;
   action?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   /** Shows a back chevron before the title (screens pushed on the stack). */
@@ -35,7 +36,7 @@ export function HeaderGlyphButton({ action, label, size, androidSize, style, ...
 }
 
 /** Shared hierarchy for every non-map root screen. */
-export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go back', backTestID }: ScreenHeaderProps): React.JSX.Element {
+export function ScreenHeader({ title, titleTestID, action, style, onBack, backLabel = 'Go back', backTestID }: ScreenHeaderProps): React.JSX.Element {
   const ios = Platform.OS === 'ios';
   return (
     <View style={[styles.header, ios && styles.iosHeader, style]}>
@@ -44,7 +45,7 @@ export function ScreenHeader({ title, action, style, onBack, backLabel = 'Go bac
           hitSlop={ios ? undefined : 8} size={24} androidSize={26} style={[styles.back, ios && styles.iosBack]} />
       ) : null}
       <View style={styles.copy}>
-        <Text numberOfLines={ios ? undefined : 1} style={[styles.title, ios && type.title]} accessibilityRole="header">{title}</Text>
+        <Text testID={titleTestID} numberOfLines={ios ? undefined : 1} style={[styles.title, ios && type.title]} accessibilityRole="header">{title}</Text>
       </View>
       {action ? <View style={styles.action}>{action}</View> : null}
     </View>

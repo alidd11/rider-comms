@@ -163,6 +163,51 @@ it('ignores a delayed press from an iPhone tour page after that page has changed
   expect(onDone).not.toHaveBeenCalled();
 });
 
+it('ignores queued Open map presses after Back and after revisiting the final iPhone page', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const onDone = jest.fn();
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <OnboardingScreen onDone={onDone} />
+    </SafeAreaProvider>,
+  );
+  for (const id of ['onboarding-get-started', 'onboarding-map-next', 'onboarding-ride-next']) {
+    await fireEvent.press(screen.getByTestId(id));
+  }
+  // Model a press already accepted by the control and queued before React
+  // retires it: capture the owner callback rather than the host wrapper
+  // (which itself may discard late events when unmounted).
+  function capturedPress(action: ReturnType<typeof screen.getByRole>): () => void {
+    let fiber = action.unstable_fiber;
+    while (fiber) {
+      const handler = fiber.memoizedProps?.onPress;
+      if (typeof handler === 'function') return handler;
+      if (typeof fiber.return?.type === 'string') break;
+      fiber = fiber.return;
+    }
+    throw new Error('Could not capture onboarding action');
+  }
+  const queuedOpenMap = capturedPress(screen.getByRole('button', { name: 'Open map' }));
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByRole('header', { name: 'Group rides and voice' })).toBeTruthy();
+  await act(async () => { queuedOpenMap(); });
+  expect(onDone).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)).toBeNull();
+
+  await fireEvent.press(screen.getByTestId('onboarding-ride-next'));
+  expect(screen.getByRole('header', { name: 'Your location' })).toBeTruthy();
+  await act(async () => { queuedOpenMap(); });
+  expect(onDone).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)).toBeNull();
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Open map' }));
+  expect(onDone).toHaveBeenCalledTimes(1);
+  expect(await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)).toBe('true');
+  expect(askPermission).not.toHaveBeenCalled();
+  expect(readPermission).not.toHaveBeenCalled();
+});
+
 it('keeps iPhone actions outside the scrolling copy and lets riders revisit each page', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   const onDone = jest.fn();

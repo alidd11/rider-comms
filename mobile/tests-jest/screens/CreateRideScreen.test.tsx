@@ -1,3 +1,4 @@
+import { colors } from '../../src/theme';
 import * as React from 'react';
 import { Alert, AppState, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
@@ -108,6 +109,7 @@ test('rechecks an exhausted allowance without POST or microphone access and keep
   expect(mockCreateRide).not.toHaveBeenCalled();
   expect(mockPreflight).not.toHaveBeenCalled();
   expect(await screen.findByText(/2 of 2 rides left/)).toBeTruthy();
+  expect(screen.getByText('Back to Join a ride')).toHaveStyle({ color: colors.accentInk });
   await fireEvent.press(screen.getByRole('button', { name: 'Back to Join a ride' }));
   expect(goBack).toHaveBeenCalledTimes(1);
 });

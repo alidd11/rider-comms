@@ -27,15 +27,13 @@ describe('native AudioEngine chat-source aggregation', () => {
     assert.equal(engine.getIncomingChatPlaybackGain(), 1);
   });
 
-  it('keeps the legacy chat setter isolated from named room sources', () => {
+  it('clearing a named ride source cannot clear an independent nearby source', () => {
     const engine = new AudioEngine();
-
-    engine.setChatActive(true);
+    engine.setChatSourceActive('proximity:a', true);
     engine.setChatSourceActive('ride:abc', true);
-    engine.setChatActive(false);
-    assert.equal(engine.getGains().chat, 1);
-
     engine.clearChatSource('ride:abc');
+    assert.equal(engine.getGains().chat, 1);
+    engine.clearChatSource('proximity:a');
     assert.equal(engine.getGains().chat, 0);
   });
 
@@ -55,15 +53,14 @@ describe('native AudioEngine chat-source aggregation', () => {
   });
 });
 
-describe('AudioEngine music state', () => {
-  it('recomputes gains only when music starts or stops', () => {
+describe('AudioEngine does not claim to control OS music volume', () => {
+  it('leaves the unused music bus at zero while directions and chat change', () => {
     const engine = new AudioEngine();
-    const before = engine.getGains();
-    engine.setMusicPlaying(true);
-    const playing = engine.getGains();
-    engine.setMusicPlaying(true);
-    assert.deepEqual(engine.getGains(), playing);
-    engine.setMusicPlaying(false);
-    assert.deepEqual(engine.getGains(), before);
+    engine.setChatSourceActive('ride:abc', true);
+    engine.setNavPromptActive(true);
+    assert.deepEqual(engine.getGains(), { nav: 1, chat: 0.3, music: 0 });
+    engine.clearChatSource('ride:abc');
+    engine.setNavPromptActive(false);
+    assert.deepEqual(engine.getGains(), { nav: 0, chat: 0, music: 0 });
   });
 });

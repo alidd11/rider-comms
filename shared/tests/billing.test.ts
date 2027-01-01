@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_FALLBACK_PRICES, SUBSCRIPTION_PRODUCT_IDS, compareTiers, higherTier, tierForProductId } from '../src/billing.ts';
+import { APPLE_ANNUAL_PRODUCT_IDS, SUBSCRIPTION_FALLBACK_PRICES, SUBSCRIPTION_PRODUCT_IDS, compareTiers, higherTier, rideHostingBenefit, tierForProductId } from '../src/billing.ts';
 
 describe('subscription plans', () => {
   it('maps store product IDs to tiers and nothing else', () => {
@@ -15,6 +15,12 @@ describe('subscription plans', () => {
     assert.equal(tierForProductId(APPLE_ANNUAL_PRODUCT_IDS.premium_plus, 'apple'), 'premium_plus');
     assert.equal(tierForProductId(APPLE_ANNUAL_PRODUCT_IDS.premium, 'google'), null);
     assert.equal(tierForProductId('unknown_annual', 'apple'), null);
+  });
+
+  it('describes the monthly group ride hosting benefit for every plan', () => {
+    assert.equal(rideHostingBenefit('free'), 'Host 2 group rides per month');
+    assert.equal(rideHostingBenefit('premium'), 'Host 10 group rides per month');
+    assert.equal(rideHostingBenefit('premium_plus'), 'Unlimited group ride hosting');
   });
 
   it('orders tiers Free < Premium < Premium+', () => {

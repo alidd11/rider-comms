@@ -638,3 +638,24 @@ test('an old account refresh cannot repopulate Friends after the current account
   await act(async () => { completeOld({ friends: [friend('previous')], nextCursor: null }); await oldRefresh; });
   expect(result.current.friends).toEqual([friend('current')]);
 });
+
+test('denied or cyclic conversation pages clear the prior private inbox snapshot', async () => {
+  const { getSocialEvents } = deferredSocialEvents();
+  const summary = { friend: friend('peer'), lastMessage: { id: 'm1', fromRiderId: 'peer', toRiderId: ME, text: 'Private preview', createdAt: 1 }, unreadCount: 1 };
+  const getConversations = jest.fn(async () => ({ conversations: [summary], nextCursor: null as string | null }));
+  const client = baseClient({ getSocialEvents, getConversations, getUnreadMessageCount: jest.fn(async () => ({ unreadCount: 1 })) });
+  const { result } = await renderFriends(client);
+  await waitFor(() => expect(result.current.conversations).toEqual([summary]));
+  getConversations.mockRejectedValueOnce(new ApiError(403, { error: 'message_scope_mismatch' }));
+  await act(async () => { await expect(result.current.refreshMessages()).rejects.toBeInstanceOf(ApiError); });
+  expect(result.current.conversations).toEqual([]);
+  expect(result.current.unreadMessageCount).toBe(0);
+  await act(async () => { await result.current.refreshMessages(); });
+  expect(result.current.conversations).toEqual([summary]);
+  getConversations.mockResolvedValueOnce({ conversations: [summary], nextCursor: 'a' })
+    .mockResolvedValueOnce({ conversations: [summary], nextCursor: 'b' })
+    .mockResolvedValueOnce({ conversations: [summary], nextCursor: 'a' });
+  await act(async () => { await expect(result.current.refreshMessages()).rejects.toBeInstanceOf(ApiError); });
+  expect(result.current.conversations).toEqual([]);
+  expect(result.current.unreadMessageCount).toBe(0);
+});

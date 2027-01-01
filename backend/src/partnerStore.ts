@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { ensureMigrated, getPool, withTransaction } from './db.ts';
 import { roleCan } from './staffRoles.ts';
@@ -72,6 +72,29 @@ export function parsePartnerApplication(body: Record<string, unknown>): PartnerA
   return { kind: body.kind, businessName, contactName, contactEmail, website, country, category, description };
 }
 
+const PARTNER_REQUEST_FIELDS = ['kind', 'businessName', 'contactName', 'contactEmail',
+  'website', 'country', 'category', 'description', 'company', 'acceptTerms'] as const;
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export interface PartnerSubmissionIdentity { requestId: string; payloadDigest: Buffer }
+
+/** Optional for old clients. A new client's random request ID is bound to
+ * every original application field, not only the cleaned database fields.
+ * Object-key ordering is immaterial; field presence and exact values are not. */
+export function parsePartnerSubmissionIdentity(body: Record<string, unknown>):
+  PartnerSubmissionIdentity | null | { error: 'invalid_request_id' | 'invalid_partner_request' } {
+  if (!Object.hasOwn(body, 'requestId')) return null;
+  if (typeof body.requestId !== 'string' || !REQUEST_ID.test(body.requestId)) return { error: 'invalid_request_id' };
+  if (Object.keys(body).some(key => key !== 'requestId' && !(PARTNER_REQUEST_FIELDS as readonly string[]).includes(key)))
+    return { error: 'invalid_partner_request' };
+  if (body.acceptTerms !== true ||
+      PARTNER_REQUEST_FIELDS.some(field => field !== 'acceptTerms' && Object.hasOwn(body, field) && typeof body[field] !== 'string'))
+    return { error: 'invalid_partner_request' };
+  // Presence markers distinguish absent optional fields from a supplied empty value.
+  const canonical = PARTNER_REQUEST_FIELDS.map(field => [field, Object.hasOwn(body, field), body[field]]);
+  const payloadDigest = createHash('sha256').update(JSON.stringify(canonical)).digest();
+  return { requestId: body.requestId.toLowerCase(), payloadDigest };
+}
+
 type Row = {
   id: string; reference: string; kind: PartnerKind; business_name: string; contact_name: string;
   contact_email: string; website: string | null; country: string; category: string; description: string;
@@ -118,21 +141,40 @@ export type PartnerMutation =
     | 'checklist_incomplete' | 'assigned_to_other' | 'invalid_assignee' };
 
 export class PartnerStore {
-  async submit(input: PartnerApplicationInput, now = Date.now()): Promise<{ reference: string }> {
+  async submit(input: PartnerApplicationInput, now = Date.now(), identity: PartnerSubmissionIdentity | null = null):
+    Promise<{ reference: string } | { error: 'submission_request_conflict' }> {
     await ensureMigrated();
     return withTransaction(async (client) => {
       const id = randomUUID();
       const reference = newReference();
-      await client.query(
+      const inserted = await client.query<{ reference: string }>(
         `INSERT INTO partner_applications (id, reference, kind, business_name, contact_name, contact_email,
-           website, country, category, description, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
+           website, country, category, description, created_at, updated_at, submission_request_id, submission_payload_digest)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13)
+         ON CONFLICT (submission_request_id) DO NOTHING RETURNING reference`,
         [id, reference, input.kind, input.businessName, input.contactName, input.contactEmail,
-          input.website, input.country, input.category, input.description, now],
+          input.website, input.country, input.category, input.description, now,
+          identity?.requestId ?? null, identity?.payloadDigest ?? null],
       );
+      if (!inserted.rows[0]) {
+        if (!identity) throw new Error('Partner submission could not be recorded');
+        // The unique constraint serialises simultaneous uses of the same key.
+        // A subsequent READ COMMITTED statement sees the committed winner:
+        // replay only an identical digest; never return another payload's receipt.
+        const existing = await client.query<{ reference: string; submission_payload_digest: Buffer }>(
+          `SELECT reference, submission_payload_digest FROM partner_applications
+           WHERE submission_request_id = $1 FOR KEY SHARE`,
+          [identity.requestId],
+        );
+        const row = existing.rows[0];
+        if (!row || !row.submission_payload_digest.equals(identity.payloadDigest))
+          return { error: 'submission_request_conflict' };
+        return { reference: row.reference };
+      }
+      // The application identity/result and the single audit event commit together.
       await appendEvent(client, id, null, 'submitted', 'Application submitted through the public form', null, 'submitted', now);
-      return { reference };
-    });
+      return { reference: inserted.rows[0].reference };
+    }, 'BEGIN ISOLATION LEVEL READ COMMITTED');
   }
 
   async summary() {

@@ -1,3 +1,4 @@
+import { newRiderId } from './riderId.ts';
 import { riderDecisionsEnabled } from './decisionNoticeStore.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
@@ -159,7 +160,7 @@ export function createAppleAccountStore(transaction: Transaction, clientId: stri
             if (!username) return { error: 'signup_required' };
             const email = grant.verifiedEmail;
             if (!email || email.length > 254 || !EMAIL.test(email)) return { error: 'email_required' };
-            const id = 'rider_' + randomBytes(8).toString('hex');
+            const id = newRiderId();
             await db.query(
               `INSERT INTO users (id,username,email,password_hash,password_algorithm,email_verified_at,terms_version,terms_accepted_at)
                VALUES ($1,$2,$3,'!','scrypt-v2',now(),$4,now())`, [id, username, email, TERMS_VERSION],

@@ -35,6 +35,20 @@ describe('push notification devices and triggers', { skip: !hasDatabase && 'DATA
     assert.equal(again.publicKey, first.publicKey);
   });
 
+  it('a transient VAPID storage error can be retried on the same store', async (test) => {
+    const pool = getPool();
+    const original = pool.query.bind(pool);
+    const fault = test.mock.method(pool, 'query', (...args: unknown[]) => {
+      if (String(args[0]).includes('INSERT INTO server_keys')) throw new Error('fixture storage unavailable');
+      return (original as (...a: unknown[]) => unknown)(...args);
+    });
+    const push = new PushStore();
+    try { await assert.rejects(push.getVapidKeys(), /fixture storage unavailable/); }
+    finally { fault.mock.restore(); }
+    const keys = await push.getVapidKeys();
+    assert.equal(Buffer.from(keys.publicKey, 'base64url').length, 65);
+  });
+
   it('registers browser and phone devices, rejecting anything that is not a push service', async () => {
     ctx.authStore.createTestSession('push-a');
     const put = (body: unknown) => authenticatedFetch(ctx, 'push-a', '/push/subscriptions', { method: 'PUT', body: JSON.stringify(body) });
@@ -43,6 +57,9 @@ describe('push notification devices and triggers', { skip: !hasDatabase && 'DATA
     assert.equal((await put({ kind: 'web', endpoint: 'https://169.254.169.254/latest', keys: { p256dh: P256DH, auth: AUTH } })).status, 400);
     assert.equal((await put({ kind: 'web', endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { p256dh: 'short', auth: AUTH } })).status, 400);
     assert.equal((await put({ kind: 'expo', token: 'not-a-token' })).status, 400);
+    const unsupported = await put({ kind: 'unsupported' });
+    assert.equal(unsupported.status, 400);
+    assert.deepEqual(await unsupported.json(), { error: 'kind must be web or expo' });
     const devices = await new PushStore().listForRider('push-a');
     assert.deepEqual(devices.map((device) => device.kind).sort(), ['expo', 'web']);
 
@@ -93,7 +110,7 @@ describe('push notification devices and triggers', { skip: !hasDatabase && 'DATA
     assert.deepEqual(sent[2], {
       riderId: 'push-jo',
       event: 'message',
-      content: { title: 'Sam', body: 'See you at the café?', route: '#chat:push-sam', tag: 'chat-push-sam' },
+      content: { title: 'New message', body: 'Open Rider Comms to read your message.', route: '#chat:push-sam', tag: 'chat-push-sam' },
     });
   });
 
@@ -162,12 +179,26 @@ describe('push devices follow the sign-in that registered them', { skip: !hasDat
     assert.deepEqual(await store.listForRider(owner.riderId), []);
   });
 
+  it('preserves a replacement registration against late delete and provider receipt', async () => {
+    const rider = await signIn('push_stale');
+    const address = 'ExponentPushToken[stalephone1]';
+    assert.equal(await device(rider.riderId, rider.first, address), true);
+    const original = await store.listForRider(rider.riderId);
+    assert.equal(await device(rider.riderId, rider.second, address), true);
+    await store.remove(rider.riderId, address, sessionTokenHash(rider.first));
+    await store.removeAddresses([address], original);
+    assert.deepEqual((await store.listForRider(rider.riderId)).map((d) => d.address), [address]);
+    await store.remove(rider.riderId, address, sessionTokenHash(rider.second));
+    assert.deepEqual(await store.listForRider(rider.riderId), []);
+  });
+
   it('drops devices whose session expired, and keeps ones registered before sessions were recorded', async () => {
     const rider = await signIn('push_expiry');
     await device(rider.riderId, rider.first, 'ExponentPushToken[expiredphone]');
     await store.upsert({ riderId: rider.riderId, kind: 'expo', address: 'ExponentPushToken[legacyphone1]', p256dh: null, auth: null });
     await getPool().query(`UPDATE account_sessions SET expires_at = now() - interval '1 minute' WHERE token_hash = $1`, [sessionTokenHash(rider.first)]);
     await auth.cleanupExpiredRecords();
+    assert.equal(await device(rider.riderId, rider.first, 'ExponentPushToken[expiredphone]'), false);
     assert.deepEqual((await store.listForRider(rider.riderId)).map((d) => d.address), ['ExponentPushToken[legacyphone1]']);
   });
 });

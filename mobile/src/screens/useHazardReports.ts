@@ -1,7 +1,7 @@
 import type { BeginMapActionIssue } from './mapActionIssue';
 import * as React from 'react';
 import { AccessibilityInfo, Alert, Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { riderPrivateCache } from '../security/privateCache';
 import type { HazardReport, HazardType } from '@rider-comms/shared';
 import { ApiError } from '../api/client';
 import type { RiderCommsClient } from '../api/client';
@@ -20,8 +20,8 @@ export const QUEUED_REPORT_MAX_AGE_MS = 30 * 60_000;
 
 interface QueuedReport { hazardType: HazardType; lat: number; lon: number; queuedAt: number }
 
-/** Waiting reports are kept on the device per rider (PWA: the same key in
- * localStorage), so closing the app doesn't lose them, and a report is
+/** Waiting reports are kept on the device per rider,
+ * so closing the app doesn't lose them, and a report is
  * never sent from a different account after a sign-out. */
 export function queuedReportsStorageKey(riderId: string): string {
   return `riderComms.queuedHazardReports.${riderId}`;
@@ -46,7 +46,7 @@ export function parseQueuedReports(raw: string | null): QueuedReport[] {
   }
 }
 
-/** Shown on the map while reports wait for signal (PWA: the same toast). */
+/** Shown on the map while reports wait for signal. */
 export function queuedReportsText(count: number): string {
   return count === 1 ? 'Road report waiting to send.' : `${count} road reports waiting to send.`;
 }
@@ -76,7 +76,7 @@ export interface HazardReports {
   closeReportSheet: () => void;
   handleReport: (hazardType: HazardType) => Promise<void>;
   handleVote: (hazardId: string, direction: 'confirm' | 'deny') => Promise<void>;
-  /** Confirms the rider's own report on its card (PWA: the report toast). */
+  /** Confirms the rider's own report on its card. */
   reportNotice: { hazardId: string; text: string } | null;
   /** Reports made with no signal, still waiting to be sent. */
   queuedReportCount: number;
@@ -116,29 +116,21 @@ export function useHazardReports(
   const [queuedReports, setQueuedReports] = React.useState<QueuedReport[]>([]);
   const queuedReportsRef = React.useRef(queuedReports);
   queuedReportsRef.current = queuedReports;
-  // The saved queue is read once per rider before anything is written back,
-  // so an empty queue at start-up never wipes reports saved last time.
-  const [queueLoadedFor, setQueueLoadedFor] = React.useState<string | null>(null);
+  // Hydrate only committed encrypted queue records. Never rewrite a failed read as empty.
+  const queueRevision = React.useRef(0);
+  const queueLeaseRef = React.useRef<ReturnType<typeof riderPrivateCache.lease>>(null);
   React.useEffect(() => {
     setQueuedReports([]);
-    setQueueLoadedFor(null);
     if (!riderId) return;
     let cancelled = false;
-    AsyncStorage.getItem(queuedReportsStorageKey(riderId))
-      .then((raw) => {
-        if (cancelled) return;
-        const saved = parseQueuedReports(raw);
-        setQueuedReports((current) => [...saved, ...current]);
-      })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setQueueLoadedFor(riderId); });
-    return () => { cancelled = true; };
+    const revision = ++queueRevision.current;
+    const lease = riderPrivateCache.lease(riderId);
+    queueLeaseRef.current = lease;
+    riderPrivateCache.read(lease, queuedReportsStorageKey(riderId))
+      .then(raw => { if (!cancelled && queueRevision.current === revision) setQueuedReports(parseQueuedReports(raw)); })
+      .catch(() => {});
+    return () => { cancelled = true; if (queueLeaseRef.current === lease) queueLeaseRef.current = null; };
   }, [riderId]);
-  React.useEffect(() => {
-    if (!riderId || queueLoadedFor !== riderId) return;
-    const key = queuedReportsStorageKey(riderId);
-    (queuedReports.length ? AsyncStorage.setItem(key, JSON.stringify(queuedReports)) : AsyncStorage.removeItem(key)).catch(() => {});
-  }, [queuedReports, queueLoadedFor, riderId]);
   const announceRef = React.useRef(announce);
   announceRef.current = announce;
 
@@ -204,6 +196,7 @@ export function useHazardReports(
     pendingHazardReportLocation.current = null;
     setReportSheetOpen(false);
     if (!reportLocation) return;
+    const lease = queueLeaseRef.current;
     const publishIssue = Platform.OS === 'ios' ? beginActionIssue?.('hazard-report') : undefined;
     const label = HAZARD_TYPE_META[hazardType].label;
     try {
@@ -222,8 +215,29 @@ export function useHazardReports(
       if (canRetryReport(error)) {
         // Keep a temporary failure queued rather than interrupting the rider
         // or showing a success that the server has not acknowledged.
-        setQueuedReports((current) => [...current, { hazardType, lat: reportLocation.lat, lon: reportLocation.lon, queuedAt: Date.now() }]);
-        announceRef.current(`Your ${label.toLowerCase()} report is waiting to send. We’ll try again shortly.`);
+        if (!riderId || !lease) {
+          const message = 'Couldn’t save that road report offline. Try again when connected.';
+          if (publishIssue) publishIssue({ tone: 'error', message });
+          else Alert.alert('Couldn’t report hazard', message);
+          return;
+        }
+        try {
+          const pending = { hazardType, lat: reportLocation.lat, lon: reportLocation.lon, queuedAt: Date.now() };
+          const raw = await riderPrivateCache.update(lease, queuedReportsStorageKey(riderId), previous => {
+            const current = parseQueuedReports(previous);
+            if (current.length >= 20) throw new Error('Private cache unavailable');
+            return JSON.stringify([...current, pending]);
+          });
+          if (queueLeaseRef.current !== lease) return;
+          queueRevision.current++;
+          setQueuedReports(parseQueuedReports(raw));
+          announceRef.current(`Your ${label.toLowerCase()} report is waiting to send. We’ll try again shortly.`);
+        } catch {
+          if (queueLeaseRef.current !== lease) return;
+          const message = 'Couldn’t save that road report offline. Try again when connected.';
+          if (publishIssue) publishIssue({ tone: 'error', message });
+          else Alert.alert('Couldn’t report hazard', message);
+        }
         return;
       }
       const code = apiErrorCode(error);
@@ -233,13 +247,17 @@ export function useHazardReports(
       if (publishIssue) publishIssue({ tone: verifyEmail ? 'warning' : 'error', message });
       else Alert.alert(verifyEmail ? 'Verify your email' : 'Couldn’t report hazard', message);
     }
-  }, [beginActionIssue, client]);
+  }, [beginActionIssue, client, riderId]);
 
   // Retry reports made with no signal. Each is sent once; one that the
   // server turns down, or that has waited too long, is dropped.
   const hasQueuedReports = queuedReports.length > 0;
   React.useEffect(() => {
-    if (!hasQueuedReports) return;
+    if (!hasQueuedReports || !riderId) return;
+    const lease = queueLeaseRef.current;
+    if (!lease) return;
+    let cancelled = false;
+    const currentLease = () => !cancelled && queueLeaseRef.current === lease && riderPrivateCache.lease(riderId) === lease;
     let sending = false;
     const interval = setInterval(() => {
       if (sending) return;
@@ -247,29 +265,41 @@ export function useHazardReports(
       void (async () => {
         try {
           for (const report of queuedReportsRef.current) {
+            if (!currentLease()) return;
             const label = HAZARD_TYPE_META[report.hazardType].label;
             if (Date.now() - report.queuedAt > QUEUED_REPORT_MAX_AGE_MS) {
               announceRef.current(`Couldn’t send your earlier ${label.toLowerCase()} report before it expired.`);
             } else {
               try {
                 const created = await client.createHazard(report.hazardType, report.lat, report.lon);
+                if (!currentLease()) return;
                 appliedHazardVersion.current = ++hazardVersion.current;
                 setHazards((current) => [created, ...current.filter((hazard) => hazard.id !== created.id)]);
                 announceRef.current(`${label} report sent.`);
               } catch (error) {
-                if (canRetryReport(error)) break;
+                if (!currentLease() || canRetryReport(error)) break;
                 announceRef.current(`Couldn’t send your earlier ${label.toLowerCase()} report. It wasn’t accepted.`);
               }
             }
-            setQueuedReports((current) => current.filter((entry) => entry !== report));
+            try {
+              const raw = await riderPrivateCache.update(lease, queuedReportsStorageKey(riderId), previous => {
+                const current = parseQueuedReports(previous);
+                const index = current.findIndex(entry => entry.queuedAt === report.queuedAt && entry.hazardType === report.hazardType && entry.lat === report.lat && entry.lon === report.lon);
+                if (index >= 0) current.splice(index, 1);
+                return current.length ? JSON.stringify(current) : null;
+              });
+              if (!currentLease()) return;
+              queueRevision.current++;
+              setQueuedReports(parseQueuedReports(raw));
+            } catch { break; }
           }
         } finally {
           sending = false;
         }
       })();
     }, QUEUED_REPORT_RETRY_MS);
-    return () => clearInterval(interval);
-  }, [client, hasQueuedReports]);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [client, hasQueuedReports, riderId]);
 
   const handleVote = React.useCallback(async (hazardId: string, direction: 'confirm' | 'deny'): Promise<void> => {
     const publishIssue = Platform.OS === 'ios' ? beginActionIssue?.('hazard-vote') : undefined;

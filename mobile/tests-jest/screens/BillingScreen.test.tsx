@@ -1,8 +1,8 @@
 import * as React from 'react';
-import { AppState, Dimensions, Linking, StyleSheet } from 'react-native';
+import { AppState, Dimensions, Linking, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import type { NativeBillingStatus } from '../../src/api/client';
-import { BillingProvider } from '../../src/billing/BillingContext';
+import { BillingProvider, useBilling } from '../../src/billing/BillingContext';
 import type { StoreAdapter, StoreError, StoreProduct, StorePurchase } from '../../src/billing/subscriptionFlow';
 import { BillingScreen } from '../../src/screens/BillingScreen';
 import { LEGAL_LINKS } from '../../src/legalLinks';
@@ -27,8 +27,9 @@ const PREMIUM: NativeBillingStatus = {
 };
 
 let mockClient: { getBilling: jest.Mock; verifyPurchase: jest.Mock };
+let mockRiderId = 'me';
 jest.mock('../../src/auth/AuthContext', () => ({
-  useAuth: () => ({ riderId: 'me', client: mockClient }),
+  useAuth: () => ({ riderId: mockRiderId, client: mockClient }),
 }));
 
 function fakeStore(overrides: Partial<StoreAdapter> = {}) {
@@ -66,6 +67,7 @@ async function renderScreen(store: StoreAdapter, goBack: () => void = jest.fn())
 }
 
 beforeEach(() => {
+  mockRiderId = 'me';
   mockBottomInset = 0;
   mockRefreshProfile.mockClear();
   mockClient = { getBilling: jest.fn(async () => FREE), verifyPurchase: jest.fn(async () => PREMIUM) };
@@ -106,11 +108,13 @@ describe('BillingScreen', () => {
       const card = within(cards[index]!);
       expect(card.getByRole('header', { name })).toBeTruthy();
       expect(card.getByText(/^Up to .* mi of Nearby Voice$/)).toBeTruthy();
-      for (const benefit of ['Up to 20 riders per ride, including the host', ['Host 2 group rides per month', 'Host 10 group rides per month', 'Unlimited group ride hosting'][index]!]) {
+      for (const benefit of ['Up to 20 riders per ride, including the host', ['Host 2 group rides per month', 'Check hosting allowance on Host a ride', 'Unlimited group ride hosting'][index]!]) {
         expect(card.getByText(benefit, { exact: true })).toBeTruthy();
       }
     }
     expect(screen.getByTestId('billing-common-benefits')).toHaveTextContent(/navigation and road alerts.*without using a hosting slot/);
+    expect(screen.queryByText('Host 10 group rides per month')).toBeNull();
+    expect(screen.getByTestId('billing-common-benefits')).toHaveTextContent(/Check your current hosting allowance on Host a ride/);
   });
 
   it('keeps the compact iOS Plans page still when it fits and scrollable for overflow', async () => {
@@ -141,11 +145,14 @@ describe('BillingScreen', () => {
     const annual = await screen.findByRole('button', { name: 'Annual' });
     expect(screen.getByRole('button', { name: 'Monthly', selected: true })).toBeTruthy();
     expect(screen.queryByText('£29.99 / year')).toBeNull();
+    expect(within(screen.getByTestId('billing-plan-premium')).getByText('Check hosting allowance on Host a ride')).toBeTruthy();
     expect(store.purchase).not.toHaveBeenCalled();
     await fireEvent.press(annual);
     expect(screen.getByRole('button', { name: 'Annual', selected: true })).toBeTruthy();
     expect(store.purchase).not.toHaveBeenCalled();
     const change = await screen.findByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' });
+    expect(within(screen.getByTestId('billing-plan-premium')).getByText('Check hosting allowance on Host a ride')).toBeTruthy();
+    expect(screen.queryByText('Host 10 group rides per month')).toBeNull();
     expect(screen.queryByText('£39.99 / year')).toBeNull();
     const active = within(screen.getByTestId('billing-current-plan-summary'));
     expect(active.getByRole('header', { name: 'Premium · Monthly' })).toBeTruthy();
@@ -160,6 +167,72 @@ describe('BillingScreen', () => {
     await act(async () => { fail({ cancelled: true, message: 'Cancelled' }); });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('button', { name: 'Change billing period to Premium Annual, £29.99 / year' })).toBeEnabled();
+  });
+
+  it('shows conservative annual savings only for store-confirmed regular prices', async () => {
+    mockClient.getBilling.mockResolvedValue(PREMIUM);
+    const { store } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main', regularPrice: { amount: 3.99, currency: 'GBP', period: 'month' as const } } },
+        { id: 'premium_plus_monthly', displayPrice: '£4.99', appleTerms: { groupId: 'main', regularPrice: { amount: 4.99, currency: 'GBP', period: 'month' as const } } },
+        { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'main', regularPrice: { amount: 29.99, currency: 'GBP', period: 'year' as const } } },
+        { id: 'premium_plus_annual', displayPrice: '£39.99', appleTerms: { period: 'year' as const, groupId: 'main', regularPrice: { amount: 39.99, currency: 'GBP', period: 'year' as const } } },
+      ]),
+    });
+    await renderScreen(store);
+    const annual = await screen.findByRole('button', { name: 'Annual' });
+    const current = within(screen.getByTestId('billing-plan-premium'));
+    expect(current.getByLabelText('Current plan')).toHaveTextContent('Current');
+    expect(current.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(/less than 12 regular monthly payments/)).toBeNull();
+    await fireEvent.press(annual);
+    expect(within(screen.getByTestId('billing-current-plan-summary')).getByText('Premium · Monthly')).toBeTruthy();
+    expect(screen.getByTestId('billing-saving-premium')).toHaveTextContent('37% less than 12 regular monthly payments');
+    expect(screen.getByTestId('billing-saving-premium_plus')).toHaveTextContent('33% less than 12 regular monthly payments');
+    expect(screen.getByText('£29.99 / year')).toBeTruthy();
+    expect(screen.getByText('£39.99 / year')).toBeTruthy();
+    expect(store.purchase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['other currency', { amount: 29.99, currency: 'EUR', period: 'year' }],
+    ['equal annual price', { amount: 48, currency: 'GBP', period: 'year' }],
+    ['higher annual price', { amount: 49, currency: 'GBP', period: 'year' }],
+    ['zero', { amount: 0, currency: 'GBP', period: 'year' }],
+    ['negative', { amount: -30, currency: 'GBP', period: 'year' }],
+    ['wrong recurring period', { amount: 29.99, currency: 'GBP', period: 'month' }],
+    ['nonfinite', { amount: Infinity, currency: 'GBP', period: 'year' }],
+  ] as const)('does not invent a comparison for %s regular price metadata', async (_name, regularPrice) => {
+    const { store } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£4.00', appleTerms: { groupId: 'main', regularPrice: { amount: 4, currency: 'GBP', period: 'month' as const } } },
+        { id: 'premium_plus_monthly', displayPrice: '£5.00', appleTerms: { groupId: 'main' } },
+        { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'main', regularPrice } },
+      ]),
+    });
+    await renderScreen(store);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Annual' }));
+    expect(screen.getByText('£29.99 / year')).toBeTruthy();
+    expect(screen.queryByText(/less than 12 regular monthly payments/)).toBeNull();
+    expect(store.purchase).not.toHaveBeenCalled();
+  });
+
+  it('omits an annual offer with a mismatched subscription group despite valid numeric prices', async () => {
+    const { store } = fakeStore({
+      loadProducts: jest.fn(async () => [
+        { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main', regularPrice: { amount: 3.99, currency: 'GBP', period: 'month' as const } } },
+        { id: 'premium_plus_monthly', displayPrice: '£4.99', appleTerms: { groupId: 'main', regularPrice: { amount: 4.99, currency: 'GBP', period: 'month' as const } } },
+        { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'other', regularPrice: { amount: 29.99, currency: 'GBP', period: 'year' as const } } },
+        { id: 'premium_plus_annual', displayPrice: '£39.99', appleTerms: { period: 'year' as const, groupId: 'main', regularPrice: { amount: 39.99, currency: 'GBP', period: 'year' as const } } },
+      ]),
+    });
+    await renderScreen(store);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Annual' }));
+    expect(screen.queryByTestId('billing-plan-premium')).toBeNull();
+    expect(screen.queryByTestId('billing-saving-premium')).toBeNull();
+    expect(screen.getByTestId('billing-saving-premium_plus')).toHaveTextContent('33% less than 12 regular monthly payments');
+    expect(store.purchase).not.toHaveBeenCalled();
   });
 
   it('defaults to the verified annual plan and identifies it separately when comparing monthly offers', async () => {
@@ -663,6 +736,26 @@ test.each([1, 2])('Store keeps the legal footer reachable above the home indicat
   }
 });
 
+test('the compact Store stacks actions and hides ornamental artwork on narrow screens', async () => {
+  mockClient.getBilling.mockResolvedValue(PREMIUM);
+  const dims = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 320, height: 600, scale: 2, fontScale: 1 });
+  try {
+    const { store } = fakeStore();
+    await renderScreen(store);
+    await screen.findByText('£4.49 / month');
+    expect(screen.queryAllByTestId('store-route-mark', { includeHiddenElements: true })).toHaveLength(0);
+    expect(screen.getByRole('header', { name: 'Store' })).toBeTruthy();
+    const restore = screen.getByRole('button', { name: 'Restore purchases' });
+    const manage = screen.getByRole('button', { name: 'Manage subscription' });
+    expect(StyleSheet.flatten(restore.props.style)).toMatchObject({ width: '100%', minHeight: 48 });
+    expect(StyleSheet.flatten(manage.props.style)).toMatchObject({ width: '100%', minHeight: 48 });
+    await fireEvent.press(manage);
+    expect(store.manageSubscriptions).toHaveBeenCalledWith('premium_monthly');
+  } finally {
+    dims.mockRestore();
+  }
+});
+
 test('Store only scrolls when the plans and legal footer exceed the available height', async () => {
   const { store } = fakeStore();
   await renderScreen(store);
@@ -677,4 +770,220 @@ test('Store only scrolls when the plans and legal footer exceed the available he
   expect(within(view()).getByRole('link', { name: 'Terms of Use' })).toBeTruthy();
   await fireEvent(view(), 'layout', { nativeEvent: { layout: { height: 710 } } });
   expect(view().props).toMatchObject({ scrollEnabled: false, bounces: false });
+});
+
+test('a late receipt acknowledgement cannot replace a newer known plan before an offline refresh', async () => {
+  let resolve!: (value: NativeBillingStatus) => void;
+  mockClient.verifyPurchase.mockImplementation(() => new Promise<NativeBillingStatus>(r => { resolve = r; }));
+  const { store, deliver } = fakeStore();
+  let context!: ReturnType<typeof useBilling>;
+  // Drive the actual provider directly so its refresh entry point can race a receipt.
+  function Probe() { context = useBilling(); return null; }
+  await render(<BillingProvider store={store}><Probe /></BillingProvider>);
+  await waitFor(() => expect(context.status?.tier).toBe('free'));
+  await act(async () => { deliver({ platform: 'apple', productId: 'premium_monthly', transactionId: '1000', purchaseToken: null, raw: {} }); });
+  mockClient.getBilling.mockResolvedValueOnce({ ...FREE, purchasesEnabled: false }).mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { await context.refresh(); });
+  await act(async () => { resolve(PREMIUM); });
+  expect(context.status?.tier).toBe('free');
+  expect(context.status?.purchasesEnabled).toBe(false);
+});
+
+test('restore does not announce a stale subscription after a newer account lookup', async () => {
+  const purchase: StorePurchase = { platform: 'apple', productId: 'premium_monthly', transactionId: 'restore-late', purchaseToken: null, raw: {} };
+  let resolve!: (value: NativeBillingStatus) => void;
+  mockClient.verifyPurchase.mockImplementation(() => new Promise<NativeBillingStatus>(r => { resolve = r; }));
+  const { store } = fakeStore({ availablePurchases: jest.fn(async () => [purchase]) });
+  let context!: ReturnType<typeof useBilling>;
+  function Probe() { context = useBilling(); return null; }
+  await render(<BillingProvider store={store}><Probe /></BillingProvider>);
+  await waitFor(() => expect(context.status?.tier).toBe('free'));
+  let restoration!: Promise<void>;
+  await act(() => { restoration = context.restore(); });
+  await waitFor(() => expect(mockClient.verifyPurchase).toHaveBeenCalledTimes(1));
+  mockClient.getBilling.mockResolvedValueOnce({ ...FREE, purchasesEnabled: false }).mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { await context.refresh(); });
+  await act(async () => { resolve(PREMIUM); await restoration; });
+  expect(context.status?.tier).toBe('free');
+  expect(context.status?.purchasesEnabled).toBe(false);
+  expect(context.message).toBeNull();
+  expect(context.busy).toBeNull();
+  expect(store.finish).toHaveBeenCalledWith(purchase);
+});
+
+
+test('a stale annual product with unconfirmed terms cannot open checkout', async () => {
+  const { store } = fakeStore({
+    loadProducts: jest.fn(async () => [
+      { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main' } },
+      { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'month' as const, groupId: 'main' } },
+    ]),
+  });
+  let context!: ReturnType<typeof useBilling>;
+  function Probe() { context = useBilling(); return null; }
+  await render(<BillingProvider store={store}><Probe /></BillingProvider>);
+  await waitFor(() => expect(context.storeAvailable).toBe(true));
+  await waitFor(() => expect(context.prices.premium_annual).toBe('£29.99'));
+  await act(async () => { await context.subscribe('premium', 'year'); });
+  expect(context.message).toBe('We couldn’t confirm this price. Check the plan and try again.');
+  expect(store.purchase).not.toHaveBeenCalled();
+});
+
+test('selects the most recent active Apple subscription for the plan and management link', async () => {
+  mockClient.getBilling.mockResolvedValue({
+    ...PREMIUM,
+    subscriptions: [
+      PREMIUM.subscriptions[0]!,
+      { ...PREMIUM.subscriptions[0]!, productId: 'premium_annual', expiresAt: Date.UTC(2027, 10, 7) },
+    ],
+  });
+  const { store } = fakeStore({ loadProducts: jest.fn(async () => [
+    { id: 'premium_monthly', displayPrice: '£3.99', appleTerms: { groupId: 'main' } },
+    { id: 'premium_annual', displayPrice: '£29.99', appleTerms: { period: 'year' as const, groupId: 'main' } },
+  ]) });
+  await renderScreen(store);
+  expect(await screen.findByRole('button', { name: 'Annual', selected: true })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Monthly' }));
+  expect(await screen.findByRole('header', { name: 'Premium · Annual' })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Manage subscription' }));
+  expect(store.manageSubscriptions).toHaveBeenCalledWith('premium_annual');
+});
+
+test('the Android back button returns from the store', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const { store } = fakeStore({ platform: 'google' });
+    const goBack = jest.fn();
+    await renderScreen(store, goBack);
+    await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
+    expect(goBack).toHaveBeenCalledTimes(1);
+  } finally {
+    platform.restore();
+  }
+});
+
+
+test('a same-rider API client refresh keeps one native store connection and listener set', async () => {
+  const { store, deliver } = fakeStore();
+  const listenPurchase = jest.spyOn(store, 'onPurchase');
+  const listenError = jest.spyOn(store, 'onError');
+  let context!: ReturnType<typeof useBilling>;
+  function Probe() { context = useBilling(); return null; }
+  const tree = () => <BillingProvider store={store}><Probe /></BillingProvider>;
+  const view = await render(tree());
+  await waitFor(() => expect(context.storeAvailable).toBe(true));
+  await waitFor(() => expect(context.prices.premium_monthly).toBe('£4.49'));
+
+  // An offline-session/profile refresh supplies a replacement authenticated
+  // API client, but not a new native App Store storefront.
+  mockClient = { getBilling: jest.fn(async () => FREE), verifyPurchase: jest.fn(async () => PREMIUM) };
+  await view.rerender(tree());
+  await waitFor(() => expect(mockClient.getBilling).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(context.storeAvailable).toBe(true));
+  expect(store.connect).toHaveBeenCalledTimes(1);
+  expect(store.disconnect).not.toHaveBeenCalled();
+  expect(store.loadProducts).toHaveBeenCalledTimes(1);
+  expect(listenPurchase).toHaveBeenCalledTimes(1);
+  expect(listenError).toHaveBeenCalledTimes(1);
+
+  await act(async () => { deliver({ platform: 'apple', productId: 'premium_monthly', transactionId: 'synthetic-latest', purchaseToken: null, raw: {} }); });
+  await waitFor(() => expect(context.status?.tier).toBe('premium'));
+  expect(mockClient.verifyPurchase).toHaveBeenCalledTimes(1);
+  await view.unmount();
+  expect(store.disconnect).toHaveBeenCalledTimes(1);
+});
+
+test('a changed rider never receives a suspended old billing response, without rebuilding the mounted native store', async () => {
+  const { store, deliver } = fakeStore();
+  let finishPrevious!: (status: NativeBillingStatus) => void;
+  const previous = { getBilling: jest.fn(async () => FREE), verifyPurchase: jest.fn(() => new Promise<NativeBillingStatus>(resolve => { finishPrevious = resolve; })) };
+  mockClient = previous;
+  let context!: ReturnType<typeof useBilling>;
+  function Probe() { context = useBilling(); return null; }
+  const tree = () => <BillingProvider store={store}><Probe /></BillingProvider>;
+  const view = await render(tree());
+  await waitFor(() => expect(context.storeAvailable).toBe(true));
+  await act(async () => { deliver({ platform: 'apple', productId: 'premium_monthly', transactionId: 'synthetic-old', purchaseToken: null, raw: {} }); });
+  await waitFor(() => expect(previous.verifyPurchase).toHaveBeenCalledTimes(1));
+
+  mockRiderId = 'other-rider';
+  mockClient = { getBilling: jest.fn(async () => ({ ...FREE, appAccountToken: 'synthetic-other-account' })), verifyPurchase: jest.fn(async () => PREMIUM) };
+  await view.rerender(tree());
+  await waitFor(() => expect(context.status?.appAccountToken).toBe('synthetic-other-account'));
+  expect(store.connect).toHaveBeenCalledTimes(1);
+  expect(store.disconnect).not.toHaveBeenCalled();
+
+  await act(async () => { finishPrevious(PREMIUM); });
+  expect(context.status?.tier).toBe('free');
+  expect(context.status?.appAccountToken).toBe('synthetic-other-account');
+  expect(mockClient.verifyPurchase).not.toHaveBeenCalled();
+  await view.unmount();
+  expect(store.disconnect).toHaveBeenCalledTimes(1);
+});
+
+describe('verified subscription origin display', () => {
+  const fresh = () => Date.now() + 86_400_000;
+  const current = (overrides: Partial<NativeBillingStatus['subscriptions'][number]> = {}): NativeBillingStatus['subscriptions'][number] => ({
+    ...PREMIUM.subscriptions[0]!, platform: 'google', expiresAt: fresh(), ...overrides,
+  });
+  const verifyStatus = (subscriptions: NativeBillingStatus['subscriptions'], tier: NativeBillingStatus['tier'] = 'premium') => {
+    const matching = subscriptions.filter(sub => sub.tier === tier && sub.active && Number.isFinite(sub.expiresAt) && sub.expiresAt > Date.now());
+    const expiresAt = matching.length ? Math.max(...matching.map(sub => sub.expiresAt)) : fresh();
+    mockClient.getBilling.mockResolvedValue({ ...PREMIUM, tier, expiresAt, subscriptions });
+  };
+
+  it('labels a verified sole non-local Google subscription on iOS and does not offer misleading local management', async () => {
+    verifyStatus([current(), current({ platform: 'apple', expiresAt: Date.now()-1 })]);
+    const { store } = fakeStore();
+    await renderScreen(store);
+    const owner = await screen.findByTestId('billing-subscription-owner');
+    expect(owner).toHaveTextContent(/Current plan was bought through Google Play/);
+    expect(owner).toHaveTextContent(/original store account/);
+    expect(screen.queryByRole('button', { name: 'Manage subscription' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Restore purchases' })).toBeTruthy();
+    expect(screen.getByTestId('billing-legal-footer')).toHaveTextContent(/App Store subscriptions renew automatically/);
+    expect(store.manageSubscriptions).not.toHaveBeenCalled();
+    expect(store.purchase).not.toHaveBeenCalled();
+  });
+
+  it('labels sole non-local Apple ownership on Android without routing to another store', async () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'android');
+    try {
+      verifyStatus([current({platform:'apple'})]);
+      const {store} = fakeStore({platform:'google'});
+      await renderScreen(store);
+      const owner = await screen.findByTestId('billing-subscription-owner');
+      expect(owner).toHaveTextContent(/Current plan was bought through App Store/);
+      expect(screen.queryByRole('button',{name:'Manage subscription'})).toBeNull();
+      expect(store.manageSubscriptions).not.toHaveBeenCalled();
+      expect(screen.getByRole('button',{name:'Restore purchases'})).toBeTruthy();
+    } finally { platform.restore(); }
+  });
+
+  it('keeps local management when a lower-tier local subscription is still active', async () => {
+    verifyStatus([current({tier:'premium_plus',productId:'premium_plus_monthly'}), current({platform:'apple'})], 'premium_plus');
+    const {store} = fakeStore();
+    await renderScreen(store);
+    expect(await screen.findByRole('button', { name:'Manage subscription' })).toBeTruthy();
+    expect(screen.queryByTestId('billing-subscription-owner')).toBeNull();
+  });
+
+  it.each([
+    ['both stores at the same tier', () => [current(), current({platform:'apple'})]],
+    ['unknown active provider', () => [current(), current({platform:'unknown' as unknown as 'apple'})]],
+    ['unknown active product', () => [current(), current({productId:'unknown-product'})]],
+    ['unknown active marker', () => [current(), current({active:'unknown' as unknown as boolean})]],
+    ['higher-tier contradiction', () => [current(),current({tier:'premium_plus',productId:'premium_plus_monthly'})]],
+    ['unknown active expiry', () => [current(),current({platform:'apple',expiresAt:Number.NaN})]],
+    ['no verified subscriptions', () => []],
+    ['expired non-local subscription', () => [current({expiresAt:Date.now()-1})]],
+    ['inactive non-local subscription', () => [current({active:false})]],
+    ['no active subscription for the current tier', () => [current({tier:'premium_plus',productId:'premium_plus_monthly'})]],
+  ] as const)('preserves existing management for %s', async (_name, records) => {
+    verifyStatus(records());
+    const { store } = fakeStore();
+    await renderScreen(store);
+    expect(await screen.findByRole('button', { name:'Manage subscription' })).toBeTruthy();
+    expect(screen.queryByTestId('billing-subscription-owner')).toBeNull();
+  });
 });

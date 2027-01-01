@@ -1,4 +1,5 @@
 import { handleRiderDecisions, handleScopedAppeal } from './routes/decisions.ts';
+import { createPublicSupportMailbox, type PublicMailboxOptions } from './publicSupportMailbox.ts';
 import { handlePublicSupport } from './routes/publicSupport.ts';
 import { accountActionOrigins } from './accountWebLinks.ts';
 import { readJsonBody } from './serverHttp.ts';
@@ -56,6 +57,8 @@ import { AppleIdentityError } from './appleIdentity.ts';
 import type { createAppleLifecycle } from './appleLifecycle.ts';
 import type { createAppleSignInService, AppleLinkService } from './appleSignInService.ts';
 import { handleAccountRoutes } from './routes/account.ts';
+import { handlePrivateDevices } from './routes/privateDevices.ts';
+import type { PrivateDeviceRegistry } from './privateDeviceRegistry.ts';
 import { handleRiderPasskeyManagement, handleRiderPasskeySignIn } from './routes/riderPasskeys.ts';
 import { createRiderPasskeys, type RiderPasskeyManagement, type RiderPasskeySignIn } from './riderPasskeys.ts';
 import { handleMemberInbox } from './routes/memberInbox.ts';
@@ -111,10 +114,29 @@ const RETENTION_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
 const BILLING_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
 const SUSPENSION_EXPIRY_INTERVAL_MS = 5 * 60_000;
 
+/** Optional startup work and periodic ticks share one durable lease per job.
+ * Keep required boot cleanup separate. Do not consume a billing lease while
+ * purchases are unconfigured: an enabled replica must be able to do the
+ * first due sweep immediately. Store notifications and purchase verification
+ * continue independently of the periodic sweep. */
+export function createOptionalMaintenanceRunners(options: {
+  billingEnabled: boolean;
+  sweepBilling: () => Promise<unknown>;
+  recordActiveRiders: () => Promise<unknown>;
+}, lease = onceAcrossReplicas) {
+  const billing = lease('billing_sweep', BILLING_SWEEP_INTERVAL_MS, options.sweepBilling);
+  return {
+    billing: () => options.billingEnabled ? billing() : Promise.resolve(),
+    activeRiders: lease('active_riders_snapshot', RETENTION_SWEEP_INTERVAL_MS, options.recordActiveRiders),
+  };
+}
+
 export interface ApiServerOptions {
   allowedOrigins?: readonly string[];
   trustProxy?: boolean;
   supportContactEnabled?: boolean;
+  /** Explicit fixture-only injection; production startup remains disabled. */
+  publicSupportMailbox?: PublicMailboxOptions;
   /** Explicit bootstrap only; unset or invalid configuration disables private support. */
   privateSupport?: PrivateSupportOptions;
   /** Local confirmation fixture only; the production entry point never supplies it. */
@@ -175,6 +197,8 @@ export interface CreateAppOptions extends ApiServerOptions {
   appleLink?: AppleLinkService;
   /** Staging dependency only; the production launcher does not construct it. */
   riderPasskeyManagement?: RiderPasskeyManagement;
+  /** Staging-only: no production launcher wiring until the complete protocol is reviewed. */
+  privateDeviceRegistry?: PrivateDeviceRegistry;
   riderPasskeySignIn?: RiderPasskeySignIn;
   appleLifecycle?: ReturnType<typeof createAppleLifecycle>;
   appleStepUp?: Pick<ReturnType<typeof createAppleSignInService>, 'sessionMethod' | 'issueStepUp' | 'confirmStepUp' | 'recentlyConfirmed'>;
@@ -242,6 +266,7 @@ async function requireVerifiedEmail(
 
 export function createApp(options: CreateAppOptions = {}): http.Server {
   const privateSupport = createPrivateSupportWorkflow(options.privateSupport);
+  const publicMailbox = createPublicSupportMailbox(options.publicSupportMailbox);
   const rideStore = options.rideStore ?? new RideStore();
   const presenceStore = options.presenceStore ?? new PresenceStore();
   const profileStore = options.profileStore ?? new ProfileStore();
@@ -271,6 +296,9 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
   );
   const socialOpenBetaEnabled = options.socialOpenBetaEnabled ??
     isSocialOpenBetaEnabled(process.env.SOCIAL_OPEN_BETA_ENABLED);
+  // The same current server admission policy applies to the authenticated
+  // Social API and the separate session-bound media delivery route.
+  const isSocialRiderEntitled = (riderId: string) => socialOpenBetaEnabled || socialPilotRiderIds.has(riderId);
   const socialPostStore = options.socialPostStore ?? new SocialPostStore();
   const socialMedia = options.socialMedia === undefined ? socialMediaServiceFromEnv() : options.socialMedia;
   // Posting has its own switch, separate from the beta and from storage being set up.
@@ -306,7 +334,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
         log('error', 'ride_voice_revocation_failed', {
           rideId,
           riderId: uniqueRiderIds[index],
-          message: result.reason instanceof Error ? result.reason.message : String(result.reason),
+          message: errorMessage(result.reason),
         });
       }
     });
@@ -325,7 +353,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
           riderA,
           riderB,
           riderId: riderIds[index],
-          message: result.reason instanceof Error ? result.reason.message : String(result.reason),
+          message: errorMessage(result.reason),
         });
       }
     });
@@ -385,8 +413,8 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       if (req.method === 'POST' && url.pathname === '/hazards/along-route') navigationOperation = 'route_hazards';
       if (req.method === 'POST' && url.pathname === '/places/along-route') navigationOperation = 'route_places';
       if (req.method === 'POST' && url.pathname === '/directions') navigationOperation = 'directions';
-      if (url.pathname === '/support/contact') {
-        return await handlePublicSupport(req, res, address, options.supportContactEnabled === true, rateLimitStore);
+      if (url.pathname === '/support/contact' || url.pathname === '/support/contact/verify') {
+        return await handlePublicSupport(req, res, address, options.supportContactEnabled === true, rateLimitStore, publicMailbox, url.pathname.endsWith('/verify'));
       }
       const requestOrigins = accountActionOrigins({
         enabled: process.env.ACCOUNT_WEB_ACTIONS_ENABLED === 'true',
@@ -428,7 +456,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       if ((await handleScopedAppeal({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handlePublicRoutes({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
       if ((await handleBillingNotificationRoutes({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
-      if ((await handleSocialMediaRoute({ ...deps, req, res, url, address })) !== NOT_HANDLED) return;
+      if ((await handleSocialMediaRoute({ ...deps, req, res, url, address }, isSocialRiderEntitled)) !== NOT_HANDLED) return;
       const actorId = await authRider(req, res, authStore);
       if (!actorId) return;
       actorIdForLog = actorId;
@@ -436,7 +464,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       await socialActivityStore.touch(actorId);
       if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('rider', actorId), 'api'))) return;
       if (isReservedSocialAppPath(url.pathname)) {
-        if (!socialOpenBetaEnabled && !socialPilotRiderIds.has(actorId))
+        if (!isSocialRiderEntitled(actorId))
           return sendJson(res, 403, { error: 'social_beta_not_enabled' });
         if (ctx.s[0] === 'social' && ctx.s[1] === 'upload-sessions' && options.socialUploadSessions) {
           return await handleSocialUploadRoutes(ctx, options.socialUploadSessions);
@@ -453,6 +481,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
         options.riderSupportCaseReaderEnabled === true, options.riderSupportCaseReadPublishedThread,
         options.riderSupportCaseSubmitFollowUp, privateSupport)) !== NOT_HANDLED) return;
       if ((await handleRiderDecisions(ctx)) !== NOT_HANDLED) return;
+      if ((await handlePrivateDevices(ctx, options.privateDeviceRegistry)) !== NOT_HANDLED) return;
       if ((await handleRiderPasskeyManagement(ctx, options.riderPasskeyManagement)) !== NOT_HANDLED) return;
       if ((await handleAccountRoutes(ctx, options.appleStepUp, options.appleLink)) !== NOT_HANDLED) return;
       if ((await handleMemberInbox(ctx)) !== NOT_HANDLED) return;
@@ -473,7 +502,7 @@ export function createApp(options: CreateAppOptions = {}): http.Server {
       if ((await handleHazardRoutes(ctx)) !== NOT_HANDLED) return;
       if ((await handleSocialModerationRoutes(ctx)) !== NOT_HANDLED) return;
       if ((await handleModerationRoutes(ctx)) !== NOT_HANDLED) return;
-      if ((await handleAdminRoutes(ctx, options.staffReadRiderFollowUps, privateSupport)) !== NOT_HANDLED) return;
+      if ((await handleAdminRoutes(ctx, options.staffReadRiderFollowUps, privateSupport, publicMailbox)) !== NOT_HANDLED) return;
       if ((await handleScenicRouteRoutes(ctx)) !== NOT_HANDLED) return;
       return sendJson(res, 404, { error: 'not_found' });
     } catch (error) {
@@ -575,8 +604,13 @@ async function startProductionServer(): Promise<void> {
     if (lifted.length) logInfo('suspensions_lifted', { count: lifted.length });
   };
   for (const job of [cleanAuthRecords, cleanRateLimits, cleanSocialRates, cleanSocialState, sweepRetention]) await job();
-  void runMaintenance('billing_sweep_failed', sweepBilling);
-  void runMaintenance('active_riders_snapshot_failed', recordActiveRiders);
+  const optionalJobs = createOptionalMaintenanceRunners({
+    billingEnabled: productionBillingStore.purchasesEnabled,
+    sweepBilling,
+    recordActiveRiders,
+  });
+  void runMaintenance('billing_sweep_failed', optionalJobs.billing);
+  void runMaintenance('active_riders_snapshot_failed', optionalJobs.activeRiders);
 
   const app = createApp({
     ...appleRuntime,
@@ -624,8 +658,8 @@ async function startProductionServer(): Promise<void> {
     scheduleMaintenance(SOCIAL_STATE_CLEANUP_INTERVAL_MS, 'social_state_cleanup_failed', onceAcrossReplicas('social_state_cleanup', SOCIAL_STATE_CLEANUP_INTERVAL_MS, cleanSocialState)),
     scheduleMaintenance(RETENTION_SWEEP_INTERVAL_MS, 'retention_sweep_failed', onceAcrossReplicas('retention_sweep', RETENTION_SWEEP_INTERVAL_MS, sweepRetention)),
     scheduleMaintenance(RETENTION_SWEEP_INTERVAL_MS, 'ci_test_account_sweep_failed', onceAcrossReplicas('ci_test_account_sweep', RETENTION_SWEEP_INTERVAL_MS, sweepCiTestAccounts)),
-    scheduleMaintenance(BILLING_SWEEP_INTERVAL_MS, 'billing_sweep_failed', onceAcrossReplicas('billing_sweep', BILLING_SWEEP_INTERVAL_MS, sweepBilling)),
-    scheduleMaintenance(RETENTION_SWEEP_INTERVAL_MS, 'active_riders_snapshot_failed', onceAcrossReplicas('active_riders_snapshot', RETENTION_SWEEP_INTERVAL_MS, recordActiveRiders)),
+    scheduleMaintenance(BILLING_SWEEP_INTERVAL_MS, 'billing_sweep_failed', optionalJobs.billing),
+    scheduleMaintenance(RETENTION_SWEEP_INTERVAL_MS, 'active_riders_snapshot_failed', optionalJobs.activeRiders),
     scheduleMaintenance(SITE_CHECK_INTERVAL_MS, 'site_check_failed', onceAcrossReplicas('site_check', SITE_CHECK_INTERVAL_MS, () => siteMonitor.check())),
     scheduleMaintenance(STAFF_ALERT_INTERVAL_MS, 'staff_alerts_failed', onceAcrossReplicas('staff_alerts', STAFF_ALERT_INTERVAL_MS, () => runStaffAlerts())),
     scheduleMaintenance(SUSPENSION_EXPIRY_INTERVAL_MS, 'suspension_expiry_failed', onceAcrossReplicas('suspension_expiry', SUSPENSION_EXPIRY_INTERVAL_MS, liftSuspensions)),
@@ -652,9 +686,21 @@ async function startProductionServer(): Promise<void> {
   app.listen(port, host, () => logInfo('server_started', { host, port, allowedOrigins }));
 }
 
+export function safeStartupDiagnostic(error: unknown): string {
+  const known = [
+    'PORT must be an integer from 1 to 65535',
+    'DATABASE_URL is not set; account signup/login requires Postgres to be configured.',
+    'DATABASE_POOL_MAX must be an integer from 1 to 200',
+    'Sign in with Apple configuration is incomplete',
+    'Sign in with Apple signing key is invalid',
+    'Sign in with Apple refresh key is invalid',
+  ];
+  return error instanceof Error && known.includes(error.message) ? error.message : 'Startup failed; check configuration and connectivity';
+}
+
 if (isMainModule) {
   void startProductionServer().catch(async (error) => {
-    log('error', 'startup_failed', { message: errorMessage(error) });
+    log('error', 'startup_failed', { message: safeStartupDiagnostic(error) });
     process.exitCode = 1;
     try { await closeDatabase(); } catch { /* startup failure is already logged */ }
   });

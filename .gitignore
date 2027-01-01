@@ -21,3 +21,6 @@ coverage/
 # in a release archive can cause EAS to skip generating the actual project.
 /mobile/ios/
 /mobile/android/
+
+# Private MLS dependency audit evidence (local/CI artifact)
+/mls-audit-reports/

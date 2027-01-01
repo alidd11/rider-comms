@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Linking, Platform } from 'react-native';
+import { Alert, Dimensions, Keyboard, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -32,10 +32,14 @@ const mockMapClient = {
   resendVerification: jest.fn(async () => ({ sent: true })),
 };
 
+let mockActiveMapClient = mockMapClient;
+let mockRiderId = 'test-rider';
 let mockExisting = false;
 let mockSavedHome = false;
 let mockProfileError: string | undefined;
 let mockBio = '';
+let mockSaving = false;
+let mockHandleChangeAvailableAt: number | undefined;
 type StackRoute = { name: string; params?: { page: SettingsPageKey } };
 const mockGetState = jest.fn<{ index: number; routes: StackRoute[] }, []>();
 const mockNav = { goBack: mockGoBack, popToTop: mockPopToTop, popTo: mockPopTo, push: mockPush, getState: mockGetState };
@@ -55,7 +59,7 @@ jest.mock('../../src/settings/SettingsContext', () => ({
     shareLocation: true, setShareLocation: mockShare,
     spokenDirections: true, setSpokenDirections: mockSpoken,
     tollExemptions: ['london_ulez'], tollExemptionsLoaded: true, setTollExemptions: mockExempt,
-    resetAll: mockReset, bio: mockBio, profileError: mockProfileError,
+    resetAll: mockReset, bio: mockBio, profileError: mockProfileError, saving: mockSaving, handleChangeAvailableAt: mockHandleChangeAvailableAt,
     instagramUsername: mockExisting ? 'rider1' : '', tiktokUsername: mockExisting ? 'rider2' : '',
     instagramVisibility: 'public', tiktokVisibility: 'public', ...mockProfileSet,
     routeAvoidance: { highways: false, tolls: false, ferries: mockFerries },
@@ -91,7 +95,7 @@ jest.mock('../../src/screens/useAccountConfirmation', () => ({ useAccountConfirm
 jest.mock('../../src/notifications/pushNotifications', () => ({ disablePush: () => mockDisablePush() }));
 jest.mock('../../src/screens/NotificationsPage', () => ({ NotificationsPage: () => null }));
 jest.mock('../../src/ride/RideBar', () => ({ RideBar: () => null }));
-jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: 'test-rider', emailVerified: false, logOut: mockLogOut, client: mockMapClient }) }));
+jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: mockRiderId, emailVerified: false, logOut: mockLogOut, client: mockActiveMapClient }) }));
 
 test.each([['myProfile', 'Profile'], ['help', 'Help & Support']] as const)(
   'iPhone %s has one back control to the menu', async (page, title) => {
@@ -155,10 +159,11 @@ const setSwitch = async (name: string, value: boolean) => fireEvent(screen.getBy
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockActiveMapClient = mockMapClient; mockRiderId = 'test-rider';
   mockGetState.mockReset().mockReturnValue({ index: 2, routes: [{ name: 'Menu' }, { name: 'Settings' }, { name: 'SettingsPage' }] });
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
-  jest.requireMock('../../src/tollExemptionPreference').TOLLS_EXEMPTIONS_RELEASED = false; mockExisting = false; mockSavedHome = false; mockFerries = false; mockBio = ''; mockProfileError = undefined;
+  jest.requireMock('../../src/tollExemptionPreference').TOLLS_EXEMPTIONS_RELEASED = false; mockExisting = false; mockSavedHome = false; mockFerries = false; mockBio = ''; mockProfileError = undefined; mockSaving = false; mockHandleChangeAvailableAt = undefined;
 });
 afterEach(() => {
   jest.mocked(Alert.alert).mockRestore();
@@ -230,6 +235,7 @@ test('iPhone vehicle settings describe suggested rides before the choices and on
     'Vehicle details', 'Your vehicle', 'Cars, vans and motorhomes', 'Two wheels',
   ]);
   expect(screen.getByText(/Suggested rides use this choice/)).toBeTruthy();
+  expect(within(screen.getByTestId('settings-selected-vehicle')).getByText('Motorcycle')).toBeTruthy();
   const options = [
     ['Car', 'car'],
     ['Van', 'van'],
@@ -263,6 +269,9 @@ test('Nearby consent and the blocked riders list remain available', async () => 
 
 test('account rows navigate, confirm sensitive actions and unregister push at sign-out', async () => {
   await openPage('account');
+  expect(screen.getByRole('header', { name: 'Account data' })).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'This device' })).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'Advanced' })).toBeTruthy();
   for (const [label, page] of [[/^Edit profile/, 'editProfile'], [/^Email/, 'email'], [/^Signed-in devices/, 'devices']] as const) {
     await tap(label);
     expect(mockPush).toHaveBeenLastCalledWith('SettingsPage', { page });
@@ -386,6 +395,8 @@ test('email settings handles sent, failed and already-verified recovery', async 
     mockMapClient.getMe.mockResolvedValueOnce({ emailVerified: true });
     await tap('Resend verification email');
     expect(await screen.findByRole('header', { name: 'Email verified' })).toBeTruthy();
+    expect(screen.getByText(/Nearby Voice also needs the required permissions and a working connection/)).toBeTruthy();
+    expect(screen.queryByText(/Nearby Voice is available/)).toBeNull();
     expect(screen.getByTestId('email-status-copy')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Resend verification email' })).toBeNull();
   } finally {
@@ -440,6 +451,7 @@ test('device settings reports fetching and revocation errors and then removes on
     mockMapClient.getSessions.mockRejectedValueOnce(new Error('offline while refreshing'));
     await tap('Refresh devices');
     expect(await screen.findByText(/Couldn’t load signed-in devices/)).toBeTruthy();
+    expect(screen.getByText(/Showing the last loaded list/)).toBeTruthy();
     mockMapClient.revokeSession.mockRejectedValueOnce(new Error('offline'));
     await tap(/^Sign out Old iPhone, last active/);
     await waitFor(() => expect(Alert.alert).toHaveBeenLastCalledWith('Couldn’t sign out that device', expect.any(String)));
@@ -498,7 +510,7 @@ test('edit profile saves normalized fields and scoped social visibility', async 
   await change('TikTok username', 'new2');
   await change('Bio', 'A new bio');
   await fireEvent.press(screen.getAllByRole('radio', { name: 'Friends only' })[0]);
-  await fireEvent.press(screen.getAllByRole('radio', { name: 'Private' })[1]);
+  await fireEvent.press(screen.getAllByRole('radio', { name: 'Only me' })[1]);
   await tap('Save changes');
   expect(mockProfileSet.setDisplayName).toHaveBeenCalledWith('Alex');
   expect(mockProfileSet.setHandle).toHaveBeenCalledWith('@alex_ride');
@@ -686,4 +698,241 @@ test('iOS email verification waits, highlights only resend, and shows non-modal 
   } finally {
     platform.restore();
   }
+});
+
+test('legacy Android vehicle choices still select the correct stored category', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    await openPage('vehicle');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Small motorcycle (up to 125cc)' }));
+    expect(mockSetVehicle).toHaveBeenCalledWith('motorcycle_small');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Van or motorhome' }));
+    expect(mockSetVehicle).toHaveBeenCalledWith('van');
+  } finally {
+    platform.restore();
+  }
+});
+
+test('cancelled sign-out can be requested again; a lost server acknowledgement is explained', async () => {
+  await openPage('account');
+  await tap('Sign out');
+  await acceptAlert('Sign out?', 'Cancel');
+  expect(mockLogOut).not.toHaveBeenCalled();
+  await tap('Sign out');
+  mockLogOut.mockRejectedValueOnce(new Error('fixture server unavailable'));
+  await acceptAlert('Sign out?', 'Sign out');
+  expect(mockLogOut).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenLastCalledWith('Signed out on this device', expect.stringContaining('Signed-in devices'));
+});
+
+test('tapping within the avatar picker does not dismiss the selection sheet', async () => {
+  await openPage('editProfile');
+  await tap('Change profile avatar');
+  const stopPropagation = jest.fn();
+  await fireEvent.press(screen.getByText(/Scroll to browse more avatars/), { stopPropagation });
+  expect(stopPropagation).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', { name: 'Close avatar picker' })).toBeTruthy();
+});
+
+test('privacy distinguishes a verified zero count from a failed count without changing consent', async () => {
+  const good = await openPage('privacy');
+  expect(await screen.findByRole('button', { name: 'Blocked riders, 0' })).toBeTruthy();
+  expect(screen.getByText(/does not put you live by itself/)).toBeTruthy();
+  expect(mockShare).not.toHaveBeenCalled();
+  await good.unmount();
+  mockMapClient.getBlockedRiders.mockRejectedValueOnce(new Error('offline'));
+  await openPage('privacy');
+  expect(await screen.findByRole('button', { name: 'Blocked riders, Unavailable' })).toBeTruthy();
+  expect(screen.getByText(/Couldn’t refresh the blocked-rider count/)).toBeTruthy();
+  await tap(/^Blocked riders/);
+  expect(mockPush).toHaveBeenLastCalledWith('SettingsPage', { page: 'blockedRiders' });
+  expect(mockShare).not.toHaveBeenCalled();
+});
+
+test('signed-in devices keeps the current session first and other sessions newest-first including distinct duplicate names', async () => {
+  const current = { id: 'current', deviceName: 'This iPhone', current: true, createdAt: '2026-12-01T00:00:00Z', lastSeenAt: '2026-12-01T00:00:00Z' };
+  const entries = [
+    { id: 'old', deviceName: 'Old iPad', current: false, lastSeenAt: '2026-12-12T10:00:00Z', createdAt: '2026-12-12T09:00:00Z' },
+    { id: 'same-a', deviceName: 'iPhone', current: false, lastSeenAt: '2026-12-28T12:00:00Z', createdAt: '2026-12-28T01:00:00Z' },
+    current,
+    { id: 'same-b', deviceName: 'iPhone', current: false, lastSeenAt: '2026-12-28T12:00:00Z', createdAt: '2026-12-28T02:00:00Z' },
+    { id: 'new', deviceName: 'iPad', current: false, lastSeenAt: '2026-12-30T10:00:00Z', createdAt: '2026-12-30T09:00:00Z' },
+    { id: 'unknown', deviceName: 'Historical device', current: false, lastSeenAt: 'unknown', createdAt: 'unknown' },
+  ];
+  mockMapClient.getSessions.mockResolvedValueOnce({ sessions: entries });
+  await openPage('devices');
+  const rows = () => screen.getAllByTestId('signed-in-device-row');
+  await waitFor(() => expect(rows()).toHaveLength(entries.length));
+  expect(within(rows()[0]).getByText('This iPhone')).toBeTruthy();
+  expect(within(rows()[0]).getByText('Current')).toBeTruthy();
+  expect(within(rows()[0]).queryByRole('button')).toBeNull();
+  expect(within(rows()[1]).getByText('iPad')).toBeTruthy();
+  expect(within(rows()[2]).getByText('iPhone')).toBeTruthy();
+  expect(within(rows()[3]).getByText('iPhone')).toBeTruthy();
+  expect(within(rows()[4]).getByText('Old iPad')).toBeTruthy();
+  expect(within(rows()[5]).getByText('Last active time unavailable')).toBeTruthy();
+  expect(within(rows()[5]).queryByText('Invalid Date')).toBeNull();
+  expect(mockMapClient.revokeSession).not.toHaveBeenCalled();
+  // Removing the second duplicate proves the stable order and ID scoping.
+  await fireEvent.press(within(rows()[3]).getByRole('button', { name: /^Sign out iPhone/ }));
+  expect(mockMapClient.revokeSession).toHaveBeenCalledWith('same-b');
+  expect(mockMapClient.revokeSession).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(rows()).toHaveLength(entries.length - 1));
+  expect(within(rows()[2]).getByText('iPhone')).toBeTruthy();
+  expect(within(rows()[0]).getByText('Current')).toBeTruthy();
+});
+
+test('large-text settings keeps device actions and profile visibility controls reachable', async () => {
+  const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 320, height: 600, scale: 2, fontScale: 2 });
+  try {
+    mockMapClient.getSessions.mockResolvedValueOnce({ sessions: [
+      { id: 'other', deviceName: 'Historic iPhone label', current: false, lastSeenAt: '2026-12-25T10:00:00Z' },
+    ] });
+    const devices = await openPage('devices');
+    expect(await screen.findByTestId('signed-in-device-row')).toHaveStyle({ flexDirection: 'column' });
+    expect(screen.getByRole('button', { name: /^Sign out Historic iPhone label/ })).toHaveStyle({ minHeight: 48 });
+    expect(screen.getByRole('button', { name: 'Refresh devices' })).toBeTruthy();
+    await devices.unmount();
+    mockExisting = true;
+    await openPage('editProfile');
+    const visibility = screen.getByTestId('profile-visibility-instagram');
+    expect(visibility).toHaveStyle({ flexDirection: 'column' });
+    for (const label of ['Everyone', 'Friends only', 'Only me']) {
+      expect(within(visibility).getByRole('radio', { name: label })).toHaveStyle({ minHeight: 48, width: '100%' });
+    }
+    expect(screen.getByTestId('settings-page-scroll').props.automaticallyAdjustKeyboardInsets).toBe(true);
+  } finally {
+    dimensions.mockRestore();
+  }
+});
+
+test('edit profile locks fields while saving, preserves failed drafts and allows a retry without duplicate writes', async () => {
+  mockExisting = true;
+  const dismiss = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => undefined);
+  const tree = () => (
+    <SafeAreaProvider initialMetrics={metrics}>
+      <SettingsPageScreen route={{ key: 'editProfile', name: 'SettingsPage', params: { page: 'editProfile' } }} navigation={{} as React.ComponentProps<typeof SettingsPageScreen>['navigation']} />
+    </SafeAreaProvider>
+  );
+  try {
+    const view = await render(tree());
+    await fireEvent.changeText(screen.getByLabelText('Rider name'), 'Alex');
+    mockProfileSet.setDisplayName.mockImplementationOnce(() => { mockSaving = true; });
+    await tap('Save changes');
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Saving…', disabled: true, busy: true })).toBeTruthy();
+    expect(screen.getByLabelText('Rider name').props.editable).toBe(false);
+    expect(screen.getByLabelText('Rider handle').props.editable).toBe(false);
+    expect(screen.getByLabelText('Bio').props.editable).toBe(false);
+    expect(screen.getByLabelText('Instagram username').props.editable).toBe(false);
+    expect(screen.getByRole('button', { name: 'Change profile avatar', disabled: true })).toBeTruthy();
+    await tap('Saving…');
+    expect(mockProfileSet.setDisplayName).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).not.toHaveBeenCalled();
+    mockSaving = false;
+    mockProfileError = 'Your profile change couldn’t be saved. Check your connection and try again.';
+    await view.rerender(tree());
+    expect(await screen.findByText(mockProfileError)).toBeTruthy();
+    expect(screen.getByLabelText('Rider name').props.value).toBe('Alex');
+    expect(screen.getByLabelText('Rider name').props.editable).toBe(true);
+    expect(mockGoBack).not.toHaveBeenCalled();
+    mockProfileSet.setDisplayName.mockImplementationOnce(() => { mockSaving = true; mockProfileError = undefined; });
+    await tap('Save changes');
+    expect(mockProfileSet.setDisplayName).toHaveBeenCalledTimes(2);
+    mockSaving = false;
+    await view.rerender(tree());
+    await waitFor(() => expect(mockGoBack).toHaveBeenCalledTimes(1));
+  } finally {
+    dismiss.mockRestore();
+  }
+});
+
+test('locked rider handle remains read-only with its next change date', async () => {
+  mockHandleChangeAvailableAt = Date.now() + 7 * 24 * 60 * 60 * 1_000;
+  await openPage('editProfile');
+  expect(screen.getByLabelText('Rider handle').props.editable).toBe(false);
+  expect(screen.getByLabelText('Rider handle').props.accessibilityState.disabled).toBe(true);
+  expect(screen.getByText(/You can change this again on/)).toBeTruthy();
+});
+
+// RNTL 14 exposes host nodes, not composite Pressable props. Capture the
+// actual owner callback before rerender to simulate a queued stale press.
+function capturedDevicePress(action: ReturnType<typeof screen.getByRole>): () => void {
+  let fiber = action.unstable_fiber;
+  while (fiber) {
+    const handler = fiber.memoizedProps?.onPress;
+    if (typeof handler === 'function') return handler;
+    if (typeof fiber.return?.type === 'string') break;
+    fiber = fiber.return;
+  }
+  throw new Error('Could not capture the device action');
+}
+
+function sessionPageTree() {
+  return (
+    <SafeAreaProvider initialMetrics={metrics}>
+      <SettingsPageScreen route={{ key: 'devices', name: 'SettingsPage', params: { page: 'devices' } }} navigation={{} as React.ComponentProps<typeof SettingsPageScreen>['navigation']} />
+    </SafeAreaProvider>
+  );
+}
+
+test('signed-in devices shows loading before the first receipt and ignores stale account results', async () => {
+  let resolveOld!: (result: { sessions: unknown[] }) => void;
+  mockMapClient.getSessions.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+  const view = await render(sessionPageTree());
+  expect(screen.getByText('Loading signed-in devices…')).toBeTruthy();
+  expect(screen.queryByText('No signed-in devices to show.')).toBeNull();
+  mockRiderId = 'other-rider';
+  const otherClient = {
+    ...mockMapClient,
+    getSessions: jest.fn(async () => ({ sessions: [{ id: 'new-current', deviceName: 'Other rider current device', current: true, lastSeenAt: '2026-12-31T12:00:00Z' }] })),
+    revokeSession: jest.fn(async (_id: string) => undefined),
+  };
+  mockActiveMapClient = otherClient;
+  await view.rerender(sessionPageTree());
+  expect(await screen.findByText('Other rider current device')).toBeTruthy();
+  await act(async () => { resolveOld({ sessions: [{ id: 'old-secret', deviceName: 'Old rider device', current: false, lastSeenAt: '2026-12-01T00:00:00Z' }] }); });
+  expect(screen.queryByText('Old rider device')).toBeNull();
+  expect(screen.getAllByTestId('signed-in-device-row')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: /^Sign out Other rider/ })).toBeNull();
+});
+
+test('replaced client ignores stale sign-out callback/result and cannot revoke the new current session', async () => {
+  mockMapClient.getSessions.mockResolvedValueOnce({ sessions: [{ id: 'same-id', deviceName: 'Previous token device', current: false, lastSeenAt: '2026-12-30T00:00:00Z' }] });
+  let resolveRevoke!: () => void;
+  mockMapClient.revokeSession.mockImplementationOnce(() => new Promise(resolve => { resolveRevoke = () => resolve(undefined); }));
+  const view = await render(sessionPageTree());
+  const oldAction = await screen.findByRole('button', { name: /^Sign out Previous token device/ });
+  const stalePress = capturedDevicePress(oldAction);
+  expect(typeof stalePress).toBe('function');
+  await fireEvent.press(oldAction);
+  expect(mockMapClient.revokeSession).toHaveBeenCalledWith('same-id');
+  const otherClient = {
+    ...mockMapClient,
+    getSessions: jest.fn(async () => ({ sessions: [{ id: 'same-id', deviceName: 'New current token device', current: true, lastSeenAt: '2026-12-31T12:00:00Z' }] })),
+    revokeSession: jest.fn(async (_id: string) => undefined),
+  };
+  mockActiveMapClient = otherClient;
+  await view.rerender(sessionPageTree());
+  expect(await screen.findByText('New current token device')).toBeTruthy();
+  expect(screen.queryByText('Previous token device')).toBeNull();
+  await act(async () => { stalePress(); resolveRevoke(); });
+  expect(mockMapClient.revokeSession).toHaveBeenCalledTimes(1);
+  expect(otherClient.revokeSession).not.toHaveBeenCalled();
+  expect(screen.getByText('New current token device')).toBeTruthy();
+  expect(screen.getByText('Current')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Sign out New current token/ })).toBeNull();
+});
+
+test('a stale device action rechecks its distinct ID against the refreshed non-current session list', async () => {
+  mockMapClient.getSessions.mockResolvedValueOnce({ sessions: [{ id: 'same-id', deviceName: 'Session before refresh', current: false, lastSeenAt: '2026-12-30T00:00:00Z' }] });
+  await render(sessionPageTree());
+  const stalePress = capturedDevicePress(await screen.findByRole('button', { name: /^Sign out Session before refresh/ }));
+  expect(typeof stalePress).toBe('function');
+  mockMapClient.getSessions.mockResolvedValueOnce({ sessions: [{ id: 'same-id', deviceName: 'Session after refresh', current: true, lastSeenAt: '2026-12-31T00:00:00Z' }] });
+  await tap('Refresh devices');
+  expect(await screen.findByText('Session after refresh')).toBeTruthy();
+  await act(async () => { stalePress(); });
+  expect(mockMapClient.revokeSession).not.toHaveBeenCalled();
+  expect(screen.getByText('Current')).toBeTruthy();
 });

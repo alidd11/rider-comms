@@ -8,7 +8,7 @@ import { isGoogleMapsModuleLoadFailure, parseClientErrorReport } from '../client
 import { clientErrorStore } from '../clientErrorStore.ts';
 import { countFilterRejection, NOT_HANDLED } from './context.ts';
 import type { PublicRouteContext } from './context.ts';
-import { parsePartnerApplication } from '../partnerStore.ts';
+import { parsePartnerApplication, parsePartnerSubmissionIdentity } from '../partnerStore.ts';
 import { partnerStore } from './adminPartners.ts';
 import { staffMfa } from '../staffMfa.ts';
 import { staffPasskeys, staffPasskeysAvailable } from '../staffPasskeys.ts';
@@ -50,8 +50,11 @@ export async function handlePublicRoutes(ctx: PublicRouteContext): Promise<unkno
     if (body.acceptTerms !== true) return sendJson(res, 400, { error: 'terms_not_accepted' });
     const input = parsePartnerApplication(body);
     if ('error' in input) return sendJson(res, 400, { error: input.error });
-    const { reference } = await partnerStore.submit(input);
-    return sendJson(res, 201, { ok: true, reference });
+    const identity = parsePartnerSubmissionIdentity(body);
+    if (identity && 'error' in identity) return sendJson(res, 400, { error: identity.error });
+    const result = await partnerStore.submit(input, Date.now(), identity);
+    if ('error' in result) return sendJson(res, 409, { error: result.error });
+    return sendJson(res, 201, { ok: true, reference: result.reference });
   }
   if (req.method === 'POST' && url.pathname === '/auth/signup') {
     if (!(await consumeRateLimit(res, rateLimitStore, rateLimitSubject('ip', address), 'auth'))) return;

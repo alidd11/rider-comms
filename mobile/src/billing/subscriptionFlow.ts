@@ -12,7 +12,13 @@ export interface StoreProduct {
   /** Localised price from the store, e.g. "£4.99". */
   displayPrice: string;
   /** Confirmed App Store terms. Trial days are present only when eligible. */
-  appleTerms?: { trialDays?: 14; period?: SubscriptionPeriod; groupId?: string };
+  appleTerms?: {
+    trialDays?: 14;
+    period?: SubscriptionPeriod;
+    groupId?: string;
+    /** StoreKit's ordinary recurring price, not a parsed display label or introductory offer. */
+    regularPrice?: { amount: number; currency: string; period: SubscriptionPeriod };
+  };
   /** Google Play needs the base plan's offer token to buy. */
   offerToken?: string | null;
 }
@@ -188,7 +194,14 @@ export async function restorePurchases(
   } catch {
     return { ...result, issue: 'store' };
   }
+  const seen = new Set<string>();
   for (const purchase of purchases) {
+    const request = verifyRequestFor(purchase);
+    if (request) {
+      const key = JSON.stringify(request);
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
     const outcome = await verify(purchase);
     if (outcome.kind === 'verified') {
       result.restored += 1;

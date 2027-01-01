@@ -91,3 +91,20 @@ test('an old session cannot submit a native sheet result after the account chang
   expect(client.completeAppleLink).not.toHaveBeenCalled();
   expect(component.queryByText('Sign in with Apple connected')).toBeNull();
 });
+
+test('closing the password sheet clears the password and reopening submits only the new input', async () => {
+  const client = mockClient();
+  const component = await render(<ConnectAppleSettings client={client} />);
+  await fireEvent.press(await component.findByRole('button', { name: 'Connect Apple' }));
+  await fireEvent.changeText(component.getByLabelText('Rider Comms password'), 'discarded-fixture');
+  await fireEvent.press(component.getByRole('button', { name: 'Cancel' }));
+  expect(component.queryByLabelText('Rider Comms password')).toBeNull();
+  expect(client.reauthenticate).not.toHaveBeenCalled();
+  await fireEvent.press(component.getByRole('button', { name: 'Connect Apple' }));
+  expect(component.getByLabelText('Rider Comms password').props.value).toBe('');
+  await fireEvent.changeText(component.getByLabelText('Rider Comms password'), 'new-fixture');
+  await fireEvent(component.getByLabelText('Rider Comms password'), 'submitEditing');
+  await component.findByText('Sign in with Apple connected');
+  expect(client.reauthenticate).toHaveBeenCalledWith('new-fixture', expect.anything());
+  expect(client.completeAppleLink).toHaveBeenCalledTimes(1);
+});

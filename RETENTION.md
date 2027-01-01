@@ -75,6 +75,39 @@ Deletion happens in three ways:
 | Daily dashboard metrics (date, metric name, count; no rider identifiers) | Kept indefinitely | n/a | `daily_metrics`, `adminStatsStore.ts` |
 | Error alert emails to staff (error type, short message, time; no stack traces or IP addresses) | In the recipients' mailboxes; batched in server memory for at most 15 minutes first | Recipients | `backend/src/errorAlerts.ts` |
 
+## Staged private-device security retention (not a live feature)
+
+The local coordinated release candidate includes the private-device and MLS
+security tables described by `backend/src/retentionPolicy.ts`. These are
+preparatory server-side protections, not evidence that private messages or
+voice are end-to-end encrypted in the released app. Do not activate the pilot
+or publish a revised customer notice until the release and data-owner gates
+are complete.
+
+| Data | Validity / retention | Removal |
+| --- | --- | --- |
+| Private device public identity and revocation records | Until account deletion | Account deletion; revoked identities cannot be re-enrolled |
+| Device enrolment/directory, KeyPackage, group, candidate, promotion and recipient-receipt challenges | Up to 2 minutes | Use, replacement, relevant invalidation/sign-out/account deletion, or 15-minute sweep |
+| Native core-open and committed-scope challenges | Up to 60 seconds | Use, replacement, relevant invalidation/sign-out/account deletion, or 15-minute sweep |
+| Public KeyPackage reservations | Until claim or signed expiry, up to 10 minutes plus 60 seconds skew | Claim, revocation, sign-out, deletion or 15-minute sweep |
+| Unlinked public KeyPackage digest | Signed expiry plus 60 seconds | 15-minute sweep |
+| Private account access generation; group descriptor and pinned public keys | Until account/scope deletion; friendship invalidation destroys the friend group | Account/scope deletion and friendship invalidation as applicable |
+| Staged epoch membership plans | Up to 10 minutes, bounded by active sponsor session | Expiry, revocation, sign-out, scope/account deletion or 15-minute sweep |
+| Candidate, claimed public KeyPackage and device proof metadata | Earliest applicable plan, claim, package or sponsor-session expiry | Scope/plan/account/device invalidation, sign-out or 15-minute sweep |
+| Accepted ordering metadata and historical public roster | 15-minute receipt-recovery window | Group/account/device deletion or 15-minute sweep |
+| Issued random v2 rider ID and destroyed opaque MLS group ID digests | Indefinite non-reuse safeguard | No automatic expiry; retained without an account FK, raw ID, email, profile, timestamp or activity |
+
+The last row is a narrowly scoped security-retention exception, not an anonymous
+record or a replacement for account deletion. See
+`backend/PRIVATE_ACCOUNT_ID_NONREUSE.md`, `backend/PRIVATE_MLS_GROUP_LEDGER.md`
+and `BACKUP_RESTORE.md`. New logical backups explicitly exclude all nine
+one-use challenge tables' rows; verification refuses a legacy restore that
+contains such rows. Durable digests and accepted metadata are preserved, and
+production restore additionally needs freshness reconciliation. No challenge
+expiry depends on the sweep for validity: the sweep removes already-expired
+rows. See the draft disclosure review in
+`legal/PRIVATE_SECURITY_RETENTION_REVIEW.md` before release.
+
 ## Decisions
 
 Decided by the owner (December 2026) and enforced by the sweep:
@@ -92,8 +125,8 @@ Still open:
 - **Rider Social** posts, media, follows and their reports are kept until the
   post or account is deleted (`backend/SOCIAL_PILOT.md`); they aren't on the
   Data & retention page yet.
-- **Backups** contain everything above, including data later deleted from the
-  live database. The backup retention period (see `BACKUP_RESTORE.md`) must be
+- **Backups** contain retained data (except the staged one-use challenges
+  excluded above), including other data later deleted from the live database. The backup retention period (see `BACKUP_RESTORE.md`) must be
   stated in the privacy policy, because deleted accounts persist in backups
   until those backups expire.
 - **Hosting logs** include request paths and client addresses. Confirm the

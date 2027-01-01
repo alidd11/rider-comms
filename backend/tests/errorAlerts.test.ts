@@ -44,6 +44,21 @@ describe('ErrorAlerter', () => {
     }
   });
 
+  it('deduplicates exact trimmed recipients per batch but preserves distinct case and aliases', async () => {
+    const { alerter, sent } = harness([
+      'ops@example.com', ' ops@example.com ', 'ops@example.com',
+      'OPS@example.com', 'ops+alerts@example.com',
+    ]);
+    alerter.record('request_failed', 'first batch');
+    await alerter.flush();
+    assert.deepEqual(sent.map(item => item.to), ['ops@example.com', 'OPS@example.com', 'ops+alerts@example.com']);
+    assert.equal(sent.every(item => item.text.includes('first batch')), true);
+    alerter.record('request_failed', 'second batch');
+    await alerter.flush();
+    assert.deepEqual(sent.slice(3).map(item => item.to), ['ops@example.com', 'OPS@example.com', 'ops+alerts@example.com']);
+    assert.equal(sent.slice(3).every(item => item.text.includes('second batch')), true);
+  });
+
   it('batches errors inside the interval into one follow-up email', async () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     try {

@@ -35,9 +35,8 @@ describe('log', () => {
 
   it('describes errors and anything else thrown', () => {
     const fields = errorFields(new Error('boom'));
-    assert.equal(fields.message, 'boom');
-    assert.match(fields.stack ?? '', /boom/);
-    assert.deepEqual(errorFields('plain'), { message: 'plain' });
+    assert.deepEqual(fields, { message: 'Operation failed' });
+    assert.deepEqual(errorFields('plain'), { message: 'Unexpected failure' });
   });
 
   it('logs failures as errors and slow requests as warnings', () => {
@@ -50,6 +49,7 @@ describe('log', () => {
 describe('request metrics', () => {
   it('groups paths by route without keeping IDs', () => {
     assert.equal(routeKey('get', '/riders/rider_ab12cd34/profile'), 'GET /riders/:rider/profile');
+    assert.equal(routeKey('get', '/riders/rider_v2_12345678-1234-4123-8123-123456789abc/profile'), 'GET /riders/:rider/profile');
     assert.equal(routeKey('POST', '/moderation/social-posts/11111111-1111-4111-8111-111111111111/remove'), 'POST /moderation/social-posts/:id/remove');
     assert.equal(routeKey('GET', '/rides/42'), 'GET /rides/:n');
     assert.equal(routeKey('GET', '/rides/RIDE7X2Q/members'), 'GET /rides/:id/members');

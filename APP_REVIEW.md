@@ -2,9 +2,17 @@
 
 Draft App Store Connect answers for Rider Comms. Verify them against the signed release build and the intended storefronts before submission.
 
+**Release status (30 December 2026):** the installed private Build 14 is a
+baseline only. Both Nearby and Group Voice were reported connected but silent
+on two iPhones. The underlying cause is not established. Do not upload a new
+build or use the voice descriptions below as verified storefront claims until
+the corresponding signed acceptance tests pass. The next build is held for
+verified private end-to-end encryption; no additional hosted build, signing,
+public submission or paid compute is authorised by this document.
+
 ## Before you submit
 
-1. **Verify the Rider Comms policies on BTS Labs** against the release build. This candidate targets a UK-only manual release; confirm that setting before scheduling availability.
+1. **Verify the Rider Comms policies on BTS Labs** against the release build. This candidate targets a UK-only manual iOS release; confirm that setting before scheduling availability. Android release remains paused.
 2. **Confirm who monitors Rider Comms support requests.** The public Support and account-deletion pages direct riders to the BTS Labs contact page.
 3. **Confirm who owns the moderation queue.** The public policy commits to
    reviewing reports within 24 hours. Verify staffing and escalation coverage
@@ -13,9 +21,9 @@ Draft App Store Connect answers for Rider Comms. Verify them against the signed 
    Ideally create a second account and make the two friends, so the reviewer
    can see chat and the ride roster.
 5. **Apple Developer setup.** You need an Apple Developer Program membership,
-   the bundle ID `com.ridercomms.app`, and signing via
-   `npx eas-cli build --platform ios --profile production`, then upload to
-   TestFlight.
+   the bundle ID `com.ridercomms.app`, and, only after the release holds are
+   resolved and separate build approval is granted, signing via the approved
+   production profile and private TestFlight distribution.
 6. **Test the signed release candidate on two physical iPhones.** Run [Signed iPhone acceptance](#signed-iphone-acceptance) and the checks in `ACCESSIBILITY.md`.
 
 ## Account-link cutover check
@@ -36,7 +44,7 @@ be verified; one isn't a replacement for the other.
 | Marketing URL (optional) | https://btslabs.co.uk/apps/rider-comms/ |
 | Category | Navigation (primary), Social Networking (secondary) |
 | Price | Proposed free download. Premium and Premium+ are auto-renewing subscriptions with monthly and annual iOS products. Verify the UK catalogue and localized StoreKit prices before submitting; do not advertise a product the store does not return. See `SUBSCRIPTIONS.md`. |
-| Sign-in required | Yes. Give the demo account in Review Notes. |
+| Sign-in required | Yes. Give the demo account in Review Notes. Password sign-in remains available; Sign in with Apple is conditional on the native capability and backend availability. |
 | Encryption export | **Confirm classification before public submission or a new signed upload** (see "Known judgement calls"). The candidate omits `ITSAppUsesNonExemptEncryption` pending a supported determination; answer Apple’s questionnaire accurately, including bundled WebRTC. |
 | Content rights | The app shows riders' own content, plus Google and Apple maps under their terms. Route photos are licensed (`ROUTE_IMAGE_LICENSES.md`). |
 
@@ -56,7 +64,7 @@ The Terms set a minimum age of 16, so pick the rating band that covers that.
 
 The following is the intended disclosure for the next signed candidate.
 Verify the generated privacy report and published App Privacy answers; the
-existing Build 13 archive cannot be modified in place.
+existing signed Build 14 archive cannot be modified in place.
 For every row: not used for tracking, and no third-party advertising.
 
 | Data type | Linked to the rider | Purpose |
@@ -74,13 +82,16 @@ For every row: not used for tracking, and no third-party advertising.
 | Diagnostics → Other diagnostic data (non-crash error categories) | Yes | App functionality |
 | Identifiers → Device ID (push routing) | Yes | App functionality |
 
-Voice is carried live and never stored, so it isn't "collected" in Apple's
-sense. Answer **No** to tracking.
+The intended live-voice disclosure assumes audio is not retained. Verify actual
+processing, retention and processor handling against the signed implementation
+before answering Apple’s audio-data collection questions. **No** tracking is
+the intended answer, subject to the signed privacy review.
 
 ## Store listing
 
-Draft copy within App Store limits. It describes only features that ship;
-check it again if a feature changes.
+Draft copy within App Store limits, not verified storefront claims. Recheck
+each feature against the actual signed candidate, including voice and privacy,
+before using this copy.
 
 | Field (limit) | Text |
 | --- | --- |
@@ -138,7 +149,7 @@ Capture the actual signed iOS release candidate. Use the screenshot slots
 shown in App Store Connect for that submission. Do not substitute screenshots
 from an earlier build, a website mockup, or the retired rider web app.
 
-## Review notes (paste into App Store Connect)
+## Review notes (draft only, pending signed acceptance)
 
 > Rider Comms is a companion app for motorcycle riders: group voice chat,
 > private group rides with live positions, an opt-in "Nearby" mode for
@@ -268,10 +279,35 @@ Earlier simulator runs and existing TestFlight build results are useful
 baselines, not acceptance of this candidate. If a row fails or cannot be
 run, record why instead of marking it passed.
 
+### Private encryption acceptance — additional release gates
+
+The following checks supplement, rather than replace, the device checks
+above. The current staging is deliberately closed and does not establish
+product E2EE. Use synthetic test accounts and sanitised receipts only. Record
+the exact commit, dependency and artifact digests, signed build and device
+identities on all applicable evidence. A skipped or unexecuted gate is blocked,
+not passed.
+
+| Gate | Evidence required before release |
+| --- | --- |
+| Pinned native vendor | Full native Linux compile against the pinned WebRTC source, all required registration and execution receipts, exact post-patch source hashes and zero test failures/skips. The existing Apple configuration XCTest is a separate prerequisite, not proof of the Linux gate or app linkage. |
+| Native iOS linkage and authority | Actual signed product includes the audited vendor and native MLS dependencies for the intended architecture. Verify independently authenticated product/account/device/session/group/epoch authority, secure on-device storage, fail-closed admission, replacement and retirement of stale authority, and no generic fallback. |
+| Private group voice | Two physical iPhones with synthetic accounts: confirm audible two-way voice only after current authenticated participant admission; test lock, reconnect, network change, mute and leave/rejoin. Verify no private audio is emitted or rendered while authority is unavailable, expired or retired. Verify actual transport encryption separately from audibility. |
+| Private direct messages | Two signed devices: send and receive after authorised membership, read only the intended conversation, verify offline/reconnect and rekeying, revocation, device lock and replacement. Native-required sessions must not fall back to legacy plaintext services. Verify permitted ciphertext storage and the absence of message text in unrelated responses/logs. |
+| Public and private boundaries | Public Nearby remains separately moderated; do not label it E2EE. Verify that its distinct voice path and safety actions work after the native private changes, without sharing private keys, state or permissions. |
+| Recovery, reporting and disclosures | Verify the chosen trusted-device/history-recovery boundaries, account deletion, notifications without inappropriate content, and explicit reporting consent. Update retention, processor disclosures, Apple privacy answers and export classification against the verified signed implementation. |
+| Independent review and release | Independent review of the exact cryptographic design and implementation; all ordinary app acceptance and relevant regressions green. Verify private tester-group availability only after separately authorised upload. Public release requires a separate decision. |
+
+Do not put an encryption claim in the listing, privacy notice, support copy or
+reviewer notes solely because a host test, source check, Apple fixture or
+quarantine test passes. Each proves a different prerequisite. Preserve the
+current truthful description until the actual product implementation is proven.
+
 ## Google Play Console answers
 
-The Android build (`com.ridercomms.app`) uses the same backend and features.
-These answers match what the app sends off the device.
+Reference only: Android release is paused. These draft answers describe the
+intended Android app (`com.ridercomms.app`); they are not current verified
+store declarations and must not be submitted while release is paused.
 
 | Field | Answer |
 | --- | --- |
@@ -348,7 +384,10 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
     `scripts/check-native-permissions.mjs`
     keeps it that way. Unused Android permissions (camera, storage, draw over
     other apps) are removed from the manifest.
-  - The screen before the location prompt says "Continue", not "Enable" or "Allow".
+  - On iPhone, the four-step onboarding explains optional location without
+    requesting it. The final action says “Open map”; location permission is
+    requested only after explicit use of a location-dependent feature. The
+    existing Android onboarding path remains unchanged (release paused).
   - Account deletion is in the app.
   - The privacy manifest declares collected data and required-reason APIs,
     and CI confirms it's in the built app.
@@ -393,6 +432,19 @@ IDs `premium_monthly` and `premium_plus_monthly`). Setup steps are in
   uncertain classifications with a qualified export adviser; do not
   change the flag just to clear the upload prompt.
   [Apple's export compliance guidance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/).
+
+- **UK operational compliance, separate from store review.** Confirm the
+  service's scope with a qualified UK adviser, including the chat, public
+  Nearby Voice and shared-content features. For in-scope services, retain
+  the required illegal-content risk assessment, children's access assessment
+  and applicable safety-control records. A minimum age in the Terms or a
+  self-declared age is not proof that children cannot access the service.
+  Document the actual moderation, reporting and escalation coverage. Use the
+  [Ofcom compliance guide](https://www.ofcom.org.uk/online-safety/illegal-and-harmful-content/guide-for-services)
+  and [children's access assessment guidance](https://www.ofcom.org.uk/online-safety/illegal-and-harmful-content/childrens-access-assessment-duties-under-the-online-safety-act).
+  Separately verify the data controller's [ICO fee assessment](https://ico.org.uk/for-organisations/data-protection-fee/data-protection-fee-self-assessment/)
+  and retain any applicable registration or exemption record. These are
+  operational checks, not declarations that the requirements are satisfied.
 
 - **Sign-in is required for the whole app.** Apple can ask for
   account-free browsing (5.1.1(v)) when core features don't need an account.

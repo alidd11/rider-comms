@@ -137,7 +137,7 @@ test('the notifier honours each preference and removes devices that are gone', a
     }
     // The browser's subscription has expired.
     const body = init.body as Buffer;
-    assert.deepEqual(JSON.parse(decrypt(body, RFC.uaPrivate, RFC.uaPublic, RFC.auth)), { title: 'Sam', body: 'Hi', route: '#chat:sam', tag: 'chat-sam', type: 'message' });
+    assert.deepEqual(JSON.parse(decrypt(body, RFC.uaPrivate, RFC.uaPublic, RFC.auth)), { title: 'New message', body: 'Open Rider Comms to read your message.', route: '#chat:sam', tag: 'chat-sam', type: 'message' });
     assert.match(init.headers.Authorization!, /^vapid t=/);
     return { status: 410, text: async () => '' };
   };

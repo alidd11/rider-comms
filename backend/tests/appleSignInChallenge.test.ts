@@ -107,3 +107,12 @@ test('validates a signed fixture nonce, then atomically admits only one concurre
   assert.deepEqual(accepted, [{ status: 'fulfilled', value: { subject: 'signed-fixture' } }]);
   assert.equal(outcomes.filter((item) => item.status === 'rejected').length, 1);
 });
+
+test('invalid scope or malformed challenge ID never reaches the verifier', async () => {
+  const f = fixture();
+  await assert.rejects(f.issue({ purpose: 'step_up', riderId: '', sessionId: 'fixture' }), rejected);
+  await assert.rejects(f.issue({ purpose: 'unsupported' } as unknown as AppleChallengeScope), rejected);
+  await assert.rejects(f.redeem('malformed', login, 'fixture'), rejected);
+  assert.equal(f.calls(), 0);
+  assert.equal(f.db.size, 0);
+});

@@ -226,6 +226,89 @@ test('a token lookup started before Off does not register afterwards', async () 
 });
 
 
+test('overlapping same-rider refreshes share a pending native token lookup and subsequent refresh reads anew', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const initialClient = fakeClient();
+  const refreshedClient = fakeClient();
+  await enablePush(initialClient, 'r1');
+  mocked.getExpoPushTokenAsync.mockClear();
+  let release!: (value: Awaited<ReturnType<typeof Notifications.getExpoPushTokenAsync>>) => void;
+  mocked.getExpoPushTokenAsync.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const initial = syncPush(initialClient, 'r1');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const refresh = syncPush(refreshedClient, 'r1');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const callsWhilePending = mocked.getExpoPushTokenAsync.mock.calls.length;
+  release({ type: 'expo', data: 'ExponentPushToken[rotated-test]' });
+  await Promise.all([initial, refresh]);
+  expect(callsWhilePending).toBe(1);
+  expect(refreshedClient.registerPushToken).toHaveBeenCalledWith('ExponentPushToken[rotated-test]');
+  await syncPush(refreshedClient, 'r1');
+  expect(mocked.getExpoPushTokenAsync).toHaveBeenCalledTimes(2);
+});
+
+test('Off followed by explicit On never revives a token acquired before Off', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  await enablePush(client, 'r1');
+  client.registerPushToken.mockClear();
+  let release!: (value: Awaited<ReturnType<typeof Notifications.getExpoPushTokenAsync>>) => void;
+  mocked.getExpoPushTokenAsync.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const old = syncPush(client, 'r1');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await disablePush(client, 'r1', { requireServerAck: true });
+  mocked.getExpoPushTokenAsync.mockResolvedValueOnce({ type: 'expo', data: 'ExponentPushToken[new-test]' });
+  await enablePush(client, 'r1');
+  release({ type: 'expo', data: 'ExponentPushToken[old-test]' });
+  await old;
+  expect(client.registerPushToken.mock.calls).toEqual([['ExponentPushToken[new-test]']]);
+  expect(await AsyncStorage.getItem('@rider-comms/push-token/r1')).toBe('ExponentPushToken[new-test]');
+});
+
+test('a shared token acquisition failure releases the pending lookup for a fresh retry', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const first = fakeClient();
+  const second = fakeClient();
+  await enablePush(first, 'r1');
+  mocked.getExpoPushTokenAsync.mockClear();
+  first.registerPushToken.mockClear();
+  let rejectLookup!: (reason: Error) => void;
+  mocked.getExpoPushTokenAsync.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectLookup = reject; }));
+  const one = syncPush(first, 'r1');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const two = syncPush(second, 'r1');
+  const results = Promise.allSettled([one, two]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  rejectLookup(new Error('offline fixture'));
+  expect((await results).map(result => result.status)).toEqual(['rejected', 'rejected']);
+  expect(first.registerPushToken).not.toHaveBeenCalled();
+  expect(second.registerPushToken).not.toHaveBeenCalled();
+  expect(mocked.getExpoPushTokenAsync).toHaveBeenCalledTimes(1);
+  await syncPush(second, 'r1');
+  expect(second.registerPushToken).toHaveBeenCalledTimes(1);
+  expect(mocked.getExpoPushTokenAsync).toHaveBeenCalledTimes(2);
+});
+
+test('a pending lookup is not shared across rider accounts', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const first = fakeClient();
+  const second = fakeClient();
+  await enablePush(first, 'r1');
+  mocked.getExpoPushTokenAsync.mockClear();
+  first.registerPushToken.mockClear();
+  let release!: (value: Awaited<ReturnType<typeof Notifications.getExpoPushTokenAsync>>) => void;
+  mocked.getExpoPushTokenAsync.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const previous = syncPush(first, 'r1');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await disablePush(first, 'r1');
+  await enablePush(second, 'r2');
+  release({ type: 'expo', data: 'ExponentPushToken[old-test]' });
+  await previous;
+  expect(mocked.getExpoPushTokenAsync).toHaveBeenCalledTimes(2);
+  expect(first.registerPushToken).not.toHaveBeenCalled();
+  expect(second.registerPushToken).toHaveBeenCalledWith('ExponentPushToken[test-token-000]');
+});
+
 test('when the OS blocked notifications, the app does not request an impossible prompt', async () => {
   mocked.getPermissionsAsync.mockResolvedValue({ status: 'denied', canAskAgain: false } as never);
   const client = fakeClient();
@@ -285,4 +368,26 @@ test('ignores earlier or unfocused notification permission results', async () =>
   expect(publish.mock.calls).toEqual([[{ on: false, permission: 'denied' }]]);
   expect(remove).toHaveBeenCalledTimes(1);
   stateMock.mockRestore();
+});
+
+test('a failed permission refresh reports the read error without publishing a false Off state', async () => {
+  mocked.getPermissionsAsync.mockResolvedValue({ status: 'granted' } as never);
+  const client = fakeClient();
+  await enablePush(client, 'r1');
+  const publish = jest.fn();
+  const onReadError = jest.fn();
+  const stateMock = jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() } as ReturnType<typeof AppState.addEventListener>);
+  const observer = watchPushDeviceStatus('r1', publish, onReadError);
+  try {
+    await observer.refresh();
+    expect(publish).toHaveBeenLastCalledWith({ on: true, permission: 'granted' });
+    publish.mockClear();
+    mocked.getPermissionsAsync.mockRejectedValueOnce(new Error('fixture permission unavailable'));
+    await observer.refresh();
+    expect(onReadError).toHaveBeenCalledTimes(1);
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    observer.stop();
+    stateMock.mockRestore();
+  }
 });

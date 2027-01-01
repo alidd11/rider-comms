@@ -21,3 +21,6 @@ export * from './accountPassword.ts';
 export * from './nearbyRange.ts';
 
 export * from './supportInboxLink.ts';
+
+export * from './privateCacheVault.ts';
+export * from './privateCacheExpo.ts';

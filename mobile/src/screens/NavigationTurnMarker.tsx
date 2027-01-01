@@ -4,7 +4,7 @@ import * as React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Marker } from 'react-native-maps';
 import { NavigationManeuverGlyph } from '../components/NavigationManeuverGlyph';
-import { navigationManeuverKind } from '../navigationManeuver';
+import { iphoneBannerManeuver, navigationManeuverKind } from '../navigationManeuver';
 
 const TURN_MARKER_RANGE_METRES = 250;
 const styles = StyleSheet.create({
@@ -21,13 +21,17 @@ const styles = StyleSheet.create({
 });
 
 export function NavigationTurnMarker({ step, distanceMeters, gpsUnavailable }: {
-  step: { maneuver?: string; coordinates: ReadonlyArray<{ lat: number; lon: number }> } | null;
+  step: { instruction: string; maneuver?: string; coordinates: ReadonlyArray<{ lat: number; lon: number }> } | null;
   distanceMeters: number;
   gpsUnavailable: boolean;
 }): React.JSX.Element | null {
   if (gpsUnavailable || !step || !Number.isFinite(distanceMeters) ||
       distanceMeters < 0 || distanceMeters > TURN_MARKER_RANGE_METRES) return null;
-  const kind = navigationManeuverKind(step.maneuver);
+  // Use the same conservative instruction cue as the iPhone banner. The
+  // map must not contradict a text-only banner or show an ambiguous fork.
+  const maneuver = iphoneBannerManeuver(step);
+  if (!maneuver) return null;
+  const kind = navigationManeuverKind(maneuver);
   // Unknown instructions, continuing straight and the destination do not
   // need a turn icon. The existing banner and destination pin cover them.
   if (kind === 'straight' || kind === 'arrive' || kind === 'ferry') return null;
@@ -43,7 +47,7 @@ export function NavigationTurnMarker({ step, distanceMeters, gpsUnavailable }: {
       accessible={false}
     >
       <View style={styles.badge} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <NavigationManeuverGlyph maneuver={step.maneuver} size={22} color="#FFFFFF" />
+        <NavigationManeuverGlyph maneuver={maneuver} size={22} color="#FFFFFF" />
       </View>
     </Marker>
   );

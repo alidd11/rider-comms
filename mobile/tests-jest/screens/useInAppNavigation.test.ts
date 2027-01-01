@@ -14,6 +14,11 @@ import {
 import { FASTER_ROUTE_CHECK_MS, parseRideHistory, rideHistoryStorageKey } from '@rider-comms/shared';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { saveGuidedRideHistory } from '../../src/ride/rideHistory';
+import { riderPrivateCache } from '../../src/security/privateCache';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-crypto', () => require('../fixtures/privateCacheCrypto.cjs'));
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-secure-store', () => require('../fixtures/privateCacheSecureStore.cjs'));
 import { FOREGROUND_ONLY_NAVIGATION_NOTICE, NAVIGATION_KEEP_AWAKE_TAG, useInAppNavigation } from '../../src/screens/useInAppNavigation';
 import { useHazardReports } from '../../src/screens/useHazardReports';
 import { useNavigationSummary } from '../../src/screens/useNavigationSummary';
@@ -971,6 +976,8 @@ test('flags a stale GPS signal and clears the notice when fixes resume', async (
 
 test('a route to a shared meeting pin survives a lost GPS fix and saves one arrival recap', async () => {
   const rider = 'meeting-pin-fixture';
+  jest.requireMock('expo-secure-store').__resetPrivateCacheFixture();
+  const lease = riderPrivateCache.activate(rider);
   const key = rideHistoryStorageKey(rider);
   await AsyncStorage.removeItem(key);
   const destination = { ...DESTINATION, label: 'Meeting point' };
@@ -993,8 +1000,17 @@ test('a route to a shared meeting pin survives a lost GPS fix and saves one arri
   if (!recap) throw new Error('No arrival recap');
   await expect(saveGuidedRideHistory(rider, recap, false)).resolves.toBe(true);
   await expect(saveGuidedRideHistory(rider, recap, false)).resolves.toBe(true);
-  const history = parseRideHistory(await AsyncStorage.getItem(key));
+  const encrypted = await AsyncStorage.getItem(key);
+  expect(encrypted).toMatch(/^vault:1:/);
+  expect(encrypted).not.toContain('Meeting point');
+  expect(encrypted).not.toContain('distanceMeters');
+  const history = parseRideHistory(await riderPrivateCache.read(lease, key));
   expect(history).toEqual([expect.objectContaining({ kind: 'guided', riders: 1, distanceMeters: expect.any(Number) })]);
+  // A substituted legacy plaintext value must not be trusted after migration.
+  await AsyncStorage.setItem(key, JSON.stringify(history));
+  await expect(riderPrivateCache.read(lease, key)).rejects.toThrow('Private cache unavailable');
+  await AsyncStorage.setItem(key, encrypted!);
+  riderPrivateCache.deactivate(lease);
   await act(async () => result.current.dismissNavigationArrival());
   expect(result.current.navigationArrival).toBeNull();
 });
@@ -2078,4 +2094,95 @@ test('iPhone does not request a second route for a duplicate stop', async () => 
   const requests = props.client.getDrivingRoute.mock.calls.length;
   await act(async () => { expect(await result.current.addNavigationStop({ ...stop, name: 'Same place' })).toBe(false); });
   expect(props.client.getDrivingRoute).toHaveBeenCalledTimes(requests);
+});
+
+test('Android clears a manually selected stop when the raw fix reaches it and speaks only once', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const { result } = await startNavigation();
+  await sendFix(51.5, -0.1);
+  await act(async () => { expect(await result.current.addNavigationStop({ lat: 51.501, lon: -0.1, name: 'Fuel' })).toBe(true); });
+  expect(result.current.navigationStop?.label).toBe('Fuel');
+  mockSpeakNavigationPrompt.mockClear();
+  await sendFix(51.501, -0.1);
+  expect(result.current.navigationStop).toBeNull();
+  expect(result.current.navigationNotice).toBe('You’ve reached Fuel.');
+  await sendFix(51.501, -0.1);
+  expect(mockSpeakNavigationPrompt.mock.calls.filter(([message]) => message === 'You’ve reached Fuel.')).toHaveLength(1);
+  expect(result.current.activeRoute).toBe(ROUTE);
+});
+
+test('Android ignores an uncertain off-route fix and retains the current guidance', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const { props, result } = await startNavigation();
+  await sendFix(51.5, -0.1);
+  await sendFix(51.5005, -0.097, 8, 0, 85);
+  await act(async () => { jest.advanceTimersByTime(20_000); });
+  await sendFix(51.5005, -0.097, 8, 0, 85);
+  expect(props.client.getDrivingRoute).toHaveBeenCalledTimes(1);
+  expect(result.current.activeRoute).toBe(ROUTE);
+  expect(result.current.navigationNotice).not.toBe('Rerouting…');
+});
+
+test('iOS recentre ignores a camera whose pitch has not settled, then resumes when it settles', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const { result, props } = await startNavigation();
+  const map = props.mapRef.current! as ReturnType<typeof fakeMap> & { getCamera?: jest.Mock };
+  map.getCamera = jest.fn(async () => {
+    const intended = map.animateCamera.mock.lastCall?.[0];
+    return { ...intended, pitch: intended.pitch + 15 };
+  });
+  map.animateCamera.mockClear();
+  await act(async () => { result.current.focusNavigationCamera(ROUTE.coordinates[0]!, ROUTE, 0, null, null, 0, 'recentre'); });
+  await act(async () => { jest.advanceTimersByTime(800); });
+  expect(map.getCamera).toHaveBeenCalledTimes(1);
+  await sendFix(51.50055, -0.1, 1.3);
+  expect(map.animateCamera).toHaveBeenCalledTimes(1);
+  map.getCamera.mockImplementation(async () => map.animateCamera.mock.lastCall?.[0]);
+  await act(async () => { jest.advanceTimersByTime(250); });
+  await sendFix(51.5006, -0.1, 1.3);
+  expect(map.animateCamera).toHaveBeenCalledTimes(2);
+});
+
+test('a faster-route response calculated before a scenic checkpoint was reached cannot replace the current route', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const slow = { ...ROUTE, durationSeconds: 2700, steps: ROUTE.steps.map(step => ({ ...step, durationSeconds: 900 })) };
+  const faster = { ...ROUTE, durationSeconds: 1500, steps: ROUTE.steps.map(step => ({ ...step, durationSeconds: 500 })) };
+  let resolve!: (route: InAppNavigationRoute) => void;
+  const pending = new Promise<InAppNavigationRoute>(r => { resolve = r; });
+  const client = { getDrivingRoute: jest.fn().mockResolvedValueOnce(slow).mockReturnValueOnce(pending) };
+  const { result } = await renderNavigation({ client });
+  await act(async () => { await result.current.startCuratedNavigation(SCENIC_ROUTE); });
+  await sendFix(51.4996, -0.1, 1.3);
+  expect(result.current.curatedRemainingStops.map(stop => stop.label)).toEqual(['First viewpoint', 'Second viewpoint']);
+  await act(async () => { await jest.advanceTimersByTimeAsync(FASTER_ROUTE_CHECK_MS); });
+  expect(client.getDrivingRoute).toHaveBeenCalledTimes(2);
+  await sendFix(51.501, -0.1);
+  expect(result.current.curatedRemainingStops.map(stop => stop.label)).toEqual(['Second viewpoint']);
+  mockSpeakNavigationPrompt.mockClear();
+  await act(async () => { resolve(faster); });
+  expect(result.current.activeRoute).toBe(slow);
+  expect(result.current.curatedRemainingStops.map(stop => stop.label)).toEqual(['Second viewpoint']);
+  expect(mockSpeakNavigationPrompt).not.toHaveBeenCalledWith(expect.stringMatching(/^Faster route found/));
+});
+
+test('a stop edit calculated before a scenic checkpoint was reached is discarded atomically', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  let resolve!: (route: InAppNavigationRoute) => void;
+  const pending = new Promise<InAppNavigationRoute>(r => { resolve = r; });
+  const client = { getDrivingRoute: jest.fn().mockResolvedValueOnce(ROUTE).mockReturnValueOnce(pending) };
+  const { result } = await renderNavigation({ client });
+  await act(async () => { await result.current.startCuratedNavigation(SCENIC_ROUTE); });
+  await sendFix(51.4996, -0.1, 1.3);
+  expect(result.current.curatedRemainingStops.map(stop => stop.label)).toEqual(['First viewpoint', 'Second viewpoint']);
+  let edit!: Promise<boolean>;
+  await act(async () => { edit = result.current.addNavigationStop({ lat: 51.5015, lon: -0.1, name: 'Fuel' }); });
+  expect(result.current.editingRouteStops).toBe(true);
+  await sendFix(51.501, -0.1);
+  expect(result.current.curatedRemainingStops.map(stop => stop.label)).toEqual(['Second viewpoint']);
+  const candidate = { ...ROUTE, durationSeconds: 300 };
+  await act(async () => { resolve(candidate); expect(await edit).toBe(false); });
+  expect(result.current.activeRoute).toBe(ROUTE);
+  expect(result.current.navigationStop).toBeNull();
+  expect(result.current.editingRouteStops).toBe(false);
+  expect(result.current.curatedRemainingStops.map(stop => stop.label)).toEqual(['Second viewpoint']);
 });

@@ -51,10 +51,11 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
   const { client, riderId } = useAuth();
   const { refreshProfile } = useSettings();
   const store = React.useMemo(() => injectedStore ?? createStoreAdapter(), [injectedStore]);
+  const session = React.useMemo(() => ({ client, riderId }), [client, riderId]);
   const api: BillingApi = React.useMemo(() => ({
-    getBilling: () => client.getBilling(),
-    verifyPurchase: (request) => client.verifyPurchase(request),
-  }), [client]);
+    getBilling: () => session.client.getBilling(),
+    verifyPurchase: (request) => session.client.verifyPurchase(request),
+  }), [session]);
   const verify = React.useMemo(() => createPurchaseVerifier(store, api), [store, api]);
   const currentVerifier = React.useRef<typeof verify | null>(null);
   React.useLayoutEffect(() => {
@@ -62,6 +63,8 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     return () => { currentVerifier.current = null; };
   }, [verify]);
   const statusRevision = React.useRef(0);
+  const lookupRevision = React.useRef(0);
+  const lastVerifiedStatus = React.useRef<NativeBillingStatus | null>(null);
   const [status, setStatus] = React.useState<NativeBillingStatus | null>(null);
   const [products, setProducts] = React.useState<StoreProduct[]>([]);
   const [refreshingProducts, setRefreshingProducts] = React.useState(false);
@@ -80,6 +83,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
 
   const applyStatus = React.useCallback((next: NativeBillingStatus) => {
     statusRevision.current += 1;
+    lastVerifiedStatus.current = next;
     setStatus(next);
     if (canStartStorePurchase(next, store.platform)) markPurchaseCheckFailed(false);
     void refreshProfile().catch(() => undefined);
@@ -87,24 +91,29 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
 
   const refresh = React.useCallback(async () => {
     const revision = ++statusRevision.current;
+    lookupRevision.current += 1;
     try {
       const next = await api.getBilling();
-      if (statusRevision.current === revision) {
+      if (currentVerifier.current === verify && statusRevision.current === revision) {
         setStatus(next);
         if (canStartStorePurchase(next, store.platform)) markPurchaseCheckFailed(false);
       }
     } catch {
       // Offline: preserve the known plan and any checkout block.
     }
-  }, [api, markPurchaseCheckFailed, store.platform]);
+  }, [api, markPurchaseCheckFailed, store.platform, verify]);
 
   const handlePurchase = React.useCallback(async (purchase: StorePurchase) => {
     const startedDuringRestore = restoreInFlight.current;
+    const revision = statusRevision.current;
     const outcome = await verify(purchase);
     // Restore owns its spinner and final message, even if StoreKit also emits
     // a purchase update for the same receipt before Restore has finished.
     if (currentVerifier.current !== verify) return;
-    if (outcome.kind === 'verified') applyStatus(outcome.status);
+    if (outcome.kind === 'verified') {
+      if (revision === statusRevision.current) applyStatus(outcome.status);
+      else { void refresh(); void refreshProfile().catch(() => undefined); }
+    }
     if (startedDuringRestore || restoreInFlight.current) return;
     setBusy(null);
     if (outcome.kind === 'verified') {
@@ -114,20 +123,39 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     } else if (outcome.kind === 'failed') {
       setMessage(outcome.message);
     }
-  }, [applyStatus, verify]);
+  }, [applyStatus, refresh, refreshProfile, verify]);
 
-  // The listener stays attached across renders; it always calls the latest handler.
+  // StoreKit delivery belongs to the mounted native store, not to a
+  // replacement Rider API client. Keep the native listener and connection
+  // intact while the account-scoped verification handler is refreshed.
   const handlePurchaseRef = React.useRef(handlePurchase);
-  React.useEffect(() => { handlePurchaseRef.current = handlePurchase; }, [handlePurchase]);
+  const refreshRef = React.useRef(refresh);
+  React.useLayoutEffect(() => {
+    handlePurchaseRef.current = handlePurchase;
+    refreshRef.current = refresh;
+  }, [handlePurchase, refresh]);
+
+  React.useLayoutEffect(() => {
+    // Every authenticated client change retires the previous account's
+    // billing state and in-flight UI actions, independently of StoreKit.
+    setStatus(null);
+    lastVerifiedStatus.current = null;
+    setBusy(null);
+    setMessage(null);
+    restoreInFlight.current = false;
+    startingPurchase.current = null;
+    markPurchaseCheckFailed(false);
+    void refresh();
+  }, [markPurchaseCheckFailed, riderId, refresh]);
 
   React.useEffect(() => {
     let cancelled = false;
-    setStatus(null);
-    markPurchaseCheckFailed(false);
-    void refresh();
-    const removePurchase = store.onPurchase((purchase) => { void handlePurchaseRef.current(purchase); });
+    setConnected(false);
+    const removePurchase = store.onPurchase((purchase) => {
+      if (!cancelled) void handlePurchaseRef.current(purchase);
+    });
     const removeError = store.onError((error) => {
-      if (restoreInFlight.current) return;
+      if (cancelled || restoreInFlight.current) return;
       setBusy(null);
       if (!error.cancelled) setMessage('We couldn’t confirm your purchase. If it appears in your store subscriptions, use Restore purchases.');
     });
@@ -155,7 +183,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     };
     const foreground = AppState.addEventListener('change', (state) => {
       if (state !== 'active' || !connectedToStore) return;
-      void refresh();
+      void refreshRef.current();
       if (store.platform !== 'apple') return;
       // Keep the cards in place while checking whether the storefront or
       // introductory eligibility changed. Don't launch with that old quote.
@@ -179,7 +207,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       startingPurchase.current = null;
       void store.disconnect();
     };
-  }, [markPurchaseCheckFailed, store, riderId, refresh]);
+  }, [store]);
 
   const subscribe = React.useCallback(async (tier: PaidZoneTier, period: SubscriptionPeriod = 'month') => {
     if (startingPurchase.current || restoreInFlight.current || busy !== null) return;
@@ -210,6 +238,7 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
       // the Plans page was open. Check again directly before opening the store.
       step = 'verification';
       verificationRevision = ++statusRevision.current;
+      lookupRevision.current += 1;
       const current = await api.getBilling();
       if (currentVerifier.current !== verify) return;
       if (statusRevision.current !== verificationRevision || catalogRevision !== catalogRefresh.current.revision) {
@@ -247,15 +276,28 @@ export function BillingProvider({ children, store: injectedStore }: { children: 
     restoreInFlight.current = true;
     setMessage(null);
     setBusy('restore');
+    const revision = lookupRevision.current;
+    const receiptRevision = statusRevision.current;
     try {
       const result = await restorePurchases(store, api, verify);
-      if (result.status) applyStatus(result.status);
+      if (currentVerifier.current !== verify) return;
+      if (result.status) {
+        if (revision === lookupRevision.current && (receiptRevision === statusRevision.current || lastVerifiedStatus.current === result.status)) applyStatus(result.status);
+        else {
+          void refresh();
+          void refreshProfile().catch(() => undefined);
+          // A stale receipt must not announce a plan that is no longer current.
+          return;
+        }
+      }
       setMessage(restoreMessage(result));
     } finally {
-      restoreInFlight.current = false;
-      setBusy(null);
+      if (currentVerifier.current === verify) {
+        restoreInFlight.current = false;
+        setBusy(null);
+      }
     }
-  }, [api, applyStatus, busy, store, verify]);
+  }, [api, applyStatus, busy, refresh, refreshProfile, store, verify]);
 
   const manage = React.useCallback(async () => {
     const active = status?.subscriptions

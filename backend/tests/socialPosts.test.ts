@@ -6,7 +6,8 @@ import { getPool } from '../src/db.ts';
 import { SocialMediaProcessingError } from '../src/socialMediaProcessor.ts';
 import type { SocialMediaService } from '../src/socialMediaService.ts';
 import { encodeSocialCursor, MAX_POST_CAPTION, REPORTS_TO_HIDE, SocialPostStore, UNATTACHED_MEDIA_TTL_MS } from '../src/socialPostStore.ts';
-import { TERMS_VERSION } from '../src/authStore.ts';
+import { TERMS_VERSION, sessionTokenHash } from '../src/authStore.ts';
+import { randomUUID } from 'node:crypto';
 import { AccountDeletionStore } from '../src/accountDeletionStore.ts';
 import { authenticatedFetch, clearSharedTestState, postJson, startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
@@ -504,6 +505,57 @@ describe('Rider Social posts', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     assert.equal((await get(link)).status, 404);
   });
 
+  it('rechecks current pilot admission for an existing signed media link and preserves staff review', async () => {
+    const post = await photoPost(ctx, 'social_a');
+    const outsider = 'rider_social_outsider';
+    const pilot = 'rider_social_invited';
+    const moderator = 'social_review';
+    const pool = getPool();
+    let restricted: TestServer | undefined;
+    try {
+      // Durable synthetic sessions remain active across server instances,
+      // matching a policy change on redeployment rather than signing out.
+      await pool.query(`INSERT INTO users (id, username, password_hash, email_verified_at, terms_version, is_admin)
+        VALUES ($1,'outside_fixture','',now(),$4,false), ($2,'pilot_fixture','',now(),$4,false), ($3,'review_fixture','',now(),$4,true)`,
+        [outsider, pilot, moderator, TERMS_VERSION]);
+      const accounts = [outsider, pilot];
+      const tokens = accounts.map(() => randomUUID());
+      for (let i = 0; i < accounts.length; i++) {
+        await pool.query(`INSERT INTO account_sessions (id, token_hash, user_id, expires_at) VALUES ($1, $2, $3, now() + interval '10 minutes')`,
+          [randomUUID(), sessionTokenHash(tokens[i]!), accounts[i]]);
+      }
+      const links: string[] = [];
+      for (const token of tokens) {
+        const response = await fetch(ctx.baseUrl() + `/social/posts/${post.id}`, { headers: { Authorization: `Bearer ${token}` } });
+        assert.equal(response.status, 200);
+        links.push((await response.json() as { post: { media: Array<{ url: string }> } }).post.media[0]!.url);
+      }
+      // A genuinely restricted app shares the same backing records and URL
+      // verifier. The previous outsider link must not survive lost admission.
+      restricted = startTestServer({ socialOpenBetaEnabled: false, socialPilotRiderIds: [pilot], socialMedia: media.service, socialPostingEnabled: true });
+      await restricted.ready;
+      const restrictedBase = restricted.baseUrl();
+      assert.equal((await fetch(restrictedBase + '/social/bootstrap', { headers: { Authorization: `Bearer ${tokens[0]}` } })).status, 403);
+      assert.equal((await fetch(restrictedBase + '/social/bootstrap', { headers: { Authorization: `Bearer ${tokens[1]}` } })).status, 200);
+      assert.equal((await fetch(restrictedBase + links[0])).status, 404, 'valid old link no longer confers admission');
+      assert.equal((await fetch(restrictedBase + links[0], { method: 'HEAD' })).status, 404);
+      const admitted = await fetch(restrictedBase + links[1]);
+      assert.equal(admitted.status, 200);
+      assert.equal(await admitted.text(), 'processed-photo');
+      // Staff still need current moderation rights to review a hidden post.
+      await pool.query('UPDATE social_posts SET hidden_at = 1 WHERE id = $1', [post.id]);
+      const staff = await authenticatedFetch(restricted, moderator, '/moderation/social-posts');
+      assert.equal(staff.status, 200);
+      const staffLink = (await staff.json() as { posts: Array<{ post: { media: Array<{ url: string }> } }> }).posts[0]!.post.media[0]!.url;
+      assert.equal((await fetch(restrictedBase + staffLink)).status, 200);
+      await pool.query('UPDATE users SET is_admin = false WHERE id = $1', [moderator]);
+      assert.equal((await fetch(restrictedBase + staffLink)).status, 404);
+    } finally {
+      await restricted?.close();
+      await pool.query('DELETE FROM users WHERE id = ANY($1::text[])', [[outsider, pilot, moderator]]);
+    }
+  });
+
   it('prevents cross-account post deletion and media reuse without affecting the owner', async () => {
     const ownerPost = await photoPost(ctx, 'social_a');
     const ownerLink = ownerPost.media[0]!.url;
@@ -706,6 +758,17 @@ describe('Rider Social posts', { skip: !hasDatabase && 'DATABASE_URL not set; sk
     assert.equal((await postJson(ctx, 'social_mod', `/moderation/social-posts/${post.id}/restore`, { note: 'x'.repeat(1001) })).status, 400);
     assert.equal((await postJson(ctx, 'social_mod', `/moderation/social-posts/${post.id}/restore`, { note: 'Fine: a bike, not spam' })).status, 200);
     assert.deepEqual((await feed(ctx, 'social_c')).posts.map((p) => p.id), [post.id]);
+    const previousDecisionFlag = process.env.RIDER_DECISIONS_ENABLED;
+    process.env.RIDER_DECISIONS_ENABLED = 'true';
+    try {
+      const missingReason = await postJson(ctx, 'social_mod', `/moderation/social-posts/${post.id}/remove`, { note: 'Fixture review' });
+      assert.equal(missingReason.status, 400);
+      assert.deepEqual(await missingReason.json(), { error: 'rider_decision_required' });
+      assert.deepEqual((await feed(ctx, 'social_c')).posts.map(p => p.id), [post.id]);
+    } finally {
+      if (previousDecisionFlag === undefined) delete process.env.RIDER_DECISIONS_ENABLED;
+      else process.env.RIDER_DECISIONS_ENABLED = previousDecisionFlag;
+    }
     assert.equal((await postJson(ctx, 'social_mod', `/moderation/social-posts/${post.id}/remove`, { note: 'Removed on review' })).status, 200);
     assert.deepEqual((await feed(ctx, 'social_a')).posts, []);
     assert.equal((await postJson(ctx, 'social_mod', `/moderation/social-posts/${post.id}/remove`, { note: 'again' })).status, 404);

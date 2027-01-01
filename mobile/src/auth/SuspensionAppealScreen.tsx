@@ -89,7 +89,7 @@ export function SuspensionAppealScreen({ appeal, onBack }: { appeal: SuspendedSi
               : deadlinePassed ? <Text style={styles.requirements}>The deadline to appeal has passed.</Text> : null}
           <Pressable accessibilityRole="button" onPress={onBack}
             style={({ pressed }) => [styles.createAccountButton, pressed && pressedFeedback]}>
-            <Text style={styles.createAccountText}>Back to sign in</Text>
+            <Text style={styles.authLinkText}>Back to sign in</Text>
           </Pressable>
         </View>
       </ScrollView>

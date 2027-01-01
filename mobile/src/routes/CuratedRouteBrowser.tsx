@@ -19,7 +19,7 @@ import Svg, { Circle, Polyline as SvgPolyline } from 'react-native-svg';
 import MapView, { Marker, Polyline as MapPolyline } from 'react-native-maps';
 import { useAuth } from '../auth/AuthContext';
 import type { InAppNavigationRoute } from '../api/directions';
-import { colors, MIN_TOUCH_TARGET, spacing, pressedFeedback } from '../theme';
+import { colors, MIN_TOUCH_TARGET, spacing, pressedFeedback, useConcreteThemeColors } from '../theme';
 import { ROUTE_CARD_GAP, styles } from './CuratedRouteBrowser.styles';
 import { COMPACT_MAP_SHEET_MIN_HEIGHT, mapSheetSurface, mapSheetTopInset } from '../screens/mapSheetSurface';
 import { useSettings } from '../settings/SettingsContext';
@@ -57,7 +57,7 @@ async function openExternalUrl(url: string, failureMessage: string): Promise<voi
 function MetaItem({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; value: string; label: string }) {
   return (
     <View style={styles.metaItem}>
-      <Ionicons name={icon} size={17} color={colors.accent} />
+      <Ionicons name={icon} size={17} color={colors.accentInk} />
       <View>
         <Text style={styles.metaValue}>{value}</Text>
         <Text style={styles.metaLabel}>{label}</Text>
@@ -88,6 +88,7 @@ function routeTracePoints(route: CuratedRoute, width: number, height: number): s
 }
 
 function RouteTrace({ route, width = 132, height = 76 }: { route: CuratedRoute; width?: number; height?: number }) {
+  const palette = useConcreteThemeColors();
   const points = routeTracePoints(route, width, height);
   const pointList = points.split(' ');
   const start = pointList[0]?.split(',').map(Number) ?? [9, height - 9];
@@ -96,9 +97,9 @@ function RouteTrace({ route, width = 132, height = 76 }: { route: CuratedRoute; 
   return (
     <View style={[styles.routeTrace, { width, height }]}>
       <Svg width={width} height={height} accessibilityLabel={`Route shape for ${route.name}`}>
-        <SvgPolyline points={points} fill="none" stroke={colors.accent} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" />
-        <Circle cx={start[0]} cy={start[1]} r={4.5} fill={colors.textPrimary} />
-        <Circle cx={end[0]} cy={end[1]} r={5.5} fill={colors.accent} />
+        <SvgPolyline points={points} fill="none" stroke={palette.accentInk} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" />
+        <Circle cx={start[0]} cy={start[1]} r={4.5} fill={palette.textPrimary} />
+        <Circle cx={end[0]} cy={end[1]} r={5.5} fill={palette.accentInk} />
       </Svg>
     </View>
   );
@@ -329,7 +330,7 @@ function RouteOverview({
 
             <Text style={styles.overviewDescription}>{route.description}</Text>
             <View style={styles.riderNote}>
-              <MaterialCommunityIcons name="map-marker-path" size={22} color={colors.accent} />
+              <MaterialCommunityIcons name="map-marker-path" size={22} color={colors.accentInk} />
               <Text style={styles.riderNoteText}>{route.riderNote}</Text>
             </View>
 
@@ -454,15 +455,17 @@ function CuratedRouteCard({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`View ${route.name} route overview`}
+      accessibilityHint={`${route.region}. ${route.distanceMiles} miles, guide time ${route.estimatedDurationMinutes} minutes. ${route.difficulty}.`}
       onPress={onPress}
       style={({ pressed }) => [styles.curatedCard, { width: fullWidth ? '100%' : width }, pressed && styles.cardPressed]}
     >
-      <View style={styles.cardMedia}>
-        {showFallback ? (
-          <View style={[styles.cardImage, styles.imageFallback]}>
-            <MaterialCommunityIcons name="image-off-outline" size={26} color={colors.textMuted} />
-          </View>
-        ) : (
+      {showFallback ? (
+        <View testID="scenic-route-photo-fallback" style={styles.cardPhotoUnavailable}>
+          <MaterialCommunityIcons name="image-off-outline" size={18} color={colors.textMuted} accessible={false} />
+          <Text style={styles.cardFallbackLabel}>Photo unavailable</Text>
+        </View>
+      ) : (
+        <View style={styles.cardMedia}>
           <Image
             source={highResolutionReady ? { uri: highResolutionUri } : routeCardImageSource(route.id)}
             style={styles.cardImage}
@@ -474,16 +477,19 @@ function CuratedRouteCard({
               else setImageFailed(true);
             }}
           />
-        )}
-        <View style={styles.cardImageShade} />
-      </View>
+          <View style={styles.cardImageShade} />
+        </View>
+      )}
       <View style={styles.cardBody}>
-        <Text style={styles.cardTitle} numberOfLines={2}>{route.name}</Text>
-        <Text style={styles.cardRegion} numberOfLines={1}>{route.region}</Text>
+        <View style={styles.cardTitleRow}>
+          <Text style={styles.cardTitle}>{route.name}</Text>
+          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} accessible={false} />
+        </View>
+        <Text style={styles.cardRegion}>{route.region}</Text>
         <View style={styles.cardStats}>
-          <View style={styles.cardStatItem}><Ionicons name="navigate-outline" size={11} color={colors.textMuted} /><Text style={styles.cardStat}>{route.distanceMiles} mi</Text></View>
-          <View style={styles.cardStatItem}><Ionicons name="speedometer-outline" size={11} color={colors.textMuted} /><Text style={styles.cardStat}>{route.difficulty[0].toUpperCase() + route.difficulty.slice(1)}</Text></View>
-          <View style={styles.cardStatItem}><Ionicons name="time-outline" size={11} color={colors.textMuted} /><Text style={styles.cardStat}>{route.estimatedDurationMinutes} min</Text></View>
+          <CardStat icon="navigate-outline" value={`${route.distanceMiles} mi`} />
+          <CardStat icon="speedometer-outline" value={route.difficulty[0].toUpperCase() + route.difficulty.slice(1)} />
+          <CardStat icon="time-outline" value={`${route.estimatedDurationMinutes} min`} />
         </View>
       </View>
     </Pressable>
@@ -493,41 +499,98 @@ function CuratedRouteCard({
 
 type VehicleGuide = (typeof VEHICLE_ROUTE_GUIDES)[number];
 
+function CardStat({ icon, value }: { icon: keyof typeof Ionicons.glyphMap; value: string }) {
+  return (
+    <View style={styles.cardStatItem}>
+      <Ionicons name={icon} size={14} color={colors.accentInk} accessible={false} />
+      <Text style={styles.cardStat}>{value}</Text>
+    </View>
+  );
+}
+
+function GuideMetric({ icon, label, value, stack }: {
+  icon: keyof typeof Ionicons.glyphMap; label: string; value: string; stack: boolean;
+}) {
+  return (
+    <View style={[styles.guideMetric, stack && styles.guideMetricStack]}>
+      <Ionicons name={icon} size={19} color={colors.accentInk} accessible={false} />
+      <View style={styles.guideMetricCopy}>
+        <Text style={styles.guideMetricLabel}>{label}</Text>
+        <Text style={styles.guideMetricValue}>{value}</Text>
+      </View>
+    </View>
+  );
+}
+
+function GuideLink({ label, icon, onPress }: {
+  label: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void;
+}) {
+  return (
+    <Pressable accessibilityRole="link" accessibilityLabel={label}
+      style={({ pressed }) => [styles.vehicleGuideLink, pressed && pressedFeedback]} onPress={onPress}>
+      <Ionicons name={icon} size={19} color={colors.accentInk} accessible={false} />
+      <Text style={styles.guideLinkText}>{label}</Text>
+      <Ionicons name="open-outline" size={17} color={colors.accentInk} accessible={false} />
+    </Pressable>
+  );
+}
+
 function GuideContents({ guide, ios }: { guide: VehicleGuide; ios: boolean }) {
-  const copyStyle = ios ? styles.guideDetailCopy : styles.noticeText;
+  const { width, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const stackMetrics = width - insets.left - insets.right < 360 || fontScale > 1.35;
   return (
     <>
-      <Text style={ios ? styles.guideBadge : styles.cardRegion}>{ios ? 'Guide only' : 'Route guide only'}</Text>
-      <Text accessibilityRole="header" style={styles.cardTitle}>{guide.name}</Text>
-      <Text style={styles.cardRegion}>{guide.region} · {guide.road}</Text>
-      <Text style={styles.cardRegion}>{guide.distanceMiles} mi · About {guide.estimatedDurationMinutes} min</Text>
-      <Text style={copyStyle}>{guide.description}</Text>
-      <Text style={copyStyle}>{guide.accessNote}</Text>
-      <Text style={copyStyle}>Turn-by-turn directions aren’t available for this guide.</Text>
-      <Pressable accessibilityRole="link" style={styles.vehicleGuideLink}
-        onPress={() => void openExternalUrl(guide.routeSourceUrl, 'Try opening the guide again when you have a connection.')}>
-        <Text style={styles.sourceLink}>Read official route guide</Text>
-      </Pressable>
-      <Pressable accessibilityRole="link" style={styles.vehicleGuideLink}
-        onPress={() => void openExternalUrl(guide.conditionsUrl, 'Try checking conditions again when you have a connection.')}>
-        <Text style={styles.sourceLink}>Check route conditions</Text>
-      </Pressable>
+      <View testID="scenic-guide-summary" style={styles.guideSummary}>
+        <Text style={styles.guideBadge}>{ios ? 'Guide only' : 'Route guide only'}</Text>
+        <Text accessibilityRole="header" style={styles.guideTitle}>{guide.name}</Text>
+        <Text style={styles.guideRoad}>{guide.region} · {guide.road}</Text>
+        <View testID="scenic-guide-metrics" style={[styles.guideMetrics, stackMetrics && styles.guideMetricsStack]}>
+          <GuideMetric icon="navigate-outline" label="Guide distance" value={`${guide.distanceMiles} mi`} stack={stackMetrics} />
+          <GuideMetric icon="time-outline" label="Guide time" value={`About ${guide.estimatedDurationMinutes} min`} stack={stackMetrics} />
+        </View>
+      </View>
+      <View testID="scenic-guide-limitation" style={styles.guideLimitation}>
+        <Ionicons name="information-circle-outline" size={21} color={colors.accentInk} accessible={false} />
+        <Text style={styles.guideLimitationText}>Turn-by-turn directions aren’t available for this guide.</Text>
+      </View>
+      <View style={styles.guideSection}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>About this route</Text>
+        <Text style={styles.guideDetailCopy}>{guide.description}</Text>
+      </View>
+      <View style={styles.guideSection}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Road guidance</Text>
+        <View style={styles.guideCaution}>
+          <Ionicons name="warning-outline" size={19} color={colors.warning} accessible={false} />
+          <Text style={styles.noticeText}>{guide.accessNote}</Text>
+        </View>
+      </View>
+      <View style={styles.guideSection}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Official information</Text>
+        <GuideLink label="Read official route guide" icon="book-outline"
+          onPress={() => void openExternalUrl(guide.routeSourceUrl, 'Try opening the guide again when you have a connection.')} />
+        <GuideLink label="Check route conditions" icon="alert-circle-outline"
+          onPress={() => void openExternalUrl(guide.conditionsUrl, 'Try checking conditions again when you have a connection.')} />
+      </View>
     </>
   );
 }
 
 function GuideDetails({ guide, onClose }: { guide: VehicleGuide; onClose: () => void }) {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const gutter = width - insets.left - insets.right < 360 ? spacing.md : spacing.lg;
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
       <View accessibilityViewIsModal style={[styles.overviewRoot, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
-        <ScreenHeader title="Route guide" onBack={onClose} backLabel="Close route guide" style={styles.guideHeader} />
+        <ScreenHeader title="Route guide" onBack={onClose} backLabel="Close route guide" style={[styles.guideHeader, { paddingHorizontal: gutter }]} />
         <ScrollView
+          testID="scenic-guide-scroll"
           alwaysBounceHorizontal={false}
           alwaysBounceVertical={false}
           overScrollMode="never"
           contentInsetAdjustmentBehavior="never"
-          contentContainerStyle={[styles.overviewBody, { paddingBottom: insets.bottom + spacing.lg }]}
+          contentContainerStyle={[styles.guideScrollContent, { paddingHorizontal: gutter, paddingBottom: insets.bottom + spacing.lg }]}
         >
           <GuideContents guide={guide} ios />
         </ScrollView>
@@ -546,6 +609,7 @@ export function CuratedRouteBrowser({
   riderLocation,
   category,
   query,
+  onChangeVehicle,
   onGuideToStart,
   onNavigateFullRoute,
 }: {
@@ -553,16 +617,26 @@ export function CuratedRouteBrowser({
   riderLocation: RiderCoordinate | null;
   category: RouteCategory;
   query: string;
+  onChangeVehicle?: () => void;
   onGuideToStart: (route: CuratedRoute) => void;
   onNavigateFullRoute: (route: CuratedRoute) => void;
 }) {
-  const { width: viewportWidth } = useWindowDimensions();
+  const { width: viewportWidth, fontScale } = useWindowDimensions();
   const [gridWidth, setGridWidth] = React.useState(0);
   const ios = Platform.OS === 'ios';
   const [selectedGuide, setSelectedGuide] = React.useState<VehicleGuide | null>(null);
   const [selectedRoute, setSelectedRoute] = React.useState<CuratedRoute | null>(null);
   // Settings → Vehicle details: only routes that suit what the rider rides.
   const { riderVehicleEligibility, riderVehicle } = useSettings();
+  // A vehicle change invalidates an open detail, even if Settings is changed
+  // while the browser is mounted. Never retain a navigable overview for a
+  // previously selected vehicle or reopen it when that vehicle is reselected.
+  React.useEffect(() => {
+    setSelectedRoute(null);
+    setSelectedGuide(null);
+  }, [riderVehicle, riderVehicleEligibility]);
+  const activeRoute = selectedRoute && riderVehicleEligibility !== null
+    && routeMatchesVehicle(selectedRoute, riderVehicleEligibility) ? selectedRoute : null;
   const vehicleLabel = ios ? riderVehicleLabel(riderVehicle, 'ios') : '';
   const vehicleGuide = VEHICLE_ROUTE_GUIDES.find((guide) => guide.vehicle === riderVehicle);
   const matchingGuide = vehicleGuide && routeMatchesRideWindow(vehicleGuide, rideWindow)
@@ -577,15 +651,28 @@ export function CuratedRouteBrowser({
   }, [category, query, rideWindow, riderLocation, riderVehicleEligibility]);
   // The outer screen owns the safe areas; measure its available width
   // instead of estimating gutters from the physical viewport.
-  const twoColumns = gridWidth >= 620;
+  const twoColumns = gridWidth >= 620 && (fontScale ?? 1) <= 1.35;
   const cardWidth = twoColumns ? Math.floor((gridWidth - ROUTE_CARD_GAP) / 2)
     : gridWidth || Math.min(viewportWidth, 760);
 
   return (
     <>
       {ios && (vehicleLabel || category === 'near') ? (
-        <View style={styles.discoveryContext}>
-          {vehicleLabel ? <Text style={styles.cardTitle}>Vehicle · {vehicleLabel}</Text> : null}
+        <View testID="scenic-vehicle-context" style={styles.discoveryContext}>
+          {vehicleLabel ? (
+            <View style={styles.vehicleRow}>
+              <View style={styles.vehicleLabelCopy}>
+                <Text style={styles.cardTitle}>Vehicle · {vehicleLabel}</Text>
+              </View>
+              {onChangeVehicle ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Change vehicle" accessibilityHint="Opens vehicle details in Settings" onPress={onChangeVehicle}
+                  style={({ pressed }) => [styles.changeVehicle, pressed && pressedFeedback]}>
+                  <Text style={styles.changeVehicleText}>Change</Text>
+                  <Ionicons name="chevron-forward" size={16} color={colors.accentInk} accessible={false} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
           {vehicleGuide && riderVehicleEligibility === null ? (
             <Text style={styles.guideDetailCopy}>This vehicle has a guide. Turn-by-turn directions require a reviewed itinerary.</Text>
           ) : null}
@@ -601,19 +688,23 @@ export function CuratedRouteBrowser({
           <CuratedRouteCard key={route.id} route={route} width={cardWidth} fullWidth={!twoColumns} index={index} onPress={() => setSelectedRoute(route)} />
         ))}
         {ios && matchingGuide ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`View ${matchingGuide.name} guide`}
+          <Pressable testID="scenic-vehicle-guide-card" accessibilityRole="button" accessibilityLabel={`View ${matchingGuide.name} guide`}
+            accessibilityHint={`Guide only. ${matchingGuide.region}. ${matchingGuide.distanceMiles} miles, about ${matchingGuide.estimatedDurationMinutes} minutes.`}
             onPress={() => setSelectedGuide(matchingGuide)}
             style={({ pressed }) => [styles.curatedCard, { width: twoColumns ? cardWidth : '100%' }, pressed && styles.cardPressed]}>
-            <View style={[styles.cardMedia, styles.imageFallback]}>
-              <MaterialCommunityIcons name="map-outline" size={38} color={colors.accentInk} />
-            </View>
             <View style={styles.cardBody}>
-              <Text style={styles.guideBadge}>Guide only</Text>
+              <View style={styles.guideCardTop}>
+                <View style={styles.guideCardGlyph}>
+                  <Ionicons name="book-outline" size={21} color={colors.accentInk} accessible={false} />
+                </View>
+                <View style={styles.vehicleLabelCopy}><Text style={styles.guideBadge}>Guide only</Text></View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} accessible={false} />
+              </View>
               <Text style={styles.cardTitle}>{matchingGuide.name}</Text>
-              <Text style={styles.cardRegion}>{matchingGuide.region}</Text>
+              <Text style={styles.cardRegion}>{matchingGuide.region} · {matchingGuide.road}</Text>
               <View style={styles.cardStats}>
-                <Text style={styles.cardStat}>{matchingGuide.distanceMiles} mi</Text>
-                <Text style={styles.cardStat}>About {matchingGuide.estimatedDurationMinutes} min</Text>
+                <CardStat icon="navigate-outline" value={`${matchingGuide.distanceMiles} mi`} />
+                <CardStat icon="time-outline" value={`About ${matchingGuide.estimatedDurationMinutes} min`} />
               </View>
             </View>
           </Pressable>
@@ -627,7 +718,7 @@ export function CuratedRouteBrowser({
         <View style={styles.emptyState}>
           <MaterialCommunityIcons name="routes" size={28} color={colors.textMuted} />
           {/* A vehicle no reviewed route suits yet (such as a pedal bike) gets
-              its own message: no filter change would help (PWA: renderRoutes). */}
+              its own message: no filter change would help. */}
           {vehicleGuide || CURATED_ROUTES.some((route) => riderVehicleEligibility !== null && routeMatchesVehicle(route, riderVehicleEligibility)) ? (
             <>
               <Text style={styles.emptyTitle}>No curated rides match</Text>
@@ -644,8 +735,8 @@ export function CuratedRouteBrowser({
         </View>
       ) : null}
       <RouteOverview
-        key={selectedRoute?.id ?? 'closed'}
-        route={selectedRoute}
+        key={activeRoute?.id ?? 'closed'}
+        route={activeRoute}
         onClose={() => setSelectedRoute(null)}
         onGuideToStart={onGuideToStart}
         onNavigateFullRoute={onNavigateFullRoute}

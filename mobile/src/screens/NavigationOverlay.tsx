@@ -1,5 +1,5 @@
-// Turn-by-turn navigation's screen furniture (PWA: #navBanner, #navSpeedBadge,
-// #navSummary and the navigation control dock). MapScreen owns the state;
+// Turn-by-turn navigation banner, speed badge, summary and control dock.
+// MapScreen owns the state;
 // these only draw it.
 import * as React from 'react';
 import { RiderActionGlyph } from '../components/RiderActionGlyph';
@@ -51,7 +51,6 @@ const night = StyleSheet.create({
   secondaryText: { color: darkColors.textSecondary },
   mutedText: { color: darkColors.textMuted },
   endButton: { backgroundColor: darkColors.surfaceRaised },
-  nextPreview: { backgroundColor: darkColors.background, borderTopColor: darkColors.border },
   notice: { backgroundColor: darkColors.dangerSurface, borderTopColor: darkColors.border },
   noticeInfo: { backgroundColor: darkColors.surfaceRaised },
   handle: { backgroundColor: darkColors.textMuted },
@@ -303,7 +302,7 @@ export function NavigationTripSummary({
   /** Ends guidance from the trip actions (or the Android compact summary). */
   onEnd: () => void;
   /**
-   * The card's expanded half (PWA: #navTripDetails): the turns left, Add
+   * The card's expanded half: the turns left, Add
    * stop and Share ETA.
    */
   tripDetails?: {
@@ -604,7 +603,7 @@ export function NavigationControls({
   onToggleMute: () => void;
   onOverviewOrFollow: () => void;
   /**
-   * Nearby Voice or group ride voice, while navigating (PWA: #navVoiceBtn):
+   * Nearby Voice or group ride voice, while navigating:
    * a tap mutes or unmutes the microphone, a long press offers Leave
    * Nearby Voice. Allowed on the move: both only make the rider less exposed.
    */

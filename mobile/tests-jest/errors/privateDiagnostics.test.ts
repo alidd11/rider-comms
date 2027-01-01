@@ -136,3 +136,12 @@ test('transport initialization failure cannot interrupt the calling flow', async
   await settle();
   expect(mockTransport).not.toHaveBeenCalled();
 });
+
+test('diagnostics drop every breadcrumb before transmission', async () => {
+  const { reportPrivateDiagnostic } = reporter();
+  reportPrivateDiagnostic('app-error', 'app');
+  await settle();
+  expect(mockInit).toHaveBeenCalledTimes(1);
+  const options = mockInit.mock.calls[0][0];
+  expect(options.beforeBreadcrumb?.({ message: 'synthetic breadcrumb' }, {})).toBeNull();
+});

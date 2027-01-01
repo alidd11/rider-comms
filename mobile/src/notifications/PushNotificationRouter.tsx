@@ -20,7 +20,7 @@ const responseKey = (response: Notifications.NotificationResponse) =>
  * Opens what a tapped notification is about (a friend request: Friends; a
  * message or an accepted request: that chat), including when the tap is
  * what launched the app. Also keeps this phone's registration current.
- * Renders nothing. The PWA does the same in openAppRoute (docs/app).
+ * Renders nothing.
  */
 export function PushNotificationRouter({ navigationRef }: {
   navigationRef: NavigationContainerRefWithCurrent<RootStackParamList>;

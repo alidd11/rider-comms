@@ -41,6 +41,7 @@ export const menuChrome = StyleSheet.create({
 /** Bottom-sheet styles shared by Settings, Friends and the chat place picker. */
 export const sheetChrome = StyleSheet.create({
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
+  routineBackdrop: { backgroundColor: 'transparent' },
   modalSheet: {
     backgroundColor: colors.background,
     borderTopLeftRadius: radii.xl,

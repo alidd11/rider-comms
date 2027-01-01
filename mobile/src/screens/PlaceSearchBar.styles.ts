@@ -6,10 +6,10 @@ import { colors, darkColors, spacing, radii, elevation } from '../theme';
 const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) => StyleSheet.create({
   collapsed: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 46,
-    paddingHorizontal: 14, borderRadius: 23, backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+    paddingHorizontal: 14, borderRadius: 23, backgroundColor: colors.surfaceRaised,
+    borderWidth: 1, borderColor: colors.border,
   },
-  collapsedText: { ...type.body, color: colors.textMuted, flex: 1, fontSize: 13 },
+  collapsedText: { ...type.body, color: colors.textSecondary, flex: 1, fontSize: 14 },
   pressed: { opacity: 0.7 },
   micButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   micButtonListening: { backgroundColor: colors.accent },
@@ -41,8 +41,8 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   // ScrollView fills the spare column height and stretches every chip into
   // a tall oval (Android, and taller than intended on iOS).
   categoryStrip: { flexGrow: 0, flexShrink: 0 },
-  categoryBrowseHint: { ...type.caption, color: colors.textSecondary, marginHorizontal: spacing.md, marginBottom: spacing.xs },
-  categories: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: 3, paddingBottom: 12, alignItems: 'center' },
+  categoryBrowseHint: { ...type.caption, fontSize: 11, color: colors.textMuted, marginHorizontal: spacing.md, textAlign: 'right' },
+  categories: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: 3, paddingBottom: spacing.sm, alignItems: 'center' },
   category: {
     minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14,
     borderRadius: radii.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
@@ -52,32 +52,31 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   discoveryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.sm },
   discoveryCategory: {
     width: '49%', minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-    paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, backgroundColor: colors.surface,
+    paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, backgroundColor: colors.surfaceRaised,
     borderRadius: radii.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
   },
   discoveryCategoryWide: { width: '100%' },
-  discoveryArtwork: { width: 42, height: 40, alignItems: 'center', justifyContent: 'center' },
-  discoveryAccent: {
-    position: 'absolute', width: 36, height: 30, borderRadius: 12, borderWidth: 1,
-    opacity: 0.7, transform: [{ rotate: '-22deg' }, { translateX: 3 }],
-  },
+  discoveryArtwork: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
   discoveryCategoryText: { ...type.caption, fontWeight: '700', color: colors.textPrimary, flex: 1 },
   categoryActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   categoryText: { ...type.caption, fontSize: 14, color: colors.textSecondary },
   categoryTextActive: { color: colors.accentText },
   resultsContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.lg },
   resultsHeader: {
-    minHeight: 58, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between',
-    paddingHorizontal: spacing.xs, paddingVertical: 10,
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm,
+    paddingHorizontal: spacing.xs, paddingVertical: spacing.xs,
   },
+  resultsMeta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
   resultsEyebrow: { ...type.label, fontSize: 12 },
   resultsTitle: { ...type.subheading, fontSize: 16, marginTop: 2 },
   resultsCount: { ...type.caption, fontSize: 12 },
-  clearRecent: { ...type.caption, color: colors.accentInk, fontWeight: '800', paddingVertical: spacing.sm, minHeight: 44, textAlignVertical: 'center' },
+  headerAction: { minHeight: 44, minWidth: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs },
+  clearRecent: { ...type.caption, color: colors.accentInk, fontWeight: '800' },
   resultRow: {
     minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 5,
     paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
+  recentRow: { minHeight: 56, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   searchResultCard: {
     marginTop: spacing.sm, paddingHorizontal: spacing.sm,
     borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,

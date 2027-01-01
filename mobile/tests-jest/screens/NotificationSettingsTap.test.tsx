@@ -12,6 +12,7 @@ const mockRefresh = jest.fn();
 const mockStop = jest.fn();
 const mockPermission = jest.fn();
 let mockInitial = { on: false, permission: 'granted' };
+let mockRiderId = 'test-rider';
 let mockDeviceHandler: (next: boolean) => void;
 let mockPublish: (p: { on: boolean; permission: string }) => void;
 let mockReadError: () => void;
@@ -20,7 +21,7 @@ let mockDelayFirstRead = false;
 jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (fn: Parameters<typeof React.useEffect>[0]) => jest.requireActual<typeof import('react')>('react').useEffect(fn, [fn]),
 }));
-jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: 'test-rider', client: mockClient }) }));
+jest.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ riderId: mockRiderId, client: mockClient }) }));
 jest.mock('../../src/settings/SettingsContext', () => ({ useSettings: () => ({
   notifyInvites: true, notifyChat: true, notifyUpdates: true,
   setNotifyInvites: jest.fn(), setNotifyChat: jest.fn(), setNotifyUpdates: jest.fn(),
@@ -61,6 +62,7 @@ beforeEach(() => {
   mockEnable.mockReset();
   mockDisable.mockReset();
   mockInitial = { on: false, permission: 'granted' };
+  mockRiderId = 'test-rider';
   mockDelayFirstRead = false;
   mockPermission.mockResolvedValue('denied');
   mockRefresh.mockResolvedValue(undefined);
@@ -85,13 +87,19 @@ test('a saved phone registration does not claim that notifications are delivered
 
   await act(async () => mockPublish({ on: true, permission: 'granted' }));
   expect(toggle()).toBeChecked();
-  expect(screen.getByText('This phone was registered for notifications. Delivery hasn’t been verified.')).toBeTruthy();
+  expect(screen.getByText('A local notification registration was found. Delivery hasn’t been verified.')).toBeTruthy();
+  expect(screen.getByLabelText('Phone permission, Allowed')).toBeTruthy();
+  expect(screen.getByLabelText('Registration, Saved on this phone')).toBeTruthy();
+  expect(screen.getByLabelText('Push delivery, Not verified')).toBeTruthy();
   expect(mockEnable).not.toHaveBeenCalled();
   expect(mockRefresh).not.toHaveBeenCalled();
 
   await act(async () => mockPublish({ on: false, permission: 'denied' }));
   expect(screen.getByText(/Notifications are blocked/)).toBeTruthy();
   expect(screen.queryByText(/Delivery hasn’t been verified/)).toBeNull();
+  expect(screen.getByLabelText('Phone permission, Blocked')).toBeTruthy();
+  expect(screen.getByLabelText('Registration, Not checked')).toBeTruthy();
+  expect(screen.getByLabelText('Push delivery, Not verified')).toBeTruthy();
 });
 
 test('the first failed status check can be retried without assuming Off', async () => {
@@ -107,8 +115,40 @@ test('the first failed status check can be retried without assuming Off', async 
   await act(async () => mockReadError());
   expect(toggle()).toBeChecked();
   expect(toggle()).not.toBeDisabled();
+  expect(screen.getByLabelText('Phone permission, Unknown')).toBeTruthy();
+  expect(screen.getByLabelText('Registration, Unknown')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Retry notification check' }));
+  expect(screen.getByLabelText('Phone permission, Checking…')).toBeTruthy();
+  expect(toggle()).toBeDisabled();
   expect(mockRefresh).toHaveBeenCalledTimes(2);
+});
+
+test('permission undecided does not imply registration failure or delivery success', async () => {
+  mockInitial = { on: false, permission: 'undetermined' };
+  await render(<NotificationsPage />);
+  expect(screen.getByLabelText('Phone permission, Not decided')).toBeTruthy();
+  expect(screen.getByLabelText('Registration, Not checked')).toBeTruthy();
+  expect(screen.getByLabelText('Push delivery, Not verified')).toBeTruthy();
+  expect(screen.getByText(/Inbox offers are managed separately/)).toBeTruthy();
+  expect(screen.getByLabelText('Friend requests')).not.toBeDisabled();
+  expect(mockEnable).not.toHaveBeenCalled();
+});
+
+test('switching accounts clears the previous phone registration display until a new check', async () => {
+  mockInitial.on = true;
+  const view = await render(<NotificationsPage />);
+  expect(toggle()).toBeChecked();
+  mockRiderId = 'another-rider';
+  mockDelayFirstRead = true;
+  await view.rerender(<NotificationsPage />);
+  expect(mockStop).toHaveBeenCalled();
+  expect(screen.getByLabelText('Phone permission, Checking…')).toBeTruthy();
+  expect(screen.getByLabelText('Registration, Checking…')).toBeTruthy();
+  expect(toggle()).toBeDisabled();
+  expect(toggle()).not.toBeChecked();
+  await act(async () => mockPublish({ on: false, permission: 'granted' }));
+  expect(screen.getByLabelText('Registration, Not saved on this phone')).toBeTruthy();
+  expect(toggle()).not.toBeChecked();
 });
 
 test('first tap shows registration is running and does not claim notifications are on', async () => {

@@ -1,3 +1,4 @@
+import { defaultRiderHandle } from './riderId.ts';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { DirectMessage } from '@rider-comms/shared';
@@ -81,7 +82,7 @@ function rowToConversation(row: ConversationRow): ConversationSummary {
     friend: {
       riderId: row.friend_rider_id,
       displayName: row.display_name ?? 'Rider',
-      handle: row.handle ?? `@${row.friend_rider_id.replace(/^rider_/, '')}`,
+      handle: row.handle ?? defaultRiderHandle(row.friend_rider_id),
       avatarId: row.avatar_id ?? 'ember',
     },
     lastMessage: rowToMessage(row),

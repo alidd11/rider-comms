@@ -118,4 +118,23 @@ assert.match(graph,/actions\/cache\/restore@/);
 assert.match(graph,/actions\/cache\/save@/);
 assert.match(graph,/--prepare-data/);
 assert.match(graph,/hashFiles\('map-lab\/london-dataset-pin\.json'\)/);
-assert.match(ci,/needs: \[checks, native-bundles, visual\]/);
+assert.match(ci,/needs: \[checks, private-mls, private-mls-apple, native-bundles, visual\]/);
+
+// The staged cryptographic core must be checked on every ordinary CI run.
+const mls = ci.slice(ci.indexOf('  private-mls:'),ci.indexOf('\n  private-mls-apple:'));
+assert.match(mls, /persist-credentials: false/);
+assert.doesNotMatch(mls, /continue-on-error|\|\| true|\bsecrets\.|eas build/);
+for (const lock of ['mobile/native-private-mls/Cargo.lock','mobile/native-private-mls/sqlcipher-source/Cargo.lock','mobile/native-private-mls-ffi/Cargo.lock']) {
+  assert.ok(mls.includes(lock), 'Missing private MLS security audit: ' + lock);
+}
+assert.match(mls, /bash scripts\/test-private-mls-host\.sh/);
+assert.match(mls, /tests\/privateDeviceKeyPackages\.test\.ts/);
+
+assert.match(mls, /debug\/examples\/synthetic_fixture_with_seed/);
+const appleMls = ci.slice(ci.indexOf('  private-mls-apple:'),ci.indexOf('\n  native-bundles:'));
+assert.match(appleMls, /needs: private-mls/);
+assert.match(appleMls, /runs-on: macos-26/);
+assert.match(appleMls, /bash scripts\/test-private-mls-apple\.sh/);
+assert.match(appleMls, /simctl create/);
+assert.match(appleMls, /simctl delete/);
+assert.doesNotMatch(appleMls, /continue-on-error|\bsecrets\.|eas build/);

@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, scrypt } from 'node:crypto';
+import { V2_RIDER_ID } from '../src/riderId.ts';
 import { AuthStore } from '../src/authStore.ts';
 import { AccountDeletionStore } from '../src/accountDeletionStore.ts';
 import type { sendPasswordResetEmail, sendVerificationEmail } from '../src/email.ts';
@@ -109,7 +110,7 @@ describe('AuthStore account signup/login (Postgres-backed)', { skip: !hasDatabas
     const result = await store.signUp(username, email, 'correct-horse-battery');
     assert.ok(!('error' in result), `expected success, got ${JSON.stringify(result)}`);
     if ('error' in result) return;
-    assert.match(result.riderId, /^rider_[a-z2-9]{8}$/);
+    assert.match(result.riderId, V2_RIDER_ID);
     assert.equal(await store.riderForToken(result.token), result.riderId);
     assert.equal(result.emailVerified, false);
     assert.equal(result.emailVerificationSent, true);
@@ -508,5 +509,7 @@ describe('AuthStore account signup/login (Postgres-backed)', { skip: !hasDatabas
     assert.equal(await new AuthStore(fn).riderForToken(signedUp.token), undefined);
     const { rowCount } = await getPool().query('SELECT 1 FROM users WHERE id = $1', [signedUp.riderId]);
     assert.equal(rowCount, 0);
+    assert.equal((await getPool().query(`SELECT 1 FROM issued_v2_rider_id_digests WHERE digest=sha256(convert_to($1, 'UTF8'))`, [signedUp.riderId])).rowCount, 1);
+    await assert.rejects(getPool().query('INSERT INTO users(id,username,password_hash) VALUES($1,$2,$3)', [signedUp.riderId, uniqueUsername(), '!']), (error: unknown) => (error as { code?: string }).code === '23505');
   });
 });

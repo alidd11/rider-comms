@@ -30,7 +30,7 @@ describe('Settings mockup contract', () => {
     const pages = settingsSource.slice(settingsSource.indexOf('function GeneralPage('), settingsSource.indexOf('const VISIBILITY_LABELS'));
     const rows = ['title="Distance units"', 'title="Navigation app"', 'title="Route options"', 'title="Avoid motorways"', 'title="Avoid tolls"', 'title="Avoid ferries"', 'title="Spoken directions"', 'title={group}', 'title="Notifications on this device"', 'title="Friend requests"', 'title="Messages"', 'title="Rider Comms updates"',
       'title="Nearby rider visibility"', 'title="Blocked riders"', 'title="Login info"', 'title="Email"', 'title="Signed-in devices"',
-      'title="Advanced"', "title={signingOut ? 'Signing out…' : 'Sign out'}", 'title="Reset settings"', 'title="Delete account"'];
+      'title="Account data"', 'title="Download my data"', 'title="This device"', "title={signingOut ? 'Signing out…' : 'Sign out'}", 'title="Advanced"', 'title="Reset settings"', 'title="Delete account"'];
     cursor = -1;
     for (const label of rows) {
       const next = pages.indexOf(label, cursor + 1);
@@ -148,7 +148,7 @@ describe('Settings mockup contract', () => {
 
   it('enforces the agreed profile field limits', () => {
     assert.match(settingsSource, /value=\{nameDraft\}[\s\S]*?maxLength=\{50\}/);
-    assert.match(settingsSource, /editable=\{!handleLocked\}[^\n]+value=\{handleLocked \? handle : handleDraft\}[^\n]+maxLength=\{25\}/);
+    assert.match(settingsSource, /editable=\{!handleLocked && !formBusy\}[^\n]+value=\{handleLocked \? handle : handleDraft\}[^\n]+maxLength=\{25\}/);
   });
 
   it('only shows Instagram and TikTok controls for already-linked profiles', () => {

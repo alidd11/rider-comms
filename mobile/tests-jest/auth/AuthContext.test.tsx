@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Linking, Text } from 'react-native';
+import { Linking, StatusBar, Text } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, forgetRiderOnDevice, SESSION_ENDED_NOTICE, useAuth } from '../../src/auth/AuthContext';
@@ -134,13 +134,16 @@ test.each([
   await fireEvent.changeText(screen.getByLabelText('Password'), 'fixture_password');
   expect(screen.getByRole('checkbox', { checked: true })).toBeTruthy();
   if (!remember) await fireEvent.press(screen.getByRole('checkbox'));
+  const statusBar = jest.spyOn(StatusBar, 'pushStackEntry');
   await fireEvent.press(screen.getByTestId('auth-submit'));
   if (needsTerms) {
     expect(await screen.findByText('Updated terms')).toBeTruthy();
+    expect(statusBar).toHaveBeenCalledWith(expect.objectContaining({ barStyle: 'light-content' }));
     expect(keychain.has(KEY)).toBe(remember);
     await fireEvent.press(screen.getByText('I agree'));
     expect(mockClientImpl.acceptTerms).toHaveBeenCalledWith('2026-10-01');
   }
+  statusBar.mockRestore();
   mockClientImpl.getMe.mockClear();
   expect(await screen.findByText('Signed in content')).toBeTruthy();
   expect(keychain.has(KEY)).toBe(remember);
@@ -232,6 +235,7 @@ test('keeps the stored session and reports a retryable error on a non-auth resto
   await flushSplashDelay();
 
   expect(mockDeleteItemAsync).not.toHaveBeenCalledWith(KEY);
+  expect(mockDeleteItemAsync).not.toHaveBeenCalledWith('privatePeerTrust.v1.me', expect.any(Object));
   expect(mockClearTemporaryExports).not.toHaveBeenCalled();
 });
 
@@ -323,6 +327,7 @@ test('local sign-out continues when the private export cache cannot be cleared',
 
   expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
   expect(mockClearTemporaryExports).toHaveBeenCalledTimes(1);
+  expect(mockDeleteItemAsync).not.toHaveBeenCalledWith('privatePeerTrust.v1.me', expect.any(Object));
 });
 
 test('deleteAccount clears the local session only after the server call succeeds', async () => {
@@ -336,6 +341,8 @@ test('deleteAccount clears the local session only after the server call succeeds
   });
 
   expect(mockClientImpl.deleteAccount).toHaveBeenCalled();
+  expect(mockDeleteItemAsync).toHaveBeenCalledWith('privatePeerTrust.v1.me', expect.any(Object));
+  expect(mockDeleteItemAsync).not.toHaveBeenCalledWith('privatePeerTrust.v1.someone', expect.any(Object));
   expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
   expect(mockClearTemporaryExports).toHaveBeenCalledTimes(1);
 });
@@ -353,7 +360,7 @@ test('deleting an account forgets that rider\'s data on the phone, and nobody el
   await flushSplashDelay();
   await waitFor(() => expect(result.current.riderId).toBe('me'));
   await act(async () => { await result.current.deleteAccount(); });
-  expect([...await AsyncStorage.getAllKeys()].sort()).toEqual(['riderComms.onboarded', 'riderComms.rideHistory.someone']);
+  expect([...await AsyncStorage.getAllKeys()].sort()).toEqual(['privateCache.install.rider', 'riderComms.onboarded', 'riderComms.rideHistory.someone']);
 });
 
 test('forgetting a rider on the phone never throws', async () => {
@@ -373,6 +380,7 @@ test('deleteAccount leaves the local session intact when the server call fails',
   })).rejects.toThrow('network down');
 
   expect(mockDeleteItemAsync).not.toHaveBeenCalledWith(KEY);
+  expect(mockDeleteItemAsync).not.toHaveBeenCalledWith('privatePeerTrust.v1.me', expect.any(Object));
   expect(mockClearTemporaryExports).not.toHaveBeenCalled();
   expect(result.current.riderId).toBe('me');
 });
@@ -424,6 +432,131 @@ test('keeps the Terms gate up with an error when saving the agreement fails, and
   openURL.mockRestore();
 });
 
+test.each([false, true])('a late terms agreement never reopens a departing session (logout still pending: %s)', async (logoutPending) => {
+  const cached = { ...JSON.parse(cachedSession({ emailVerified: true })), termsAccepted: false };
+  mockGetItemAsync.mockResolvedValue(JSON.stringify(cached));
+  mockClientImpl.getMe.mockResolvedValue({ riderId: 'me', username: 'me', emailVerified: true, termsAccepted: false, termsVersion: '2026-10-01' });
+  let finishAgreement!: (result: { accepted: boolean }) => void;
+  mockClientImpl.acceptTerms = jest.fn(() => new Promise(resolve => { finishAgreement = resolve; }));
+  let finishLogout!: () => void;
+  if (logoutPending) mockClientImpl.logOut.mockImplementationOnce(() => new Promise<void>(resolve => { finishLogout = resolve; }));
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <AuthProvider><Text>Signed in content</Text></AuthProvider>
+    </SafeAreaProvider>,
+  );
+  await flushSplashDelay();
+  await screen.findByText('Updated terms');
+  mockSetItemAsync.mockClear();
+  await fireEvent.press(screen.getByText('I agree'));
+  expect(mockClientImpl.acceptTerms).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByText('Sign out'));
+  expect(mockClientImpl.logOut).toHaveBeenCalledTimes(1);
+  if (!logoutPending) expect(await screen.findByLabelText('Username')).toBeTruthy();
+  await act(async () => { finishAgreement({ accepted: true }); });
+  expect(screen.queryByText('Signed in content')).toBeNull();
+  expect(mockSetItemAsync).not.toHaveBeenCalled();
+  if (logoutPending) await act(async () => { finishLogout(); });
+  expect(await screen.findByLabelText('Username')).toBeTruthy();
+  expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
+});
+
+test('a previous account agreement cannot replace a later signed-in account', async () => {
+  const cached = { ...JSON.parse(cachedSession({ emailVerified: true })), termsAccepted: false };
+  mockGetItemAsync.mockResolvedValue(JSON.stringify(cached));
+  mockClientImpl.getMe.mockResolvedValue({ riderId: 'me', username: 'me', emailVerified: true, termsAccepted: false, termsVersion: '2026-10-01' });
+  let finishAgreement!: (result: { accepted: boolean }) => void;
+  mockClientImpl.acceptTerms = jest.fn(() => new Promise(resolve => { finishAgreement = resolve; }));
+  function Identity() { return <Text>{useAuth().riderId}</Text>; }
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <AuthProvider><Identity /></AuthProvider>
+    </SafeAreaProvider>,
+  );
+  await flushSplashDelay();
+  await fireEvent.press(await screen.findByText('I agree'));
+  await fireEvent.press(screen.getByText('Sign out'));
+  await screen.findByLabelText('Username');
+  const replacement = { riderId: 'replacement', token: 'replacement_fixture', emailVerified: true, termsAccepted: true };
+  mockClientImpl.logIn.mockResolvedValue(replacement);
+  await fireEvent.changeText(screen.getByLabelText('Username'), 'replacement');
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'fixture_password');
+  await fireEvent.press(screen.getByTestId('auth-submit'));
+  expect(await screen.findByText('replacement')).toBeTruthy();
+  expect(mockSetItemAsync).toHaveBeenLastCalledWith(KEY, JSON.stringify(replacement));
+  mockSetItemAsync.mockClear();
+  await act(async () => { finishAgreement({ accepted: true }); });
+  expect(screen.getByText('replacement')).toBeTruthy();
+  expect(mockSetItemAsync).not.toHaveBeenCalled();
+});
+
+test('sign-out still wins if a confirmed agreement is waiting for the ordered native write', async () => {
+  const cached = { ...JSON.parse(cachedSession({ emailVerified: true })), termsAccepted: false };
+  let stored: string | null = JSON.stringify(cached);
+  mockGetItemAsync.mockImplementation(async () => stored);
+  mockDeleteItemAsync.mockImplementation(async () => { stored = null; });
+  mockClientImpl.getMe.mockResolvedValue({ riderId: 'me', username: 'me', emailVerified: true, termsAccepted: false, termsVersion: '2026-10-01' });
+  mockClientImpl.acceptTerms = jest.fn(async () => ({ accepted: true }));
+  let finishWrite!: () => void;
+  mockSetItemAsync.mockImplementation((_key: string, value: string) => new Promise<void>(resolve => {
+    finishWrite = () => { stored = value; resolve(); };
+  }));
+  let finishLogout!: () => void;
+  mockClientImpl.logOut.mockImplementationOnce(() => new Promise<void>(resolve => { finishLogout = resolve; }));
+  await render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <AuthProvider><Text>Signed in content</Text></AuthProvider>
+    </SafeAreaProvider>,
+  );
+  await flushSplashDelay();
+  await fireEvent.press(await screen.findByText('I agree'));
+  expect(mockSetItemAsync).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByText('Sign out'));
+  await act(async () => { finishWrite(); });
+  expect(screen.queryByText('Signed in content')).toBeNull();
+  await act(async () => { finishLogout(); });
+  expect(await screen.findByLabelText('Username')).toBeTruthy();
+  expect(stored).toBeNull();
+});
+
+test.each([
+  { storageFails: true, networkFails: false },
+  { storageFails: false, networkFails: true },
+  { storageFails: true, networkFails: true },
+])('Terms sign-out remains locally signed out after storage=$storageFails network=$networkFails failures', async ({ storageFails, networkFails }) => {
+  const cached = { ...JSON.parse(cachedSession({ emailVerified: true })), termsAccepted: false };
+  let stored: string | null = JSON.stringify(cached);
+  mockGetItemAsync.mockImplementation(async () => stored);
+  mockDeleteItemAsync.mockImplementation(async () => {
+    if (storageFails) throw new Error('fixture native deletion failure');
+    stored = null;
+  });
+  mockClientImpl.getMe.mockResolvedValue({ riderId: 'me', username: 'me', emailVerified: true, termsAccepted: false, termsVersion: '2026-10-01' });
+  if (networkFails) mockClientImpl.logOut.mockRejectedValueOnce(new Error('fixture transport failure'));
+  let finishAgreement!: (result: { accepted: boolean }) => void;
+  mockClientImpl.acceptTerms = jest.fn(() => new Promise(resolve => { finishAgreement = resolve; }));
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await render(<SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <AuthProvider><Text>Signed in content</Text></AuthProvider>
+    </SafeAreaProvider>);
+    await flushSplashDelay();
+    await fireEvent.press(await screen.findByText('I agree'));
+    await fireEvent.press(screen.getByText('Sign out'));
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(screen.queryByText('Signing out…')).toBeNull();
+    expect(mockClientImpl.logOut).toHaveBeenCalledTimes(1);
+    expect(mockDeleteItemAsync).toHaveBeenCalledWith(KEY);
+    await act(async () => { finishAgreement({ accepted: true }); });
+    expect(screen.queryByText('Signed in content')).toBeNull();
+    expect(screen.getByLabelText('Username')).toBeTruthy();
+    expect(mockSetItemAsync).not.toHaveBeenCalled();
+    // A failed native deletion is not a successful persistent deletion.
+    expect(stored).toBe(storageFails ? JSON.stringify(cached) : null);
+    if (storageFails) expect(warn).toHaveBeenCalledWith('[rider-comms] Saved session storage failed', expect.any(Error));
+  } finally { warn.mockRestore(); }
+});
+
 test('treats an unreadable saved session as signed out, without a restore error', async () => {
   mockGetItemAsync.mockImplementation(async (key: string) => {
     if (key === KEY) throw new Error('Couldn’t decrypt the value');
@@ -467,7 +600,11 @@ test('a late session-ended response from before logout leaves the newly signed-i
 
   const calls = (RiderCommsClient as unknown as jest.Mock).mock.calls;
   const staleUnauthorized = calls[calls.length - 1][3] as () => void;
+  const messageOwner = calls[calls.length - 1][5] as { riderId: string; mode: string; isCurrent: () => boolean };
+  expect(messageOwner).toMatchObject({ riderId: 'me', mode: 'legacy' });
+  expect(messageOwner.isCurrent()).toBe(true);
   await act(async () => { await result.current.logOut(); });
+  expect(messageOwner.isCurrent()).toBe(false);
 
   mockClientImpl.logIn.mockResolvedValue(JSON.parse(cachedSession({ riderId: 'other_rider', token: 'replacement-session', emailVerified: true })));
   mockClientImpl.getMe.mockResolvedValue({ riderId: 'other_rider', username: 'other_rider', emailVerified: true });

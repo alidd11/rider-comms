@@ -99,17 +99,31 @@ export async function markAbandonedSupportReplyUnknown(preparationId: string, no
  * the HTTP caller is still responsible for session/MFA checks. */
 export async function readSupportReplyStatuses(caseId: string, actorId: string) {
   const { rows } = await getPool().query<{ id: string | null;
-    state: DeliveryState | 'prepared_not_sent'; prepared_at: string | null; finished_at: string | null }>(`
-    SELECT p.id, COALESCE(d.state, 'prepared_not_sent') AS state, p.prepared_at, d.finished_at
+    state: DeliveryState | 'prepared_not_sent' | 'private_published';
+    prepared_at: string | null; finished_at: string | null; published_at: string | null;
+    notice_state: 'pending' | 'claimed' | 'suppressed' | 'accepted' | 'refused' | 'unknown' | null }>(`
+    SELECT p.id,
+      CASE WHEN m.preparation_id IS NOT NULL THEN 'private_published'
+        ELSE COALESCE(d.state, 'prepared_not_sent') END AS state,
+      p.prepared_at, d.finished_at, m.published_at, o.state AS notice_state
     FROM company_cases c
     JOIN users actor ON actor.id = $2 AND actor.suspended_at IS NULL
     LEFT JOIN staff_roles sr ON sr.rider_id = actor.id
     LEFT JOIN support_reply_preparations p ON p.case_id = c.id
     LEFT JOIN support_reply_delivery_claims d ON d.preparation_id = p.id
+    LEFT JOIN rider_support_published_messages m ON m.preparation_id = p.id
+    LEFT JOIN support_notification_fixture_outbox o ON o.preparation_id = m.preparation_id
     WHERE c.id = $1 AND c.kind = 'support' AND (actor.is_admin OR sr.role = 'support')
       AND (c.assigned_to IS NULL OR c.assigned_to = actor.id)
     ORDER BY p.prepared_at DESC NULLS LAST, p.id DESC LIMIT 20`, [caseId, actorId]);
   if (!rows.length) return null;
   return rows.filter((row) => row.id !== null).map((row) => ({ id: row.id, state: row.state,
-    preparedAt: Number(row.prepared_at), finishedAt: row.finished_at === null ? null : Number(row.finished_at) }));
+    preparedAt: Number(row.prepared_at), finishedAt: row.finished_at === null ? null : Number(row.finished_at),
+    // A private publication and its generic notice are a different channel
+    // from the legacy email-reply rehearsal. Never imply delivery, and do
+    // not expose recipient, sealed body, audience or provider identifiers.
+    ...(row.state === 'private_published' ? {
+      publishedAt: Number(row.published_at), noticeState: row.notice_state ?? 'not_staged',
+    } : {}),
+  }));
 }

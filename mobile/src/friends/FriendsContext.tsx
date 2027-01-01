@@ -93,11 +93,16 @@ async function loadAllRequests(
 
 async function loadAllConversations(client: RiderCommsClient): Promise<ConversationSummary[]> {
   const conversations: ConversationSummary[] = [];
+  const seen = new Set<string>();
   let before: string | undefined;
   do {
     const page = await client.getConversations({ before, limit: 100 });
     conversations.push(...page.conversations);
     before = page.nextCursor ?? undefined;
+    if (before) {
+      if (seen.has(before)) throw new ApiError(403, { error: 'message_scope_mismatch' });
+      seen.add(before);
+    }
   } while (before);
   return conversations;
 }
@@ -175,7 +180,14 @@ export function FriendsProvider({ children }: { children: React.ReactNode }): Re
       setConversations(conversationRes);
       setUnreadMessageCount(unreadRes.unreadCount);
     } catch (error) {
-      if (current()) throw error;
+      if (current()) {
+        if (error instanceof ApiError && error.status === 403) {
+          setConversations([]);
+          setUnreadMessageCount(0);
+          setTypingAtByRider({});
+        }
+        throw error;
+      }
     }
   }, [client, scope]);
 

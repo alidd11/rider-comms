@@ -1,0 +1,211 @@
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes,randomUUID,scryptSync } from 'node:crypto';
+import { createPublicSupportMailbox, PUBLIC_MAILBOX_PROOF_TTL_MS } from '../src/publicSupportMailbox.ts';
+import { PUBLIC_MAILBOX_TEMPLATES, type PublicMailboxMail } from '../src/publicSupportMailboxPolicy.ts';
+import { createPublicSupportMailboxTransport } from '../src/email.ts';
+import { ensureMigrated,getPool,resetDbForTests } from '../src/db.ts';
+import { staffMfa,totpAt } from '../src/staffMfa.ts';
+import { startTestServer } from './httpTestUtils.ts';
+import { AuthStore } from '../src/authStore.ts';
+const key=randomBytes(32), password='Fixture only public mailbox passphrase!';
+const staff='mailbox_staff', other='mailbox_other';
+let actor:{id:string;role:'support';sessionToken:string};
+let otherActor:{id:string;role:'support';sessionToken:string};
+let recoveryCode:string;
+const fakeMail: PublicMailboxMail[]=[];
+let outcome:'accepted'|'unknown'|'refused'='accepted';
+const config={key,transport:async (mail:PublicMailboxMail)=>{fakeMail.push(mail);return outcome;}};
+const workflow=createPublicSupportMailbox(config)!;
+const origin='https://btslabs.co.uk';
+const input=()=>({address:'synthetic-'+randomUUID()+'@mail.synthetic.example.co.uk',topic:'App',message:'Synthetic enquiry, never email this private text',consentVersion:1 as const,requestId:randomUUID()});
+const lastProof=()=>{const m=fakeMail.at(-1)!;assert.equal(m.kind,'verify');return m.kind==='verify'?m.proof:'';};
+it('fails closed without dedicated explicit configuration and uses only fixture transport',async()=>{
+  assert.equal(createPublicSupportMailbox(),undefined);
+  assert.equal(createPublicSupportMailbox({...config,key:Buffer.alloc(32)}),undefined);
+  const calls:RequestInit[]=[];
+  const transport=createPublicSupportMailboxTransport({apiKey:'fake',from:'Fixture <fixture@btslabs.co.uk>',replyTo:'support@btslabs.co.uk'},async (_url,init)=>{
+    calls.push(init!);return Response.json({id:randomUUID()});
+  });
+  const attempt=randomUUID(),caseId=randomUUID();
+  assert.equal(await transport({kind:'verify',recipient:input().address,caseId,attempt,proof:randomBytes(32).toString('base64url')}),'accepted');
+  assert.equal((calls[0].headers as Record<string,string>)['Idempotency-Key'],'public-support-verify/'+attempt);
+  assert.equal(JSON.parse(calls[0].body as string).reply_to,undefined);
+  assert.equal(await transport({kind:'reply',recipient:input().address,caseId,attempt,template:'signin'}),'accepted');
+  assert.equal(JSON.parse(calls[1].body as string).text,PUBLIC_MAILBOX_TEMPLATES.signin);
+  assert.equal(JSON.parse(calls[1].body as string).reply_to,'support@btslabs.co.uk');
+  const bad=createPublicSupportMailboxTransport({apiKey:'fake',from:'fixture@btslabs.co.uk',replyTo:'support@btslabs.co.uk'},async()=>Response.json({}, {status:409}));
+  assert.equal(await bad({kind:'reply',recipient:input().address,caseId,attempt,template:'received'}),'unknown');
+});
+describe('public mailbox proof and delivery claims', {skip:!process.env.DATABASE_URL},()=>{
+  before(async()=>{
+    await ensureMigrated();
+    const salt=randomBytes(16),hash=salt.toString('hex')+':'+scryptSync(password,salt,64).toString('hex');
+    await getPool().query(`INSERT INTO users(id,username,email,password_hash,email_verified_at,password_algorithm)
+      VALUES($1,$1,'staff@example.invalid',$3,now(),'scrypt-v1'),($2,$2,'other@example.invalid',$3,now(),'scrypt-v1')`,[staff,other,hash]);
+    await getPool().query(`INSERT INTO staff_roles(rider_id,role,granted_by,granted_at) VALUES ($1,'support',$1,0),($2,'support',$1,0)`,[staff,other]);
+    const auth=new AuthStore();
+    async function enrolled(id:string){
+      const login=await auth.logIn(id,password);assert.ok('token' in login);
+      assert.equal(await auth.reauthenticate(id,login.token,password),true);
+      const mfa=await staffMfa.beginSetup(id,id);assert.ok('secret' in mfa);
+      const setup=await staffMfa.confirmSetup(id,login.token,totpAt(mfa.secret,Math.floor(Date.now()/30000)));assert.ok('recoveryCodes' in setup);
+      if(id===staff)recoveryCode=setup.recoveryCodes[0];
+      await staffMfa.markSessionVerified(login.token);
+      return {id,role:'support' as const,sessionToken:login.token};
+    }
+    actor=await enrolled(staff);otherActor=await enrolled(other);
+  });
+  after(async()=>{
+    await getPool().query('DELETE FROM company_cases WHERE id IN (SELECT case_id FROM public_support_mailboxes)');
+    await getPool().query('DELETE FROM users WHERE id=ANY($1)',[[staff,other]]);
+    await resetDbForTests();
+  });
+  it('binds one consent and proof to exact request, idempotent across concurrent submissions, no email in case text',async()=>{
+    fakeMail.length=0;outcome='accepted'; const request=input();
+    const result=await Promise.all([workflow.intake(request),workflow.intake(request)]);
+    assert.ok(result[0]);assert.deepEqual(result[0],result[1]);assert.equal(fakeMail.length,1);
+    assert.equal(await workflow.intake({...request,message:'changed'}),null);
+    assert.equal(await workflow.intake({...request,requestId:randomUUID()}),null);
+    const id=result[0].reference, proof=lastProof();
+    const row=await getPool().query('SELECT c.subject_rider_id,c.description,m.address_cipher,m.proof_digest FROM company_cases c JOIN public_support_mailboxes m ON m.case_id=c.id WHERE c.id=$1',[id]);
+    assert.equal(row.rows[0].subject_rider_id,null);assert.equal(row.rows[0].description,request.message);
+    assert(!row.rows[0].address_cipher.includes(Buffer.from(request.address)));assert(!row.rows[0].proof_digest.includes(Buffer.from(proof)));
+    assert.equal(await workflow.verify(randomUUID(),proof),false);
+    assert.equal(await workflow.verify(id,randomBytes(32).toString('base64url')),false);
+    assert.equal(await workflow.verify(id,proof),true);assert.equal(await workflow.verify(id,proof),false);
+    assert.equal((await workflow.status(id,actor))?.state,'verified');
+    assert.equal(await workflow.preview(id,{...actor,role:'moderator'},1,'received'),null);
+    assert.equal(await workflow.preview(id,actor,1,'private arbitrary text'),null);
+    assert.equal(await workflow.preview(id,actor,2,'received'),null);
+    const review=await workflow.preview(id,actor,1,'received');assert.ok(review);
+    assert.equal(await workflow.publish(id,actor,1,'signin',review.reviewToken),null);
+    assert.equal(await workflow.publish(id,otherActor,1,'received',review.reviewToken),null);
+    outcome='unknown';
+    const confirmed=await Promise.all([workflow.publish(id,actor,1,'received',review.reviewToken),workflow.publish(id,actor,1,'received',review.reviewToken)]);
+    assert.equal(confirmed.filter(x=>x?.state==='unknown').length,1);assert.equal(confirmed.filter(x=>x===null).length,1);
+    assert.equal(fakeMail.filter(x=>x.kind==='reply').length,1);
+    assert.equal((await workflow.status(id,actor))?.state,'reply_unknown');
+    assert.equal(await workflow.preview(id,actor,1,'received'),null);
+    assert.equal(await workflow.publish(id,actor,1,'received',review.reviewToken),null);
+  });
+  it('expires proof, blocks unknown verification, revoked consent, assigned-other and changed case version',async()=>{
+    outcome='accepted'; const now=Date.now()-PUBLIC_MAILBOX_PROOF_TTL_MS-100;
+    const expired=await workflow.intake(input(),now);assert.ok(expired);
+    assert.equal(await workflow.verify(expired.reference,lastProof()),false);
+    outcome='unknown'; const uncertain=await workflow.intake(input());assert.ok(uncertain);
+    assert.equal(await workflow.verify(uncertain.reference,lastProof()),false);
+    outcome='accepted'; const valid=await workflow.intake(input());assert.ok(valid);
+    assert.equal(await workflow.verify(valid.reference,lastProof()),true);
+    const review=await workflow.preview(valid.reference,actor,1,'signin');assert.ok(review);
+    await getPool().query('UPDATE company_cases SET assigned_to=$2,version=2 WHERE id=$1',[valid.reference,other]);
+    assert.equal(await workflow.publish(valid.reference,actor,1,'signin',review.reviewToken),null);
+    assert.equal(await workflow.status(valid.reference,actor),null);
+    assert.equal(await workflow.revoke(valid.reference,otherActor),true);
+    assert.equal((await workflow.status(valid.reference,otherActor))?.state,'revoked');
+    assert.equal(await workflow.preview(valid.reference,otherActor,2,'received'),null);
+  });
+  it('preserves reviewed reply status after case closure without reopening actions',async()=>{
+    outcome='accepted';
+    const valid=await workflow.intake(input());assert.ok(valid);
+    assert.equal(await workflow.verify(valid.reference,lastProof()),true);
+    const reviewed=await workflow.preview(valid.reference,actor,1,'received');assert.ok(reviewed);
+    assert.deepEqual(await workflow.publish(valid.reference,actor,1,'received',reviewed.reviewToken),{state:'accepted'});
+    const replyCount=fakeMail.filter(mail=>mail.kind==='reply').length;
+    await getPool().query("UPDATE company_cases SET status='closed',version=2 WHERE id=$1",[valid.reference]);
+    assert.deepEqual(await workflow.status(valid.reference,actor),{state:'reply_accepted',version:2});
+    assert.equal(await workflow.preview(valid.reference,actor,2,'received'),null);
+    assert.equal(await workflow.publish(valid.reference,actor,1,'received',reviewed.reviewToken),null);
+    assert.equal(await workflow.revoke(valid.reference,actor),false);
+    assert.equal(fakeMail.filter(mail=>mail.kind==='reply').length,replyCount);
+    await getPool().query('UPDATE company_cases SET assigned_to=$2 WHERE id=$1',[valid.reference,other]);
+    assert.equal(await workflow.status(valid.reference,actor),null);
+    assert.deepEqual(await workflow.status(valid.reference,otherActor),{state:'reply_accepted',version:2});
+  });
+  it('resolved and closed un-replied cases expose status without allowing a reviewed response',async()=>{
+    outcome='accepted'; const valid=await workflow.intake(input());assert.ok(valid);
+    assert.equal(await workflow.verify(valid.reference,lastProof()),true);
+    const priorReview=await workflow.preview(valid.reference,actor,1,'received');assert.ok(priorReview);
+    const sent=fakeMail.length;
+    for(const status of ['resolved','closed']){
+      // Keep the version fixed deliberately: status is an independent guard.
+      await getPool().query('UPDATE company_cases SET status=$2 WHERE id=$1',[valid.reference,status]);
+      assert.deepEqual(await workflow.status(valid.reference,actor),{state:'verified',version:1});
+      assert.equal(await workflow.preview(valid.reference,actor,1,'received'),null);
+      assert.equal(await workflow.publish(valid.reference,actor,1,'received',priorReview.reviewToken),null);
+      assert.equal(await workflow.revoke(valid.reference,actor),false);
+    }
+    assert.equal(fakeMail.length,sent);
+  });
+  it('a same-actor fresh authenticated session must review again before publishing',async()=>{
+    outcome='accepted'; const valid=await workflow.intake(input());assert.ok(valid);
+    assert.equal(await workflow.verify(valid.reference,lastProof()),true);
+    const review=await workflow.preview(valid.reference,actor,1,'received');assert.ok(review);
+    const auth=new AuthStore(); const second=await auth.logIn(staff,password);assert.ok('token' in second);
+    assert.equal(await auth.reauthenticate(staff,second.token,password),true);
+    await staffMfa.markSessionVerified(second.token);
+    const secondActor={...actor,sessionToken:second.token};
+    assert.deepEqual(await workflow.status(valid.reference,secondActor),{state:'verified',version:1});
+    assert.equal(await workflow.publish(valid.reference,secondActor,1,'received',review.reviewToken),null);
+    const secondReview=await workflow.preview(valid.reference,secondActor,1,'received');assert.ok(secondReview);
+    assert.deepEqual(await workflow.publish(valid.reference,secondActor,1,'received',secondReview.reviewToken),{state:'accepted'});
+  });
+  it('authorised staff can withdraw before mailbox verification, but only with an active confirmed session',async()=>{
+    outcome='accepted'; const pending=await workflow.intake(input());assert.ok(pending);
+    const proof=lastProof();
+    assert.equal((await workflow.status(pending.reference,actor))?.state,'verification_accepted');
+    const auth=new AuthStore(); const login=await auth.logIn(staff,password);assert.ok('token' in login);
+    assert.equal(await workflow.revoke(pending.reference,{...actor,sessionToken:login.token}),false);
+    assert.equal(await workflow.revoke(pending.reference,actor),true);
+    assert.equal(await workflow.verify(pending.reference,proof),false);
+    assert.equal((await workflow.status(pending.reference,actor))?.state,'revoked');
+    assert.equal(await workflow.preview(pending.reference,actor,1,'received'),null);
+  });
+  it('runs actual listening HTTP consent and verification, staff MFA+reauth and explicit reviewed publish',async()=>{
+    outcome='accepted'; const ctx=startTestServer({supportContactEnabled:true,publicSupportMailbox:config,rateLimitStore:{consume:async()=>({allowed:true,retryAfterSeconds:0})}});
+    try {
+      await ctx.ready;
+      const request=input();
+      const post=(path:string,body:unknown,headers:Record<string,string>={Origin:origin})=>fetch(ctx.baseUrl()+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+      assert.equal((await post('/support/contact',{email:request.address,topic:'app',message:request.message})).status,400);
+      const submitted=await post('/support/contact',{email:request.address,topic:'app',message:request.message,consentVersion:1,requestId:request.requestId});
+      assert.equal(submitted.status,201);const {reference:id,verificationRequired}=await submitted.json();assert.equal(verificationRequired,true);const proof=lastProof();
+      assert.equal((await fetch(ctx.baseUrl()+'/support/contact/verify',{headers:{Origin:origin}})).status,405);
+      assert.equal((await post('/support/contact/verify',{reference:id,proof},{Origin:'https://alien.invalid'})).status,403);
+      assert.equal((await post('/support/contact/verify',{reference:id,proof})).status,200);
+      assert.equal((await post('/support/contact/verify',{reference:id,proof})).status,400);
+      const auth=new AuthStore();
+      const logged=await auth.logIn(staff,password);assert.ok('token' in logged);
+      const token=logged.token;
+      const route='/admin/cases/'+id+'/public-mailbox-';
+      const headers={Authorization:'Bearer '+token};
+      const status=()=>fetch(ctx.baseUrl()+route+'status',{headers});
+      assert.notEqual((await status()).status,200);
+      assert.equal(await auth.reauthenticate(staff,token,password),true);
+      assert.equal(await staffMfa.verify(staff,recoveryCode),true);
+      await staffMfa.markSessionVerified(token);
+      const detail=await fetch(ctx.baseUrl()+'/admin/cases/'+id,{headers});assert.equal(detail.status,200);
+      assert.equal((await detail.json()).publicMailboxAvailable,true);
+      const statusResponse=await status();assert.equal(statusResponse.status,200);assert.equal((await statusResponse.json()).state,'verified');
+      const reviewed=await post(route+'preview',{expectedVersion:1,template:'signin'},headers);assert.equal(reviewed.status,200);const preview=await reviewed.json();
+      const exact={expectedVersion:1,template:'signin',reviewToken:preview.reviewToken,confirmed:true,publicChannelOnly:true};
+      assert.equal((await post(route+'publish',{...exact,confirmed:false},headers)).status,400);
+      const reply=await post(route+'publish',exact,headers);assert.equal(reply.status,200);assert.equal((await reply.json()).state,'accepted');
+      assert.equal((await post(route+'publish',exact,headers)).status,404);
+      assert.equal((await (await status()).json()).state,'reply_accepted');
+      await getPool().query("UPDATE company_cases SET status='closed',version=2 WHERE id=$1",[id]);
+      assert.equal((await (await status()).json()).state,'reply_accepted');
+      assert.equal((await post(route+'preview',{expectedVersion:2,template:'signin'},headers)).status,404);
+      const pendingRequest=input();
+      const pendingResponse=await post('/support/contact',{email:pendingRequest.address,topic:'app',message:pendingRequest.message,consentVersion:1,requestId:pendingRequest.requestId});
+      assert.equal(pendingResponse.status,201);
+      const pendingId=(await pendingResponse.json()).reference, pendingProof=lastProof();
+      const pendingRoute='/admin/cases/'+pendingId+'/public-mailbox-';
+      assert.equal((await post(pendingRoute+'revoke',{confirmed:false},headers)).status,400);
+      const unconfirmed=await auth.logIn(staff,password);assert.ok('token' in unconfirmed);
+      assert.notEqual((await post(pendingRoute+'revoke',{confirmed:true},{Authorization:'Bearer '+unconfirmed.token})).status,200);
+      assert.equal((await post(pendingRoute+'revoke',{confirmed:true},headers)).status,200);
+      assert.equal((await post('/support/contact/verify',{reference:pendingId,proof:pendingProof})).status,400);
+    }finally{await ctx.close();}
+  });
+});

@@ -22,7 +22,7 @@ import { useOpenedReel } from './src/useOpenedReel';
 import type { PostAction } from './src/PostActions';
 import { useSocialFollows } from './src/useSocialFollows';
 import { IdentityAvatar } from './src/IdentityAvatar';
-import { publishDraft } from './src/publishPost';
+import { publishDraft, PublishError } from './src/publishPost';
 import { prepareMediaForUpload } from './src/prepareMedia';
 import { canPublish, useSocialAccess } from './src/socialAccess';
 import { ShopScreen } from './src/ShopScreen';
@@ -591,9 +591,11 @@ function AuthenticatedSocialApp(): React.JSX.Element {
       setConversationCursor(null);
       setSharedConversations([]);
       setSharedProfiles({});
-      setSharedError(cause instanceof Error && 'status' in cause && cause.status === 403
-        ? 'Verify your email to message riders.'
-        : 'Can’t load your Rider Comms conversations. Try again.');
+      setSharedError(cause instanceof Error && 'code' in cause && ['message_scope_mismatch', 'private_message_transport_unavailable'].includes(String(cause.code))
+        ? accountErrorMessage(cause)
+        : cause instanceof Error && 'status' in cause && cause.status === 403
+          ? 'Verify your email to message riders.'
+          : 'Can’t load your Rider Comms conversations. Try again.');
     } finally {
       sharedRefreshInFlight.current = false;
       setSharedLoading(false);
@@ -624,7 +626,18 @@ function AuthenticatedSocialApp(): React.JSX.Element {
         conversationPageDepth.current += 1;
       }
     } catch (cause) {
-      banner(accountErrorMessage(cause));
+      if (cause instanceof Error && 'code' in cause && ['message_scope_mismatch', 'private_message_transport_unavailable'].includes(String(cause.code))) {
+        // Scope failure invalidates the inbox, including previews obtained
+        // before this page. Re-enter/refresh to obtain new authoritative data.
+        setSharedFriends([]);
+        setFriendCursor(null);
+        setConversationCursor(null);
+        setSharedConversations([]);
+        setSharedProfiles({});
+        setSharedError(accountErrorMessage(cause));
+      } else {
+        banner(accountErrorMessage(cause));
+      }
     } finally {
       sharedRefreshInFlight.current = false;
       setMoreLoading(false);
@@ -1177,7 +1190,11 @@ function AuthenticatedSocialApp(): React.JSX.Element {
                     publishedNotice.current = null;
                   }}
                   onPublish={publishingAllowed ? async (draft, progress, attempt, control) => {
-                    await publishDraft(client, draft, prepareMediaForUpload, progress, attempt, control);
+                    const sameSession = client.bindAccountSession();
+                    if (!sameSession() || client.identity?.riderId !== identity.riderId)
+                      throw new PublishError('Your account session changed. This draft was not sent to the new account.');
+                    await publishDraft(client, draft, prepareMediaForUpload, progress, attempt, { ...control, isCurrent: sameSession });
+                    if (!sameSession()) return;
                     setFeedRefresh(n => n + 1);
                     publishedNotice.current = draft.mode === 'Reel' ? 'Your Reel is live.' : 'Your post is live.';
                   } : undefined} />

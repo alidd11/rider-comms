@@ -4,8 +4,7 @@
 // rider; the app bundle carries no Places credential, the same model as
 // in-app routing's `/directions` proxy.
 // - Typing: `/places/autocomplete` suggestions within one search session,
-//   then `/places/details` for the pick, which ends the session (the web app
-//   does the same with the Maps JavaScript API).
+//   then `/places/details` for the pick, which ends the session.
 // - Category chips: `/places/nearby`, which returns full places.
 import { haversineMeters } from '@rider-comms/shared';
 import { ApiError } from './client.ts';
@@ -15,8 +14,7 @@ import type { PlaceSuggestionSummary, PlaceSummary, RiderCommsClient } from './c
 const MAX_QUERY_LENGTH = 200;
 export const MIN_PLACE_SEARCH_QUERY_LENGTH = 2;
 export const PLACE_SEARCH_DEBOUNCE_MS = 500;
-/** Suggestions are cheap within a session, so typing gets a quicker answer
- * (the web app waits 220ms). */
+/** Suggestions are cheap within a session, so typing gets a quicker answer. */
 export const PLACE_SUGGEST_DEBOUNCE_MS = 250;
 const NEARBY_RADIUS_METERS = 5_000;
 export const IOS_PETROL_SEARCH_RADIUS_METERS = 10_000;

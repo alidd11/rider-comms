@@ -8,6 +8,8 @@ import { ModerationStore } from '../src/moderationStore.ts';
 import { ProfileStore } from '../src/profileStore.ts';
 import { RateLimitStore } from '../src/rateLimitStore.ts';
 import { RetentionStore } from '../src/retentionStore.ts';
+import { PushStore } from '../src/pushStore.ts';
+import { syncRecentRides } from '../src/recentRideStore.ts';
 import { RideStore } from '../src/rideStore.ts';
 import { SocialRateLimitStore } from '../src/socialRateLimitStore.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
@@ -63,6 +65,8 @@ describe('transaction rollback on failure', { skip: !hasDatabase && 'DATABASE_UR
     ['ProfileStore.update', () => profileStore.update('rb-a', { displayName: 'Rollback' })],
     ['RateLimitStore.consume', () => new RateLimitStore().consume('rb-subject', 'auth')],
     ['RetentionStore.sweep', () => new RetentionStore().sweep()],
+    ['PushStore.upsert', () => new PushStore().upsert({ riderId: 'rb-fixture', kind: 'expo', address: 'ExponentPushToken[rollbackfixture]', p256dh: null, auth: null })],
+    ['syncRecentRides', () => syncRecentRides('rb-fixture', [])],
     ['RideStore.createRide', () => rideStore.createRide('rb-creator')],
     ['RideStore.joinRide', () => rideStore.joinRide('ABCDEF', 'rb-joiner')],
     ['RideStore.setMemberLocationSharing', () => rideStore.setMemberLocationSharing(rideId, 'rb-host', false)],

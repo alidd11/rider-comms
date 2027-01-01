@@ -1,5 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { authenticatedFetch, postJson, startTestServer } from './httpTestUtils.ts';
 import type { TestServer } from './httpTestUtils.ts';
 import { ensureMigrated, getPool, resetDbForTests } from '../src/db.ts';
@@ -108,6 +109,52 @@ describe('data export', { skip: !hasDatabase && 'DATABASE_URL not set' }, () => 
     const text = JSON.stringify(data);
     for (const hidden of ['secret-hash', 'Private words from the reporter', 'Moderator wording xyz', 'Private support context', 'Refund sent', 'Asked about a refund', 'reporter_id', 'token_hash', ADMIN]) {
       assert.equal(text.includes(hidden), false, hidden);
+    }
+  });
+
+  it('exports the rider’s Social metadata and own actions without other riders’ records or media secrets', async () => {
+    const pool = getPool();
+    const [ownPost, otherPost, unrelatedPost, ownMedia, otherMedia, ownUpload, otherUpload] = Array.from({ length: 7 }, () => randomUUID());
+    try {
+      await pool.query(`INSERT INTO social_discovery_members (rider_id, discoverable, joined_at, updated_at, notice_version)
+        VALUES ($1, false, 101, 102, 1), ($2, true, 201, 202, 1)`, [RIDER, FRIEND]);
+      await pool.query(`INSERT INTO social_follows (follower_id, followed_id) VALUES ($1,$2), ($2,$3)`, [RIDER, FRIEND, ADMIN]);
+      await pool.query(`INSERT INTO social_posts (id, author_id, kind, caption, created_at)
+        VALUES ($1,$4,'photo','My fixture post',110), ($2,$5,'photo','Other private caption',210), ($3,$5,'photo','Unrelated post',220)`,
+        [ownPost, otherPost, unrelatedPost, RIDER, FRIEND]);
+      await pool.query(`INSERT INTO social_media (id, owner_id, post_id, kind, object_key, poster_key, width, height, duration_ms, bytes, created_at)
+        VALUES ($1,$5,$3,'image','fixture-private-own-key',NULL,1600,1200,NULL,70,111),
+               ($2,$6,$4,'video','fixture-private-other-key','fixture-private-poster',720,1280,1000,90,211)`,
+        [ownMedia, otherMedia, ownPost, unrelatedPost, RIDER, FRIEND]);
+      await pool.query(`INSERT INTO social_post_likes (post_id, rider_id) VALUES ($1,$3), ($2,$4)`, [ownPost, unrelatedPost, RIDER, FRIEND]);
+      await pool.query(`INSERT INTO social_post_saves (post_id, rider_id, created_at) VALUES ($1,$3,121), ($2,$4,221)`, [otherPost, unrelatedPost, RIDER, FRIEND]);
+      await pool.query(`INSERT INTO social_upload_sessions (id, owner_id, mime, total_bytes, received_bytes, expires_at)
+        VALUES ($1,$3,'image/jpeg',80,20,1000), ($2,$4,'video/mp4',100,80,2000)`, [ownUpload, otherUpload, RIDER, FRIEND]);
+      const response = await authenticatedFetch(ctx, RIDER, '/auth/export');
+      assert.equal(response.status, 200);
+      const data = await response.json() as Record<string, unknown>;
+      assert.equal(data.version, EXPORT_FORMAT_VERSION, 'additive records preserve the established export format');
+      assert.deepEqual(data.socialDiscovery, { discoverable: false, joined_at: 101, updated_at: 102, notice_version: 1 });
+      assert.deepEqual(data.socialFollowing, [{ rider_id: FRIEND }]);
+      assert.deepEqual(data.socialPostLikes, [{ post_id: ownPost }]);
+      assert.deepEqual(data.socialPostSaves, [{ post_id: otherPost, created_at: 121 }]);
+      assert.deepEqual(data.socialMedia, [{ id: ownMedia, post_id: ownPost, kind: 'image', width: 1600, height: 1200, duration_ms: null, bytes: 70, created_at: 111 }]);
+      assert.deepEqual(data.socialUploadSessions, [{ id: ownUpload, mime: 'image/jpeg', total_bytes: 80, received_bytes: 20, expires_at: 1000, cancelled: false, finalized_at: null, finalized_media_id: null }]);
+      const serialized = JSON.stringify(data);
+      for (const forbidden of [otherMedia, otherUpload, unrelatedPost, 'Other private caption', 'fixture-private-own-key', 'fixture-private-other-key', 'fixture-private-poster', '"object_key":', '"poster_key":', '"receipts":', '"finalization_token":', '"token_hash":']) {
+        assert.equal(serialized.includes(forbidden), false, forbidden);
+      }
+      const friendData = await exportRiderData(FRIEND);
+      assert.deepEqual(friendData?.socialDiscovery, { discoverable: true, joined_at: 201, updated_at: 202, notice_version: 1 });
+      assert.deepEqual(friendData?.socialFollowing, [{ rider_id: ADMIN }]);
+      assert.deepEqual(friendData?.socialPostSaves, [{ post_id: unrelatedPost, created_at: 221 }]);
+      assert.doesNotMatch(JSON.stringify(friendData), new RegExp(ownMedia));
+    } finally {
+      await pool.query('DELETE FROM social_upload_sessions WHERE id = ANY($1::uuid[])', [[ownUpload, otherUpload]]);
+      await pool.query('DELETE FROM social_media WHERE id = ANY($1::uuid[])', [[ownMedia, otherMedia]]);
+      await pool.query('DELETE FROM social_posts WHERE id = ANY($1::uuid[])', [[ownPost, otherPost, unrelatedPost]]);
+      await pool.query('DELETE FROM social_follows WHERE follower_id = ANY($1::text[])', [[RIDER, FRIEND]]);
+      await pool.query('DELETE FROM social_discovery_members WHERE rider_id = ANY($1::text[])', [[RIDER, FRIEND]]);
     }
   });
 

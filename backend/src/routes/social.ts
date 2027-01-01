@@ -2,7 +2,6 @@ import { InvalidMessageCursorError } from '../messageStore.ts';
 import { consumeRateLimit, consumeSocialWrite, isCoordinate, rateLimitSubject, readJsonBody, sendJson } from '../serverHttp.ts';
 import { InvalidSocialEventCursorError, MAX_SOCIAL_EVENT_WAIT_MS } from '../socialEventStore.ts';
 import { countFilterRejection, NOT_HANDLED } from './context.ts';
-import { previewText } from '../pushNotifier.ts';
 import { containsSevereText } from '../contentFilter.ts';
 import type { RouteContext } from './context.ts';
 import type { ServerResponse } from 'node:http';
@@ -151,11 +150,10 @@ export async function handleSocialRoutes(ctx: RouteContext): Promise<unknown> {
     if (!(await consumeSocialWrite(res, socialRateLimitStore, actorId, 'direct_message'))) return;
     const { duplicate, ...message } = await messageStore.create(actorId, body.toRiderId, text, clientMessageId);
     if (duplicate) return sendRepeatedMessage(res, message, body.toRiderId, text);
-    const from = await profileStore.getOrCreate(actorId);
     // One notification per chat: a newer message replaces the last one.
     void pushNotifier.notify(body.toRiderId, 'message', {
-      title: from.displayName,
-      body: previewText(text),
+      title: 'New message',
+      body: 'Open Rider Comms to read your message.',
       route: `#chat:${actorId}`,
       tag: `chat-${actorId}`,
     });

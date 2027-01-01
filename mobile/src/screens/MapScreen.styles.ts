@@ -6,7 +6,7 @@ import { colors, darkColors, lightColors, spacing, elevation, MIN_TOUCH_TARGET, 
 
 import { NAVIGATION_SUMMARY_BASE_HEIGHT } from '../navigationCamera';
 export { NAVIGATION_SUMMARY_BASE_HEIGHT };
-// Map screen controls (PWA: .map-bottom-bar, .map-action-small, .hud-button).
+// Map screen controls.
 // The map's controls share one compact size (above the 48pt touch minimum)
 // so they don't take over the map.
 export const BOTTOM_BAR_HEIGHT = 52;
@@ -28,7 +28,7 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   mapHeaderAboveNotice: { zIndex: 15 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   // The rider's avatar in a thin light ring with a soft shadow; a small menu
-  // badge on its corner says it opens the menu (PWA: #mapAvatarButton).
+  // badge on its corner says it opens the menu.
   menuButton: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, ...elevation.raised },
   menuHint: { position: 'absolute', right: -3, bottom: -3, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised, borderWidth: 2, borderColor: colors.surface },
   menuButtonPressed: { opacity: 0.7 },
@@ -215,7 +215,7 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   },
   destinationPrimaryTitle: { ...type.button, color: colors.accentText, lineHeight: 19 },
   destinationPrimarySubtitle: { ...type.caption, color: colors.accentText, opacity: 0.72, marginTop: 1 },
-  // The route preview (PWA: .route-preview-top, .route-preview).
+  // The route preview.
   routePreviewTop: { position: 'absolute', left: spacing.md, right: spacing.md, gap: spacing.sm },
   routePreviewBar: {
     flexDirection: 'row',
@@ -341,7 +341,7 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   routePreviewNote: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: spacing.sm },
   routePreviewNoteText: { ...type.caption, color: colors.textSecondary, fontWeight: '700' },
   routePreviewNoteTraffic: { color: colors.warning },
-  // The map pins' dark disc and ring (PWA: .route-hazard-chip).
+  // The map pins' dark disc and ring.
   routeHazardChips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   routePreviewRowHazards: { marginTop: 4, gap: 4 },
   routeHazardChip: {
@@ -360,7 +360,7 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   routeHazardChipSerious: { borderColor: colors.danger },
   routeHazardChipCount: { color: '#F3F6F7', fontSize: 12, fontWeight: '800' },
   routeHazardChipMore: { color: '#CBD4D8', paddingHorizontal: 4 },
-  // The way as a straight line with each report on it (PWA: .route-hazard-strip).
+  // The way as a straight line with each report on it.
   routeHazardStrip: { height: 46, marginTop: spacing.sm, justifyContent: 'center' },
   routeHazardStripLine: { position: 'absolute', left: 8, right: 8, top: 20, height: 6, borderRadius: 3, backgroundColor: '#1A73E8' },
   routeHazardStripEnd: { position: 'absolute', top: 16, width: 14, height: 14, borderRadius: 7, borderWidth: 3 },
@@ -441,7 +441,7 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   routePreviewHeading: { ...type.caption, marginTop: spacing.md, marginBottom: spacing.sm, color: colors.textMuted, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase' },
   routePreviewTimeClear: { color: colors.success },
   routePreviewTimeTraffic: { color: colors.warning },
-  // The route preview's rows (PWA: .route-preview-row).
+  // The route preview's rows.
   routePreviewList: { gap: spacing.xs },
   routePreviewRow: {
     minHeight: 58,
@@ -469,7 +469,7 @@ const makeStyles = (colors: ThemeColors, type = typographyForPalette(colors)) =>
   routePreviewChipOn: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
   routePreviewChipText: { ...type.caption, color: colors.textPrimary, fontWeight: '700' },
   routePreviewChipTextOn: { color: colors.accentInk },
-  // The time on each way there, on the map (PWA: routeBubbleIcon).
+  // The time on each way there, on the map.
   routePreviewBubble: {
     paddingHorizontal: 10,
     paddingVertical: 4,

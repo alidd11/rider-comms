@@ -16,6 +16,8 @@ test('labels stops in the displayed order and exposes only valid edits', async (
   expect(screen.getByLabelText('Stop 2: Coffee')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Move Fuel earlier' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Move Coffee later' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Move Fuel later' }));
+  expect(onMove).toHaveBeenCalledWith(0, 1);
   await fireEvent.press(screen.getByRole('button', { name: 'Move Coffee earlier' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Remove Fuel' }));
   expect(onMove).toHaveBeenCalledWith(1, -1);

@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "test": "npm run test --workspace=shared && npm run test --workspace=backend && npm run test:client --workspace=mobile && npm run test:jest --workspace=mobile",
-    "lint": "eslint . && node scripts/sync-staff-brand-colours.mjs --check && node scripts/build-legal-pages.mjs --check && node --check scripts/build-pwa.mjs && node scripts/check-route-hidpi.mjs && node scripts/check-avatar-system.mjs && node scripts/check-navigation-road-events.mjs && node scripts/check-rider-web-retirement.mjs && node scripts/check-staff-pwa.mjs && node scripts/check-voice-runtime.mjs && node scripts/check-native-permissions.mjs && node scripts/check-native-a11y.mjs && node scripts/check-copy-voice.mjs && node scripts/check-workflows.mjs && node scripts/pr-overlap.mjs --self-test && node scripts/check-rider-maps.mjs",
+    "lint": "eslint . && node scripts/sync-staff-brand-colours.mjs --check && node scripts/build-legal-pages.mjs --check && node --check scripts/build-pwa.mjs && node scripts/check-route-hidpi.mjs && node scripts/check-avatar-system.mjs && node scripts/check-navigation-road-events.mjs && node scripts/check-rider-web-retirement.mjs && node scripts/check-staff-pwa.mjs && node scripts/check-voice-runtime.mjs && node scripts/check-native-permissions.mjs && node scripts/check-native-a11y.mjs && node scripts/check-native-svg-source.mjs && node scripts/check-copy-voice.mjs && node scripts/check-workflows.mjs && node scripts/pr-overlap.mjs --self-test && node scripts/check-rider-maps.mjs",
     "typecheck": "tsc --noEmit -p shared/tsconfig.json && tsc --noEmit -p backend/tsconfig.json && tsc --noEmit -p mobile/tsconfig.json",
     "check": "npm run lint && npm run typecheck && npm test",
     "build:web": "node scripts/build-pwa.mjs && node scripts/check-rider-web-retirement.mjs dist/pwa",
@@ -33,7 +33,11 @@
     },
     "istanbul-lib-instrument": {
       "semver": "6.3.2"
-    }
+    },
+    "ws@^7.0.0": "7.5.16",
+    "ws@^8.0.0": "8.23.4",
+    "js-yaml@^3.0.0": "3.15.3",
+    "js-yaml@^4.0.0": "4.3.3"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

@@ -1,3 +1,9 @@
+import { riderPrivateCache } from '../../src/security/privateCache';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-crypto', () => require('../fixtures/privateCacheCrypto.cjs'));
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest hoists native module replacement.
+jest.mock('expo-secure-store', () => require('../fixtures/privateCacheSecureStore.cjs'));
+beforeEach(() => { jest.requireMock('expo-secure-store').__resetPrivateCacheFixture(); });
 import * as React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AccessibilityInfo, Alert, Animated, Keyboard, Platform, StyleSheet } from 'react-native';
@@ -56,6 +62,7 @@ function Harness(overrides: Partial<MapDrawerProps>): React.JSX.Element {
 
 beforeEach(async () => {
   await AsyncStorage.clear();
+  riderPrivateCache.activate('rider-1');
   mockAuth.client.suggestPlaces.mockReset();
   mockAuth.client.placeDetails.mockReset();
 });
@@ -72,7 +79,7 @@ it('saves a selected postcode without an Apple identifier and asks the rider to 
   await fireEvent.changeText(screen.getByPlaceholderText('Your home address'), 'sw1a 1aa');
   await fireEvent.press(await screen.findByLabelText('SW1A 1AA, London, England'));
   expect(onSelectPlace).toHaveBeenCalledTimes(1);
-  expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({ home: { postcodeQuery: 'SW1A 1AA' } });
+  expect(JSON.parse((await riderPrivateCache.read(riderPrivateCache.lease('rider-1'),key))!)).toEqual({ home: { postcodeQuery: 'SW1A 1AA' } });
   expect(await AsyncStorage.getItem(recentPlacesStorageKey('rider-1'))).toBeNull();
   await fireEvent.press(screen.getByLabelText('Home, SW1A 1AA'));
   expect(screen.getByDisplayValue('SW1A 1AA')).toBeTruthy();
@@ -139,7 +146,7 @@ it('chooses Home the first time, then starts the route there in one tap', async 
   expect(screen.getByText('Choose your Home')).toBeTruthy();
   await fireEvent.press(await screen.findByLabelText(/^Recent place: Ace Cafe London/));
   expect(onSelectPlace).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'ace' }));
-  expect(JSON.parse(await AsyncStorage.getItem(savedPlacesStorageKey('rider-1')) ?? '{}').home.id).toBe('ace');
+  expect(JSON.parse(await riderPrivateCache.read(riderPrivateCache.lease('rider-1'),savedPlacesStorageKey('rider-1')) ?? '{}').home.id).toBe('ace');
 
   onSelectPlace.mockClear();
   await fireEvent.press(screen.getByLabelText(/^Home, Ace Cafe London(, .+)?$/));
@@ -158,7 +165,7 @@ it('changes or removes a saved place on a long press', async () => {
   expect(buttons.map((button) => button.text)).toEqual(['Change Work', 'Remove Work', 'Cancel']);
   await act(async () => { buttons[1].onPress?.(); });
   expect(screen.getByLabelText('Set Work')).toBeTruthy();
-  expect(JSON.parse(await AsyncStorage.getItem(savedPlacesStorageKey('rider-1')) ?? '{}').work).toBeUndefined();
+  expect(JSON.parse(await riderPrivateCache.read(riderPrivateCache.lease('rider-1'),savedPlacesStorageKey('rider-1')) ?? '{}').work).toBeUndefined();
   alert.mockRestore();
 });
 
@@ -304,7 +311,7 @@ it('press and hold on an empty Home goes straight to choosing it, and Change reo
   await fireEvent.press(screen.getByLabelText('Remove Work'));
   expect(screen.queryByText('Choose your Work')).toBeNull();
   expect(screen.getByLabelText('Set Work')).toBeTruthy();
-  expect(JSON.parse(await AsyncStorage.getItem(savedPlacesStorageKey('rider-1')) ?? '{}').work).toBeUndefined();
+  expect(JSON.parse(await riderPrivateCache.read(riderPrivateCache.lease('rider-1'),savedPlacesStorageKey('rider-1')) ?? '{}').work).toBeUndefined();
   alert.mockRestore();
 });
 
@@ -325,7 +332,7 @@ it('loads an Apple shortcut at tap time and leaves the stored reference intact o
     await fireEvent.press(home);
     expect(alert).toHaveBeenLastCalledWith('Saved place unavailable', expect.any(String));
     expect(onRouteToPlace).toHaveBeenCalledTimes(1);
-    expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({ home: { applePlaceId: 'apple-home' } });
+    expect(JSON.parse((await riderPrivateCache.read(riderPrivateCache.lease('rider-1'),key))!)).toEqual({ home: { applePlaceId: 'apple-home' } });
     await fireEvent(home, 'longPress');
     expect(alert).toHaveBeenLastCalledWith('Home', 'Manage this saved place.', expect.any(Array));
   } finally {
@@ -420,7 +427,11 @@ it('switches the drawer and search sheet to the map’s night colours without ch
     backgroundColor: darkColors.surface,
     borderColor: darkColors.border,
   });
-  expect(StyleSheet.flatten(screen.getByText('Where to?').props.style).color).toBe(darkColors.textMuted);
+  expect(StyleSheet.flatten(screen.getByText('Where to?').props.style).color).toBe(darkColors.textSecondary);
+  expect(StyleSheet.flatten(screen.getByRole('button', { name: 'Where to?' }).props.style)).toMatchObject({
+    backgroundColor: darkColors.surfaceRaised,
+    borderColor: darkColors.border,
+  });
   await fireEvent.press(screen.getByLabelText('Where to?'));
   expect(StyleSheet.flatten((await screen.findByTestId('map-drawer-search-panel')).props.style).backgroundColor).toBe(darkColors.background);
   await rerender(tree(false));

@@ -36,8 +36,8 @@ export const AVATAR_FAMILIES: ReadonlyArray<{ id: AvatarFamily; label: string }>
  *
  * IDs are persisted in rider_profiles.avatar_id. Existing helmet IDs therefore
  * stay stable forever; the motorbike/car IDs extend the same field without a
- * database migration. PWA and native mirror these exact colours + SVG paths
- * and scripts/check-avatar-system.mjs fails CI if either shell drifts.
+ * database migration. Native avatar rendering uses these exact colours and SVG
+ * paths; scripts/check-avatar-system.mjs validates the catalogue and renderer.
  *
  * Vehicles are drawn side-on on a 64x64 master with shaded paint, glass and
  * real wheels, so they read at the 40px live-map size and still hold up large
@@ -106,3 +106,11 @@ export const HELMET_MOTIF_TRANSFORM = 'translate(8.5 15) scale(.42)';
 export const GROUND_Y = 49.5;
 export const REAR_WHEEL_X = 19;
 export const FRONT_WHEEL_X = 45;
+
+/** Shared avatar paint and background colour interpolation. */
+export function mixColour(hex: string, toward: string, amount: number): string {
+  const a = parseInt(hex.slice(1), 16);
+  const b = parseInt(toward.slice(1), 16);
+  const channel = (shift: number) => Math.round(((a >> shift) & 255) * (1 - amount) + ((b >> shift) & 255) * amount);
+  return `#${((1 << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)).toString(16).slice(1).toUpperCase()}`;
+}

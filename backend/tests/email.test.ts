@@ -187,7 +187,7 @@ describe('sendVerificationEmail', () => {
     assert.equal(sent, false);
   });
 
-  it('logs why Resend refused, with email addresses removed', async (t) => {
+  it('logs only the recognised Resend refusal category and no reflected data', async (t) => {
     process.env.RESEND_API_KEY = 'test-key';
     process.env.RESEND_FROM_EMAIL = 'noreply@example.com';
     const logged: string[] = [];
@@ -201,8 +201,8 @@ describe('sendVerificationEmail', () => {
     });
     assert.equal(sent, false);
     assert.equal(logged.length, 1);
-    assert.match(logged[0]!, /HTTP 403 .*validation_error: You can only send testing emails/);
-    assert.match(logged[0]!, /\(\[email\]\)/);
+    assert.match(logged[0]!, /HTTP 403 .*validation_error/);
+    assert.doesNotMatch(logged[0]!, /You can only send testing emails/);
     assert.doesNotMatch(logged[0]!, /owner@example\.com|rider@example\.com/);
   });
 

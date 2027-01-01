@@ -3,7 +3,7 @@ import type { ComposerDraft, ComposerMedia } from './upload';
 import { combinedCaption, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, validateDraft } from './upload.ts';
 
 /** A file ready to send: its bytes and the type the server checks them against. */
-export interface Uploadable { body: Blob; type: string }
+export interface Uploadable { body: Blob; type: string; release?: () => Promise<void> }
 
 export type PrepareMedia = (item: ComposerMedia) => Promise<Uploadable>;
 
@@ -46,7 +46,9 @@ export type PublishAttempt = {
   busy: boolean;
 };
 export type PublicationProgress = { phase: 'preparing' | 'uploading' | 'publishing'; completed: number; total: number };
-export type PublicationControl = { signal?: AbortSignal; onStage?: (progress: PublicationProgress) => void };
+export type PublicationControl = { signal?: AbortSignal; onStage?: (progress: PublicationProgress) => void;
+  /** A lease captured for the originating composer account. */
+  isCurrent?: () => boolean };
 
 export function createPublishAttempt(): PublishAttempt {
   return { uploaded: new Map(), finalSignature: null, busy: false };
@@ -82,7 +84,11 @@ export async function publishDraft(
   const signature = JSON.stringify([target.kind, caption, keys]);
   if (attempt.finalSignature !== null && attempt.finalSignature !== signature)
     throw new PublishError('Your previous publication may have succeeded. Restore the original caption and media to check it before making changes.');
+  const checkSession = () => {
+    if (control.isCurrent && !control.isCurrent()) throw new PublishError('Your account session changed. This draft was not sent to the new account.');
+  };
   const checkCancelled = () => {
+    checkSession();
     if (control.signal?.aborted) throw new PublishError('Upload cancelled. Your selected media is still here.');
   };
   const stage = (phase: PublicationProgress['phase'], completed: number) =>
@@ -103,23 +109,34 @@ export async function publishDraft(
         ? 'Uploading your video. Longer videos take a minute to process…'
         : draft.media.length > 1 ? `Uploading photo ${index + 1} of ${draft.media.length}…` : 'Uploading your photo…');
       const file = await prepare(item);
-      checkCancelled();
-      validatePrepared(file, item);
-      stage('uploading', ids.length);
-      const uploaded = await client.uploadSocialMedia(file.body, file.type, control.signal);
-      attempt.uploaded.set(key, uploaded.id);
-      ids.push(uploaded.id);
-      stage('uploading', ids.length);
-      checkCancelled();
+      try {
+        checkCancelled();
+        validatePrepared(file, item);
+        stage('uploading', ids.length);
+        checkCancelled();
+        const uploaded = await client.uploadSocialMedia(file.body, file.type, control.signal);
+        // Keep a confirmed upload for explicit cancellation retries, but do
+        // not inject old-account media IDs into a superseded composer.
+        checkSession();
+        attempt.uploaded.set(key, uploaded.id);
+        ids.push(uploaded.id);
+        stage('uploading', ids.length);
+        checkCancelled();
+      } finally {
+        // A cleanup error must not turn a confirmed upload into a retry.
+        await file.release?.().catch(() => {});
+      }
     }
     checkCancelled();
     // Publication may already have committed once this request is sent. Never
     // offer cancellation or abort the final request; rely on exact replay.
     stage('publishing', ids.length);
     onProgress('Posting…');
+    checkCancelled();
     attempt.finalSignature = signature;
     try {
       const result = await client.createSocialPost(target.kind, caption, ids);
+      checkSession();
       attempt.uploaded.clear();
       attempt.finalSignature = null;
       return result;
@@ -132,7 +149,7 @@ export async function publishDraft(
         attempt.finalSignature = null;
         throw new PublishError('The saved uploads are no longer available. Check your profile, then retry to upload again.');
       }
-      if (typeof detail?.status === 'number' && detail.status >= 400 && detail.status < 500)
+      if (typeof detail?.status === 'number' && detail.status >= 400 && detail.status < 500 && detail.code !== 'session_changed')
         attempt.finalSignature = null;
       throw error;
     }

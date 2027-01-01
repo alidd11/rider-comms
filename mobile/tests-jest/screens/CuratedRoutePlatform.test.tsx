@@ -2,9 +2,11 @@ import * as React from 'react';
 import { Alert, Dimensions, Image, Linking, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { CuratedRouteBrowser } from '../../src/routes/CuratedRouteBrowser';
+import { VEHICLE_ROUTE_GUIDES } from '../../src/routes/vehicleRouteGuides';
 import { CURATED_ROUTES, googleMapsDirectionsUrl } from '../../src/routes/curatedRoutes';
 import { routeHeroImageUri } from '../../src/routes/routeImages';
 import { mapSheetSurface, mapSheetTopInset } from '../../src/screens/mapSheetSurface';
+import { riderVehicleRouteEligibility } from '../../src/riderPreferences';
 
 const mockGetDrivingRoute = jest.fn().mockResolvedValue(null);
 const mockClient = { getDrivingRoute: mockGetDrivingRoute };
@@ -207,7 +209,13 @@ test('leaves an accessible route card when neither remote nor packaged art loads
     expect(card.props.source).not.toHaveProperty('uri');
     await fireEvent(card, 'error');
     expect(screen.queryByLabelText(route.image.alt)).toBeNull();
-    expect(screen.getByRole('button', { name: `View ${route.name} route overview` })).toBeTruthy();
+    const routeCard = screen.getByRole('button', { name: `View ${route.name} route overview` });
+    expect(routeCard).toBeTruthy();
+    const fallback = within(routeCard).getByTestId('scenic-route-photo-fallback');
+    expect(fallback).toContainElement(within(fallback).getByText('Photo unavailable'));
+    expect(fallback).toHaveStyle({ minHeight: 48, flexDirection: 'row' });
+    expect(StyleSheet.flatten(fallback.props.style).height).toBeUndefined();
+    expect(StyleSheet.flatten(routeCard.props.style).minHeight).toBeUndefined();
   } finally {
     jest.useRealTimers();
   }
@@ -236,21 +244,41 @@ test.each([
   Platform.OS = 'ios';
   mockVehicle = null;
   mockRiderVehicle = vehicle;
-  const props = { rideWindow: 'all', category: 'all', query: '', riderLocation: null, onGuideToStart: jest.fn(), onNavigateFullRoute: jest.fn() } as const;
+  const onChangeVehicle = jest.fn();
+  const props = { rideWindow: 'all', category: 'all', query: '', riderLocation: null, onChangeVehicle, onGuideToStart: jest.fn(), onNavigateFullRoute: jest.fn() } as const;
+  const guide = VEHICLE_ROUTE_GUIDES.find((candidate) => candidate.vehicle === vehicle)!;
   const view = await render(<CuratedRouteBrowser {...props} />);
   const card = () => screen.getByRole('button', { name: `View ${title} guide` });
   expect(card()).toBeTruthy();
   expect(screen.getByText('Guide only')).toBeTruthy();
   expect(screen.getByText(`Vehicle · ${vehicle === 'moped' ? 'Moped' : 'Pedal bike'}`)).toBeTruthy();
+  expect(card().props.testID).toBe('scenic-vehicle-guide-card');
+  expect(StyleSheet.flatten(card().props.style).minHeight).toBeUndefined();
+  expect(within(card()).getByText(`${guide.region} · ${guide.road}`)).toBeTruthy();
+  expect(Image.prefetch).not.toHaveBeenCalled();
+  const changeVehicle = screen.getByRole('button', { name: 'Change vehicle' });
+  expect(changeVehicle).toHaveStyle({ minHeight: 48 });
+  await fireEvent.press(changeVehicle);
+  expect(onChangeVehicle).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('link', { name: 'Read official route guide' })).toBeNull();
   await fireEvent.press(card());
-  expect(screen.getByRole('header', { name: title })).toBeTruthy();
-  expect(screen.getByText('Turn-by-turn directions aren’t available for this guide.')).toBeTruthy();
+  const summary = within(screen.getByTestId('scenic-guide-summary'));
+  expect(summary.getByRole('header', { name: title })).toBeTruthy();
+  expect(summary.getByText(`${guide.region} · ${guide.road}`)).toBeTruthy();
+  expect(summary.getByText(`${guide.distanceMiles} mi`)).toBeTruthy();
+  expect(summary.getByText(`About ${guide.estimatedDurationMinutes} min`)).toBeTruthy();
+  expect(screen.getByText(guide.description)).toBeTruthy();
+  expect(screen.getByText(guide.accessNote)).toBeTruthy();
+  expect(within(screen.getByTestId('scenic-guide-limitation')).getByText('Turn-by-turn directions aren’t available for this guide.')).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'Road guidance' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Read official route guide' })).toHaveStyle({ minHeight: 48 });
+  expect(screen.getByRole('link', { name: 'Check route conditions' })).toHaveStyle({ minHeight: 48 });
+  expect(screen.queryByTestId('scenic-native-map')).toBeNull();
   expect(screen.queryByRole('button', { name: /navigate|overview/i })).toBeNull();
   await fireEvent.press(screen.getByRole('link', { name: 'Read official route guide' }));
   await fireEvent.press(screen.getByRole('link', { name: 'Check route conditions' }));
   expect(openUrl.mock.calls[0]).toEqual([source]);
-  expect(openUrl.mock.calls[1]?.[0]).toMatch(/^https:\/\//);
+  expect(openUrl.mock.calls[1]).toEqual([guide.conditionsUrl]);
   expect(mockGetDrivingRoute).not.toHaveBeenCalled();
   expect(props.onNavigateFullRoute).not.toHaveBeenCalled();
   expect(props.onGuideToStart).not.toHaveBeenCalled();
@@ -280,6 +308,7 @@ test('keeps Nearby sorting but only displays mileage for the route itself', asyn
 });
 
 test('measures the safe container rather than the physical viewport when sizing route cards', async () => {
+  jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
   await render(<CuratedRouteBrowser rideWindow="all" category="all" query={route.name}
     riderLocation={null} onGuideToStart={jest.fn()} onNavigateFullRoute={jest.fn()} />);
   const card = () => screen.getByRole('button', { name: `View ${route.name} route overview` });
@@ -292,4 +321,72 @@ test('measures the safe container rather than the physical viewport when sizing 
   expect(card()).toHaveStyle({ width: 345 });
   await layout(315);
   expect(card()).toHaveStyle({ width: '100%' });
+});
+
+test('guide detail keeps real text, restrictions and links reachable at narrow width and large text', async () => {
+  Platform.OS = 'ios';
+  mockVehicle = null;
+  mockRiderVehicle = 'moped';
+  jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 320, height: 600, scale: 2, fontScale: 2 });
+  const guide = VEHICLE_ROUTE_GUIDES.find((candidate) => candidate.vehicle === 'moped')!;
+  const props = { rideWindow: 'all', category: 'all', query: '', riderLocation: null, onGuideToStart: jest.fn(), onNavigateFullRoute: jest.fn() } as const;
+  await render(<CuratedRouteBrowser {...props} />);
+  await fireEvent.press(screen.getByRole('button', { name: `View ${guide.name} guide` }));
+  const scroll = screen.getByTestId('scenic-guide-scroll');
+  expect(StyleSheet.flatten(scroll.props.contentContainerStyle)).toMatchObject({ paddingHorizontal: 16, paddingBottom: 34 + 24 });
+  expect(screen.getByTestId('scenic-guide-metrics')).toHaveStyle({ flexDirection: 'column' });
+  expect(within(scroll).getByText(guide.accessNote)).toBeTruthy();
+  expect(within(scroll).getByText('Turn-by-turn directions aren’t available for this guide.')).toBeTruthy();
+  expect(within(scroll).getByRole('link', { name: 'Read official route guide' })).toBeTruthy();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  openUrl.mockRejectedValueOnce(new Error('Offline'));
+  await fireEvent.press(within(scroll).getByRole('link', { name: 'Check route conditions' }));
+  expect(openUrl).toHaveBeenCalledWith(guide.conditionsUrl);
+  expect(alert).toHaveBeenCalledWith('Couldn’t open that link', expect.any(String));
+  expect(mockGetDrivingRoute).not.toHaveBeenCalled();
+  expect(props.onNavigateFullRoute).not.toHaveBeenCalled();
+  expect(props.onGuideToStart).not.toHaveBeenCalled();
+});
+
+test('large text keeps even wide route cards in a single readable column', async () => {
+  Platform.OS = 'ios';
+  jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 760, height: 900, scale: 2, fontScale: 2 });
+  await render(<CuratedRouteBrowser rideWindow="all" category="all" query={route.name}
+    riderLocation={null} onGuideToStart={jest.fn()} onNavigateFullRoute={jest.fn()} />);
+  await fireEvent(screen.getByTestId('scenic-route-card-grid'), 'layout', {
+    nativeEvent: { layout: { x: 0, y: 0, width: 700, height: 250 } },
+  });
+  expect(screen.getByRole('button', { name: `View ${route.name} route overview` })).toHaveStyle({ width: '100%' });
+  expect(screen.getByText(route.name).props.numberOfLines).toBeUndefined();
+  expect(screen.getByText(route.region).props.numberOfLines).toBeUndefined();
+});
+
+test('switching vehicle while Routes is mounted discards stale details and never navigates a moped guide', async () => {
+  Platform.OS = 'ios';
+  const props = { rideWindow: 'all', category: 'all', query: '', riderLocation: null, onChangeVehicle: jest.fn(), onGuideToStart: jest.fn(), onNavigateFullRoute: jest.fn() } as const;
+  const view = await render(<CuratedRouteBrowser {...props} />);
+  await fireEvent.press(screen.getByRole('button', { name: `View ${route.name} route overview` }));
+  expect(screen.getByRole('button', { name: `Navigate the complete ${route.name} itinerary in Rider Comms` })).toBeTruthy();
+  mockRiderVehicle = 'moped';
+  mockVehicle = riderVehicleRouteEligibility('moped');
+  await view.rerender(<CuratedRouteBrowser {...props} />);
+  expect(screen.queryByTestId('scenic-route-overview-panel')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Navigate the complete/ })).toBeNull();
+  expect(screen.getByText('Vehicle · Moped')).toBeTruthy();
+  mockGetDrivingRoute.mockClear();
+  await fireEvent.press(screen.getByRole('button', { name: 'View A7: Selkirk to Hawick guide' }));
+  expect(screen.getByText('Turn-by-turn directions aren’t available for this guide.')).toBeTruthy();
+  expect(mockGetDrivingRoute).not.toHaveBeenCalled();
+  mockRiderVehicle = 'motorcycle_large';
+  mockVehicle = riderVehicleRouteEligibility('motorcycle_large');
+  await view.rerender(<CuratedRouteBrowser {...props} />);
+  expect(screen.queryByRole('button', { name: 'Close route guide' })).toBeNull();
+  expect(screen.queryByTestId('scenic-route-overview-panel')).toBeNull();
+  mockRiderVehicle = 'moped';
+  mockVehicle = riderVehicleRouteEligibility('moped');
+  await view.rerender(<CuratedRouteBrowser {...props} />);
+  expect(screen.getByRole('button', { name: 'View A7: Selkirk to Hawick guide' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Close route guide' })).toBeNull();
+  expect(props.onNavigateFullRoute).not.toHaveBeenCalled();
+  expect(props.onGuideToStart).not.toHaveBeenCalled();
 });

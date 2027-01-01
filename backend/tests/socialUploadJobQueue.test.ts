@@ -118,6 +118,21 @@ describe('durable Social processing queue', { skip: !process.env.DATABASE_URL },
     assert.equal(await queue.claim(), null);
   });
 
+  it('marks corrupted upload bytes invalid without publishing or processing them', async () => {
+    const id = await complete();
+    await queue.enqueue(id, owner, session);
+    data.set(id + ':0', Buffer.from([255,216,255,2]));
+    const never = async (): Promise<never> => { throw Error('corrupt bytes must not reach media processing'); };
+    const media: SocialMediaService = {
+      urlSecret: Buffer.alloc(32),
+      storage: { putProcessed: never, getProcessed: never, deleteProcessed: never },
+      processImage: never, processVideo: never, scan: never,
+    };
+    assert.equal(await processOneSocialUploadJob(queue, sessions, new SocialPostStore(), media, async () => {}), true);
+    assert.deepEqual(await queue.status(id, owner), { state: 'failed', error: 'invalid_media' });
+    assert.equal(await queue.claim(), null);
+  });
+
   it('does not claim cancelled, expired or account-deleted jobs', async () => {
     const now = 1000;
     const id = await complete(now);

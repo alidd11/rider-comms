@@ -9,7 +9,7 @@ import { AppState, Platform } from 'react-native';
  * EAS_PROJECT_ID in app.config.js.
  */
 
-// Shown while Rider Comms is open too (as a banner), like the PWA.
+// Shown while Rider Comms is open too (as a banner).
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowBanner: true,
@@ -36,6 +36,30 @@ interface PushClient {
 const tokenKey = (riderId: string): string => `@rider-comms/push-token/${riderId}`;
 
 const backgroundRegistration = new Map<string, Promise<void>>();
+
+// Share only active token acquisition within the same rider's registration
+// lifetime. Off must not wait for Expo's network request, and a later On
+// cannot reuse (or be overwritten by) a request from before Off.
+type TokenScope = { users: number; retired: boolean; pending?: { project: string; lookup: Promise<string> } };
+const tokenScopes = new Map<string, TokenScope>();
+
+function retainTokenScope(riderId: string): TokenScope {
+  const scope = tokenScopes.get(riderId) ?? { users: 0, retired: false };
+  tokenScopes.set(riderId, scope);
+  scope.users += 1;
+  return scope;
+}
+
+function releaseTokenScope(riderId: string, scope: TokenScope): void {
+  scope.users -= 1;
+  if (!scope.users && tokenScopes.get(riderId) === scope) tokenScopes.delete(riderId);
+}
+
+function retireTokenScope(riderId: string): void {
+  const scope = tokenScopes.get(riderId);
+  if (scope) scope.retired = true;
+  tokenScopes.delete(riderId);
+}
 
 function withPushRegistration<T>(riderId: string, run: () => Promise<T>): Promise<T> {
   const result = (backgroundRegistration.get(riderId) ?? Promise.resolve()).then(run);
@@ -131,9 +155,20 @@ export function notificationQuickAction(actionIdentifier: string, data: unknown,
   return null;
 }
 
-async function deviceToken(): Promise<string> {
+async function deviceToken(scope: TokenScope): Promise<string> {
   const id = projectId();
   if (!id) throw new PushNotConfiguredError();
+  if (scope.pending?.project === id) return scope.pending.lookup;
+  const lookup = acquireDeviceToken(id);
+  scope.pending = { project: id, lookup };
+  try {
+    return await lookup;
+  } finally {
+    if (scope.pending?.lookup === lookup) scope.pending = undefined;
+  }
+}
+
+async function acquireDeviceToken(id: string): Promise<string> {
   await registerNotificationCategories();
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('default', {
@@ -151,10 +186,15 @@ export async function enablePush(client: PushClient, riderId: string): Promise<b
     if (current.status === 'denied' && current.canAskAgain === false) return false;
     const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status;
     if (status !== 'granted') return false;
-    const token = await deviceToken();
-    await client.registerPushToken(token);
-    await AsyncStorage.setItem(tokenKey(riderId), token);
-    return true;
+    const scope = retainTokenScope(riderId);
+    try {
+      const token = await deviceToken(scope);
+      await client.registerPushToken(token);
+      await AsyncStorage.setItem(tokenKey(riderId), token);
+      return true;
+    } finally {
+      releaseTokenScope(riderId, scope);
+    }
   });
 }
 
@@ -167,25 +207,35 @@ export async function disablePush(
 ): Promise<void> {
   await withPushRegistration(riderId, async () => {
     const token = await AsyncStorage.getItem(tokenKey(riderId));
-    if (!token) return;
+    if (!token) {
+      retireTokenScope(riderId);
+      return;
+    }
     const unregister = client.unregisterPushToken(token);
     if (requireServerAck) await unregister;
     else await unregister.catch(() => undefined);
     await AsyncStorage.removeItem(tokenKey(riderId));
+    retireTokenScope(riderId);
   });
 }
 
 /** At startup: re-register so the server's record stays current (tokens rotate). */
 export async function syncPush(client: PushClient, riderId: string): Promise<void> {
-  if (!(await pushEnabledOnDevice(riderId))) return;
-  const token = await deviceToken();
-  await withPushRegistration(riderId, async () => {
-    // Off may have completed while we were fetching the token. If
-    // registration has already started, Off waits, then removes it.
-    if (!(await AsyncStorage.getItem(tokenKey(riderId)))) return;
-    await client.registerPushToken(token);
-    await AsyncStorage.setItem(tokenKey(riderId), token);
-  });
+  const scope = retainTokenScope(riderId);
+  try {
+    if (!(await pushEnabledOnDevice(riderId)) || scope.retired) return;
+    const token = await deviceToken(scope);
+    await withPushRegistration(riderId, async () => {
+      // Off may have completed while we were fetching the token, even if
+      // the rider has since turned notifications on again. If registration
+      // already started, Off waits, then removes it.
+      if (scope.retired || !(await AsyncStorage.getItem(tokenKey(riderId)))) return;
+      await client.registerPushToken(token);
+      await AsyncStorage.setItem(tokenKey(riderId), token);
+    });
+  } finally {
+    releaseTokenScope(riderId, scope);
+  }
 }
 
 /** The in-app route a notification opens: '#friends', '#chat:<riderId>'

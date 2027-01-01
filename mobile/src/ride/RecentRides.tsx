@@ -24,12 +24,15 @@ export function RecentRides(): React.JSX.Element | null {
   const now = Date.now();
   return (
     <View style={styles.card} testID="recent-rides">
-      <Text style={styles.title} accessibilityRole="header">Recent rides</Text>
-      {history.map((entry) => (
-        <Text key={entry.endedAt} style={styles.row}>
-          {rideHistoryLine(entry, unitSystem === 'km' ? 'km' : 'mi', now)}
-        </Text>
-      ))}
+      <View style={styles.historyHeading}>
+        <Text style={styles.title} accessibilityRole="header">Recent rides</Text>
+        <Text style={styles.storageLabel}>Latest 10</Text>
+      </View>
+      <View testID="recent-ride-summary-list" style={styles.historyLedger}>
+        {history.map((entry, index) => (
+          <RideHistoryRow key={JSON.stringify(entry)} entry={entry} unit={unitSystem === 'km' ? 'km' : 'mi'} now={now} divided={index > 0} testID="recent-ride-row" />
+        ))}
+      </View>
     </View>
   );
 }
@@ -65,7 +68,7 @@ export function RideHistoryScreen({ navigation, route }: NativeStackScreenProps<
         contentContainerStyle={[menuChrome.insetContent, styles.pageContent, { paddingBottom: insets.bottom + spacing.lg }]}>
         <View style={[menuChrome.card, styles.profileHero]} testID="ride-history-profile-hero">
           <RiderProfileIdentity avatarId={avatarId} displayName={displayName} handle={handle} bio={bio}
-            action={isIOS ? editProfile : undefined} testID="ride-history-profile-identity" />
+            avatarSize={52} action={isIOS ? editProfile : undefined} testID="ride-history-profile-identity" />
           {!isIOS || hasConnectedProfiles ? <View style={styles.profileActions}>
             {!isIOS ? editProfile : null}
             {hasConnectedProfiles ? (
@@ -92,7 +95,7 @@ export function RideHistoryScreen({ navigation, route }: NativeStackScreenProps<
           ) : (
             <View testID="profile-ride-summary-list" style={isIOS ? styles.historyLedger : [menuChrome.card, styles.historyList]}>
               {history.map((entry, index) => (
-                <RideHistoryRow key={`${entry.endedAt}-${index}`} entry={entry} unit={unitSystem} now={now} divided={index > 0} />
+                <RideHistoryRow key={JSON.stringify(entry)} entry={entry} unit={unitSystem} now={now} divided={index > 0} />
               ))}
             </View>
           )}
@@ -102,15 +105,18 @@ export function RideHistoryScreen({ navigation, route }: NativeStackScreenProps<
   );
 }
 
-function RideHistoryRow({ entry, unit, now, divided }: { entry: RideHistoryEntry; unit: 'mi' | 'km'; now: number; divided: boolean }) {
+function RideHistoryRow({ entry, unit, now, divided, testID = 'profile-ride-row' }: { entry: RideHistoryEntry; unit: 'mi' | 'km'; now: number; divided: boolean; testID?: string }) {
   const [date, duration, partyOrType, recordedDistance] = rideHistoryLine(entry, unit, now).split(' · ');
+  // The same rounded duration, rider count and day may describe two distinct
+  // rides. Show actual local finish time; never infer duplicates from labels.
+  const finishTime = new Date(entry.endedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const guided = Boolean(entry.kind);
   const rideType = guided ? partyOrType : 'Group ride';
   const distance = recordedDistance ?? (entry.distanceMeters === null ? 'Distance not recorded'
     : entry.distanceMeters === 0 ? `0 ${unit}` : `<0.1 ${unit}`);
   const metrics = guided ? [duration, distance] : [duration, distance, partyOrType];
   return (
-    <View style={[styles.historyRow, divided && styles.historyDivider]} testID="profile-ride-row">
+    <View style={[styles.historyRow, divided && styles.historyDivider]} testID={testID} accessible accessibilityLabel={[rideType, date, finishTime, ...metrics].join(', ')}>
       <View style={[menuChrome.iconTile, styles.rideIcon]}>
         {entry.kind === 'guided_nearby'
           ? <NearbyRidersIcon size={20} color={colors.accentInk} />
@@ -118,9 +124,18 @@ function RideHistoryRow({ entry, unit, now, divided }: { entry: RideHistoryEntry
       </View>
       <View style={styles.identityText}>
         <Text style={styles.historyTitle}>{rideType}</Text>
-        <Text style={styles.storageLabel}>{date}</Text>
+        <View style={styles.rideDateLine}>
+          <Text style={styles.storageLabel}>{date}</Text>
+          <View style={styles.metricSeparator} accessible={false} />
+          <Text testID={testID === 'profile-ride-row' ? 'profile-ride-finish-time' : 'recent-ride-finish-time'} style={styles.storageLabel}>{finishTime}</Text>
+        </View>
         <View style={styles.metrics}>
-          {metrics.map((value) => <Text key={value} style={styles.metricValue}>{value}</Text>)}
+          {metrics.map((value, index) => (
+            <View key={value} style={styles.metric}>
+              {index > 0 ? <View style={styles.metricSeparator} accessible={false} /> : null}
+              <Text style={styles.metricValue}>{value}</Text>
+            </View>
+          ))}
         </View>
       </View>
     </View>
@@ -142,14 +157,17 @@ const styles = StyleSheet.create({
   storageLabel: { ...type.caption, color: colors.textSecondary },
   historyLedger: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   historyList: { paddingHorizontal: spacing.md },
-  historyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingVertical: spacing.md },
+  historyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12 },
   historyDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   historyTitle: { ...type.subheading, color: colors.textPrimary },
   rideIcon: { flexShrink: 0, width: 36, height: 36 },
+  rideDateLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm, rowGap: spacing.xs, marginTop: spacing.xs },
-  metricValue: { ...type.caption, color: colors.textSecondary, maxWidth: '100%' },
+  metric: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '100%' },
+  metricSeparator: { width: 3, height: 3, borderRadius: 2, backgroundColor: colors.textMuted },
+  metricValue: { ...type.caption, color: colors.textSecondary, flexShrink: 1 },
   empty: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md },
-  card: { gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface },
+  card: { gap: spacing.sm, padding: spacing.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface },
   title: { ...type.subheading, color: colors.textPrimary, fontSize: 18, lineHeight: 22, fontWeight: '800' },
   row: { ...type.body, color: colors.textSecondary, fontSize: 14, lineHeight: 19 },
 });

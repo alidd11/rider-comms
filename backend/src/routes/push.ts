@@ -15,14 +15,15 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
  *   DELETE /push/subscriptions  { address }  (the endpoint or token)
  */
 export async function handlePushRoutes(ctx: RouteContext): Promise<unknown> {
-  const { req, res, url, actorId, pushStore } = ctx;
+  const { req, res, url, actorId, pushStore, authStore } = ctx;
   if (req.method === 'GET' && url.pathname === '/push/web-key') {
     return sendJson(res, 200, { publicKey: (await pushStore.getVapidKeys()).publicKey });
   }
   if (url.pathname !== '/push/subscriptions') return NOT_HANDLED;
   if (req.method === 'PUT') {
     const body = await readJsonBody(req);
-    const session = sessionTokenHash(bearerToken(req));
+    const token = bearerToken(req);
+    const session = authStore.isTestSession(token, actorId) ? null : sessionTokenHash(token);
     if (body.kind === 'web') {
       const endpoint = typeof body.endpoint === 'string' ? body.endpoint : '';
       const keys = (body.keys && typeof body.keys === 'object' ? body.keys : {}) as Record<string, unknown>;
@@ -51,7 +52,9 @@ export async function handlePushRoutes(ctx: RouteContext): Promise<unknown> {
     const body = await readJsonBody(req);
     const address = typeof body.address === 'string' ? body.address : '';
     if (!address || address.length > 1000) return sendJson(res, 400, { error: 'address is required' });
-    await pushStore.remove(actorId, address);
+    const token = bearerToken(req);
+    const session = authStore.isTestSession(token, actorId) ? null : sessionTokenHash(token);
+    await pushStore.remove(actorId, address, session);
     return sendJson(res, 200, {});
   }
   return NOT_HANDLED;

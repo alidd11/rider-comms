@@ -43,6 +43,11 @@ describe('ride invite codes', () => {
     assert.equal(parseRideInviteLink(null), null);
   });
 
+  it('cleans and truncates overlong input without a standalone invite code', () => {
+    assert.equal(normalizeRideCodeInput('abc23456789'), 'ABC234');
+    assert.equal(normalizeRideCodeInput('a!b!c!2!3!4!5'), 'ABC234');
+  });
+
   it('knows when a code is complete', () => {
     assert.equal(isCompleteRideCode('XK7P2Q'), true);
     assert.equal(isCompleteRideCode('XK7P2'), false);

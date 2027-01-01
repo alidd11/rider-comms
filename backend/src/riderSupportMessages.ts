@@ -48,7 +48,7 @@ function open(key: Buffer, binding: Binding, envelope: Buffer, kind: 'staff' | '
   }
 }
 
-async function privateStaffAccess(
+export async function privateStaffAccess(
   client: PoolClient, actorId: string, tokenHash: string, assignedTo: string | null,
 ): Promise<{ role: 'support' | 'admin' } | { error: 'not_found' | 'staff_session_required' | 'reauth_required' }> {
     const { rows: actors } = await client.query<{ is_admin: boolean }>(

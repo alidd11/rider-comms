@@ -1,10 +1,10 @@
 // Process plumbing for the production entry point: recurring maintenance
 // jobs, graceful shutdown and last-resort crash handling. Kept apart from
 // server.ts so each piece can be exercised without real timers or signals.
-import { log } from './log.ts';
+import { errorFields, log } from './log.ts';
 
 export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorFields(error).message;
 }
 
 function logError(event: string, error: unknown): void {
@@ -82,12 +82,13 @@ export interface CrashHandlerOptions {
 export function installCrashHandlers(target: Pick<NodeJS.EventEmitter, 'on'>, options: CrashHandlerOptions): void {
   target.on('unhandledRejection', (reason: unknown) => {
     const message = errorMessage(reason);
-    log('error', 'unhandled_rejection', { message, stack: reason instanceof Error ? reason.stack : undefined });
+    log('error', 'unhandled_rejection', { message });
     options.report('unhandled_rejection', message);
   });
   target.on('uncaughtException', (error: Error) => {
-    log('fatal', 'uncaught_exception', { message: error.message, stack: error.stack });
-    options.report('uncaught_exception', error.message);
+    const message = errorMessage(error);
+    log('fatal', 'uncaught_exception', { message });
+    options.report('uncaught_exception', message);
     // Give the alert email a few seconds, then exit whatever happens.
     void options.flush().finally(() => options.exit(1));
   });

@@ -45,3 +45,33 @@ test.each(['leave Nearby', 'enter a private ride'] as const)('keeps the shared m
   await fireEvent.press(screen.getByRole('button', { name: 'Microphone muted' }));
   expect(screen.getByText('Microphone available')).toBeTruthy();
 });
+
+function OpenMicProbe() {
+  const { openMicSource, reportConnected, setOpenMic, toggleMuted } = useVoiceMute();
+  return <>
+    <Text>{openMicSource ?? 'speech'}</Text>
+    <Pressable accessibilityRole="button" onPress={() => reportConnected('proximity', true)}><Text>Connect</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={() => reportConnected('proximity', false)}><Text>Disconnect</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={() => setOpenMic('proximity', true)}><Text>Open</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={toggleMuted}><Text>Mute</Text></Pressable>
+  </>;
+}
+
+test('Open mic needs an explicit connected session, resets on mute and disconnect, and does not migrate', async () => {
+  await render(<VoiceMuteProvider><OpenMicProbe /></VoiceMuteProvider>);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await press('Open');
+  expect(screen.getByText('speech')).toBeTruthy();
+  await press('Connect');
+  await press('Open');
+  expect(screen.getByText('proximity')).toBeTruthy();
+  await press('Mute');
+  await press('Open');
+  expect(screen.getByText('speech')).toBeTruthy();
+  await press('Mute');
+  await press('Open');
+  expect(screen.getByText('proximity')).toBeTruthy();
+  await press('Disconnect');
+  await press('Connect');
+  expect(screen.getByText('speech')).toBeTruthy();
+});

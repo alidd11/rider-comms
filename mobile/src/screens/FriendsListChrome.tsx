@@ -1,8 +1,8 @@
 import * as React from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, TextInput, View, type ScrollViewInstance } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { colors } from '../theme';
-import { ScreenHeaderAction } from '../components/ScreenHeader';
+import { colors, pressedFeedback } from '../theme';
+import { RiderActionGlyph } from '../components/RiderActionGlyph';
 import { styles } from './FriendsScreen.styles';
 
 export function FriendsSearchTools({ query, onChangeQuery, addOpen, onToggleAdd }: {
@@ -14,7 +14,7 @@ export function FriendsSearchTools({ query, onChangeQuery, addOpen, onToggleAdd 
   return (
     <View style={styles.friendSearchGroup} testID="friends-search-tools">
       <View style={styles.friendSearchRow}>
-        <Ionicons name="search" size={19} color={colors.textMuted} />
+        <Ionicons name="search" size={19} color={colors.textMuted} accessible={false} />
         <TextInput
           style={styles.friendSearchInput}
           accessibilityLabel="Search friends"
@@ -26,16 +26,22 @@ export function FriendsSearchTools({ query, onChangeQuery, addOpen, onToggleAdd 
           autoCorrect={false}
         />
         {query ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onChangeQuery('')} hitSlop={8}>
-            <Ionicons name="close-circle" size={19} color={colors.textMuted} />
+          <Pressable style={({ pressed }) => [styles.friendSearchClear, pressed && pressedFeedback]}
+            accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onChangeQuery('')}>
+            <Ionicons name="close-circle" size={19} color={colors.textMuted} accessible={false} />
           </Pressable>
         ) : null}
       </View>
-      <View style={styles.friendAddControl}>
-        <ScreenHeaderAction open={addOpen} onPress={onToggleAdd}
-          label={Platform.OS === 'ios' ? 'Add Rider' : 'Add friend'}
-          closeLabel={Platform.OS === 'ios' ? 'Close Add Rider' : 'Close add friend'} icon={Platform.OS === 'ios' ? 'add' : 'person-add-outline'} />
-      </View>
+      <Pressable
+        style={({ pressed }) => [styles.friendAddControl, addOpen && styles.friendAddControlOpen, pressed && pressedFeedback]}
+        onPress={onToggleAdd} accessibilityRole="button" accessibilityState={{ expanded: addOpen }}
+        accessibilityLabel={addOpen
+          ? Platform.OS === 'ios' ? 'Close Add Rider' : 'Close add friend'
+          : Platform.OS === 'ios' ? 'Add Rider' : 'Add friend'}
+      >
+        <RiderActionGlyph action={addOpen ? 'close' : 'add'} size={24}
+          androidName={addOpen ? undefined : 'person-add-outline'} color={colors.accentInk} />
+      </Pressable>
     </View>
   );
 }

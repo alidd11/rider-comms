@@ -1,23 +1,27 @@
 import * as React from 'react';
-import { View, Text, Pressable, Switch, StyleSheet, Platform, useColorScheme } from 'react-native';
+import { View, Text, Pressable, Switch, StyleSheet, Platform, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { colors, MIN_TOUCH_TARGET, spacing, type } from '../theme';
+import { colors, MIN_TOUCH_TARGET, radii, spacing, type, useConcreteThemeColors } from '../theme';
 import { HeaderGlyphButton } from '../components/ScreenHeader';
 import { menuChrome } from '../components/menuChrome';
 import { haptics } from '../haptics';
 
-/**
- * Settings: grouped full-width rows on a darker page, coloured
- * round icons on the category list, a centred title between back and
- * close, values in grey before the chevron.
- */
-const PALETTE = {
-  dark: { page: '#000000', group: '#202124', separator: 'rgba(255,255,255,0.1)', segmentTrack: '#3A3B3F', segmentOn: '#000000' },
-  light: { page: '#F2F2F7', group: '#FFFFFF', separator: 'rgba(0,0,0,0.1)', segmentTrack: '#E3E3E8', segmentOn: '#FFFFFF' },
-} as const;
+/** Settings surfaces use the same semantic palette as the rest of Rider Comms. */
+export function useSettingsPalette() {
+  const palette = useConcreteThemeColors();
+  return {
+    page: palette.background,
+    group: palette.surface,
+    separator: palette.border,
+    segmentTrack: palette.surfaceRaised,
+    segmentOn: palette.accentSoft,
+  };
+}
 
-export function useSettingsPalette(): (typeof PALETTE)['dark'] | (typeof PALETTE)['light'] {
-  return useColorScheme() === 'light' ? PALETTE.light : PALETTE.dark;
+/** Values move below the title when the available space cannot fit both. */
+function useStackedSettingsContent(): boolean {
+  const { width, fontScale } = useWindowDimensions();
+  return width < 370 || fontScale > 1.25;
 }
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -37,7 +41,7 @@ export function SettingsHeader({ title, titleTestID, topInset, onBack, onClose }
     <View style={[ui.header, { paddingTop: topInset + (usesInsetSettings ? spacing.sm : 6), backgroundColor: usesInsetSettings ? colors.background : palette.group, borderBottomColor: usesInsetSettings ? colors.border : palette.separator }, usesInsetSettings && menuChrome.insetContent]}>
       <HeaderGlyphButton action="back" label="Go back" onPress={onBack} hitSlop={8} size={26}
         style={[ui.headerButton, usesInsetSettings && menuChrome.headerControl]} />
-      <Text numberOfLines={2} style={[ui.headerTitle, usesInsetSettings && ui.insetHeaderTitle]} accessibilityRole="header" testID={titleTestID}>{title}</Text>
+      <Text style={[ui.headerTitle, usesInsetSettings && ui.insetHeaderTitle]} accessibilityRole="header" testID={titleTestID}>{title}</Text>
       {onClose ? (
         <HeaderGlyphButton action="close" label="Close settings" testID="settings-close" onPress={onClose} hitSlop={8}
           size={usesInsetSettings ? 24 : 26} style={[ui.headerButton, usesInsetSettings && menuChrome.headerControl]} />
@@ -83,14 +87,17 @@ export function CategoryRow({ icon, customIcon, tint, title, value, spokenValue,
   testID?: string;
   onPress: () => void;
 }): React.JSX.Element {
+  const stacked = useStackedSettingsContent();
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, spokenValue ?? value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [ui.row, ui.categoryRow, pressed && ui.pressed]}>
       {first ? null : <Separator inset={60} />}
       <View style={[ui.categoryIcon, { backgroundColor: tint }, usesInsetSettings && menuChrome.iconTile]}>
         {customIcon ?? (icon ? <Ionicons name={icon} size={usesInsetSettings ? 19 : 17} color={usesInsetSettings ? colors.accentInk : "#FFFFFF"} /> : null)}
       </View>
-      <Text numberOfLines={1} style={[ui.rowTitle, ui.categoryTitle]}>{title}</Text>
-      {value ? <Text numberOfLines={1} style={[ui.rowValue, ui.categoryValue]}>{value}</Text> : null}
+      <View style={[ui.rowCopy, stacked && ui.rowCopyStacked]}>
+        <Text style={[ui.rowTitle, stacked && ui.rowTitleStacked]}>{title}</Text>
+        {value ? <Text style={[ui.rowValue, stacked && ui.rowValueStacked]}>{value}</Text> : null}
+      </View>
       <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
     </Pressable>
   );
@@ -107,11 +114,14 @@ export function PlainRow({ title, value, danger = false, chevron = true, first =
   testID?: string;
   onPress: () => void;
 }): React.JSX.Element {
+  const stacked = useStackedSettingsContent();
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, value].filter(Boolean).join(', ')} disabled={busy} accessibilityState={{ disabled: busy, busy }} onPress={onPress} style={({ pressed }) => [ui.row, pressed && ui.pressed]}>
       {first ? null : <Separator inset={16} />}
-      <Text style={[ui.rowTitle, danger && ui.danger]}>{title}</Text>
-      {value ? <Text numberOfLines={1} style={ui.rowValue}>{value}</Text> : null}
+      <View style={[ui.rowCopy, stacked && ui.rowCopyStacked]}>
+        <Text style={[ui.rowTitle, stacked && ui.rowTitleStacked, danger && ui.danger]}>{title}</Text>
+        {value ? <Text style={[ui.rowValue, stacked && ui.rowValueStacked]}>{value}</Text> : null}
+      </View>
       {chevron ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} /> : null}
     </Pressable>
   );
@@ -135,10 +145,10 @@ export function CheckRow({ title, selected, first = false, onPress }: {
   onPress: () => void;
 }): React.JSX.Element {
   return (
-    <Pressable accessibilityRole="radio" accessibilityState={{ selected }} accessibilityLabel={title} onPress={onPress} style={({ pressed }) => [ui.row, pressed && ui.pressed]}>
+    <Pressable accessibilityRole="radio" accessibilityState={{ selected }} accessibilityLabel={title} onPress={onPress} style={({ pressed }) => [ui.row, selected && ui.selectedRow, pressed && ui.pressed]}>
       {first ? null : <Separator inset={16} />}
-      <Text style={ui.rowTitle}>{title}</Text>
-      {selected ? <Ionicons name="checkmark" size={22} color={colors.accent} /> : null}
+      <Text style={[ui.rowTitle, selected && ui.selectedRowTitle]}>{title}</Text>
+      {selected ? <Ionicons name="checkmark" size={22} color={colors.accentInk} /> : null}
     </Pressable>
   );
 }
@@ -158,8 +168,8 @@ export function SwitchRow({ title, value, first = false, disabled = false, busy 
       <Text style={ui.rowTitle}>{title}</Text>
       <Switch
         accessibilityLabel={title}
-        accessibilityState={{ busy, disabled }}
-        disabled={disabled}
+        accessibilityState={{ busy, disabled: disabled || busy, checked: value }}
+        disabled={disabled || busy}
         value={value}
         onValueChange={(next) => {
           haptics.select();
@@ -182,11 +192,12 @@ export function SegmentedRow<T extends string>({ title, options, value, first = 
   onChange: (next: T) => void;
 }): React.JSX.Element {
   const palette = useSettingsPalette();
+  const stacked = useStackedSettingsContent();
   return (
     <View style={[ui.row, ui.stackRow]}>
       {first ? null : <Separator inset={16} />}
       <Text style={ui.rowTitle}>{title}</Text>
-      <View accessibilityRole="radiogroup" accessibilityLabel={title} style={[ui.segmented, { backgroundColor: palette.segmentTrack }]}>
+      <View testID="settings-segmented-options" accessibilityRole="radiogroup" accessibilityLabel={title} style={[ui.segmented, stacked && ui.segmentedStacked, { backgroundColor: palette.segmentTrack }]}>
         {options.map(([option, label]) => {
           const selected = option === value;
           return (
@@ -196,9 +207,10 @@ export function SegmentedRow<T extends string>({ title, options, value, first = 
               accessibilityLabel={label}
               accessibilityState={{ selected }}
               onPress={() => { if (!selected) onChange(option); }}
-              style={[ui.segment, selected && { backgroundColor: palette.segmentOn, borderColor: palette.separator, borderWidth: StyleSheet.hairlineWidth }]}
+              style={[ui.segment, stacked && ui.segmentStacked, selected && { backgroundColor: palette.segmentOn, borderColor: colors.accentInk }]}
             >
               <Text style={[ui.segmentText, selected && ui.segmentTextOn]}>{label}</Text>
+              {selected ? <Ionicons name="checkmark" size={16} color={colors.accentInk} /> : null}
             </Pressable>
           );
         })}
@@ -216,29 +228,33 @@ const ui = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerButton: { width: 48, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { flex: 1, minWidth: 0, textAlign: 'center', fontSize: 19, fontWeight: '700', color: colors.textPrimary },
+  headerTitle: { flex: 1, minWidth: 0, paddingHorizontal: spacing.xs, textAlign: 'center', fontSize: 19, fontWeight: '700', color: colors.textPrimary },
   insetHeaderTitle: { ...type.subheading, textAlign: 'center' },
   groupWrap: { marginTop: usesInsetSettings ? 18 : 28 },
   groupWrapCompact: { marginTop: usesInsetSettings ? 13 : 16 },
-  groupTitle: { paddingHorizontal: usesInsetSettings ? 4 : 16, paddingBottom: 8, fontSize: 15, color: colors.textSecondary },
+  groupTitle: { fontWeight: '600', paddingHorizontal: usesInsetSettings ? 4 : 16, paddingBottom: 8, fontSize: 15, color: colors.textSecondary },
   group: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
   groupNote: { paddingHorizontal: 16, paddingTop: 10, fontSize: 13, lineHeight: 18, color: colors.textSecondary },
-  row: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 8 },
-  // 44pt rows (Apple's minimum touch height) keep the Settings root on one screen.
-  categoryRow: { minHeight: 44, paddingVertical: 4 },
+  row: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  // Match menu tap targets while letting scaled rows grow naturally.
+  categoryRow: { minHeight: MIN_TOUCH_TARGET, paddingVertical: spacing.xs },
   pressed: { opacity: 0.7 },
   separator: { position: 'absolute', top: 0, right: 16, height: StyleSheet.hairlineWidth },
   categoryIcon: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  rowTitle: { flex: 1, fontSize: 17, fontWeight: '500', color: colors.textPrimary },
-  rowValue: { maxWidth: '45%', fontSize: 15, color: colors.textSecondary },
-  // On a narrow phone the grey value gives way ("Google M…") and the title
-  // stays on one line, as in iOS Settings, so every row keeps its height.
-  categoryTitle: { flex: undefined, flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
-  categoryValue: { flexShrink: 1, maxWidth: undefined },
-  danger: { color: usesInsetSettings ? colors.danger : '#F07474' },
+  rowTitle: { flex: 1, minWidth: 0, fontSize: 17, fontWeight: '500', color: colors.textPrimary },
+  rowCopy: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  rowCopyStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 2 },
+  rowTitleStacked: { flex: 0 },
+  rowValue: { flexShrink: 1, maxWidth: '45%', textAlign: 'right', fontSize: 15, color: colors.textSecondary },
+  rowValueStacked: { maxWidth: '100%', textAlign: 'left' },
+  selectedRow: { backgroundColor: colors.accentSoft },
+  selectedRowTitle: { fontWeight: '700', color: colors.accentInk },
+  danger: { color: colors.danger },
   stackRow: { flexDirection: 'column', alignItems: 'stretch', gap: 10, paddingVertical: 14 },
-  segmented: { flexDirection: 'row', padding: 3, borderRadius: 999 },
-  segment: { flex: 1, minHeight: usesInsetSettings ? MIN_TOUCH_TARGET : 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
-  segmentText: { fontSize: 15, fontWeight: '600', color: colors.textSecondary },
-  segmentTextOn: { color: colors.textPrimary },
+  segmented: { flexDirection: 'row', gap: spacing.xs, padding: spacing.xs, borderRadius: radii.md },
+  segmentedStacked: { flexDirection: 'column' },
+  segment: { flex: 1, minWidth: 0, minHeight: MIN_TOUCH_TARGET, borderRadius: radii.sm, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, borderWidth: 1, borderColor: 'transparent', paddingHorizontal: spacing.xs, paddingVertical: spacing.sm },
+  segmentStacked: { flex: 0, width: '100%' },
+  segmentText: { flexShrink: 1, textAlign: 'center', fontSize: 15, fontWeight: '600', color: colors.textSecondary },
+  segmentTextOn: { color: colors.accentInk, fontWeight: '700' },
 });

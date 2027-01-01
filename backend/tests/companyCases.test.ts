@@ -439,11 +439,38 @@ describe('company case API and audit', { skip: !hasDatabase && 'DATABASE_URL not
     assert.equal((await list(ADMIN, '?limit=0')).status, 400);
     assert.equal((await list(ADMIN, '?before=broken')).status, 400);
     assert.equal((await list(ADMIN, '?owner=other')).status, 400);
+    assert.equal((await authenticatedFetch(ctx, ADMIN, '/admin/cases/not-a-case-id')).status, 404);
     assert.equal((await create(SUPPORT, 'support', 'x')).status, 400);
     assert.equal((await create(SUPPORT, 'support', '<img src=x onerror=1>')).status, 201);
     assert.equal((await postJson(ctx, ADMIN, '/admin/cases', {
       kind: 'support', title: 'Invalid rider reference', description: '', subjectRiderId: 'rider_missing_customer',
     })).status, 404);
+  });
+
+  it('requires version, note, independent role and explicit appeal decision enablement', async () => {
+    const created = await create(SUPPORT, 'support');
+    const { item } = await created.json();
+    const path = caseUrl(item.id);
+    const invalidVersion = await postJson(ctx, SUPPORT, path + '/notes', { note: 'Fixture note' });
+    assert.equal(invalidVersion.status, 400);
+    assert.deepEqual(await invalidVersion.json(), { error: 'expected_version_required' });
+    const invalidAssignee = await postJson(ctx, SUPPORT, path + '/assign', { expectedVersion: item.version, note: 'Fixture', assigneeId: 'invalid id' });
+    assert.equal(invalidAssignee.status, 400);
+    assert.deepEqual(await invalidAssignee.json(), { error: 'invalid_assignee' });
+    const previous = process.env.RIDER_DECISIONS_ENABLED;
+    const draft = { expectedVersion: item.version, note: 'Fixture note', outcome: 'reversed', riderMessage: 'Fixture decision' };
+    try {
+      delete process.env.RIDER_DECISIONS_ENABLED;
+      assert.equal((await postJson(ctx, ADMIN, path + '/decision', draft)).status, 404);
+      process.env.RIDER_DECISIONS_ENABLED = 'true';
+      assert.equal((await postJson(ctx, SUPPORT, path + '/decision', draft)).status, 403);
+      const invalid = await postJson(ctx, ADMIN, path + '/decision', { ...draft, outcome: 'unknown' });
+      assert.equal(invalid.status, 400);
+      assert.deepEqual(await invalid.json(), { error: 'invalid_outcome' });
+      assert.equal((await postJson(ctx, ADMIN, path + '/decision', draft)).status, 404);
+    } finally {
+      if (previous === undefined) delete process.env.RIDER_DECISIONS_ENABLED; else process.env.RIDER_DECISIONS_ENABLED = previous;
+    }
   });
 
   it('persists a support case, locks ownership and keeps an append-only event history', async () => {

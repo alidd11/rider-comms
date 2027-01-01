@@ -8,7 +8,8 @@ import { navigationLiveActivityContent, rideLiveActivityContent } from '../src/n
 import { formatNavigationDistance } from '../../shared/src/navigationGuidance.ts';
 
 const require = createRequire(import.meta.url);
-const { patchWidget, patchExpandedIsland, patchLockScreenView, patchGeneratedWidget } = require('../plugins/withCompactNavigationIsland.cjs') as {
+const compactPlugin = require('../plugins/withCompactNavigationIsland.cjs');
+const { patchWidget, patchExpandedIsland, patchLockScreenView, patchGeneratedWidget } = compactPlugin as {
   patchWidget: (source: string) => string;
   patchExpandedIsland: (source: string) => string;
   patchLockScreenView: (source: string) => string;
@@ -46,7 +47,13 @@ test('generated widget is patched without altering upstream files', async () => 
     const viewPath = join(extension, 'LiveActivityView.swift');
     await writeFile(generatedPath, upstream);
     await writeFile(viewPath, view);
-    await patchGeneratedWidget(directory);
+    const registered = compactPlugin({ name: 'fixture', slug: 'fixture' });
+    assert.equal(typeof registered.mods.ios.finalized, 'function');
+    const result = await registered.mods.ios.finalized({
+      ...registered, modRequest: { platformProjectRoot: directory },
+    });
+    assert.equal(result.name, 'fixture');
+    await patchGeneratedWidget(directory); // repeated application remains idempotent
     assert.equal(await readFile(generatedPath, 'utf8'), patchExpandedIsland(patchWidget(upstream)));
     assert.equal(await readFile(upstreamTemplate, 'utf8'), upstream);
     assert.equal(await readFile(viewPath, 'utf8'), patchLockScreenView(view));

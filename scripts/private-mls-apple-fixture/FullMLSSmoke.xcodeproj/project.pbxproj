@@ -1,0 +1,38 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  A10000000000000000000001 = {isa = PBXProject; buildConfigurationList = A10000000000000000000002; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = A10000000000000000000003; productRefGroup = A10000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000005);};
+  A10000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000006); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;};
+  A10000000000000000000003 = {isa = PBXGroup; children = (B10000000000000000000000, B10000000000000000000001, B10000000000000000000002, B10000000000000000000003, B10000000000000000000004, B10000000000000000000005, B10000000000000000000006, B10000000000000000000007, A10000000000000000000004); sourceTree = "<group>";};
+  A10000000000000000000004 = {isa = PBXGroup; children = (A10000000000000000000008); name = Products; sourceTree = "<group>";};
+  A10000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000009; buildPhases = (A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000C); buildRules = (); dependencies = (); name = PrivateMLSSmoke; productName = PrivateMLSSmoke; productReference = A10000000000000000000008; productType = "com.apple.product-type.application";};
+  A10000000000000000000006 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphonesimulator; IPHONEOS_DEPLOYMENT_TARGET = 16.4; SWIFT_VERSION = 5.0; };};
+  A10000000000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PrivateMLSSmoke.app; sourceTree = BUILT_PRODUCTS_DIR;};
+  A10000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (A1000000000000000000000D); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;};
+  A1000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000000, C10000000000000000000001, C10000000000000000000002, C10000000000000000000003, C10000000000000000000004, C10000000000000000000005, C10000000000000000000006, C10000000000000000000007); runOnlyForDeploymentPostprocessing = 0;};
+  A1000000000000000000000B = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+  A1000000000000000000000C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+  A1000000000000000000000D = {isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = uk.co.btslabs.private-mls-smoke.synthetic; PRODUCT_NAME = PrivateMLSSmoke; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; TARGETED_DEVICE_FAMILY = 1; CODE_SIGN_STYLE = Automatic; CODE_SIGN_IDENTITY = "-"; DEVELOPMENT_TEAM = ""; SUPPORTED_PLATFORMS = iphonesimulator; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; OTHER_SWIFT_FLAGS = "-parse-as-library"; IPHONEOS_DEPLOYMENT_TARGET = 16.4; };};
+
+  B10000000000000000000000 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Smoke.swift"; sourceTree = "<group>";};
+  C10000000000000000000000 = {isa = PBXBuildFile; fileRef = B10000000000000000000000;};
+  B10000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GrantSmoke.swift"; sourceTree = "<group>";};
+  C10000000000000000000001 = {isa = PBXBuildFile; fileRef = B10000000000000000000001;};
+  B10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CustodySmoke.swift"; sourceTree = "<group>";};
+  C10000000000000000000002 = {isa = PBXBuildFile; fileRef = B10000000000000000000002;};
+  B10000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommittedMetadataSmoke.swift"; sourceTree = "<group>";};
+  C10000000000000000000003 = {isa = PBXBuildFile; fileRef = B10000000000000000000003;};
+  B10000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommittedMetadataVector.swift"; sourceTree = "<group>";};
+  C10000000000000000000004 = {isa = PBXBuildFile; fileRef = B10000000000000000000004;};
+  B10000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../mobile/native-private-mls-ffi/apple-staging/NativeSessionGrantVerifier.swift"; sourceTree = "<group>";};
+  C10000000000000000000005 = {isa = PBXBuildFile; fileRef = B10000000000000000000005;};
+  B10000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../mobile/native-private-mls-ffi/apple-staging/NativeMlsStorageCustody.swift"; sourceTree = "<group>";};
+  C10000000000000000000006 = {isa = PBXBuildFile; fileRef = B10000000000000000000006;};
+  B10000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../mobile/native-private-mls-ffi/apple-staging/NativeCommittedMetadataVerifier.swift"; sourceTree = "<group>";};
+  C10000000000000000000007 = {isa = PBXBuildFile; fileRef = B10000000000000000000007;};
+ };
+ rootObject = A10000000000000000000001;
+}

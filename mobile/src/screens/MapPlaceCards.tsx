@@ -1,4 +1,4 @@
-// The cards that rise from the bottom of the map (PWA: #destinationCard):
+// The cards that rise from the bottom of the map:
 // a chosen place with its route, the ways there before Start, and
 // "You’ve arrived" after a route.
 import * as React from 'react';
@@ -48,7 +48,7 @@ export function ArrivalCard({ bottom, arrival, unitSystem, onDone, onSaveRide }:
     <View testID="navigation-arrival" style={[styles.destinationCard, { bottom }]} accessibilityLiveRegion="polite">
       <View style={styles.destinationCardHead}>
         <View style={styles.destinationCardIcon}>
-          <MaterialCommunityIcons name="flag-checkered" size={20} color={colors.accent} />
+          <MaterialCommunityIcons name="flag-checkered" size={20} color={colors.accentInk} />
         </View>
         <View style={styles.destinationCardCopy}>
           <Text style={styles.destinationCardTitle}>You’ve arrived</Text>
@@ -144,7 +144,7 @@ export function DestinationCard({
       ? [mapSheetSurface.shape, mapSheetSurface.dock, { paddingBottom: bottom }] : { bottom }]} accessibilityLiveRegion="polite">
       <View style={styles.destinationCardHead}>
         <View style={styles.destinationCardIcon}>
-          <Ionicons name={isRegroup ? 'flag' : 'location'} size={20} color={colors.accent} />
+          <Ionicons name={isRegroup ? 'flag' : 'location'} size={20} color={colors.accentInk} />
         </View>
         <View style={styles.destinationCardCopy}>
           <Text numberOfLines={2} style={styles.destinationCardTitle}>{name}</Text>
@@ -161,7 +161,7 @@ export function DestinationCard({
         </Pressable>
       </View>
       <View style={styles.destinationCardEta}>
-        <Ionicons name="map-outline" size={15} color={colors.accent} />
+        <Ionicons name="map-outline" size={15} color={colors.accentInk} />
         <Text style={styles.destinationCardEtaText}>
           {eta
             ? `${formatNavigationDistance(eta.distanceMeters, unitSystem)} by road · ${formatNavigationDuration(eta.durationSeconds)}`
@@ -220,6 +220,7 @@ function PlaceContactActions({ name, phone, website }: {
   const { night } = useNavigationPalette();
   const styles = night ? nightStyles : defaultStyles;
   const [error, setError] = React.useState('');
+  const contactActionStyle = ({ pressed }: { pressed: boolean }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, Platform.OS === 'ios' && { minHeight: MIN_TOUCH_TARGET }, pressed && pressedFeedback];
   async function open(url: string, failure: string) {
     setError('');
     try { await Linking.openURL(url); }
@@ -231,7 +232,7 @@ function PlaceContactActions({ name, phone, website }: {
         {phone ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel={`Call ${name}`}
-            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, Platform.OS === 'ios' && { minHeight: MIN_TOUCH_TARGET }, pressed && pressedFeedback]}
+            style={contactActionStyle}
             onPress={() => void open(`tel:${phone.replace(/[ ().-]/g, '')}`, 'Couldn’t open the phone app.')}
           >
             <RiderActionGlyph action="call" androidSize={18} />
@@ -241,7 +242,7 @@ function PlaceContactActions({ name, phone, website }: {
         {website ? (
           <Pressable
             accessibilityRole="link" accessibilityLabel={`Open website for ${name}`}
-            style={({ pressed }) => [styles.destinationSecondaryAction, { flexGrow: 1, paddingHorizontal: 12 }, Platform.OS === 'ios' && { minHeight: MIN_TOUCH_TARGET }, pressed && pressedFeedback]}
+            style={contactActionStyle}
             onPress={() => void open(website, 'Couldn’t open the website.')}
           >
             <RiderActionGlyph action="website" androidSize={18} />
@@ -270,7 +271,7 @@ const AVOID_CHIPS: ReadonlyArray<{ key: keyof RouteAvoidance; label: string }> =
 ];
 
 /**
- * The top of the route preview (PWA: #routePreviewTop): origin, destination,
+ * The top of the route preview: origin, destination,
  * Back, route style (Fastest, Twisty, No motorways) and Avoid (tolls,
  * ferries). Tapping the destination goes back to search for another.
  */
@@ -432,7 +433,7 @@ const ROUTE_HAZARD_CHIPS_SHOWN = 4;
 /**
  * The reports on one of the other ways, small, under its row: the map pins'
  * glyphs, one per kind with how many, four at most then +N. The row reads
- * them out (PWA: routeHazardChipsMarkup).
+ * them out.
  */
 function RouteHazardChips({ summary }: { summary: NonNullable<ReturnType<typeof routeHazardsSummary>> }): React.JSX.Element {
   const { night } = useNavigationPalette();
@@ -459,7 +460,7 @@ function RouteHazardChips({ summary }: { summary: NonNullable<ReturnType<typeof 
  * The chosen way as a straight line from you to the destination with each
  * report where it lies; close ones share an
  * icon with a count, closures and accidents ringed red. Read out as one
- * sentence (PWA: routeHazardStripMarkup).
+ * sentence.
  */
 function RouteHazardStrip({ markers, label, testID }: { markers: readonly RouteHazardMarker[]; label: string; testID?: string }): React.JSX.Element {
   const { night } = useNavigationPalette();
@@ -488,7 +489,7 @@ function RouteHazardStrip({ markers, label, testID }: { markers: readonly RouteH
 type SheetSize = 'min' | 'peek' | 'list';
 
 /**
- * The card for the chosen way before Start (PWA: #routePreview):
+ * The card for the chosen way before Start:
  * prominent travel time (amber for traffic delays), distance, arrival,
  * main road and a traffic note, with Start and Share; in a group ride, who's
  * in it and Share route. Three sizes, swiped between or stepped with the
@@ -533,7 +534,7 @@ export function RoutePreviewSheet({ bottom, fused = false, preview, unitSystem, 
   const note = twistyIsFastest
     ? 'Also the twistiest route found'
     : routeTrafficNote(route.durationSeconds, route.typicalDurationSeconds, choice?.label === 'Fastest');
-  // What riders have reported on each way (PWA: routeHazards).
+  // What riders have reported on each way.
   const reported = React.useMemo(
     () => preview.routes.map((way) => routeHazards(way.coordinates, hazards)),
     [preview.routes, hazards],
